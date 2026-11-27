@@ -55,13 +55,15 @@ stage_unit() {
     local report="$RESULTS_DIR/junit-unit-$chart.xml" out crc=0
     out=$(helm unittest -t JUnit -o "$report" "charts/$chart" 2>&1) || crc=$?
     echo "$out"
+    # helm-unittest names each group "<chart> | <suite>" without a dot -> Jenkins showed them under "(root)".
+    junit_group "$report" "unit.$chart" "$chart | "
     if [ "$crc" != 0 ]; then
       rc=1
       # A broken test file makes helm-unittest skip the WHOLE chart and write an empty report.
       # Never let that look green on the Test Result page: add a failing test case with the error.
       if ! grep -q "<failure" "$report" 2>/dev/null; then
         junit_open "$RESULTS_DIR/junit-unit-$chart-error.xml" "unit.$chart"
-        junit_fail "unit.$chart" "helm unittest could not run the $chart tests" \
+        junit_fail "unit.$chart.(not run)" "helm unittest could not run the $chart tests" \
           "helm unittest failed for charts/$chart without reporting a failed test (broken test file?) – see unit.log" "$out"
         junit_close
       fi

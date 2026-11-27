@@ -44,9 +44,9 @@ with pr-checks (regression -> red, intended change -> only snapshots differ, syn
 Uses a local fake upstream repo – never touches GitHub.
 
 `lib/junit.sh` – helper that writes JUnit XML (used by pr-checks.sh, check-snapshots.sh, validate-schemas.sh;
-`JUNIT_FILE=<file>` enables it in the two check scripts).
+`JUNIT_FILE=<file>` enables it in the two check scripts; `junit_group` puts helm-unittest cases into `unit.<chart>`).
 
-`tests/junit-reports_test.sh` – 16 tests for the reports: counts per stage, known bugs skipped, failures carry the
+`tests/junit-reports_test.sh` – 18 tests for the reports: counts per stage, unit grouping `unit.<chart>.<suite>`, known bugs skipped, failures carry the
 reason/diff, crashes still reported, broken unit test file never looks green, stale reports replaced, XML escaping,
 developer-branch wording, Jenkinsfile junit step.
 

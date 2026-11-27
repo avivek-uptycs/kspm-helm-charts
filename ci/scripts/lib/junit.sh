@@ -7,6 +7,7 @@
 #   junit_fail  <classname> <test-name> <one-line message> [<details, may be multi-line>]
 #   junit_skip  <classname> <test-name> <reason>
 #   junit_close                       # writes the file (counts are computed here)
+#   junit_group <file> <group> [<strip>]  # rewrite every classname of an existing report to <group>.<name>
 #
 # Jenkins (JUnit plugin) shows one row per test case with its history. All text is XML-escaped,
 # so test names and diffs may contain < > & " ' safely. Does nothing when <file> is empty.
@@ -47,4 +48,23 @@ junit_close() {
     echo "  </testsuite>"
     echo "</testsuites>"
   } > "$_JUNIT_FILE"
+}
+
+# junit_group <file> <group> [<strip>] – put every test case of an existing report (e.g. from helm-unittest)
+# into the group <group> on the Jenkins Test Result page. Jenkins splits a classname at its LAST dot into
+# package and class, so: drop <strip> from the start of the name, change remaining dots to "-" (e.g.
+# "NOTES.txt" -> "NOTES-txt") and prefix "<group>.". Example: "kubequery | Deployment basics" with
+# group "unit.kubequery", strip "kubequery | " -> "unit.kubequery.Deployment basics".
+junit_group() {
+  [ -f "$1" ] || return 0
+  awk -v group="$2" -v strip="${3:-}" '
+    { out = ""; line = $0
+      while (match(line, /classname="[^"]*"/)) {
+        val = substr(line, RSTART + 11, RLENGTH - 12)           # text between classname=" and "
+        if (strip != "" && index(val, strip) == 1) val = substr(val, length(strip) + 1)
+        gsub(/\./, "-", val); if (val == "") val = "(no suite name)"
+        out = out substr(line, 1, RSTART - 1) "classname=\"" group "." val "\""
+        line = substr(line, RSTART + RLENGTH)
+      }
+      print out line }' "$1" > "$1.tmp" && mv "$1.tmp" "$1"
 }

@@ -106,9 +106,11 @@ test_unit_failure_named() {
   want_rc 1; valid_xml $R/junit-unit-kubequery.xml
   [ "$(count $R/junit-unit-kubequery.xml "<failure")" -ge 1 ] || fail_if "no <failure> in junit-unit-kubequery.xml"
   want_count $R/junit-unit-k8sosquery.xml failures "<failure" 0
+  ctx=$(grep -B3 '<failure' $R/junit-unit-kubequery.xml || true)   # no "| grep -q": with pipefail it reports SIGPIPE as failure
+  grep -qF '<testcase classname="unit.kubequery.' <<<"$ctx" || fail_if "the failed unit test is not in group unit.kubequery"
   [ ! -e $R/junit-unit.xml ] || fail_if "extra placeholder report junit-unit.xml written although real reports exist"
 }
-t "[junit][unit] kubequery label app: kubequery -> kq -> failure in junit-unit-kubequery.xml, none in k8sosquery" \
+t "[junit][unit] kubequery label app: kubequery -> kq -> failure in junit-unit-kubequery.xml (group unit.kubequery), none in k8sosquery" \
   "change the label, ci/scripts/pr-checks.sh unit, grep failure ci-results/junit-unit-*.xml" test_unit_failure_named
 
 # Situation: intended change, grace period 10 -> 30.
@@ -200,6 +202,26 @@ test_stale_report_replaced() {
 t "[junit] stale failing reports from an earlier run -> replaced/removed by the new run" \
   "put an old failing ci-results/junit-snapshots.xml, run ci/scripts/pr-checks.sh snapshots" test_stale_report_replaced
 
+# Situation: clean unit run – Jenkins groups test cases by the classname up to its LAST dot.
+# Expect:    every unit case is in group unit.k8sosquery / unit.kubequery (not "(root)"), no extra dot
+#            splits a suite (NOTES.txt -> NOTES-txt), test names and counts unchanged.
+test_unit_grouping() {
+  pr ci/scripts/pr-checks.sh unit
+  want_rc 0
+  for c in k8sosquery kubequery; do
+    f=$R/junit-unit-$c.xml; valid_xml "$f"
+    bad=$(grep -o 'classname="[^"]*"' "$f" | grep -v "^classname=\"unit\.$c\.[^.\"]*\"$" | sort -u)
+    [ -z "$bad" ] || fail_if "$f: classnames not in group unit.$c (or with an extra dot): $bad"
+  done
+  want_count $R/junit-unit-k8sosquery.xml test-cases "<testcase" 124
+  want_count $R/junit-unit-kubequery.xml test-cases "<testcase" 90
+  want_in $R/junit-unit-kubequery.xml 'classname="unit.kubequery.NOTES-txt after install"'
+  want_in $R/junit-unit-kubequery.xml 'classname="unit.kubequery.Deployment basics"'
+  want_in $R/junit-unit-k8sosquery.xml 'classname="unit.k8sosquery.KNOWN BUGS (skipped until fixed)"'
+}
+t "[junit][unit] unit cases grouped as unit.<chart>.<suite> (not '(root)'), NOTES.txt -> NOTES-txt, 124+90 cases kept" \
+  "ci/scripts/pr-checks.sh unit; grep -o 'classname=\"[^\"]*\"' ci-results/junit-unit-*.xml | sort -u" test_unit_grouping
+
 # ============================================== DEVELOPER BRANCH WORDING (C2) ===
 
 # Situation: Jenkins tests a developer branch (CHART_BRANCH set) with an intended change.
@@ -245,6 +267,27 @@ test_escape() {
 }
 t "[junit][lib] names/messages with < > & \" ' and control chars -> valid XML, text preserved, counts 3/1/1" \
   "source ci/scripts/lib/junit.sh and write such a test case" test_escape
+
+# Situation: junit_group edge cases – escaped text, two cases on one line, no prefix to strip,
+#            empty classname, dots in test NAMES (must stay), missing file.
+test_group_edges() {
+  # shellcheck source=../lib/junit.sh
+  . ci/scripts/lib/junit.sh
+  mkdir -p $R; f=$R/g.xml
+  printf '%s\n' '<testsuites><testsuite name="s.1">' \
+    '<testcase classname="kq | a &amp; b.c" name="v1.2 -&gt; x"></testcase><testcase classname="other.x" name="n"></testcase>' \
+    '<testcase classname="" name="e"></testcase>' '</testsuite></testsuites>' > $f
+  junit_group $f unit.kq "kq | "
+  valid_xml $f
+  want_in $f 'classname="unit.kq.a &amp; b-c" name="v1.2 -&gt; x"'
+  want_in $f 'classname="unit.kq.other-x" name="n"'
+  want_in $f 'classname="unit.kq.(no suite name)" name="e"'
+  want_in $f '<testsuite name="s.1">'
+  junit_group $R/missing.xml unit.kq || fail_if "junit_group failed on a missing file"
+  [ ! -e $R/missing.xml ] || fail_if "junit_group created a missing file"
+}
+t "[junit][lib] junit_group: &amp; kept, 2 cases per line, unprefixed/empty classnames, dots in names kept, missing file ignored" \
+  "source ci/scripts/lib/junit.sh; junit_group <report> unit.kq 'kq | '" test_group_edges
 
 # Situation: the XML validator used by these tests must itself be able to fail.
 test_validator_catches_bad_xml() {

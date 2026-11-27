@@ -45,7 +45,7 @@ git diff charts/*/tests/snapshots     # review, then commit + push
 ## 4. Test Result page (C4)
 After each build: build page -> **Test Result** (needs the JUnit plugin, installed on most Jenkins; without it the
 build still works and only this page is missing). One row per check, grouped by stage and chart:
-`lint.<chart>`, `unit` suites, `snapshots.<chart>`, `schemas.k8s-<version>.<chart>`. Known chart bugs show as
+`lint.<chart>`, `unit.<chart>` (one class per test suite), `snapshots.<chart>`, `schemas.k8s-<version>.<chart>`. Known chart bugs show as
 skipped with the bug number. Click a failed row to see the reason (for snapshots: the diff). The job page shows a
 trend graph over the last builds.
 
