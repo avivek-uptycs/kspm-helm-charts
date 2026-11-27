@@ -73,7 +73,16 @@ pipeline {
 
   post {
     always {
-      archiveArtifacts artifacts: 'ci-results/*.log, ci-results/*.txt', allowEmptyArchive: true
+      archiveArtifacts artifacts: 'ci-results/*.log, ci-results/*.txt, ci-results/*.xml', allowEmptyArchive: true
+      script {
+        // C4: per-test results on the "Test Result" page. Stage colours stay as set above (red/yellow),
+        // so the JUnit step must not change the build result itself.
+        try {
+          junit testResults: 'ci-results/junit-*.xml', allowEmptyResults: true, skipMarkingBuildUnstable: true
+        } catch (NoSuchMethodError e) {
+          echo 'JUnit plugin not installed on this Jenkins – Test Result page skipped (logs are still archived).'
+        }
+      }
     }
     failure {
       echo 'PR checks FAILED – open the red stage(s); each ends with "STAGE <name>: FAILED" (or the branch problem) and a Repro command.'
@@ -91,7 +100,7 @@ def prCheck(String stage, String onFail = 'FAILURE') {
   catchError(buildResult: onFail, stageResult: onFail) {
     sh """
       docker run --rm \$DOCKER_RUN_ARGS -u "\$(id -u):\$(id -g)" \\
-        -v "\$WORKSPACE":/workspace -w /workspace -e K8S_VERSIONS \\
+        -v "\$WORKSPACE":/workspace -w /workspace -e K8S_VERSIONS -e CHART_BRANCH \\
         "\$TOOL_IMAGE" ci/scripts/pr-checks.sh ${stage}
     """
   }

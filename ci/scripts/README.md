@@ -42,3 +42,11 @@ conflict, already merged), what it changes (add/delete template, new chart, our 
 bad input (missing branch, case, slashes, injection attempts, wrong repo, no main), workspace reuse, and end to end
 with pr-checks (regression -> red, intended change -> only snapshots differ, syntax error -> lint red).
 Uses a local fake upstream repo – never touches GitHub.
+
+`lib/junit.sh` – helper that writes JUnit XML (used by pr-checks.sh, check-snapshots.sh, validate-schemas.sh;
+`JUNIT_FILE=<file>` enables it in the two check scripts).
+
+`tests/junit-reports_test.sh` – 16 tests for the reports: counts per stage, known bugs skipped, failures carry the
+reason/diff, crashes still reported, broken unit test file never looks green, stale reports replaced, XML escaping,
+developer-branch wording, Jenkinsfile junit step.
+

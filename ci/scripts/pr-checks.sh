@@ -12,7 +12,10 @@
 #   snapshots  ci/scripts/check-snapshots.sh – chart output unchanged vs. reviewed snapshots
 #   schemas    ci/scripts/validate-schemas.sh – Kubernetes would accept the output (K8S_VERSIONS)
 #
-# Each stage also writes its output to $RESULTS_DIR/<stage>.log (default ci-results/), which Jenkins archives.
+# Each stage also writes its output to $RESULTS_DIR/<stage>.log (default ci-results/) and a JUnit report
+# $RESULTS_DIR/junit-<stage>*.xml (C4) – Jenkins archives the logs and shows the reports as "Test Result".
+# A stage that fails without producing a report (crash) gets a report with one failing test, so the
+# failure is never missing from the Test Result page.
 # Exit codes: 0 = passed, 1 = a check failed, 2 = usage error.
 # =============================================================================
 set -uo pipefail
@@ -20,6 +23,8 @@ set -uo pipefail
 STAGES="lint unit snapshots schemas"
 PROFILES=ci/values-profiles/profiles.yaml
 RESULTS_DIR=${RESULTS_DIR:-ci-results}
+# shellcheck source=lib/junit.sh
+. "$(dirname "$0")/lib/junit.sh"
 usage() { echo "Usage: $0 all | $(tr ' ' '|' <<<"$STAGES")" >&2; exit 2; }
 
 [ $# -eq 1 ] || usage
@@ -28,25 +33,44 @@ case " $STAGES all " in *" $1 "*) ;; *) echo "ERROR: unknown stage '$1'" >&2; us
 CHARTS=$(yq 'keys | .[]' "$PROFILES") || { echo "ERROR: $PROFILES is not valid YAML" >&2; exit 2; }
 
 stage_lint() {
-  local chart base rc=0
+  local chart base rc=0 out
+  junit_open "$RESULTS_DIR/junit-lint.xml" "lint"
   for chart in $CHARTS; do
     for base in $(yq ".\"$chart\".profiles[].base" "$PROFILES" | sort -u); do
       echo "--- helm lint --strict charts/$chart -f charts/$chart/$base"
-      helm lint --strict "charts/$chart" -f "charts/$chart/$base" || rc=1
+      if out=$(helm lint --strict "charts/$chart" -f "charts/$chart/$base" 2>&1); then
+        echo "$out"; junit_pass "lint.$chart" "$base"
+      else
+        echo "$out"; junit_fail "lint.$chart" "$base" "helm lint --strict failed" "$out"; rc=1
+      fi
     done
   done
+  junit_close
   return $rc
 }
 stage_unit() {
   local chart rc=0
   for chart in $CHARTS; do
     echo "--- helm unittest charts/$chart"
-    helm unittest "charts/$chart" || rc=1
+    local report="$RESULTS_DIR/junit-unit-$chart.xml" out crc=0
+    out=$(helm unittest -t JUnit -o "$report" "charts/$chart" 2>&1) || crc=$?
+    echo "$out"
+    if [ "$crc" != 0 ]; then
+      rc=1
+      # A broken test file makes helm-unittest skip the WHOLE chart and write an empty report.
+      # Never let that look green on the Test Result page: add a failing test case with the error.
+      if ! grep -q "<failure" "$report" 2>/dev/null; then
+        junit_open "$RESULTS_DIR/junit-unit-$chart-error.xml" "unit.$chart"
+        junit_fail "unit.$chart" "helm unittest could not run the $chart tests" \
+          "helm unittest failed for charts/$chart without reporting a failed test (broken test file?) – see unit.log" "$out"
+        junit_close
+      fi
+    fi
   done
   return $rc
 }
-stage_snapshots() { ci/scripts/check-snapshots.sh; }
-stage_schemas()   { ci/scripts/validate-schemas.sh; }
+stage_snapshots() { JUNIT_FILE="$RESULTS_DIR/junit-snapshots.xml" ci/scripts/check-snapshots.sh; }
+stage_schemas()   { JUNIT_FILE="$RESULTS_DIR/junit-schemas.xml" ci/scripts/validate-schemas.sh; }
 
 repro() {   # how to run the same stage by hand
   echo "docker run --rm --network=host -u \$(id -u):\$(id -g) -v \$PWD:/workspace bparekhuptycs/kspm:helm-ci-tools-1.0 ci/scripts/pr-checks.sh $1"
@@ -55,10 +79,20 @@ repro() {   # how to run the same stage by hand
 run_stage() {   # run_stage <stage> – prints and logs, returns the stage result
   local s=$1 rc
   mkdir -p "$RESULTS_DIR"
+  rm -f "$RESULTS_DIR/junit-$s.xml" "$RESULTS_DIR/junit-$s-"*.xml      # no stale report from an earlier run
   echo "================================================================ $s"
   "stage_$s" 2>&1 | tee "$RESULTS_DIR/$s.log"
   rc=${PIPESTATUS[0]}
+  local have_report=no f
+  for f in "$RESULTS_DIR/junit-$s.xml" "$RESULTS_DIR/junit-$s-"*.xml; do [ -f "$f" ] && have_report=yes; done
+  if [ "$rc" != 0 ] && [ "$have_report" = no ]; then
+    junit_open "$RESULTS_DIR/junit-$s.xml" "$s"
+    junit_fail "$s" "$s stage produced no test results" "stage '$s' failed before any test ran (exit $rc) – see $RESULTS_DIR/$s.log" "$(tail -30 "$RESULTS_DIR/$s.log")"
+    junit_close
+  fi
   if [ "$rc" = 0 ]; then echo "STAGE $s: PASSED"
+  elif [ "$s" = snapshots ] && [ -n "${CHART_BRANCH:-}" ]; then
+    echo "STAGE $s: OUTPUT CHANGED by branch '$CHART_BRANCH' – review the diff above (Jenkins: UNSTABLE)"; echo "  Repro: $(repro "$s")"
   else echo "STAGE $s: FAILED – see the messages above (log: $RESULTS_DIR/$s.log)"; echo "  Repro: $(repro "$s")"; fi
   return "$rc"
 }

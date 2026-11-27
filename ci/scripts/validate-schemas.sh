@@ -21,6 +21,8 @@
 # result line as "Skipped: N"; the real API server checks them in the cluster install tests (Phase E).
 #
 # Known chart bugs are listed in ci/schemas/known-failures.yaml (override: KNOWN_FAILURES=<file>).
+# JUNIT_FILE=<file> also writes a JUnit report: one test case per profile and Kubernetes version,
+# known chart bugs as "skipped" (with bug id and jira) – used by Jenkins (C4).
 #
 # Exit codes: 0 = all valid (or only known bugs), 1 = a resource is invalid / has no schema / chart does not render,
 #             2 = usage or setup error (bad version, wrong folder, unknown option).
@@ -47,6 +49,9 @@ SKIP_KINDS="CustomResourceDefinition,AllowlistSynchronizer"
 echo "Kubernetes versions: $K8S_VERSIONS   schema cache: $SCHEMA_CACHE   not schema-checked: $SKIP_KINDS"
 
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
+# shellcheck source=lib/junit.sh
+. "$(dirname "$0")/lib/junit.sh"
+junit_open "${JUNIT_FILE:-}" "schemas"
 if ! "$(dirname "$0")/render-profiles.sh" "$TMP" > "$TMP/render.log" 2>&1; then
   cat "$TMP/render.log" >&2
   echo "FAILED: a profile does not render, so nothing could be validated (see the error above)." >&2
@@ -92,29 +97,33 @@ for v in $K8S_VERSIONS; do
             "$f" 2>&1) || rc=$?
     if [ "$rc" = 0 ]; then
       echo "ok    $chart/$profile  ($(grep '^Summary' <<<"$res" | sed 's/Summary: //'))"
+      junit_pass "schemas.k8s-$v.$chart" "$profile"
       continue
     fi
     # kubeconform itself exits 1 for invalid resources; timeout kills it with 124 (GNU) or 143 (busybox, tool image)
     if [ "$rc" = 124 ] || [ "$rc" = 143 ]; then
       echo "FAIL  $chart/$profile on Kubernetes $v: no result after ${CHECK_TIMEOUT}s – a schema download hung."
       echo "      Re-run the job; if it repeats, check that the agent can reach raw.githubusercontent.com."
+      junit_fail "schemas.k8s-$v.$chart" "$profile" "no result after ${CHECK_TIMEOUT}s – a schema download hung"
       failed=1; continue
     fi
-    new_errors=""; known_ids=""
+    new_errors=""; known_ids=""; kid=""
     while IFS= read -r line; do
       [ -n "$line" ] || continue
       # same text on every machine: drop the temp file name, make the schema path repo-relative
       line=$(sed -E 's|file://[^ ]*/ci/schemas/|ci/schemas/|g' <<<"${line#"$f - "}")
       id=$(known_bug "$chart/$profile" "$line")
-      if [ -n "$id" ]; then USED[$id]=1; known_ids+=" $(yq ".known[$id].bug" "$KNOWN")"
+      if [ -n "$id" ]; then USED[$id]=1; kid=$id; known_ids+=" $(yq ".known[$id].bug" "$KNOWN")"
       else new_errors+="      $line"$'\n'; fi
     done < <(grep -v '^Summary' <<<"$res")
     if [ -z "$new_errors" ]; then
       echo "known $chart/$profile  (known chart bug$(tr ' ' '\n' <<<"$known_ids" | sort -u | sed '/^$/d; s/^/ #/' | tr -d '\n'), see $KNOWN)"
       nknownhits=$((nknownhits + 1))
+      junit_skip "schemas.k8s-$v.$chart" "$profile" "known chart bug #$(yq ".known[$kid].bug" "$KNOWN") (jira: $(yq ".known[$kid].jira" "$KNOWN"), owner: $(yq ".known[$kid].owner" "$KNOWN")) – see $KNOWN"
     else
       echo "FAIL  $chart/$profile on Kubernetes $v:"
       printf '%s' "$new_errors"
+      junit_fail "schemas.k8s-$v.$chart" "$profile" "Kubernetes would reject a resource: $(head -1 <<<"$new_errors" | sed 's/^ *//' | cut -c1-200)" "$new_errors"
       failed=1
     fi
   done
@@ -126,12 +135,14 @@ for i in $(seq 0 $((nknown - 1))); do
   bug=$(yq ".known[$i].bug" "$KNOWN")
   if [ -z "${USED[$i]:-}" ]; then
     echo "FAIL  known bug #$bug ($(yq ".known[$i].profiles | join(\", \")" "$KNOWN")) in $KNOWN did not occur any more – if the chart was fixed, delete this entry (and update ci/DECISIONS.md); if the error text changed, check the FAIL lines above."
+    junit_fail "schemas.known-failures" "bug #$bug ($(yq ".known[$i].profiles | join(\", \")" "$KNOWN"))" "known bug did not occur any more – delete the entry if the chart was fixed"
     failed=1
   fi
   rb=$(yq ".known[$i].review_by" "$KNOWN")
   [[ "$rb" < "$today" ]] && echo "WARNING: known bug #$bug review date $rb has passed – check whether it is still needed (jira: $(yq ".known[$i].jira" "$KNOWN"), owner: $(yq ".known[$i].owner" "$KNOWN"))."
 done
 
+junit_close
 echo
 if [ "$failed" = 0 ]; then
   echo "PASSED: $checked profile/version checks for Kubernetes $K8S_VERSIONS; $nknownhits only show known chart bugs."

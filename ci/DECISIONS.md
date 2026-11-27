@@ -151,4 +151,14 @@ Test-writing rules (apply to all future and generated tests):
 - Jenkins colours for a developer branch: lint/unit/schemas failure = red; snapshot difference only = yellow (UNSTABLE, review the diff). Snapshot difference on helm-automation itself stays red.
 - Workspace: `git clean -ffdxq -e .cache/` at build start, plus the script deletes old chart files before copying, so nothing leaks between builds.
 - Coverage gap found while testing (for Phase D): no unit test checks kubequery `terminationGracePeriodSeconds`; changing it is only caught by snapshots.
+- Verified in real Jenkins 2026-11-27 (commit 3bdf7b4): empty CHART_BRANCH -> SUCCESS (Chart branch skipped); `add-resource-override-support` -> FAILURE at Chart branch with the "pull main" message, later stages skipped; `main` -> SUCCESS "up to date"; fork branch with grace 10->30 -> UNSTABLE, only Snapshots differ (7 kubequery profiles, 10 -> 30).
+
+## Test reports (C4)
+
+- Every stage writes JUnit XML to `ci-results/junit-<stage>*.xml`; Jenkins `junit` step (post always) shows them as "Test Result" with per-test history. 262 test cases on a clean run: lint 3 (chart x values file), unit 214 (helm-unittest's own JUnit, one file per chart), snapshots 15 (one per profile, failure text = dyff diff), schemas 30 (profile x K8s version).
+- Known bugs are SKIPPED with the reason (unit: 7 `skip:` tests; schemas: "known chart bug #9 (jira, owner)"); a stale known-failures entry is a failed test `schemas.known-failures`.
+- `skipMarkingBuildUnstable: true`: the stage colours (red/yellow from catchError) decide the build result, the report never changes it. Wrapped in try/catch so a Jenkins without the JUnit plugin still works (logs archived).
+- A stage that fails without a report gets a placeholder failing test ("<stage> stage produced no test results" + log tail). helm-unittest skips the WHOLE chart on a broken test file and writes an empty report -> an extra failing test `unit.<chart>` is added, so the Test Result page is never green while a stage is red.
+- Bugs found by the C4 tests: bash 5.2 `${s//&/&amp;}` puts the matched text in place of `&` (patsub_replacement) -> invalid XML, fixed with sed; `ls a b*` fallback check overwrote real reports. yq is lenient by default – tests validate with `yq --xml-strict-mode`.
+- Developer branches: snapshot stage prints "OUTPUT CHANGED by branch ... review" (matches the yellow build) instead of "FAILED ... --update".
 
