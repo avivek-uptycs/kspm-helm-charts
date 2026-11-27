@@ -141,5 +141,14 @@ Test-writing rules (apply to all future and generated tests):
 - Lint = `helm lint --strict` per chart and per base values file used by a profile (values.yaml, gke-values.yaml). Replaces what the GitHub Actions `ct lint` did.
 - Parameters: `K8S_VERSIONS` (1.29.0 1.33.0), `TOOL_IMAGE`, `DOCKER_RUN_ARGS` (e.g. `--network=host` where container DNS is broken).
 - All checks for both charts on every PR for now; changed-chart detection + merge-result SHA = C2, PR comment = C3, JUnit = C4.
-- Tested locally: `pr-checks.sh all` 20 s with warm cache; 15 tests incl. Jenkinsfile/stage consistency; 3 deliberate script breaks caught; Jenkinsfile shell command run by hand. Not yet run in a real Jenkins (2026-11-27).
+- Tested locally: `pr-checks.sh all` 20 s with warm cache; 15 tests incl. Jenkinsfile/stage consistency; 3 deliberate script breaks caught; Jenkinsfile shell command run by hand. Verified in real Jenkins 2026-11-27 (job kspm-qa-automation/Helm-automation, fork avivek-uptycs): green on helm-automation; red on a deliberate typo branch (unit, snapshots, schemas FAILED, lint PASSED, all stages ran).
+
+## Testing developer branches (C2)
+
+- Agreed 2026-11-27: CI stays on `helm-automation` (never merged to main). Developer branches are tested with job parameter `CHART_BRANCH` (+ `CHART_REPO`, default uptycslabs). Merged PRs are pulled into helm-automation (`git merge origin/main` + `check-snapshots.sh --update`).
+- `ci/scripts/use-chart-branch.sh`: fetches branch + main, combines them in memory (`git merge-tree`, git >= 2.38 in the tool image), copies only `charts/<chart>/` (not `tests/`, not `.helmignore`) into the workspace. Nothing committed or pushed.
+- Branch conflicts with main -> build FAILS before any check: "has NOT pulled the latest changes from main" + files + git commands (user decision). Behind but clean -> tested combined with latest main, note shown. Reason: real branch `add-resource-override-support` (28 behind) gave 54 misleading unit failures when tested as-is, and conflicts with main.
+- Jenkins colours for a developer branch: lint/unit/schemas failure = red; snapshot difference only = yellow (UNSTABLE, review the diff). Snapshot difference on helm-automation itself stays red.
+- Workspace: `git clean -ffdxq -e .cache/` at build start, plus the script deletes old chart files before copying, so nothing leaks between builds.
+- Coverage gap found while testing (for Phase D): no unit test checks kubequery `terminationGracePeriodSeconds`; changing it is only caught by snapshots.
 

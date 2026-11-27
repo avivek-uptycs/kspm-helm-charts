@@ -1,5 +1,11 @@
 // =============================================================================
-// Helm chart PR checks (C1) – k8sosquery + kubequery
+// Helm chart PR checks (C1 + C2) – k8sosquery + kubequery
+//
+// CHART_BRANCH empty  -> test the charts on this branch (helm-automation).
+// CHART_BRANCH set    -> test that developer branch, combined with the latest main of CHART_REPO
+//                        (in this workspace only – nothing is committed or pushed), with OUR tests.
+//                        Branch conflicts with main -> build FAILS, developer must update from main.
+//                        Snapshot differences -> UNSTABLE (yellow): expected for an intended change, review the diff.
 //
 // Every stage runs ci/scripts/pr-checks.sh <stage> inside the CI tool image, so the result is the
 // same as on a laptop. A failing stage is marked red but the next stages still run, so one build
@@ -12,6 +18,10 @@ pipeline {
   agent any
 
   parameters {
+    string(name: 'CHART_BRANCH', defaultValue: '',
+           description: 'Developer branch whose charts to test (e.g. add-priority-class). Empty = the charts on helm-automation itself')
+    string(name: 'CHART_REPO', defaultValue: 'https://github.com/uptycslabs/kspm-helm-charts.git',
+           description: 'Repository that holds CHART_BRANCH and main (a developer fork is fine)')
     string(name: 'K8S_VERSIONS', defaultValue: '1.29.0 1.33.0',
            description: 'Kubernetes versions the rendered charts must be valid for (space separated, full versions like 1.33.0)')
     string(name: 'TOOL_IMAGE', defaultValue: 'bparekhuptycs/kspm:helm-ci-tools-1.0',
@@ -26,6 +36,8 @@ pipeline {
   }
 
   environment {
+    CHART_BRANCH    = "${(params.CHART_BRANCH ?: '').trim()}"
+    CHART_REPO      = "${(params.CHART_REPO ?: 'https://github.com/uptycslabs/kspm-helm-charts.git').trim()}"
     // params are empty on the very first build of a new job; fall back to the defaults
     K8S_VERSIONS    = "${params.K8S_VERSIONS ?: '1.29.0 1.33.0'}"
     TOOL_IMAGE      = "${params.TOOL_IMAGE ?: 'bparekhuptycs/kspm:helm-ci-tools-1.0'}"
@@ -36,30 +48,47 @@ pipeline {
     stage('Tool image') {
       steps {
         sh 'docker pull "$TOOL_IMAGE"'
-        sh 'rm -rf ci-results'                     // no stale logs from an earlier build
+        // Undo everything an earlier build left in this reused workspace (replaced charts, logs),
+        // keep only the schema cache. Tracked files were already reset by the checkout.
+        sh 'git clean -ffdxq -e .cache/'
+        script { currentBuild.description = env.CHART_BRANCH ? "charts: ${env.CHART_BRANCH}" : 'charts: helm-automation' }
+      }
+    }
+    stage('Chart branch') {
+      when { expression { return (env.CHART_BRANCH ?: '') != '' } }
+      steps {
+        // No catchError: if the branch cannot be fetched or conflicts with main, testing it makes no sense.
+        sh """
+          docker run --rm \$DOCKER_RUN_ARGS -u "\$(id -u):\$(id -g)" \\
+            -v "\$WORKSPACE":/workspace -w /workspace \\
+            "\$TOOL_IMAGE" ci/scripts/use-chart-branch.sh "\$CHART_REPO" "\$CHART_BRANCH"
+        """
       }
     }
     stage('Lint')      { steps { prCheck('lint') } }
     stage('Unit tests') { steps { prCheck('unit') } }
-    stage('Snapshots') { steps { prCheck('snapshots') } }
+    stage('Snapshots') { steps { prCheck('snapshots', env.CHART_BRANCH ? 'UNSTABLE' : 'FAILURE') } }
     stage('Schemas')   { steps { prCheck('schemas') } }
   }
 
   post {
     always {
-      archiveArtifacts artifacts: 'ci-results/*.log', allowEmptyArchive: true
+      archiveArtifacts artifacts: 'ci-results/*.log, ci-results/*.txt', allowEmptyArchive: true
     }
     failure {
-      echo 'PR checks FAILED – open the red stage(s); each ends with "STAGE <name>: FAILED" and a Repro command.'
+      echo 'PR checks FAILED – open the red stage(s); each ends with "STAGE <name>: FAILED" (or the branch problem) and a Repro command.'
+    }
+    unstable {
+      echo 'Only the snapshots differ: the chart output of this branch changed. Expected for an intended change – review the diff in the Snapshots stage.'
     }
   }
 }
 
-// Run one stage of ci/scripts/pr-checks.sh in the tool image. On failure: stage red, build FAILURE,
-// pipeline continues with the next stage. The schema cache (.cache/kubeconform) stays in the workspace,
+// Run one stage of ci/scripts/pr-checks.sh in the tool image. On failure: stage and build get
+// onFail (FAILURE = red, UNSTABLE = yellow), pipeline continues with the next stage. The schema cache (.cache/kubeconform) stays in the workspace,
 // so later builds on the same agent need no schema downloads.
-def prCheck(String stage) {
-  catchError(buildResult: 'FAILURE', stageResult: 'FAILURE') {
+def prCheck(String stage, String onFail = 'FAILURE') {
+  catchError(buildResult: onFail, stageResult: onFail) {
     sh """
       docker run --rm \$DOCKER_RUN_ARGS -u "\$(id -u):\$(id -g)" \\
         -v "\$WORKSPACE":/workspace -w /workspace -e K8S_VERSIONS \\

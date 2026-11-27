@@ -171,7 +171,7 @@ t "[pr][usage] started from ci/ -> exit 2 'run from the repo root'"  "cd ci && s
 # Expect:    this test fails – Jenkins must run exactly the stages the script defines.
 test_jenkinsfile_stages_match() {
   script_stages=$(sed -n 's/^STAGES="\(.*\)"/\1/p' "$CHECK" | tr ' ' '\n' | sort)
-  jenkins_stages=$(grep -o "prCheck('[a-z]*')" Jenkinsfile | sed "s/prCheck('\(.*\)')/\1/" | sort)
+  jenkins_stages=$(grep -o "prCheck('[a-z]*'" Jenkinsfile | sed "s/prCheck('\(.*\)'/\1/" | sort)
   [ "$script_stages" = "$jenkins_stages" ] || fail_if "script stages [$(echo $script_stages)] != Jenkinsfile stages [$(echo $jenkins_stages)]"
 }
 t "[pr][jenkinsfile] Jenkinsfile runs exactly the stages pr-checks.sh defines (lint unit snapshots schemas)" \
@@ -180,8 +180,9 @@ t "[pr][jenkinsfile] Jenkinsfile runs exactly the stages pr-checks.sh defines (l
 # Situation: a failing stage must not stop the build before the other checks ran.
 # Expect:    every prCheck runs inside catchError, and logs are archived even on failure (post always).
 test_jenkinsfile_keeps_going() {
-  grep -q "catchError(buildResult: 'FAILURE', stageResult: 'FAILURE')" Jenkinsfile || fail_if "prCheck is not wrapped in catchError"
-  grep -A2 "always {" Jenkinsfile | grep -q "archiveArtifacts artifacts: 'ci-results/\*.log'" || fail_if "logs not archived in post { always }"
+  grep -q "def prCheck(String stage, String onFail = 'FAILURE')" Jenkinsfile || fail_if "prCheck does not default to FAILURE"
+  grep -q "catchError(buildResult: onFail, stageResult: onFail)" Jenkinsfile || fail_if "prCheck is not wrapped in catchError"
+  grep -A2 "always {" Jenkinsfile | grep -q "archiveArtifacts artifacts: 'ci-results/\*.log" || fail_if "logs not archived in post { always }"
   grep -q -- '-e K8S_VERSIONS' Jenkinsfile || fail_if "K8S_VERSIONS parameter not passed into the tool container"
   grep -q "timeout(time:" Jenkinsfile || fail_if "no build timeout – a hung download could block the agent"
 }

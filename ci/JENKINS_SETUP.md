@@ -17,12 +17,37 @@ the same result as running the script on a laptop.
 3. Save -> **Build Now**. The first build only registers the parameters (it uses the defaults);
    from the second build on you get **Build with Parameters**.
 
-## 3. Later: build every PR automatically
+## 3. Test a developer branch (C2)
+**Build with Parameters**:
+- `CHART_BRANCH` = the developer's branch, e.g. `add-priority-class` (empty = the charts on helm-automation)
+- `CHART_REPO`   = where that branch lives (default `https://github.com/uptycslabs/kspm-helm-charts.git`;
+  a developer fork URL also works)
+
+Jenkins combines the branch with the latest `main` of that repo inside the workspace only and runs our tests.
+
+| Result | Meaning | Who acts |
+|---|---|---|
+| Red at stage **Chart branch**: `has NOT pulled the latest changes from main` | Branch conflicts with main, nothing was tested | Developer: `git pull origin main`, resolve, push, re-run |
+| Red at stage **Chart branch**: `could not fetch branch` / `not a valid branch name` | Typo in the branch name or repo URL | Whoever started the build |
+| Red at Lint / Unit tests / Schemas | The branch breaks something | Developer fixes the chart (Repro command in the log) |
+| **Yellow** (UNSTABLE), only Snapshots | Chart output changed. Expected for an intended change | Reviewer reads the diff in the Snapshots stage; after merge we update the snapshots |
+| Green | Same output, all checks pass | – |
+
+`ci-results/chart-under-test.txt` (Build Artifacts) records the exact branch and main commits that were tested.
+
+After a PR is merged to main, update helm-automation:
+```bash
+git checkout helm-automation && git fetch origin && git merge origin/main
+docker run --rm --network=host -u $(id -u):$(id -g) -v $PWD:/workspace bparekhuptycs/kspm:helm-ci-tools-1.0 ci/scripts/check-snapshots.sh --update
+git diff charts/*/tests/snapshots     # review, then commit + push
+```
+
+## 4. Later: build every PR automatically
 Multibranch Pipeline (GitHub Branch Source) on the same repo, "Discover pull requests from origin" (and forks,
 with trust "From users with Admin or Write permission"). Make the check required on `main` once it is stable;
 then the GitHub Actions lint workflows can be retired (DECISIONS #2).
 
-## 4. What a good first build looks like
+## 5. What a good first build looks like
 Stages `Tool image`, `Lint`, `Unit tests`, `Snapshots`, `Schemas` all green. In the console:
 ```
 STAGE lint: PASSED
@@ -34,7 +59,7 @@ PASSED: 30 profile/version checks for Kubernetes 1.29.0 1.33.0; 4 only show know
 The first build downloads Kubernetes schemas (~2-3 min in Schemas); later builds on the same agent reuse
 `.cache/kubeconform` in the workspace (~10 s). Logs: build page -> Build Artifacts -> `ci-results/*.log`.
 
-## 5. If something is red
+## 6. If something is red
 | Where | Typical cause | What to do |
 |---|---|---|
 | Tool image | agent cannot pull from Docker Hub | check agent network / Docker Hub rate limit |

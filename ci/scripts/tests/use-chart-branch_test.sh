@@ -1,0 +1,407 @@
+#!/usr/bin/env bash
+# =============================================================================
+# Tests for ci/scripts/use-chart-branch.sh (C2 – test a developer branch with our tests)
+#
+# Every situation a developer branch can be in, and what the pipeline must do. The tests never touch
+# GitHub: they build a local fake "uptycslabs" repo (bare git repo, main = this checkout incl. your
+# uncommitted changes), push crafted developer branches to it, and run the script in a fresh clone
+# (= the Jenkins workspace). Your working copy is never touched.
+#
+# Run (from the repo root; run ci/scripts/validate-schemas.sh once first so the schema cache is warm):
+#   docker run --rm --network=host -u $(id -u):$(id -g) -v $PWD:/workspace bparekhuptycs/kspm:helm-ci-tools-1.0 \
+#     ci/scripts/tests/use-chart-branch_test.sh
+# Run one test:  add a part of its name as argument, e.g.  ... use-chart-branch_test.sh "conflict"
+#
+# Each test: Situation = state of the developer branch, Expect = what the pipeline must do + why,
+#            Repro = how to see it by hand.
+# =============================================================================
+set -uo pipefail
+REPO=$(pwd)
+[ -f "$REPO/ci/scripts/use-chart-branch.sh" ] || { echo "ERROR: run from the repo root" >&2; exit 2; }
+FILTER=${1:-}
+PASS=0; FAILN=0; FAILED=()
+SCRIPT=ci/scripts/use-chart-branch.sh
+TMPROOT=$(mktemp -d); trap 'rm -rf "$TMPROOT"' EXIT
+
+# git identity/config for the fake developers (separate HOME, your git config is not used)
+export HOME="$TMPROOT/home"; mkdir -p "$HOME"
+git config --global user.name "Fake Developer"; git config --global user.email dev@example.com
+git config --global safe.directory '*';         git config --global init.defaultBranch main
+git config --global advice.detachedHead false
+
+# Pristine fake upstream: main = this checkout (committed + uncommitted), like uptycslabs main + our CI.
+SRC="$TMPROOT/src"; mkdir -p "$SRC"
+tar -C "$REPO" --exclude=./.debug --exclude=./ci-results --exclude=./.cache -cf - . | tar -C "$SRC" -xf -
+( cd "$SRC" && git add -A && { git diff --cached --quiet || git commit -qm "test base (incl. uncommitted changes)"; } )
+git clone -q --bare "$SRC" "$TMPROOT/upstream0.git"
+git -C "$TMPROOT/upstream0.git" update-ref refs/heads/main "$(git -C "$SRC" rev-parse HEAD)"
+git -C "$TMPROOT/upstream0.git" symbolic-ref HEAD refs/heads/main   # like GitHub: default branch main
+
+# ---------------------------------------------------------------- helpers ---
+new_world() {   # fresh fake upstream + fresh Jenkins workspace (clone of main = "helm-automation")
+  UP="$TMPROOT/up-$RANDOM$RANDOM.git"; cp -r "$TMPROOT/upstream0.git" "$UP"
+  WS="$TMPROOT/ws-$RANDOM$RANDOM"; git clone -q --branch main "file://$UP" "$WS"
+  [ -d "$REPO/.cache" ] && cp -r "$REPO/.cache" "$WS/"
+  DEV="$TMPROOT/dev-$RANDOM$RANDOM"; git clone -q "file://$UP" "$DEV"
+}
+# dev_branch <name> <start-ref> <function>: developer creates a branch from <start-ref>, runs <function>
+# inside their clone, commits and pushes it to the fake upstream.
+dev_branch() {
+  ( cd "$DEV" && git fetch -q origin && git checkout -q -B "$1" "origin/$2" && "$3" && git add -A && git commit -qm "dev: $1" && git push -q -f origin "$1" ) \
+    || fail_if "test setup: could not create branch $1"
+}
+# advance_main <function>: someone merges another change to main after the developer branched off.
+advance_main() {
+  ( cd "$DEV" && git fetch -q origin && git checkout -q -B main origin/main && "$1" && git add -A && git commit -qm "main moved on" && git push -q origin main ) \
+    || fail_if "test setup: could not advance main"
+}
+run_script() { OUT=$(cd "$WS" && "$SCRIPT" "$@" 2>&1); RC=$?; }
+want_rc()        { [ "$RC" = "$1" ] || ERR+="  - exit code: expected $1, got $RC"$'\n'; }
+want_text()      { grep -qF -- "$1" <<<"$OUT" || ERR+="  - message should contain: $1"$'\n'; }
+want_no_text()   { ! grep -qF -- "$1" <<<"$OUT" || ERR+="  - message must NOT contain: $1"$'\n'; }
+want_file()      { [ -e "$WS/$1" ] || ERR+="  - workspace should have $1"$'\n'; }
+want_no_file()   { [ ! -e "$WS/$1" ] || ERR+="  - workspace must NOT have $1"$'\n'; }
+want_in_file()   { grep -qF -- "$2" "$WS/$1" 2>/dev/null || ERR+="  - $1 should contain: $2"$'\n'; }
+want_ws_unchanged() { local c; c=$(git -C "$WS" status --porcelain -- charts)
+                      [ -z "$c" ] || ERR+="  - workspace charts/ must be unchanged, but: $(echo $c)"$'\n'; }
+want_our_tests() {   # our tests/ folders are exactly the committed ones from helm-automation (no change, nothing extra)
+  local c; c=$(git -C "$WS" status --porcelain --untracked-files=all -- charts/k8sosquery/tests charts/kubequery/tests)
+  [ -z "$c" ] || fail_if "charts/*/tests differ from helm-automation: $(echo $c)"
+}
+fail_if()        { ERR+="  - $1"$'\n'; }
+pr_check()       { OUT2=$(cd "$WS" && K8S_VERSIONS=1.33.0 ci/scripts/pr-checks.sh "$1" 2>&1); RC2=$?; }
+
+t() {
+  local name=$1 repro=$2 fn=$3
+  [ -n "$FILTER" ] && [[ "$name" != *"$FILTER"* ]] && return
+  ERR=""; OUT=""; RC=""; OUT2=""
+  new_world; "$fn"
+  if [ -z "$ERR" ]; then
+    PASS=$((PASS + 1)); echo "PASS  $name"
+  else
+    FAILN=$((FAILN + 1)); FAILED+=("$name")
+    echo "FAIL  $name"; printf '%s' "$ERR"; echo "  Repro: $repro"
+    echo "  Output of the script (last 20 lines):"; tail -20 <<<"$OUT" | sed 's/^/    | /'
+    [ -n "$OUT2" ] && { echo "  Output of pr-checks (last 10 lines):"; tail -10 <<<"$OUT2" | sed 's/^/    | /'; }
+  fi
+  rm -rf "$UP" "$WS" "$DEV"
+}
+U() { echo "file://$UP"; }
+
+# small chart edits the fake developers make (run inside their clone)
+grace_30()       { sed -i 's/terminationGracePeriodSeconds: 10/terminationGracePeriodSeconds: 30/' charts/kubequery/templates/deployment.yaml; }
+grace_60()       { sed -i 's/terminationGracePeriodSeconds: 10/terminationGracePeriodSeconds: 60/' charts/kubequery/templates/deployment.yaml; }
+k8s_desc()       { sed -i 's/^description:.*/description: changed on main/' charts/k8sosquery/Chart.yaml; }
+add_template()   { printf 'apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: dev-new\ndata:\n  a: "1"\n' > charts/kubequery/templates/dev-new.yaml; }
+del_template()   { git rm -q charts/kubequery/templates/nginx-secret.yaml; }
+new_chart()      { mkdir -p charts/newchart/templates; printf 'apiVersion: v2\nname: newchart\nversion: 0.1.0\n' > charts/newchart/Chart.yaml; }
+del_chart()      { git rm -rq charts/kubequery; }
+touch_tests()    { echo "# developer edit" >> charts/k8sosquery/tests/daemonset_test.yaml; }
+touch_readme()   { echo "dev note" >> README.md; }
+readme_main()    { echo "main note" >> README.md; }
+bump_version()   { sed -i 's/^version: .*/version: 9.9.9/' charts/k8sosquery/Chart.yaml; }
+touch_helmignore() { echo "*.bak" >> charts/k8sosquery/.helmignore; }
+break_label()    { sed -i 's/app: kubequery/app: kq/' charts/kubequery/templates/deployment.yaml; }
+break_syntax()   { sed -i '1s/^/{{ if }}\n/' charts/kubequery/templates/serviceaccount.yaml; }
+noop()           { echo x > /dev/null; git commit -q --allow-empty -m empty; }
+
+# ======================================================== BRANCH vs MAIN ===
+
+# Situation: CHART_BRANCH=main (nothing to compare, e.g. nightly check of main).
+# Expect:    works; says up to date and no chart file differs.
+test_branch_is_main() {
+  run_script "$(U)" main
+  want_rc 0; want_text "branch is up to date with main"; want_text "(none – same chart code as helm-automation)"; want_our_tests
+}
+t "[branch] CHART_BRANCH=main -> exit 0, 'up to date', no chart differences" \
+  "ci/scripts/use-chart-branch.sh <repo> main" test_branch_is_main
+
+# Situation: developer branch made from the latest main, changes the kubequery shutdown grace period.
+# Expect:    exit 0; the workspace now has the developer's chart code, our tests untouched,
+#            the changed file is listed and the summary file is written for Jenkins.
+test_branch_ahead() {
+  dev_branch grace main grace_30
+  run_script "$(U)" grace
+  want_rc 0; want_text "branch is up to date with main"
+  want_text " M charts/kubequery/templates/deployment.yaml"
+  want_in_file charts/kubequery/templates/deployment.yaml "terminationGracePeriodSeconds: 30"
+  want_our_tests
+  grep -q "branch:  grace @ " "$WS/ci-results/chart-under-test.txt" 2>/dev/null || fail_if "ci-results/chart-under-test.txt missing or without branch/commit"
+}
+t "[branch] up-to-date branch changes kubequery grace period 10->30 -> exit 0, change in workspace + listed, our tests kept" \
+  "create a branch from main changing terminationGracePeriodSeconds, run the script with it" test_branch_ahead
+
+# Situation: developer branched off, then someone else merged an unrelated change to main.
+# Expect:    exit 0; tested COMBINED with latest main: both changes are in the workspace;
+#            the note says how far behind the branch is.
+test_branch_behind_clean() {
+  dev_branch grace main grace_30
+  advance_main k8s_desc
+  run_script "$(U)" grace
+  want_rc 0; want_text "NOTE: the branch is 1 commit(s) behind main; it merges cleanly"
+  want_in_file charts/kubequery/templates/deployment.yaml "terminationGracePeriodSeconds: 30"
+  want_in_file charts/k8sosquery/Chart.yaml "description: changed on main"
+}
+t "[branch] branch 1 commit behind main, no conflict -> exit 0, tested together with latest main (both changes present)" \
+  "branch from main, then push another change to main, run the script with the branch" test_branch_behind_clean
+
+# Situation: developer did not pull latest main, and main changed the SAME line differently.
+# Expect:    exit 1 (build fails), says the branch has not pulled latest main, names the file,
+#            gives the git commands, and does NOT change the workspace (nothing tested).
+test_branch_conflict() {
+  dev_branch grace main grace_30
+  advance_main grace_60
+  run_script "$(U)" grace
+  want_rc 1; want_text "FAILED: branch 'grace' has NOT pulled the latest changes from main."
+  want_text "1 commit(s) behind main and conflicts with main in:"
+  want_text "charts/kubequery/templates/deployment.yaml"
+  want_text "git checkout grace && git pull origin main"; want_text "Nothing was tested"
+  want_ws_unchanged
+  grep -q "has NOT pulled" "$WS/ci-results/chart-under-test.txt" 2>/dev/null || fail_if "conflict not written to ci-results/chart-under-test.txt"
+}
+t "[branch][conflict] branch and main change the same line -> exit 1 'has NOT pulled the latest changes from main', file named, workspace unchanged" \
+  "branch sets grace 30, main sets grace 60, run the script with the branch" test_branch_conflict
+
+# Situation: conflict only in README.md (outside charts).
+# Expect:    still exit 1 – the PR cannot be merged as it is, so the developer must update it first.
+test_conflict_outside_charts() {
+  dev_branch docs main touch_readme
+  advance_main readme_main
+  run_script "$(U)" docs
+  want_rc 1; want_text "has NOT pulled the latest changes from main"; want_text "README.md"; want_ws_unchanged
+}
+t "[branch][conflict] conflict only in README.md -> exit 1, README.md named (PR cannot be merged as is)" \
+  "branch and main both append to README.md, run the script with the branch" test_conflict_outside_charts
+
+# Situation: branch was already merged into main (main has it + one more commit), helm-automation not updated.
+# Expect:    exit 0; note that helm-automation is behind main (snapshots may show already-merged changes).
+test_branch_already_merged() {
+  dev_branch grace main grace_30
+  ( cd "$DEV" && git checkout -q -B main origin/main && git merge -q --no-edit grace && git push -q origin main )
+  advance_main k8s_desc
+  run_script "$(U)" grace
+  want_rc 0; want_text "NOTE: the branch is 1 commit(s) behind main"
+  want_text "NOTE: helm-automation is behind main"; want_text "git merge origin/main && ci/scripts/check-snapshots.sh --update"
+}
+t "[branch] branch already merged to main, helm-automation not updated -> exit 0 + note 'helm-automation is behind main'" \
+  "merge a branch into main, run the script with that branch on an old helm-automation checkout" test_branch_already_merged
+
+# ===================================================== WHAT THE BRANCH CHANGES ===
+
+test_adds_template() {
+  dev_branch newtpl main add_template
+  run_script "$(U)" newtpl
+  want_rc 0; want_file charts/kubequery/templates/dev-new.yaml; want_text "charts/kubequery/templates/dev-new.yaml"
+}
+t "[change] branch adds kubequery template dev-new.yaml -> file in workspace and listed" \
+  "branch adds charts/kubequery/templates/dev-new.yaml" test_adds_template
+
+test_deletes_template() {
+  dev_branch deltpl main del_template
+  run_script "$(U)" deltpl
+  want_rc 0; want_no_file charts/kubequery/templates/nginx-secret.yaml
+  want_text " D charts/kubequery/templates/nginx-secret.yaml"
+}
+t "[change] branch deletes kubequery nginx-secret.yaml -> file gone from workspace, listed as D" \
+  "branch deletes charts/kubequery/templates/nginx-secret.yaml" test_deletes_template
+
+# Situation: branch adds a third chart we have no profiles/tests for.
+# Expect:    warning that it is NOT tested (so nobody assumes it was), our two charts still tested.
+test_new_chart() {
+  dev_branch newchart main new_chart
+  run_script "$(U)" newchart
+  want_rc 0; want_text "WARNING: charts/newchart exists on the branch but has no values profiles – NOT tested."
+}
+t "[change] branch adds charts/newchart without profiles -> exit 0 + WARNING 'NOT tested'" \
+  "branch adds charts/newchart/Chart.yaml" test_new_chart
+
+# Situation: branch deletes the kubequery chart.
+# Expect:    exit 2 – our kubequery tests cannot run; say so instead of reporting kubequery as passed.
+test_deletes_chart() {
+  dev_branch delchart main del_chart
+  run_script "$(U)" delchart
+  want_rc 2; want_text "charts/kubequery/Chart.yaml not found on delchart + main"; want_ws_unchanged
+}
+t "[change] branch deletes the whole kubequery chart -> exit 2 'Chart.yaml not found', workspace unchanged" \
+  "branch runs git rm -r charts/kubequery" test_deletes_chart
+
+# Situation: developer edits a test file of ours on their branch (e.g. to make it pass).
+# Expect:    ignored with a WARNING; our tests from helm-automation are used unchanged.
+test_branch_changes_tests() {
+  dev_branch tests main touch_tests
+  run_script "$(U)" tests
+  want_rc 0; want_text "WARNING: the branch changes files under charts/<chart>/tests/ – IGNORED"
+  want_text "charts/k8sosquery/tests/daemonset_test.yaml"; want_our_tests
+}
+t "[change] branch edits charts/k8sosquery/tests/daemonset_test.yaml -> IGNORED with WARNING, our tests kept" \
+  "branch appends a line to charts/k8sosquery/tests/daemonset_test.yaml" test_branch_changes_tests
+
+test_only_non_chart_files() {
+  dev_branch docs main touch_readme
+  run_script "$(U)" docs
+  want_rc 0; want_text "(none – same chart code as helm-automation)"
+}
+t "[change] branch changes only README.md -> exit 0, 'none – same chart code'" \
+  "branch appends to README.md" test_only_non_chart_files
+
+test_only_version_bump() {
+  dev_branch bump main bump_version
+  run_script "$(U)" bump
+  want_rc 0; want_text " M charts/k8sosquery/Chart.yaml"; want_in_file charts/k8sosquery/Chart.yaml "version: 9.9.9"
+}
+t "[change] branch bumps only k8sosquery Chart.yaml version -> exit 0, Chart.yaml listed and replaced" \
+  "branch sets version: 9.9.9 in charts/k8sosquery/Chart.yaml" test_only_version_bump
+
+# Situation: branch changes .helmignore. Ours is kept on purpose (it keeps tests/ out of the package).
+test_branch_changes_helmignore() {
+  dev_branch hi main touch_helmignore
+  run_script "$(U)" hi
+  want_rc 0; want_no_text ".helmignore"
+  grep -q '^tests/' "$WS/charts/k8sosquery/.helmignore" || fail_if "our .helmignore (with tests/) was replaced"
+}
+t "[change] branch edits k8sosquery .helmignore -> ours kept (still ignores tests/), not listed" \
+  "branch appends *.bak to charts/k8sosquery/.helmignore" test_branch_changes_helmignore
+
+# ================================================================= BAD INPUT ===
+
+test_branch_missing() {
+  run_script "$(U)" does-not-exist
+  want_rc 2; want_text "could not fetch branch 'does-not-exist'"; want_text "Check the branch name (case matters)"; want_ws_unchanged
+}
+t "[input] branch does-not-exist -> exit 2 'could not fetch branch', hint about the name" \
+  "ci/scripts/use-chart-branch.sh <repo> does-not-exist" test_branch_missing
+
+test_branch_case() {
+  dev_branch Feature-X main grace_30
+  run_script "$(U)" feature-x
+  want_rc 2; want_text "could not fetch branch 'feature-x'"
+}
+t "[input] branch is Feature-X but typed feature-x -> exit 2 (names are case sensitive)" \
+  "push branch Feature-X, run the script with feature-x" test_branch_case
+
+test_branch_with_slash() {
+  dev_branch feature/grace main grace_30
+  run_script "$(U)" feature/grace
+  want_rc 0; want_in_file charts/kubequery/templates/deployment.yaml "terminationGracePeriodSeconds: 30"
+}
+t "[input] branch name with slash feature/grace -> works" \
+  "push branch feature/grace, run the script with it" test_branch_with_slash
+
+# Situation: someone types a branch name with spaces or shell characters into the Jenkins field.
+# Expect:    exit 2 'not a valid branch name'; nothing is executed (no file 'pwned' appears).
+test_branch_injection() {
+  local bname
+  for bname in "bad name" 'x;touch pwned' '$(touch pwned)' '--upload-pack=touch pwned' '-x' 'a..b'; do
+    run_script "$(U)" "$bname"
+    [ "$RC" = 2 ] || fail_if "name [$bname]: expected exit 2, got $RC"
+    grep -qF "is not a valid branch name" <<<"$OUT" || fail_if "name [$bname]: no 'not a valid branch name' message"
+  done
+  [ ! -e "$WS/pwned" ] && [ ! -e pwned ] || fail_if "a command from the branch name was executed (file pwned exists)"
+}
+t "[input][security] branch names with spaces, ';', \$( ), --upload-pack, leading -, '..' -> exit 2 'not a valid branch name', nothing executed" \
+  "ci/scripts/use-chart-branch.sh <repo> 'x;touch pwned'" test_branch_injection
+
+test_wrong_repo() {
+  run_script "file://$TMPROOT/no-such-repo.git" main
+  want_rc 2; want_text "could not fetch branch 'main'"; want_text "repo URL is right"
+}
+t "[input] wrong repo URL -> exit 2 'could not fetch', hint to check the URL" \
+  "ci/scripts/use-chart-branch.sh https://github.com/wrong/repo.git main" test_wrong_repo
+
+test_repo_without_main() {
+  dev_branch grace main grace_30
+  git -C "$UP" symbolic-ref HEAD refs/heads/grace; git -C "$UP" update-ref -d refs/heads/main
+  run_script "$(U)" grace
+  want_rc 2; want_text "could not fetch branch 'main'"
+}
+t "[input] repo has no main branch -> exit 2 'could not fetch branch main'" \
+  "use a fork that has no main branch" test_repo_without_main
+
+test_usage() {
+  run_script;                 want_rc 2; want_text "Usage:"
+  run_script "$(U)";          want_rc 2; want_text "Usage:"
+  run_script "$(U)" "";       want_rc 2; want_text "Usage:"
+  run_script "" main;         want_rc 2; want_text "Usage:"
+  run_script "$(U)" main x;   want_rc 2; want_text "Usage:"
+}
+t "[input][usage] no args / one arg / empty branch / empty repo / three args -> exit 2 with usage" \
+  "ci/scripts/use-chart-branch.sh" test_usage
+
+test_wrong_folder() {
+  OUT=$(cd "$WS/ci" && ../$SCRIPT "$(U)" main 2>&1); RC=$?
+  want_rc 2; want_text "run from the repo root"
+}
+t "[input][usage] started from ci/ -> exit 2 'run from the repo root'" \
+  "cd ci && ../ci/scripts/use-chart-branch.sh <repo> main" test_wrong_folder
+
+# =========================================================== WORKSPACE REUSE ===
+
+# Situation: Jenkins reuses the workspace: build 1 tests a branch that ADDS a template, build 2 another branch.
+# Expect:    build 2 does not see build 1's extra template (even without git clean), our tests intact.
+test_workspace_reuse() {
+  dev_branch first main add_template
+  dev_branch second main grace_30
+  run_script "$(U)" first;  want_rc 0; want_file charts/kubequery/templates/dev-new.yaml
+  run_script "$(U)" second; want_rc 0
+  want_no_file charts/kubequery/templates/dev-new.yaml
+  want_in_file charts/kubequery/templates/deployment.yaml "terminationGracePeriodSeconds: 30"
+  want_our_tests
+}
+t "[workspace] branch 'first' adds a template, then branch 'second' in the same workspace -> no leftover from 'first'" \
+  "run the script twice in one checkout with two different branches" test_workspace_reuse
+
+# ================================================== END TO END (with pr-checks) ===
+
+# Situation: branch breaks something our unit tests protect (Deployment label renamed).
+# Expect:    the branch step passes, then the unit stage FAILS – a real regression is caught.
+test_e2e_regression() {
+  dev_branch label main break_label
+  run_script "$(U)" label; want_rc 0
+  pr_check unit
+  [ "$RC2" = 1 ] || fail_if "unit stage should FAIL for a renamed Deployment label, got exit $RC2"
+  grep -qF "STAGE unit: FAILED" <<<"$OUT2" || fail_if "no 'STAGE unit: FAILED'"
+}
+t "[e2e] branch renames kubequery label app: kubequery -> kq -> unit stage FAILED (regression caught)" \
+  "branch with the label change, run the script, then ci/scripts/pr-checks.sh unit" test_e2e_regression
+
+# Situation: branch makes an intended change (grace period 10 -> 30).
+# Expect:    unit, lint, schemas PASS; only snapshots differ (Jenkins shows UNSTABLE for review).
+test_e2e_intended_change() {
+  dev_branch grace main grace_30
+  run_script "$(U)" grace; want_rc 0
+  for s in lint unit schemas; do pr_check $s; [ "$RC2" = 0 ] || fail_if "$s should PASS for an intended change, got exit $RC2"; done
+  pr_check snapshots
+  [ "$RC2" = 1 ] || fail_if "snapshots should differ (exit 1), got $RC2"
+  grep -qF "terminationGracePeriodSeconds" <<<"$OUT2" || fail_if "snapshot diff should show terminationGracePeriodSeconds"
+}
+t "[e2e] branch intended change grace 10->30 -> lint/unit/schemas PASS, only snapshots differ (review in Jenkins)" \
+  "branch with the grace change, run the script, then ci/scripts/pr-checks.sh all" test_e2e_intended_change
+
+# Situation: branch has a template syntax error.
+# Expect:    lint FAILS (and nothing reports PASSED for lint).
+test_e2e_syntax_error() {
+  dev_branch syntax main break_syntax
+  run_script "$(U)" syntax; want_rc 0
+  pr_check lint
+  [ "$RC2" = 1 ] || fail_if "lint should FAIL for a template syntax error, got exit $RC2"
+}
+t "[e2e] branch with template syntax error in kubequery serviceaccount.yaml -> lint stage FAILED" \
+  "branch adds '{{ if }}' to charts/kubequery/templates/serviceaccount.yaml, run the script, then pr-checks.sh lint" test_e2e_syntax_error
+
+# ================================================================ JENKINSFILE ===
+
+test_jenkinsfile() {
+  J="$REPO/Jenkinsfile"
+  grep -q "git clean -ffdxq -e .cache/" "$J"                       || fail_if "workspace not cleaned at build start"
+  grep -q 'use-chart-branch.sh "\\$CHART_REPO" "\\$CHART_BRANCH"' "$J" || fail_if "Chart branch stage does not call use-chart-branch.sh with quoted params"
+  sed -n "/stage('Chart branch')/,/^    }/p" "$J" | grep -q 'catchError(' && fail_if "Chart branch stage must NOT use catchError (a conflict must stop the build)"
+  grep -q "prCheck('snapshots', env.CHART_BRANCH ? 'UNSTABLE' : 'FAILURE')" "$J" || fail_if "snapshots not UNSTABLE for developer branches"
+  grep -q "ci-results/\*.txt" "$J"                                 || fail_if "chart-under-test.txt not archived"
+}
+t "[jenkinsfile] workspace cleaned, branch stage stops build on conflict, snapshots UNSTABLE for branches, summary archived" \
+  "grep -n 'git clean\\|use-chart-branch\\|UNSTABLE\\|ci-results' Jenkinsfile" test_jenkinsfile
+
+# ================================================================= SUMMARY ===
+echo
+echo "Chart-branch tests: $PASS passed, $FAILN failed, $((PASS + FAILN)) total"
+if [ "$FAILN" -gt 0 ]; then printf '  failed: %s\n' "${FAILED[@]}"; exit 1; fi
