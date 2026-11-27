@@ -1,0 +1,151 @@
+# =============================================================================
+# k8sosquery – OpenShift, namespace handling, common labels/annotations
+# templates/security-context-constraints.yaml, namespace.yaml, daemonset.yaml, all templates
+# OpenShift is detected from the cluster's APIs; tests simulate it with "capabilities.apiVersions"
+# (same as: helm template ... --api-versions security.openshift.io/v1 --api-versions config.openshift.io/v1).
+# Each test: Customer = situation, Expect = required result + why, Repro = command to see it yourself.
+# =============================================================================
+suite: "k8sosquery | OpenShift, namespace, common labels"
+release: {name: k8sosquery, namespace: uptycs}
+set:
+  daemonset.containers.image_name: uptycs/k8sosquery:9.9.9.9
+tests:
+  # -------------------------------------------------------------- OpenShift ---
+  # Customer: normal (non-OpenShift) Kubernetes.
+  # Expect:   NO SecurityContextConstraints (that resource type does not exist there).
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs --show-only templates/security-context-constraints.yaml
+  - it: "[openshift] plain Kubernetes -> no SecurityContextConstraints"
+    template: templates/security-context-constraints.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+
+  # Customer: OpenShift, installs into namespace "uptycs".
+  # Expect:   SCC uptycs-osquery-privileged granting privileged/host access to
+  #           system:serviceaccount:uptycs:uptycs-osquery – without it OpenShift blocks the pods.
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs --api-versions security.openshift.io/v1 --show-only templates/security-context-constraints.yaml
+  - it: "[openshift] OpenShift + namespace uptycs -> SCC grants privileged access to uptycs:uptycs-osquery"
+    template: templates/security-context-constraints.yaml
+    capabilities: {apiVersions: [security.openshift.io/v1]}
+    asserts:
+      - isKind: {of: SecurityContextConstraints}
+      - equal: {path: metadata.name, value: uptycs-osquery-privileged}
+      - equal: {path: allowPrivilegedContainer, value: true}
+      - equal: {path: allowHostPID, value: true}
+      - equal: {path: users, value: ["system:serviceaccount:uptycs:uptycs-osquery"]}
+
+  # Customer: OpenShift, installs with helm into "default" namespace.
+  # Expect:   SCC user points at values.namespace (uptycs), where the pods actually run.
+  # Repro:    helm template k8sosquery charts/k8sosquery -n default --api-versions security.openshift.io/v1 --show-only templates/security-context-constraints.yaml
+  - it: "[openshift] OpenShift + helm namespace 'default' -> SCC user is uptycs:uptycs-osquery"
+    template: templates/security-context-constraints.yaml
+    release: {namespace: default}
+    capabilities: {apiVersions: [security.openshift.io/v1]}
+    asserts:
+      - equal: {path: users, value: ["system:serviceaccount:uptycs:uptycs-osquery"]}
+
+  # Customer: OpenShift (has infra nodes tainted node-role.kubernetes.io/infra).
+  # Expect:   extra toleration for infra nodes, so they are monitored too.
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs --api-versions config.openshift.io/v1 --show-only templates/daemonset.yaml
+  - it: "[openshift] OpenShift -> DaemonSet also tolerates node-role.kubernetes.io/infra"
+    template: templates/daemonset.yaml
+    capabilities: {apiVersions: [config.openshift.io/v1]}
+    asserts:
+      - contains: {path: spec.template.spec.tolerations, content: {key: node-role.kubernetes.io/infra, effect: NoSchedule}}
+
+  # Customer: plain Kubernetes.
+  # Expect:   NO infra toleration (OpenShift-only).
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs --show-only templates/daemonset.yaml
+  - it: "[openshift] plain Kubernetes -> no infra toleration"
+    template: templates/daemonset.yaml
+    asserts:
+      - notContains: {path: spec.template.spec.tolerations, content: {key: node-role.kubernetes.io/infra, effect: NoSchedule}}
+
+  # -------------------------------------------------------------- namespace ---
+  # Customer: helm install -n uptycs (namespace created by helm --create-namespace or beforehand).
+  # Expect:   chart does NOT create a Namespace object (helm/customer owns it).
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs --show-only templates/namespace.yaml
+  - it: "[namespace] helm install -n uptycs -> chart does not create a Namespace"
+    template: templates/namespace.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+
+  # Customer: helm install into "default".
+  # Expect:   chart creates Namespace values.namespace (uptycs) so its resources have somewhere to go.
+  # Repro:    helm template k8sosquery charts/k8sosquery -n default --show-only templates/namespace.yaml
+  - it: "[namespace] helm install into 'default' -> chart creates Namespace uptycs"
+    template: templates/namespace.yaml
+    release: {namespace: default}
+    asserts:
+      - isKind: {of: Namespace}
+      - equal: {path: metadata.name, value: uptycs}
+
+  # Customer: helm install into "default" with values.namespace=acme-sec.
+  # Expect:   Namespace acme-sec created and all resources placed there.
+  # Repro:    helm template k8sosquery charts/k8sosquery -n default --set namespace=acme-sec
+  - it: "[namespace] install into 'default' with namespace=acme-sec -> Namespace and resources in acme-sec"
+    templates: [templates/namespace.yaml, templates/daemonset.yaml, templates/configmap.yaml, templates/uptycs-secret.yaml]
+    release: {namespace: default}
+    set: {namespace: acme-sec}
+    asserts:
+      - equal: {path: metadata.name, value: acme-sec}
+        template: templates/namespace.yaml
+      - equal: {path: metadata.namespace, value: acme-sec}
+        template: templates/daemonset.yaml
+      - equal: {path: metadata.namespace, value: acme-sec}
+        template: templates/configmap.yaml
+      - equal: {path: metadata.namespace, value: acme-sec}
+        template: templates/uptycs-secret.yaml
+
+  # ---------------------------------------------- common labels/annotations ---
+  # Customer: company policy requires labels cost-center=sec and annotation owner=secops on everything.
+  # Expect:   EVERY resource the chart creates carries both (otherwise policy engines may block them).
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs --set commonLabels.cost-center=sec --set commonAnnotations.owner=secops
+  - it: "[metadata] commonLabels + commonAnnotations -> present on every k8sosquery resource"
+    templates:
+      - templates/daemonset.yaml
+      - templates/configmap.yaml
+      - templates/uptycs-secret.yaml
+      - templates/nginx-secret.yaml
+      - templates/serviceaccount.yaml
+    set:
+      commonLabels: {cost-center: sec}
+      commonAnnotations: {owner: secops}
+    asserts:
+      - equal: {path: "metadata.labels[\"cost-center\"]", value: sec}
+      - equal: {path: metadata.annotations.owner, value: secops}
+
+  # Customer: same policy, on OpenShift with node groups and GKE Autopilot style resources.
+  # Expect:   SCC, Namespace, node-group DaemonSets and group ConfigMaps also carry the labels.
+  # Repro:    helm template k8sosquery charts/k8sosquery -n default --api-versions security.openshift.io/v1 --set commonLabels.cost-center=sec --set daemonset.nodeGroups.enabled=true --set-json 'daemonset.nodeGroups.groups=[{"name":"large","nodeSelector":{"node-type":"large"},"configmap":{"tags":"t"}}]'
+  - it: "[metadata] commonLabels -> also on SCC, Namespace, node-group DaemonSets and group ConfigMaps"
+    templates:
+      - templates/security-context-constraints.yaml
+      - templates/namespace.yaml
+      - templates/daemonset-nodegroups.yaml
+      - templates/configmap.yaml
+    release: {namespace: default}
+    capabilities: {apiVersions: [security.openshift.io/v1]}
+    set:
+      commonLabels: {cost-center: sec}
+      daemonset.nodeGroups.enabled: true
+      daemonset.nodeGroups.groups: [{name: large, nodeSelector: {node-type: large}, configmap: {tags: t}}]
+    asserts:
+      - equal: {path: "metadata.labels[\"cost-center\"]", value: sec}
+
+  # Customer: commonLabels set.
+  # Expect:   chart's own labels are KEPT next to the customer's (the DaemonSet selector depends on them).
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs --set commonLabels.cost-center=sec --show-only templates/daemonset.yaml
+  - it: "[metadata] commonLabels set -> chart's own app.kubernetes.io labels are kept"
+    template: templates/daemonset.yaml
+    set: {commonLabels: {cost-center: sec}}
+    asserts:
+      - equal: {path: "metadata.labels[\"app.kubernetes.io/name\"]", value: uptycs-osquery}
+      - equal: {path: "metadata.labels[\"app.kubernetes.io/part-of\"]", value: Uptycs}
+
+  # Customer: no commonLabels/commonAnnotations (default).
+  # Expect:   no extra labels and no annotations block on the DaemonSet.
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs --show-only templates/daemonset.yaml
+  - it: "[metadata] no commonLabels/commonAnnotations -> no annotations on DaemonSet"
+    template: templates/daemonset.yaml
+    asserts:
+      - notExists: {path: metadata.annotations}

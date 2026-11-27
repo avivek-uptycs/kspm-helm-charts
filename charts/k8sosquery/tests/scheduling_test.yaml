@@ -1,0 +1,129 @@
+# =============================================================================
+# k8sosquery – where and how pods are scheduled (templates/daemonset.yaml)
+# priorityClassName, tolerations, affinity, updateStrategy, podAnnotations.
+# Each test: Customer = situation, Expect = required result + why, Repro = command to see it yourself.
+# =============================================================================
+suite: "k8sosquery | Scheduling options"
+templates: [templates/daemonset.yaml]
+release: {name: k8sosquery, namespace: uptycs}
+set:
+  daemonset.containers.image_name: uptycs/k8sosquery:9.9.9.9
+tests:
+  # ------------------------------------------------------ priorityClassName ---
+  # Customer: does not set a PriorityClass.
+  # Expect:   no priorityClassName field (an empty one would be rejected by Kubernetes).
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs --show-only templates/daemonset.yaml
+  - it: "[priorityClass] not set -> no priorityClassName field in pod spec"
+    asserts:
+      - notExists: {path: spec.template.spec.priorityClassName}
+
+  # Customer: empty string (e.g. --set daemonset.priorityClassName="").
+  # Expect:   treated as "not set" – no field rendered.
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs --set daemonset.priorityClassName="" --show-only templates/daemonset.yaml
+  - it: "[priorityClass] empty string -> treated as not set, no field rendered"
+    set: {daemonset.priorityClassName: ""}
+    asserts:
+      - notExists: {path: spec.template.spec.priorityClassName}
+
+  # Customer: wants security pods to be evicted last, sets PriorityClass high-priority.
+  # Expect:   pod spec has priorityClassName: high-priority.
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs --set daemonset.priorityClassName=high-priority --show-only templates/daemonset.yaml
+  - it: "[priorityClass] set to high-priority -> pod spec uses priorityClassName high-priority"
+    set: {daemonset.priorityClassName: high-priority}
+    asserts:
+      - equal: {path: spec.template.spec.priorityClassName, value: high-priority}
+
+  # ------------------------------------------------------------ tolerations ---
+  # Customer: default install.
+  # Expect:   tolerations for master and control-plane taints, so control-plane nodes are monitored too.
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs --show-only templates/daemonset.yaml
+  - it: "[tolerations] default install -> tolerates master and control-plane NoSchedule taints"
+    asserts:
+      - contains: {path: spec.template.spec.tolerations, content: {key: node-role.kubernetes.io/master, effect: NoSchedule}}
+      - contains: {path: spec.template.spec.tolerations, content: {key: node-role.kubernetes.io/control-plane, effect: NoSchedule}}
+
+  # Customer: does not want pods on tainted nodes, sets tolerations to an empty list.
+  # Expect:   no tolerations block at all.
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs --set-json 'daemonset.tolerations=[]' --show-only templates/daemonset.yaml
+  - it: "[tolerations] set to empty list -> no tolerations rendered"
+    set: {daemonset.tolerations: []}
+    asserts:
+      - notExists: {path: spec.template.spec.tolerations}
+
+  # Customer: has ARM (arm64) nodes tainted kubernetes.io/arch=arm64 (example in values.yaml).
+  # Expect:   ARM toleration rendered so osquery also runs on ARM nodes.
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs -f ci/values-profiles/k8sosquery/nodegroups.yaml --show-only templates/daemonset.yaml
+  - it: "[tolerations] ARM toleration added -> pods tolerate kubernetes.io/arch=arm64"
+    set:
+      daemonset.tolerations:
+        - {key: kubernetes.io/arch, operator: Equal, value: arm64, effect: NoSchedule}
+    asserts:
+      - equal:
+          path: spec.template.spec.tolerations
+          value: [{key: kubernetes.io/arch, operator: Equal, value: arm64, effect: NoSchedule}]
+
+  # --------------------------------------------------------------- affinity ---
+  # Customer: default install, no node groups.
+  # Expect:   no affinity block at all (pods may run on every node).
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs --show-only templates/daemonset.yaml
+  - it: "[affinity] not set and no node groups -> no affinity block"
+    asserts:
+      - notExists: {path: spec.template.spec.affinity}
+
+  # Customer: restricts pods to Linux nodes with nodeAffinity (example in values.yaml).
+  # Expect:   affinity rendered exactly as given; no podAntiAffinity added (only added with node groups).
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs --set-json 'daemonset.affinity={"nodeAffinity":{"requiredDuringSchedulingIgnoredDuringExecution":{"nodeSelectorTerms":[{"matchExpressions":[{"key":"kubernetes.io/os","operator":"In","values":["linux"]}]}]}}}' --show-only templates/daemonset.yaml
+  - it: "[affinity] Linux-only nodeAffinity set -> rendered as given, no podAntiAffinity added"
+    set:
+      daemonset.affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions: [{key: kubernetes.io/os, operator: In, values: [linux]}]
+    asserts:
+      - equal:
+          path: spec.template.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms
+          value: [{matchExpressions: [{key: kubernetes.io/os, operator: In, values: [linux]}]}]
+      - notExists: {path: spec.template.spec.affinity.podAntiAffinity}
+
+  # --------------------------------------------------------- updateStrategy ---
+  # Customer: default install.
+  # Expect:   no updateStrategy (Kubernetes default RollingUpdate maxUnavailable=1).
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs --show-only templates/daemonset.yaml
+  - it: "[updateStrategy] not set -> no updateStrategy block (Kubernetes default)"
+    asserts:
+      - notExists: {path: spec.updateStrategy}
+
+  # Customer: large cluster, wants to roll out 10% of nodes at a time.
+  # Expect:   RollingUpdate with maxUnavailable 10% rendered on the DaemonSet.
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs --set daemonset.updateStrategy.type=RollingUpdate --set daemonset.updateStrategy.rollingUpdate.maxUnavailable=10% --show-only templates/daemonset.yaml
+  - it: "[updateStrategy] RollingUpdate maxUnavailable=10% -> rendered on DaemonSet"
+    set:
+      daemonset.updateStrategy: {type: RollingUpdate, rollingUpdate: {maxUnavailable: 10%}}
+    asserts:
+      - equal: {path: spec.updateStrategy, value: {type: RollingUpdate, rollingUpdate: {maxUnavailable: 10%}}}
+
+  # Customer: wants to control upgrades manually (pods only replaced when deleted).
+  # Expect:   updateStrategy type OnDelete.
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs --set daemonset.updateStrategy.type=OnDelete --show-only templates/daemonset.yaml
+  - it: "[updateStrategy] OnDelete -> rendered on DaemonSet"
+    set: {daemonset.updateStrategy: {type: OnDelete}}
+    asserts:
+      - equal: {path: spec.updateStrategy.type, value: OnDelete}
+
+  # --------------------------------------------------------- podAnnotations ---
+  # Customer: default install.
+  # Expect:   no annotations on the pod template.
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs --show-only templates/daemonset.yaml
+  - it: "[podAnnotations] not set -> pod template has no annotations"
+    asserts:
+      - notExists: {path: spec.template.metadata.annotations}
+
+  # Customer: needs a pod annotation, e.g. to exclude osquery pods from a service-mesh sidecar.
+  # Expect:   annotation on the POD template (where mesh/reload tools read it), not only on the DaemonSet.
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs --set daemonset.podAnnotations."sidecar\.istio\.io/inject"=false --show-only templates/daemonset.yaml
+  - it: "[podAnnotations] sidecar.istio.io/inject=false -> annotation set on the pod template"
+    set:
+      daemonset.podAnnotations: {sidecar.istio.io/inject: "false"}
+    asserts:
+      - equal: {path: "spec.template.metadata.annotations[\"sidecar.istio.io/inject\"]", value: "false"}

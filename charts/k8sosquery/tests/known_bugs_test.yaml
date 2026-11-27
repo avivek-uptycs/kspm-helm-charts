@@ -1,0 +1,45 @@
+# =============================================================================
+# k8sosquery – KNOWN BUGS (confirmed, not fixed yet)
+#
+# Each test describes the CORRECT behaviour. It is marked "skip" so the suite stays green today.
+# When the bug is fixed in the chart: delete the "skip" line -> the test then guards against the
+# bug ever coming back. Do NOT change the expected values to match the buggy output.
+# Each test: Customer = situation, Bug = what happens today, Expect = correct result, Repro = command.
+# =============================================================================
+suite: "k8sosquery | KNOWN BUGS (skipped until fixed)"
+templates: [templates/daemonset.yaml]
+release: {name: k8sosquery, namespace: uptycs}
+tests:
+  # Customer: private registry WITH A PORT, e.g. myreg.local:5000/uptycs/k8sosquery:5.23.1.28.
+  # Bug:      _helpers.tpl "k8sosquery.version" splits the image on ":" and takes the 2nd part
+  #           ("5000/uptycs/k8sosquery"), so the version reads as 0 -> nginx CA cert is mounted at the
+  #           OLD path /etc/osquery -> osquery cannot verify Uptycs TLS -> no data reaches Uptycs.
+  # Expect:   same result as without a port: /etc/osquery/cert.
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs --set daemonset.containers.image_name=myreg.local:5000/uptycs/k8sosquery:5.23.1.28 --show-only templates/daemonset.yaml | grep -B1 'name: nginxsecret'
+  - it: "[BUG] registry with port (myreg.local:5000/...:5.23.1.28) -> nginx cert must be at /etc/osquery/cert"
+    skip: {reason: "KNOWN BUG: k8sosquery.version breaks on registry host:port – remove skip when fixed"}
+    set: {daemonset.containers.image_name: "myreg.local:5000/uptycs/k8sosquery:5.23.1.28"}
+    asserts:
+      - contains:
+          path: "spec.template.spec.containers[0].volumeMounts"
+          content: {name: nginxsecret, mountPath: /etc/osquery/cert, readOnly: true}
+
+  # Customer: adds an env variable with a number-like value, e.g. OSQUERY_WORKERS="4" or a flag "true".
+  # Bug:      _helpers.tpl "k8sosquery.env" writes `value: {{ $v.value }}` without quotes, so YAML
+  #           turns "4" into the number 4 -> Kubernetes rejects the DaemonSet (env value must be a string).
+  # Expect:   value stays the string "4".
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs --set-json 'daemonset.containers.env=[{"name":"OSQUERY_WORKERS","value":"4"}]' --show-only templates/daemonset.yaml | grep -A1 OSQUERY_WORKERS
+  - it: "[BUG] env value \"4\" (number-like string) -> must stay the string \"4\""
+    skip: {reason: "KNOWN BUG: k8sosquery.env does not quote values – remove skip when fixed"}
+    set:
+      daemonset.containers.image_name: uptycs/k8sosquery:9.9.9.9
+      daemonset.containers.env: [{name: OSQUERY_WORKERS, value: "4"}]
+    asserts:
+      - equal: {path: "spec.template.spec.containers[0].env[0].value", value: "4"}
+
+  # NOT testable offline – recorded here so it is not forgotten (needs a real cluster, Step 14):
+  # Customer: helm install into "default" when namespace "uptycs" already exists.
+  # Bug:      templates/namespace.yaml looks up a namespace literally named ".Values.namespace"
+  #           (the value is in quotes), so the check never finds the real namespace and the chart
+  #           always tries to create it -> install can fail with "namespaces uptycs already exists".
+  # Expect:   Namespace object only created when it does not exist yet.

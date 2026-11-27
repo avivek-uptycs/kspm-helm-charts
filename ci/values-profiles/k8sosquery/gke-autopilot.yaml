@@ -1,0 +1,10 @@
+# Setup: customer on GKE Autopilot. Base file: gke-values.yaml.
+# Uses a Protect image with the sidecar enabled on purpose: on Autopilot the
+# protect-inspector sidecar must NOT be rendered.
+uptycsCloud: ci.uptycs.example
+isGKEAutopilot: true
+daemonset:
+  containers:
+    image_name: uptycs/k8sosquery:9.9.9.9-Uptycs-Protect
+  protectInspector:
+    enabled: true

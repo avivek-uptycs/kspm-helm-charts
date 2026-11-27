@@ -1,0 +1,145 @@
+# Helm Automation – Decisions (Step 1)
+
+| # | Decision | Value | Status |
+|---|----------|-------|--------|
+| 1 | Charts in scope | `k8sosquery` and `kubequery` (both from the start) | Decided |
+| 2 | Where it runs | **Jenkins only** – all automation (fast checks on every PR, test-cluster runs, nightly). Existing GitHub Actions lint workflows to be retired once the Jenkins check is required on `main`; chart release workflow stays as-is until decided otherwise | Decided |
+| 3 | Image tags | Never hardcoded. Jenkins parameters `K8SOSQUERY_IMAGE`, `KUBEQUERY_IMAGE` for cluster runs. Snapshots and profiles use a fixed fake "newest" version tag: `uptycs/k8sosquery:9.9.9.9`, `9.9.9.9-Uptycs-Protect`, `uptycs/uptycs-kubequery:9.9.9` (changed in Step 4: a non-version tag like `ci-test` silently turns off version-gated features such as the Protect sidecar and GOMEMLIMIT) | Decided |
+| 4 | Kubernetes versions validated | Jenkins parameter `K8S_VERSIONS`, default `1.29.0 1.33.0`. Revisit at the end | Decided (default) |
+| 5 | Approvers for generated tests/snapshots | Whoever runs the pipeline for the PR reviews and approves. No CODEOWNERS / chart-owner approval. Safety comes from the pipeline: existing tests cannot be edited or deleted without the run failing | Decided |
+| 6 | Merge strategy | Merge commits (existing). Bisect walks `--first-parent` so each step = one PR | Observed |
+| 7 | Helm version | **v3.22.1** (latest Helm 3), pinned in `ci/tool-image/Dockerfile` with all other tool versions. Laptops should match | Decided |
+| 8 | Tool image | `bparekhuptycs/kspm:helm-ci-tools-1.0` (public QA Docker Hub repo, shared with product images – always use the `helm-ci-tools-<ver>` tag prefix). Rebuild: `docker build --network=host -t kspm-helm-ci:local ci/tool-image` | Decided |
+| 9 | Jenkins agents | Can run Docker and pull from Docker Hub (confirmed 2026-11-25) – pipeline runs inside the tool image | Decided |
+
+## Test authoring and generation (agreed design)
+
+Principle: **AI generates the test implementation; it never decides expected behaviour.** The developer's spec defines correctness.
+
+| Role | Responsibility |
+|---|---|
+| Developer (PR author) | Adds a structured spec file `specs/pr-<N>.yaml` to the PR (the pipeline runner writes it for fork PRs if missing) |
+| Rule-based generator | Deterministic cases per new values key: configured → rendered, unset → not rendered, schema-invalid → rejected |
+| AI generator | Interactions, conditional logic, node-group behaviour, feature-specific edge and negative cases |
+| Pipeline | Validates generated tests (checks below) |
+| Pipeline runner (QA/engineer who triggers the run) | Mandatory review and approval; hand-written cluster tests for high-risk features (webhooks, IRSA, Protect) |
+
+### Spec file (mandatory for chart behaviour changes; incomplete specs are rejected, never filled in by AI)
+```yaml
+pr: 70
+jira: CON-1234
+type: feature            # feature | bugfix | regression | refactor
+charts: [k8sosquery]
+values_keys: [k8sosquery.priorityClassName]
+expected_behavior:
+  positive: ["configured value appears in DaemonSet pod spec"]
+  negative: ["empty value does not render the field"]
+  edge:     ["applies to node-group DaemonSets"]
+```
+After merge the spec doubles as the feature catalog entry.
+
+### Validation checks
+| Check | Rule |
+|---|---|
+| Baseline check by type | feature: new tests fail on main, pass on PR · bugfix: fail on pre-fix baseline, pass on PR · regression: pass on both · refactor: pass on both **and snapshots unchanged** |
+| Spec coverage | Every spec line maps to at least one test |
+| Values-key coverage | Every changed/new values key is referenced by a test |
+| Targeted mutations | Derived from spec lines and frozen before generation (script for simple ones, AI-proposed + runner-approved for feature-specific ones). AI may only add tests, not alter assertions or mutations. Max 3 rounds; survivors reported to the runner as gaps |
+| Existing tests untouched | Generated changes may only add files |
+
+### Delivery
+- Pipeline always validates PR + generated tests together in an isolated workspace, so the merge verdict is valid regardless of where files end up.
+- Internal PRs: generated tests published as Jenkins artifact/patch; the pipeline runner applies them to the PR branch before merge.
+- Fork PRs: no pushes to contributor branches; on merge, a bot opens a test PR against `main` for the pipeline runner's approval.
+
+### Operational rules
+- Generate once (on spec add/change) and commit; never regenerate on every run.
+- Pin the AI model version; archive prompt and output per PR; enforce time and cost limits.
+- Claude API usage from Jenkins requires company approval and an API key in Jenkins credentials (pending).
+
+## Repo layout (Step 3)
+
+All automation lives in this repo (option A), developed on branch `helm-automation`; `main` is untouched until a reviewed PR is merged. The branch is kept current by merging `origin/main` into it whenever PRs land on main.
+
+| Path | Contents |
+|---|---|
+| `charts/<chart>/tests/` | helm-unittest tests + `__snapshot__/` (must sit inside the chart; excluded from packages via `.helmignore`) |
+| `ci/tool-image/` | CI tool image Dockerfile |
+| `ci/values-profiles/<chart>/` | Sample values files to render/test with (Step 4) |
+| `ci/scripts/` | Pipeline scripts (Step 6+) |
+| `specs/` | Per-PR spec files `pr-<N>.yaml` (Step 9a) |
+| `Jenkinsfile` (root) | Pipeline (Step 6) |
+
+## Values profiles (Step 4)
+
+13 profiles in `ci/values-profiles/` (7 k8sosquery, 6 kubequery), listed in `profiles.yaml`. Each profile has at least one check in `charts/<chart>/tests/profiles_test.yaml` proving its feature renders.
+
+| Finding | Consequence |
+|---|---|
+| OpenShift is detected via `.Capabilities` (no `lookup`) | Simulated offline with `--api-versions security.openshift.io/v1 --api-versions config.openshift.io/v1`; OpenShift namespace is only used when installing into `default`, so OpenShift profiles render with namespace `default` |
+| kubequery Gatekeeper CRD and compliance rule config use `lookup` | Offline rendering only covers the "not in cluster" case; "already in cluster" case must be tested on a real cluster (Step 14) |
+| `serviceAccount.create/name` exist in values but no template uses them | Not covered by profiles; candidate for cleanup in a separate PR |
+| `namespace.yaml` (both charts) looks up the literal string `".Values.namespace"` | Pre-existing bug, only affects installs into `default`; fix in a separate PR |
+| `imagePullSecrets` is a single secret name (string), not a list | Profiles use a string |
+
+## Unit tests (Step 4, extended)
+
+helm-unittest suites in `charts/<chart>/tests/*_test.yaml`: **195 passing + 6 known-bug tests skipped** (k8sosquery 9 suites, kubequery 7 suites). Covers every template and values key with positive, negative (error message) and edge cases.
+
+Test-writing rules (apply to all future and generated tests):
+- Name format `[area] <customer situation> -> <expected result>`.
+- Comment above each test: `Customer:` situation, `Expect:` result + why it matters, `Repro:` exact `helm template ...` command.
+- Expected behaviour comes from documented intent, not current output. Confirmed bugs go in `known_bugs_test.yaml` with the CORRECT expectation and `skip:`; removing `skip` after the fix turns them into regression tests.
+- Before a step is done: full regression run + mutation check (inject template mistakes, every one must make a test fail). Step 4: 26/26 mutations caught.
+
+### Known chart bugs found (not fixed; each has a skipped test)
+| # | Chart | Bug | Customer impact | Severity |
+|---|---|---|---|---|
+| 1 | kubequery | AKS Event Hub key, AKS connection string and GKE service-account key are copied into ConfigMap `kubequery-config` flags in plain text | Anyone who can read ConfigMaps can read cloud credentials | High (security) |
+| 2 | k8sosquery | Image from a registry with a port (`host:5000/...`) is read as version 0 -> nginx CA mounted at old path `/etc/osquery` | osquery cannot verify Uptycs TLS; no data | High |
+| 3 | kubequery | Same registry-port parsing bug -> GOMEMLIMIT/GOGC not set | Possible OOM kills on large clusters | Medium |
+| 4 | kubequery | EKS + IRSA + commonAnnotations -> ServiceAccount has two `annotations:` keys (invalid YAML) | Install fails or IRSA role silently lost | Medium |
+| 5 | kubequery | Gatekeeper on + commonLabels -> gatekeeper Service has two `labels:` keys (invalid YAML) | Install fails or gatekeeper label lost | Medium |
+| 6 | k8sosquery | env values not quoted -> `"4"` becomes number 4 | Kubernetes rejects the DaemonSet | Medium |
+| 7 | both | `namespace.yaml` looks up the literal string `".Values.namespace"` | Install into `default` may fail if namespace exists (needs cluster test, Step 14) | Low |
+| 8 | kubequery | NOTES.txt prints admission controllers "Enabled" when Protect is off (webhooks are not created) | Customer believes images are being checked when they are not | Medium |
+| 9 | both | OpenShift `SecurityContextConstraints` leaves out `priority`, `defaultAddCapabilities`, `requiredDropCapabilities` (required in OpenShift's own CRD, openshift/api). Found by schema check (B4) 2026-11-27; listed in `ci/schemas/known-failures.yaml` | Install on OpenShift 4 likely fails with "Required value" – needs confirming on a real OpenShift cluster | High (if confirmed) |
+
+### Other observations (questions for chart owners, no test yet)
+- k8sosquery on OpenShift: if a customer sets `tolerations: []`, the OpenShift infra toleration is also dropped.
+- kubequery `disableTables` only applies when `cloudProvider: Openshift`, though values.yaml describes it generally.
+- kubequery IRSA only works with `cloudProvider: EKS` (exact case); `eks` is silently ignored. `cloudProvider` is not documented in values.yaml.
+- kubequery writes `--gatekeeper_audit_interval` twice in the flags.
+- GKE values mount the node's `/home/kubernetes/bin` read-write.
+- Not deterministic for snapshots (Step 5): kubequery hostname when unset (uses current time) and webhook TLS certs (generated on every render).
+- kubeconform schema download is slow/flaky – solved in B4 (cache + pinned schemas + time limit).
+
+## Snapshots (Step 5)
+
+- One snapshot per profile: `charts/<chart>/tests/snapshots/<profile>.yaml` = full `helm template` output. Inside `tests/`, so `.helmignore` keeps them out of the chart package.
+- `ci/scripts/check-snapshots.sh` re-renders and compares. Exact comparison decides pass/fail; `dyff` explains a failure by resource and field. `--update` rewrites them for intended changes.
+- Non-deterministic output: kubequery webhook `tls.crt`, `tls.key`, `caBundle` (new `genCA` cert every render) are masked. kubequery hostname (uses current time when unset) is fixed because every profile sets `deployment.spec.hostname`. Verified: every profile rendered twice is identical after masking.
+- Profile `chart-defaults` (one per chart) renders the chart's own values.yaml unchanged (kubequery: only hostname fixed), so a change to a DEFAULT, e.g. the default image tag, is caught. Every other profile overrides the image.
+- `NOTES.txt` is not part of `helm template` output, so it is covered by unit tests (`notes_test.yaml`), not snapshots.
+- The snapshot check has its own tests: `ci/scripts/tests/check-snapshots_test.sh` (21).
+- Snapshots catch ANY output change, including ones unit tests do not assert on; unit tests explain WHY a behaviour matters. Both are needed.
+
+## Schema validation (B4)
+
+- `ci/scripts/validate-schemas.sh` renders every profile and runs `kubeconform -strict` for every version in `K8S_VERSIONS` (default `1.29.0 1.33.0`, Jenkins parameter). Catches misspelled fields, wrong types, missing required fields, API versions removed in newer Kubernetes – without a cluster.
+- Schema cache in `.cache/kubeconform` (`SCHEMA_CACHE`, git-ignored). Cold run ~2.5 min, warm run ~7 s, works with no internet once warm. Jenkins should keep this folder between builds.
+- Non-standard kinds: OpenShift `SecurityContextConstraints` schema pinned in `ci/schemas/` (source + sha256 in its README), looked up BEFORE GitHub – a GitHub 404 lookup hung for 137 s once.
+- Not schema-checked, visible as "Skipped: 1": Gatekeeper `CustomResourceDefinition` (kubeconform hangs on its self-referencing schema) and GKE `AllowlistSynchronizer` (no public schema). The real API server checks them in Phase E. `-ignore-missing-schemas` is never used: a new kind without a schema fails.
+- Time limit per profile/version (`CHECK_TIMEOUT`, 120 s) so a hanging download fails clearly instead of blocking the job.
+- Known chart bugs: `ci/schemas/known-failures.yaml` (user decision 2026-11-27). Entry matches the EXACT error text (kubeconform puts all problems of a resource on one line, so a new mistake changes the text and fails). Each entry needs bug id, jira, owner, review_by; an entry that no longer matches fails the check ("delete it"); a passed review date prints a warning.
+- Tests: `ci/scripts/tests/validate-schemas_test.sh` (25). 5 deliberate script breaks all caught.
+
+## PR pipeline (C1)
+
+- `Jenkinsfile` (repo root) is thin: each stage runs `ci/scripts/pr-checks.sh <stage>` in the tool image via `docker run` (only needs Docker CLI on the agent; no Docker Pipeline plugin). Plugins needed: Pipeline + Git.
+- Stages: Tool image (pull) -> Lint -> Unit tests -> Snapshots -> Schemas. A failing stage is red but later stages still run (catchError), so one build shows every problem. `ci-results/*.log` archived always. Build timeout 30 min.
+- Lint = `helm lint --strict` per chart and per base values file used by a profile (values.yaml, gke-values.yaml). Replaces what the GitHub Actions `ct lint` did.
+- Parameters: `K8S_VERSIONS` (1.29.0 1.33.0), `TOOL_IMAGE`, `DOCKER_RUN_ARGS` (e.g. `--network=host` where container DNS is broken).
+- All checks for both charts on every PR for now; changed-chart detection + merge-result SHA = C2, PR comment = C3, JUnit = C4.
+- Tested locally: `pr-checks.sh all` 20 s with warm cache; 15 tests incl. Jenkinsfile/stage consistency; 3 deliberate script breaks caught; Jenkinsfile shell command run by hand. Not yet run in a real Jenkins (2026-11-27).
+

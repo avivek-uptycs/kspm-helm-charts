@@ -1,0 +1,9 @@
+# Setup: customer installs with the chart's own values.yaml and changes nothing.
+# Purpose: every other profile overrides the image (9.9.9) and many settings, so a change to a DEFAULT
+# in values.yaml (e.g. the default image tag) would not show up anywhere else. This profile catches it.
+# Exception to the profile rules: placeholders (_UPTYCS_..._) are left as they are on purpose.
+# Only the hostname is set: when unset the chart builds it from the CURRENT TIME, so the output would
+# change on every render and the snapshot could never match.
+deployment:
+  spec:
+    hostname: ci-cluster

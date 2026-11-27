@@ -1,0 +1,21 @@
+# Setup: normal customer, Protect off, no audit logs.
+# Also covers: private registry, liveness probe, compliance tag, labels/annotations.
+uptycsCloud: ci.uptycs.example
+isAgentless: false
+uptycsProtectDisabled: true
+complianceTag: kubecompliance=custom
+deployment:
+  spec:
+    hostname: ci-cluster
+    containers:
+      image_name: uptycs/uptycs-kubequery:9.9.9
+      livenessProbe:
+        exec:
+          command: ["/bin/sh", "-c", "pgrep basequery"]
+        initialDelaySeconds: 60
+        periodSeconds: 30
+    imagePullSecrets: ci-registry-secret
+commonLabels:
+  ci-profile: default
+commonAnnotations:
+  ci.example/owner: qa

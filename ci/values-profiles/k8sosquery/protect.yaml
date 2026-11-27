@@ -1,0 +1,7 @@
+# Setup: customer with Uptycs Protect (Protect image + protect-inspector sidecar).
+uptycsCloud: ci.uptycs.example
+daemonset:
+  containers:
+    image_name: uptycs/k8sosquery:9.9.9.9-Uptycs-Protect
+  protectInspector:
+    enabled: true

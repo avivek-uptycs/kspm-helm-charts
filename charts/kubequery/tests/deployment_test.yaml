@@ -1,0 +1,206 @@
+# =============================================================================
+# kubequery – main Deployment (templates/deployment.yaml)
+#
+# How to read a test:
+#   Customer: the situation the customer is in
+#   Expect:   what the chart must render, and why it matters
+#   Repro:    run this from the repo root to see the rendered YAML yourself
+# Run all tests:
+#   docker run --rm -v "$PWD":/workspace bparekhuptycs/kspm:helm-ci-tools-1.0 helm unittest charts/kubequery
+# Common settings below replace the install-script placeholders (_UPTYCS_..._) with real values;
+# every Repro command needs them too:  --set uptycsProtectDisabled=true --set isAgentless=false
+#   --set deployment.spec.hostname=ci-cluster --set deployment.spec.containers.image_name=uptycs/uptycs-kubequery:9.9.9
+# =============================================================================
+suite: "kubequery | Deployment basics"
+templates: [templates/deployment.yaml]
+release: {name: kubequery, namespace: kubequery}
+set:
+  uptycsCloud: acme.uptycs.io
+  uptycsProtectDisabled: true
+  isAgentless: false
+  deployment.spec.hostname: ci-cluster
+  deployment.spec.containers.image_name: uptycs/uptycs-kubequery:9.9.9
+tests:
+  # Customer: default install.
+  # Expect:   exactly ONE kubequery pod (replicas 1) – it reads the whole cluster's API; two would
+  #           send duplicate data.
+  # Repro:    helm template kubequery charts/kubequery -n kubequery <common --set> --show-only templates/deployment.yaml
+  - it: "[basics] default install -> Deployment kubequery with exactly 1 replica"
+    asserts:
+      - isKind: {of: Deployment}
+      - equal: {path: metadata.name, value: kubequery}
+      - equal: {path: metadata.namespace, value: kubequery}
+      - equal: {path: spec.replicas, value: 1}
+
+  # Customer: default install.
+  # Expect:   pod runs as non-root user 1000 on Linux nodes with ServiceAccount kubequery-sa
+  #           (unlike osquery, kubequery needs no host access).
+  # Repro:    helm template kubequery charts/kubequery -n kubequery <common --set> --show-only templates/deployment.yaml
+  - it: "[basics] default install -> non-root (uid 1000), Linux nodes only, ServiceAccount kubequery-sa"
+    asserts:
+      - equal: {path: spec.template.spec.securityContext, value: {runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000, fsGroup: 1000}}
+      - equal: {path: spec.template.spec.nodeSelector, value: {kubernetes.io/os: linux}}
+      - equal: {path: spec.template.spec.serviceAccountName, value: kubequery-sa}
+
+  # Customer: default install.
+  # Expect:   container exposes webhook ports 8443 and 8444 (used by the admission controllers) and
+  #           tells kubequery which Uptycs cloud to talk to (UPTYCS_CLOUD).
+  # Repro:    helm template kubequery charts/kubequery -n kubequery <common --set> --show-only templates/deployment.yaml
+  - it: "[basics] default install -> ports 8443/8444 exposed, UPTYCS_CLOUD=acme.uptycs.io"
+    asserts:
+      - equal:
+          path: "spec.template.spec.containers[0].ports"
+          value: [{containerPort: 8443, name: webhook-api}, {containerPort: 8444, name: gk-webhook-api}]
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: UPTYCS_CLOUD, value: acme.uptycs.io}}
+
+  # Customer: default install.
+  # Expect:   config, webhook TLS, enroll secret and nginx CA are mounted; NO audit-log secrets mounted.
+  # Repro:    helm template kubequery charts/kubequery -n kubequery <common --set> --show-only templates/deployment.yaml
+  - it: "[basics] default install -> config/TLS/enroll/nginx mounted, no GKE/AKS audit secrets"
+    asserts:
+      - contains: {path: spec.template.spec.volumes, content: {name: config, configMap: {name: kubequery-config}}}
+      - contains: {path: spec.template.spec.volumes, content: {name: webhook-tls-certs, secret: {secretName: webhook-server-tls}}}
+      - contains: {path: spec.template.spec.volumes, content: {name: enrollsecret, secret: {secretName: enroll.secret, optional: false}}}
+      - contains: {path: spec.template.spec.volumes, content: {name: nginxsecret, secret: {secretName: nginx-secret, optional: false}}}
+      - notContains: {path: spec.template.spec.volumes, content: {name: gkesecret, secret: {secretName: gke.secret}}}
+      - notContains: {path: spec.template.spec.volumes, content: {name: eventhubsecret, secret: {secretName: eventhub.secret, optional: true}}}
+
+  # ------------------------------------------------------------- hostname ---
+  # Customer: sets the cluster name shown in the Uptycs UI.
+  # Expect:   pod hostname = that name.
+  # Repro:    helm template kubequery charts/kubequery -n kubequery <common --set> --set deployment.spec.hostname=prod-eu-1 --show-only templates/deployment.yaml
+  - it: "[hostname] cluster name prod-eu-1 -> pod hostname prod-eu-1 (name shown in Uptycs UI)"
+    set: {deployment.spec.hostname: prod-eu-1}
+    asserts:
+      - equal: {path: spec.template.spec.hostname, value: prod-eu-1}
+
+  # Customer: leaves the cluster name empty.
+  # Expect:   generated name "<uptycsCloud with dots as dashes>-<unix time>", e.g. acme-uptycs-io-1795595614.
+  # Repro:    helm template kubequery charts/kubequery -n kubequery <common --set> --set deployment.spec.hostname= --show-only templates/deployment.yaml
+  - it: "[hostname] cluster name empty -> generated acme-uptycs-io-<unix time>"
+    set: {deployment.spec.hostname: ""}
+    asserts:
+      - matchRegex: {path: spec.template.spec.hostname, pattern: "^acme-uptycs-io-[0-9]+$"}
+
+  # Customer: install script did not replace the placeholder _UPTYCS_CLUSTER_NAME_.
+  # Expect:   placeholder is NOT used as the name; generated name instead.
+  # Repro:    helm template kubequery charts/kubequery -n kubequery <common --set> --set deployment.spec.hostname=_UPTYCS_CLUSTER_NAME_ --show-only templates/deployment.yaml
+  - it: "[hostname] placeholder _UPTYCS_CLUSTER_NAME_ left in -> placeholder ignored, generated name used"
+    set: {deployment.spec.hostname: _UPTYCS_CLUSTER_NAME_}
+    asserts:
+      - matchRegex: {path: spec.template.spec.hostname, pattern: "^acme-uptycs-io-[0-9]+$"}
+
+  # -------------------------------------------- image version (GOMEMLIMIT) ---
+  # Customer: kubequery 5.0.6 (first version that supports Go memory tuning).
+  # Expect:   GOMEMLIMIT=800MiB and GOGC=50 – keeps kubequery under its 1000Mi limit (no OOM kills).
+  # Repro:    helm template kubequery charts/kubequery -n kubequery <common --set> --set deployment.spec.containers.image_name=uptycs/uptycs-kubequery:5.0.6 --show-only templates/deployment.yaml
+  - it: "[version] image 5.0.6 (boundary) -> GOMEMLIMIT=800MiB and GOGC=50 set"
+    set: {deployment.spec.containers.image_name: uptycs/uptycs-kubequery:5.0.6}
+    asserts:
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: GOMEMLIMIT, value: "800MiB"}}
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: GOGC, value: "50"}}
+
+  # Customer: real published tag with an architecture suffix, e.g. 5.2.6-x86_64.
+  # Expect:   suffix ignored when reading the version -> GOMEMLIMIT set.
+  # Repro:    helm template kubequery charts/kubequery -n kubequery <common --set> --set deployment.spec.containers.image_name=uptycs/uptycs-kubequery:5.2.6-x86_64 --show-only templates/deployment.yaml
+  - it: "[version] image 5.2.6-x86_64 (with suffix) -> GOMEMLIMIT set"
+    set: {deployment.spec.containers.image_name: uptycs/uptycs-kubequery:5.2.6-x86_64}
+    asserts:
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: GOMEMLIMIT, value: "800MiB"}}
+
+  # Customer: version 5.1.0 (higher minor, lower patch than 5.0.6).
+  # Expect:   still newer -> GOMEMLIMIT set.
+  # Repro:    helm template kubequery charts/kubequery -n kubequery <common --set> --set deployment.spec.containers.image_name=uptycs/uptycs-kubequery:5.1.0 --show-only templates/deployment.yaml
+  - it: "[version] image 5.1.0 (higher minor, lower patch) -> GOMEMLIMIT set"
+    set: {deployment.spec.containers.image_name: uptycs/uptycs-kubequery:5.1.0}
+    asserts:
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: GOMEMLIMIT, value: "800MiB"}}
+
+  # Customer: old image 5.0.5 (one below the boundary).
+  # Expect:   NO GOMEMLIMIT/GOGC (old versions don't support them).
+  # Repro:    helm template kubequery charts/kubequery -n kubequery <common --set> --set deployment.spec.containers.image_name=uptycs/uptycs-kubequery:5.0.5 --show-only templates/deployment.yaml
+  - it: "[version] image 5.0.5 (just below boundary) -> NO GOMEMLIMIT/GOGC"
+    set: {deployment.spec.containers.image_name: uptycs/uptycs-kubequery:5.0.5}
+    asserts:
+      - notContains: {path: "spec.template.spec.containers[0].env", content: {name: GOMEMLIMIT, value: "800MiB"}}
+      - notContains: {path: "spec.template.spec.containers[0].env", content: {name: GOGC, value: "50"}}
+
+  # ---------------------------------------------------------- image/pull ---
+  # Customer: own registry and pullPolicy Always.
+  # Expect:   used exactly as given.
+  # Repro:    helm template kubequery charts/kubequery -n kubequery <common --set> --set deployment.spec.containers.image_name=registry.acme.com/uptycs/uptycs-kubequery:5.2.6 --set deployment.spec.containers.pullPolicy=Always --show-only templates/deployment.yaml
+  - it: "[image] custom registry image + pullPolicy Always -> used exactly as given"
+    set:
+      deployment.spec.containers.image_name: registry.acme.com/uptycs/uptycs-kubequery:5.2.6
+      deployment.spec.containers.pullPolicy: Always
+    asserts:
+      - equal: {path: "spec.template.spec.containers[0].image", value: registry.acme.com/uptycs/uptycs-kubequery:5.2.6}
+      - equal: {path: "spec.template.spec.containers[0].imagePullPolicy", value: Always}
+
+  # ------------------------------------------------------------- probes ---
+  # Customer: default install (probe is opt-in).
+  # Expect:   no liveness probe.
+  # Repro:    helm template kubequery charts/kubequery -n kubequery <common --set> --show-only templates/deployment.yaml
+  - it: "[probes] livenessProbe not set -> no liveness probe"
+    asserts:
+      - notExists: {path: "spec.template.spec.containers[0].livenessProbe"}
+
+  # Customer: follows the Uptycs liveness-probe doc.
+  # Expect:   exec probe with their command, initialDelaySeconds and periodSeconds.
+  # Repro:    helm template kubequery charts/kubequery -n kubequery -f ci/values-profiles/kubequery/default.yaml --show-only templates/deployment.yaml
+  - it: "[probes] livenessProbe set -> exec probe with given command, delay 60s, period 30s"
+    set:
+      deployment.spec.containers.livenessProbe: {exec: {command: [/bin/sh, -c, pgrep basequery]}, initialDelaySeconds: 60, periodSeconds: 30}
+    asserts:
+      - equal:
+          path: "spec.template.spec.containers[0].livenessProbe"
+          value: {exec: {command: [/bin/sh, -c, pgrep basequery]}, initialDelaySeconds: 60, periodSeconds: 30}
+
+  # ------------------------------------------------- resources/scheduling ---
+  # Customer: default install.
+  # Expect:   default resources from values.yaml (limits 1000m/1000Mi, requests 200m/500Mi).
+  # Repro:    helm template kubequery charts/kubequery -n kubequery <common --set> --show-only templates/deployment.yaml
+  - it: "[resources] default install -> limits 1000m/1000Mi, requests 200m/500Mi"
+    asserts:
+      - equal:
+          path: "spec.template.spec.containers[0].resources"
+          value: {limits: {cpu: 1000m, memory: 1000Mi}, requests: {cpu: 200m, memory: 500Mi}}
+
+  # Customer: very large cluster, raises memory to 4Gi.
+  # Expect:   new limit used, other values kept.
+  # Repro:    helm template kubequery charts/kubequery -n kubequery <common --set> --set deployment.spec.containers.resources.limits.memory=4Gi --show-only templates/deployment.yaml
+  - it: "[resources] memory limit 4Gi -> used, other resource values kept"
+    set: {deployment.spec.containers.resources.limits.memory: 4Gi}
+    asserts:
+      - equal: {path: "spec.template.spec.containers[0].resources.limits.memory", value: 4Gi}
+      - equal: {path: "spec.template.spec.containers[0].resources.requests.memory", value: 500Mi}
+
+  # Customer: default install.
+  # Expect:   no priorityClassName, hostNetwork false, no tolerations.
+  # Repro:    helm template kubequery charts/kubequery -n kubequery <common --set> --show-only templates/deployment.yaml
+  - it: "[scheduling] default install -> no priorityClass, hostNetwork=false, no tolerations"
+    asserts:
+      - notExists: {path: spec.template.spec.priorityClassName}
+      - equal: {path: spec.template.spec.hostNetwork, value: false}
+      - notExists: {path: spec.template.spec.tolerations}
+
+  # Customer: sets PriorityClass, a toleration for dedicated nodes and hostNetwork (e.g. CNI limits).
+  # Expect:   all three rendered.
+  # Repro:    helm template kubequery charts/kubequery -n kubequery -f ci/values-profiles/kubequery/protect-admission.yaml --show-only templates/deployment.yaml
+  - it: "[scheduling] priorityClass + toleration + hostNetwork=true -> all rendered"
+    set:
+      deployment.spec.priorityClassName: high-priority
+      deployment.spec.hostNetwork: true
+      deployment.spec.tolerations: [{key: install-kubequery, operator: Equal, value: "true", effect: NoSchedule}]
+    asserts:
+      - equal: {path: spec.template.spec.priorityClassName, value: high-priority}
+      - equal: {path: spec.template.spec.hostNetwork, value: true}
+      - equal: {path: spec.template.spec.tolerations, value: [{key: install-kubequery, operator: Equal, value: "true", effect: NoSchedule}]}
+
+  # Customer: sets cloudProvider (e.g. EKS).
+  # Expect:   pod label cloudprovider=EKS (used for identification).
+  # Repro:    helm template kubequery charts/kubequery -n kubequery <common --set> --set cloudProvider=EKS --show-only templates/deployment.yaml
+  - it: "[basics] cloudProvider=EKS -> pod label cloudprovider=EKS"
+    set: {cloudProvider: EKS}
+    asserts:
+      - equal: {path: spec.template.metadata.labels.cloudprovider, value: EKS}

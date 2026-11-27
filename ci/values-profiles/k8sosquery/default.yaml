@@ -1,0 +1,16 @@
+# Setup: normal customer on EKS / AKS / self-managed cluster.
+# Also covers: private registry (imagePullSecrets), liveness probe, extra labels/annotations.
+uptycsCloud: ci.uptycs.example
+daemonset:
+  containers:
+    image_name: uptycs/k8sosquery:9.9.9.9
+    livenessProbe:
+      exec:
+        command: ["/bin/sh", "-c", "pgrep osqueryd"]
+      initialDelaySeconds: 60
+      periodSeconds: 30
+  imagePullSecrets: ci-registry-secret
+commonLabels:
+  ci-profile: default
+commonAnnotations:
+  ci.example/owner: qa

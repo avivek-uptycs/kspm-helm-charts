@@ -1,0 +1,24 @@
+# Setup: audit-log detections for Azure AKS and Google GKE (both on, to cover their secrets).
+uptycsCloud: ci.uptycs.example
+isAgentless: false
+uptycsProtectDisabled: true
+cloudProvider: AKS
+deployment:
+  spec:
+    hostname: ci-cluster
+    containers:
+      image_name: uptycs/uptycs-kubequery:9.9.9
+auditLogDetections:
+  aks:
+    disable_audit: false
+    aks_conn_string: ci-conn-string
+    aks_eventhub_ns: ci-eventhub-ns
+    aks_eventhub_name: ci-eventhub
+    aks_eventhub_keyname: ci-key
+    aks_eventhub_secret: Y2ktc2VjcmV0
+  gke:
+    disable_audit: false
+    gke_project_id: ci-project
+    gke_cluster_name: ci-cluster
+    gke_poll_interval: 60
+    gke_secret: Y2ktc2VjcmV0

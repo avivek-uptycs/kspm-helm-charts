@@ -1,0 +1,9 @@
+# Setup: customer on Red Hat OpenShift (detected via --api-versions, see profiles.yaml).
+# Also covers: customer-provided nginx certificates.
+# (serviceAccount.create/name are not used by any template today, so they are not tested here.)
+uptycsCloud: ci.uptycs.example
+daemonset:
+  containers:
+    image_name: uptycs/k8sosquery:9.9.9.9
+secrets:
+  createNginxSecret: false

@@ -1,0 +1,152 @@
+# =============================================================================
+# k8sosquery – values profiles (ci/values-profiles/k8sosquery/*.yaml)
+# Proves each customer-setup profile really turns on the feature it is meant to cover, so later
+# steps (snapshots, cluster tests) can trust the profiles. Detailed feature tests live in the other
+# *_test.yaml files in this folder.
+# Each test: Profile = setup file used, Expect = what must be rendered, Repro = command.
+# =============================================================================
+suite: "k8sosquery | Values profiles"
+release: {name: k8sosquery, namespace: uptycs}
+tests:
+  # Profile: default.yaml – normal EKS/AKS/self-managed customer.
+  # Expect:  1 DaemonSet, osquery container only (no Protect sidecar), fake-newest test image.
+  # Repro:   helm template k8sosquery charts/k8sosquery -n uptycs -f ci/values-profiles/k8sosquery/default.yaml --show-only templates/daemonset.yaml
+  - it: "[profile default] normal customer -> 1 DaemonSet, 1 container, image k8sosquery:9.9.9.9"
+    template: templates/daemonset.yaml
+    values: [../../../ci/values-profiles/k8sosquery/default.yaml]
+    asserts:
+      - hasDocuments: {count: 1}
+      - lengthEqual: {path: spec.template.spec.containers, count: 1}
+      - equal: {path: "spec.template.spec.containers[0].image", value: "uptycs/k8sosquery:9.9.9.9"}
+
+  # Profile: default.yaml also covers private registry, liveness probe and company labels.
+  # Expect:  liveness probe on the container, labels/annotations on the DaemonSet, pull secret on the ServiceAccount.
+  # Repro:   helm template k8sosquery charts/k8sosquery -n uptycs -f ci/values-profiles/k8sosquery/default.yaml
+  - it: "[profile default] -> liveness probe, company label/annotation and registry pull secret are applied"
+    templates: [templates/daemonset.yaml, templates/serviceaccount.yaml]
+    values: [../../../ci/values-profiles/k8sosquery/default.yaml]
+    asserts:
+      - exists: {path: "spec.template.spec.containers[0].livenessProbe"}
+        template: templates/daemonset.yaml
+      - equal: {path: "metadata.labels.ci-profile", value: default}
+        template: templates/daemonset.yaml
+      - equal: {path: "metadata.annotations[\"ci.example/owner\"]", value: qa}
+        template: templates/daemonset.yaml
+      - equal: {path: imagePullSecrets, value: [{name: ci-registry-secret}]}
+        template: templates/serviceaccount.yaml
+
+  # Profile: gke.yaml (on top of gke-values.yaml) – GKE Standard customer.
+  # Expect:  GKE binary folder mounted and BINARY_DIR env set.
+  # Repro:   helm template k8sosquery charts/k8sosquery -n uptycs -f charts/k8sosquery/gke-values.yaml -f ci/values-profiles/k8sosquery/gke.yaml --show-only templates/daemonset.yaml
+  - it: "[profile gke] GKE Standard customer -> /home/kubernetes/bin mounted, BINARY_DIR set"
+    template: templates/daemonset.yaml
+    values: [../gke-values.yaml, ../../../ci/values-profiles/k8sosquery/gke.yaml]
+    asserts:
+      - contains: {path: spec.template.spec.volumes, content: {name: binary, hostPath: {path: /home/kubernetes/bin}}}
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: BINARY_DIR, value: /home/kubernetes/bin}}
+
+  # Profile: gke-autopilot.yaml – Autopilot customer; Protect sidecar deliberately switched ON.
+  # Expect:  AllowlistSynchronizer created, and the sidecar is still NOT added (not allowed on Autopilot).
+  # Repro:   helm template k8sosquery charts/k8sosquery -n uptycs -f charts/k8sosquery/gke-values.yaml -f ci/values-profiles/k8sosquery/gke-autopilot.yaml
+  - it: "[profile gke-autopilot] Autopilot customer -> AllowlistSynchronizer created, Protect sidecar NOT added"
+    templates: [templates/gke-ap-allowlist-synchronizer-crd.yaml, templates/daemonset.yaml]
+    values: [../gke-values.yaml, ../../../ci/values-profiles/k8sosquery/gke-autopilot.yaml]
+    asserts:
+      - isKind: {of: AllowlistSynchronizer}
+        template: templates/gke-ap-allowlist-synchronizer-crd.yaml
+      - lengthEqual: {path: spec.template.spec.containers, count: 1}
+        template: templates/daemonset.yaml
+
+  # Profile: protect.yaml – Protect customer with the sidecar on.
+  # Expect:  2 containers; the 2nd is osquery-protect-inspector using the same Protect image.
+  # Repro:   helm template k8sosquery charts/k8sosquery -n uptycs -f ci/values-profiles/k8sosquery/protect.yaml --show-only templates/daemonset.yaml
+  - it: "[profile protect] Protect customer -> osquery-protect-inspector sidecar added with same Protect image"
+    template: templates/daemonset.yaml
+    values: [../../../ci/values-profiles/k8sosquery/protect.yaml]
+    asserts:
+      - lengthEqual: {path: spec.template.spec.containers, count: 2}
+      - equal: {path: "spec.template.spec.containers[1].name", value: osquery-protect-inspector}
+      - equal: {path: "spec.template.spec.containers[1].image", value: "uptycs/k8sosquery:9.9.9.9-Uptycs-Protect"}
+
+  # Profile: nodegroups.yaml – medium + large node groups, default DaemonSet still on, plus
+  #          priorityClass / ARM toleration / affinity / updateStrategy / podAnnotations / proxy / tags.
+  # Expect:  3 DaemonSets (default, medium, large) and 2 ConfigMaps (shared, large).
+  # Repro:   helm template k8sosquery charts/k8sosquery -n uptycs -f ci/values-profiles/k8sosquery/nodegroups.yaml
+  - it: "[profile nodegroups] -> DaemonSets uptycs-osquery-medium and -large, ConfigMap uptycs-config-large"
+    templates: [templates/daemonset-nodegroups.yaml, templates/configmap.yaml]
+    values: [../../../ci/values-profiles/k8sosquery/nodegroups.yaml]
+    asserts:
+      - containsDocument: {kind: DaemonSet, apiVersion: apps/v1, name: uptycs-osquery-medium, any: true}
+        template: templates/daemonset-nodegroups.yaml
+      - containsDocument: {kind: DaemonSet, apiVersion: apps/v1, name: uptycs-osquery-large, any: true}
+        template: templates/daemonset-nodegroups.yaml
+      - containsDocument: {kind: ConfigMap, apiVersion: v1, name: uptycs-config-large, any: true}
+        template: templates/configmap.yaml
+
+  # Profile: nodegroups.yaml (scheduling options part).
+  # Expect:  priorityClass, ARM toleration, maxUnavailable and pod annotation on the default DaemonSet.
+  # Repro:   helm template k8sosquery charts/k8sosquery -n uptycs -f ci/values-profiles/k8sosquery/nodegroups.yaml --show-only templates/daemonset.yaml
+  - it: "[profile nodegroups] -> priorityClass, ARM toleration, maxUnavailable=1 and pod annotation applied"
+    template: templates/daemonset.yaml
+    values: [../../../ci/values-profiles/k8sosquery/nodegroups.yaml]
+    asserts:
+      - equal: {path: spec.template.spec.priorityClassName, value: ci-high-priority}
+      - contains: {path: spec.template.spec.tolerations, content: {key: kubernetes.io/arch, operator: Equal, value: arm64, effect: NoSchedule}}
+      - equal: {path: spec.updateStrategy.rollingUpdate.maxUnavailable, value: 1}
+      - equal: {path: "spec.template.metadata.annotations[\"ci.example/profile\"]", value: nodegroups}
+
+  # Profile: nodegroups.yaml (proxy/tags part).
+  # Expect:  shared ConfigMap has the shared proxy/tags; the large group's ConfigMap has its own.
+  # Repro:   helm template k8sosquery charts/k8sosquery -n uptycs -f ci/values-profiles/k8sosquery/nodegroups.yaml --show-only templates/configmap.yaml
+  - it: "[profile nodegroups] -> shared ConfigMap: ci-proxy + env/ci tags; large ConfigMap: large-proxy + team/large-nodes"
+    template: templates/configmap.yaml
+    values: [../../../ci/values-profiles/k8sosquery/nodegroups.yaml]
+    asserts:
+      - matchRegex: {path: "data[\"osquery.local_proxy\"]", pattern: "ci-proxy.proxy.svc.cluster.local"}
+        documentSelector: {path: metadata.name, value: uptycs-config}
+      - matchRegex: {path: "data[\"osquery.tags\"]", pattern: "env/ci,team/qa"}
+        documentSelector: {path: metadata.name, value: uptycs-config}
+      - matchRegex: {path: "data[\"osquery.local_proxy\"]", pattern: "large-proxy.proxy.svc.cluster.local"}
+        documentSelector: {path: metadata.name, value: uptycs-config-large}
+      - matchRegex: {path: "data[\"osquery.tags\"]", pattern: "team/large-nodes"}
+        documentSelector: {path: metadata.name, value: uptycs-config-large}
+
+  # Profile: nodegroups-no-default.yaml – only group DaemonSets, with a catch-all group.
+  # Expect:  default DaemonSet NOT rendered; catch-all and large group DaemonSets rendered.
+  # Repro:   helm template k8sosquery charts/k8sosquery -n uptycs -f ci/values-profiles/k8sosquery/nodegroups-no-default.yaml
+  - it: "[profile nodegroups-no-default] -> no default DaemonSet; uptycs-osquery-catchall and -large rendered"
+    templates: [templates/daemonset.yaml, templates/daemonset-nodegroups.yaml]
+    values: [../../../ci/values-profiles/k8sosquery/nodegroups-no-default.yaml]
+    asserts:
+      - hasDocuments: {count: 0}
+        template: templates/daemonset.yaml
+      - containsDocument: {kind: DaemonSet, apiVersion: apps/v1, name: uptycs-osquery-catchall, any: true}
+        template: templates/daemonset-nodegroups.yaml
+      - containsDocument: {kind: DaemonSet, apiVersion: apps/v1, name: uptycs-osquery-large, any: true}
+        template: templates/daemonset-nodegroups.yaml
+
+  # Profile: openshift.yaml – OpenShift customer, installed into "default", own nginx certificates.
+  # Expect:  SCC created; Namespace uptycs created; chart does NOT create nginx-secret.
+  # Repro:   helm template k8sosquery charts/k8sosquery -n default -f ci/values-profiles/k8sosquery/openshift.yaml --api-versions security.openshift.io/v1 --api-versions config.openshift.io/v1
+  - it: "[profile openshift] -> SCC and Namespace uptycs created; nginx-secret NOT created"
+    templates: [templates/security-context-constraints.yaml, templates/namespace.yaml, templates/nginx-secret.yaml]
+    release: {namespace: default}
+    capabilities: {apiVersions: [security.openshift.io/v1, config.openshift.io/v1]}
+    values: [../../../ci/values-profiles/k8sosquery/openshift.yaml]
+    asserts:
+      - isKind: {of: SecurityContextConstraints}
+        template: templates/security-context-constraints.yaml
+      - equal: {path: metadata.name, value: uptycs}
+        template: templates/namespace.yaml
+      - hasDocuments: {count: 0}
+        template: templates/nginx-secret.yaml
+
+  # Profile: chart-defaults.yaml – customer installs with the chart's values.yaml unchanged.
+  # Expect:  the DEFAULT image from values.yaml (uptycs/k8sosquery:_IMAGE_TAG_) is rendered, so a change to the
+  #          default tag shows up in this profile's snapshot.
+  # Repro:   helm template k8sosquery charts/k8sosquery -n uptycs -f ci/values-profiles/k8sosquery/chart-defaults.yaml --show-only templates/daemonset.yaml
+  - it: "[profile chart-defaults] values.yaml unchanged -> default image uptycs/k8sosquery:_IMAGE_TAG_ rendered"
+    template: templates/daemonset.yaml
+    values: [../../../ci/values-profiles/k8sosquery/chart-defaults.yaml]
+    asserts:
+      - equal: {path: "spec.template.spec.containers[0].image", value: "uptycs/k8sosquery:_IMAGE_TAG_"}

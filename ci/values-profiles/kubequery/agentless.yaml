@@ -1,0 +1,9 @@
+# Setup: customer using agentless mode.
+uptycsCloud: ci.uptycs.example
+isAgentless: true
+uptycsProtectDisabled: true
+deployment:
+  spec:
+    hostname: ci-cluster
+    containers:
+      image_name: uptycs/uptycs-kubequery:9.9.9

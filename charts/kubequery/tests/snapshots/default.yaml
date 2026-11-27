@@ -1,0 +1,260 @@
+---
+# Source: kubequery/templates/serviceaccount.yaml
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: kubequery-sa
+  namespace: kubequery
+  labels:
+    ci-profile: default
+  annotations:
+    ci.example/owner: qa
+secrets:
+  - name: webhook-server-tls
+imagePullSecrets:
+  - name: ci-registry-secret
+---
+# Source: kubequery/templates/enroll-secret.yaml
+apiVersion: v1
+kind: Secret
+metadata:
+  name: enroll.secret
+  namespace: kubequery
+  labels:
+    ci-profile: default
+  annotations:
+    ci.example/owner: qa
+type: Opaque
+stringData:
+  enroll.secret: __UPTYCS_ENROLL_SECRET__
+---
+# Source: kubequery/templates/nginx-secret.yaml
+apiVersion: v1
+kind: Secret
+metadata:
+  name: nginx-secret
+  namespace: kubequery
+  labels:
+    ci-profile: default
+  annotations:
+    ci.example/owner: qa
+type: Opaque
+stringData:
+  ca.crt: "__UPTYCS_NGINX_CRT__"
+---
+# Source: kubequery/templates/validating-webhooks.yaml
+apiVersion: v1
+data:
+  tls.crt: "<MASKED: random cert generated on every render>"
+  tls.key: "<MASKED: random cert generated on every render>"
+kind: Secret
+metadata:
+  name: webhook-server-tls
+  namespace: kubequery
+type: kubernetes.io/tls
+---
+# Source: kubequery/templates/configmap.yaml
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: kubequery-config
+  namespace: kubequery
+  labels:
+    ci-profile: default
+  annotations:
+    ci.example/owner: qa
+data:
+  kubequery.flags: |-
+    --disable_gatekeeper_controller=true
+    --disable_gatekeeper_controller_psp=true
+    --disable_image_admission_controller=true
+    --gatekeeper_audit_interval=_UPTYCS_PROTECT_AUDIT_INTERVAL_
+    --image_security_policy=_UPTYCS_IMAGE_SECURITY_POLICY_
+    --disable_aks_audit=true
+    --disable_eks_audit=true
+    --disable_gke_audit=true
+    --compliance_tag=kubecompliance=custom
+    --is_agentless=false
+    --disable_unmanaged_cluster_audit=true
+    --gatekeeper_audit_interval=_UPTYCS_PROTECT_AUDIT_INTERVAL_
+    --disable_events=false
+    --vulnerabilities_refresh_mins=1
+    --extensions_interval=5
+    --extensions_timeout=5
+    --schedule_splay_percent=50
+    --tls_hostname=ci.uptycs.example
+    --tls_server_certs=/opt/uptycs/etc/nginx/ca.crt
+    --enroll_secret_path=/opt/uptycs/config/enroll/enroll.secret
+    --enroll_tls_endpoint=/agent/enroll
+    --config_plugin=tls
+    --config_tls_endpoint=/agent/config
+    --logger_plugin=tls
+    --logger_tls_endpoint=/agent/kubequery/log
+    --logger_tls_compress=true
+    --distributed_plugin=tls
+    --distributed_tls_read_endpoint=/agent/distributed_read
+    --distributed_tls_write_endpoint=/agent/distributed_write
+    --disable_distributed=false
+    --distributed_interval=0
+    --distributed_tls_max_attempts=3
+    --config_refresh=900
+  kubequery.conf: |-
+---
+# Source: kubequery/templates/clusterrole.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: kubequery-cluster-role
+  labels:
+    ci-profile: default
+  annotations:
+    ci.example/owner: qa
+rules:
+- apiGroups: ["", "admissionregistration.k8s.io", "apps", "autoscaling", "batch", "events.k8s.io", "networking.k8s.io", "policy", "rbac.authorization.k8s.io", "storage.k8s.io", "apiextensions.k8s.io", "templates.gatekeeper.sh", "constraints.gatekeeper.sh"]
+  resources: ["*"]
+  verbs: ["get", "watch"]
+- apiGroups: [""]
+  resources: ["events"]
+  verbs: ["create", "patch"]
+- apiGroups: ["apiextensions.k8s.io"]
+  resources: ["customresourcedefinitions"]
+  verbs: ["create", "update", "patch"]
+- apiGroups: ["templates.gatekeeper.sh"]
+  resources: ["constrainttemplates"]
+  verbs: ["create", "patch", "update", "watch"]
+- apiGroups: ["constraints.gatekeeper.sh"]
+  resources: ["*"]
+  verbs: ["create", "patch", "update", "watch"]
+- apiGroups: ["*"]
+  resources: ["*"]
+  verbs: ["list"]
+- apiGroups: ["security.events.uptycs.io"]
+  resources: ["rules"]
+  verbs: ["create", "update", "patch", "watch"]
+- apiGroups: ["compliance.uptycs.io"]
+  resources: ["compliancerules"]
+  verbs: ["create", "update", "patch", "watch"]
+---
+# Source: kubequery/templates/clusterrolebinding.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: kube-sa-clusterrolebinding
+  labels:
+    ci-profile: default
+  annotations:
+    ci.example/owner: qa
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: kubequery-cluster-role
+subjects:
+  - kind: ServiceAccount
+    name: kubequery-sa  
+    namespace: kubequery
+---
+# Source: kubequery/templates/deployment.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  labels:
+    ci-profile: default
+    app: kubequery   
+  name: kubequery
+  namespace: kubequery
+  annotations:
+    ci.example/owner: qa
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: kubequery
+  template:
+    metadata:
+      labels:
+        app: kubequery
+        cloudprovider: 
+    spec:
+      
+      hostname: ci-cluster
+      hostNetwork: false
+      nodeSelector:
+        kubernetes.io/os: linux
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+      terminationGracePeriodSeconds: 10
+      serviceAccountName: kubequery-sa
+      containers:
+        - env:
+            # Add "GOMEMLIMIT" and "GOGC" env variables when Kubequery version is >= 5.0.6
+            - name: GOMEMLIMIT
+              value: "800MiB"
+            - name: GOGC
+              value: "50"
+            - name: UPTYCS_CLOUD
+              value: ci.uptycs.example
+          name: uptycs-kubequery
+          image: uptycs/uptycs-kubequery:9.9.9
+          imagePullPolicy: IfNotPresent
+          livenessProbe:
+            exec:
+              command:
+              - /bin/sh
+              - -c
+              - pgrep basequery
+            initialDelaySeconds: 60
+            periodSeconds: 30
+          ports:
+            - containerPort: 8443
+              name: webhook-api
+            - containerPort: 8444
+              name: gk-webhook-api
+          resources:
+            limits:
+              cpu: 1000m
+              memory: 1000Mi
+            requests:
+              cpu: 200m
+              memory: 500Mi
+          volumeMounts:
+          - name: config
+            mountPath: /opt/uptycs/config
+          - mountPath: /run/secrets/tls
+            name: webhook-tls-certs
+            readOnly: true
+          - mountPath: /opt/uptycs/config/enroll
+            name: enrollsecret
+            readOnly: true
+          - mountPath: /opt/uptycs/etc/nginx
+            name: nginxsecret
+            readOnly: true
+      volumes:
+      - name: config
+        configMap:
+          name: kubequery-config
+      - name: webhook-tls-certs
+        secret:
+          secretName: webhook-server-tls
+      - name: enrollsecret
+        secret:
+          secretName: enroll.secret
+          optional: false
+      - name: nginxsecret
+        secret:
+          secretName: nginx-secret
+          optional: false
+---
+# Source: kubequery/templates/compliance_rule_default_config.yaml
+# Create Compliance Rules only when compliancerules.compliance.uptycs.io CRD exists to prevent any installation errors
+---
+# Source: kubequery/templates/security-context-constraints.yaml
+# Create SecurityContextConstraints for uptycs-kubequery service account
+---
+# Source: kubequery/templates/templates.gatekeeper.sh_constrainttemplate.yaml
+# Create Gatekeeper ConstraintTemplate CRD only when both Uptycs protect & Gatekeeper admission controller are enabled & the CRD is not already present.
+---
+# Source: kubequery/templates/validating-webhooks.yaml
+---

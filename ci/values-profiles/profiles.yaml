@@ -1,0 +1,29 @@
+# List of all values profiles. The pipeline renders each chart once per entry:
+#   helm template <chart> charts/<chart> -n <namespace (profile namespace overrides chart namespace)> -f charts/<chart>/<base> -f ci/values-profiles/<file> <helmArgs>
+# Image tags use a fake "newest" version (9.9.9.9 / 9.9.9) because the charts
+# switch features on the version in the image tag. Never use real tags here.
+# OpenShift profiles install into "default" because that is the only case where the
+# charts switch to their OpenShift namespace (Capabilities check in the namespace helper).
+k8sosquery:
+  namespace: uptycs
+  profiles:
+  - {name: chart-defaults,        base: values.yaml,     file: k8sosquery/chart-defaults.yaml}
+  - {name: default,               base: values.yaml,     file: k8sosquery/default.yaml}
+  - {name: gke,                   base: gke-values.yaml, file: k8sosquery/gke.yaml}
+  - {name: gke-autopilot,         base: gke-values.yaml, file: k8sosquery/gke-autopilot.yaml}
+  - {name: protect,               base: values.yaml,     file: k8sosquery/protect.yaml}
+  - {name: nodegroups,            base: values.yaml,     file: k8sosquery/nodegroups.yaml}
+  - {name: nodegroups-no-default, base: values.yaml,     file: k8sosquery/nodegroups-no-default.yaml}
+  - {name: openshift,             base: values.yaml,     file: k8sosquery/openshift.yaml, namespace: default,
+     helmArgs: "--api-versions security.openshift.io/v1 --api-versions config.openshift.io/v1"}
+kubequery:
+  namespace: kubequery
+  profiles:
+  - {name: chart-defaults,    base: values.yaml, file: kubequery/chart-defaults.yaml}
+  - {name: default,           base: values.yaml, file: kubequery/default.yaml}
+  - {name: agentless,         base: values.yaml, file: kubequery/agentless.yaml}
+  - {name: protect-admission, base: values.yaml, file: kubequery/protect-admission.yaml}
+  - {name: eks-irsa-audit,    base: values.yaml, file: kubequery/eks-irsa-audit.yaml}
+  - {name: aks-gke-audit,     base: values.yaml, file: kubequery/aks-gke-audit.yaml}
+  - {name: openshift,         base: values.yaml, file: kubequery/openshift.yaml, namespace: default,
+     helmArgs: "--api-versions security.openshift.io/v1 --api-versions config.openshift.io/v1"}

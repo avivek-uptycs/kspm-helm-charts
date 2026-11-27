@@ -1,0 +1,138 @@
+# =============================================================================
+# kubequery – values profiles (ci/values-profiles/kubequery/*.yaml)
+# Proves each customer-setup profile really turns on the feature it is meant to cover, so later
+# steps (snapshots, cluster tests) can trust the profiles. Detailed feature tests live in the other
+# *_test.yaml files in this folder.
+# Each test: Profile = setup file used, Expect = what must be rendered, Repro = command.
+# =============================================================================
+suite: "kubequery | Values profiles"
+release: {name: kubequery, namespace: kubequery}
+tests:
+  # Profile: default.yaml – normal customer, Protect off, no audit logs; also private registry,
+  #          liveness probe, compliance tag and company labels.
+  # Expect:  test image 9.9.9 with GOMEMLIMIT, liveness probe, company label.
+  # Repro:   helm template kubequery charts/kubequery -n kubequery -f ci/values-profiles/kubequery/default.yaml --show-only templates/deployment.yaml
+  - it: "[profile default] normal customer -> image 9.9.9 with GOMEMLIMIT, liveness probe, company label"
+    template: templates/deployment.yaml
+    values: [../../../ci/values-profiles/kubequery/default.yaml]
+    asserts:
+      - equal: {path: "spec.template.spec.containers[0].image", value: "uptycs/uptycs-kubequery:9.9.9"}
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: GOMEMLIMIT, value: "800MiB"}}
+      - exists: {path: "spec.template.spec.containers[0].livenessProbe"}
+      - equal: {path: "metadata.labels.ci-profile", value: default}
+
+  # Profile: default.yaml (config part).
+  # Expect:  compliance tag flag, agentless=false, registry pull secret, NO admission webhooks.
+  # Repro:   helm template kubequery charts/kubequery -n kubequery -f ci/values-profiles/kubequery/default.yaml
+  - it: "[profile default] -> compliance tag flag, agentless=false, pull secret, no admission webhooks"
+    templates: [templates/configmap.yaml, templates/serviceaccount.yaml, templates/validating-webhooks.yaml]
+    values: [../../../ci/values-profiles/kubequery/default.yaml]
+    asserts:
+      - matchRegex: {path: "data[\"kubequery.flags\"]", pattern: "--compliance_tag=kubecompliance=custom"}
+        template: templates/configmap.yaml
+      - matchRegex: {path: "data[\"kubequery.flags\"]", pattern: "--is_agentless=false"}
+        template: templates/configmap.yaml
+      - equal: {path: imagePullSecrets, value: [{name: ci-registry-secret}]}
+        template: templates/serviceaccount.yaml
+      - containsDocument: {kind: ValidatingWebhookConfiguration, apiVersion: admissionregistration.k8s.io/v1, any: true}
+        not: true
+        template: templates/validating-webhooks.yaml
+
+  # Profile: agentless.yaml – agentless mode.
+  # Expect:  --is_agentless=true.
+  # Repro:   helm template kubequery charts/kubequery -n kubequery -f ci/values-profiles/kubequery/agentless.yaml --show-only templates/configmap.yaml
+  - it: "[profile agentless] agentless customer -> --is_agentless=true"
+    template: templates/configmap.yaml
+    values: [../../../ci/values-profiles/kubequery/agentless.yaml]
+    asserts:
+      - matchRegex: {path: "data[\"kubequery.flags\"]", pattern: "--is_agentless=true"}
+
+  # Profile: protect-admission.yaml – Protect on, image admission + Gatekeeper.
+  # Expect:  both webhooks, both Services and the Gatekeeper CRD.
+  # Repro:   helm template kubequery charts/kubequery -n kubequery -f ci/values-profiles/kubequery/protect-admission.yaml
+  - it: "[profile protect-admission] -> both webhooks, both webhook Services and Gatekeeper CRD"
+    templates:
+      - templates/validating-webhooks.yaml
+      - templates/service-webhook.yaml
+      - templates/service-webhook-gatekeeper.yaml
+      - templates/templates.gatekeeper.sh_constrainttemplate.yaml
+    values: [../../../ci/values-profiles/kubequery/protect-admission.yaml]
+    asserts:
+      - containsDocument: {kind: ValidatingWebhookConfiguration, apiVersion: admissionregistration.k8s.io/v1, name: kubequery-webhook, any: true}
+        template: templates/validating-webhooks.yaml
+      - containsDocument: {kind: ValidatingWebhookConfiguration, apiVersion: admissionregistration.k8s.io/v1, name: kubequery-webhook-gatekeeper, any: true}
+        template: templates/validating-webhooks.yaml
+      - containsDocument: {kind: Service, apiVersion: v1, name: kubequery-webhook}
+        template: templates/service-webhook.yaml
+      - containsDocument: {kind: Service, apiVersion: v1, name: kubequery-webhook-gatekeeper}
+        template: templates/service-webhook-gatekeeper.yaml
+      - containsDocument: {kind: CustomResourceDefinition, apiVersion: apiextensions.k8s.io/v1, name: constrainttemplates.templates.gatekeeper.sh}
+        template: templates/templates.gatekeeper.sh_constrainttemplate.yaml
+
+  # Profile: protect-admission.yaml (scheduling part).
+  # Expect:  priorityClass, toleration and hostNetwork applied.
+  # Repro:   helm template kubequery charts/kubequery -n kubequery -f ci/values-profiles/kubequery/protect-admission.yaml --show-only templates/deployment.yaml
+  - it: "[profile protect-admission] -> priorityClass ci-high-priority, toleration, hostNetwork=true"
+    template: templates/deployment.yaml
+    values: [../../../ci/values-profiles/kubequery/protect-admission.yaml]
+    asserts:
+      - equal: {path: spec.template.spec.priorityClassName, value: ci-high-priority}
+      - equal: {path: spec.template.spec.hostNetwork, value: true}
+      - contains: {path: spec.template.spec.tolerations, content: {key: install-kubequery, operator: Equal, value: "true", effect: NoSchedule}}
+
+  # Profile: eks-irsa-audit.yaml – EKS with IRSA and EKS audit logs.
+  # Expect:  role-arn on the ServiceAccount; EKS audit flags.
+  # Repro:   helm template kubequery charts/kubequery -n kubequery -f ci/values-profiles/kubequery/eks-irsa-audit.yaml
+  - it: "[profile eks-irsa-audit] -> ServiceAccount role-arn annotation and EKS audit flags"
+    templates: [templates/serviceaccount.yaml, templates/configmap.yaml]
+    values: [../../../ci/values-profiles/kubequery/eks-irsa-audit.yaml]
+    asserts:
+      - equal: {path: "metadata.annotations[\"eks.amazonaws.com/role-arn\"]", value: "arn:aws:iam::000000000000:role/ci-kubequery"}
+        template: templates/serviceaccount.yaml
+      - matchRegex: {path: "data[\"kubequery.flags\"]", pattern: "--disable_eks_audit=false"}
+        template: templates/configmap.yaml
+      - matchRegex: {path: "data[\"kubequery.flags\"]", pattern: "--eks_log_group=/aws/eks/ci-cluster/cluster"}
+        template: templates/configmap.yaml
+
+  # Profile: aks-gke-audit.yaml – AKS and GKE audit logs.
+  # Expect:  Secrets eventhub.secret and gke.secret; GOOGLE_APPLICATION_CREDENTIALS set.
+  # Repro:   helm template kubequery charts/kubequery -n kubequery -f ci/values-profiles/kubequery/aks-gke-audit.yaml
+  - it: "[profile aks-gke-audit] -> Secrets eventhub.secret and gke.secret, GOOGLE_APPLICATION_CREDENTIALS set"
+    templates: [templates/aks-eventhub-secret.yaml, templates/gke-secret.yaml, templates/deployment.yaml]
+    values: [../../../ci/values-profiles/kubequery/aks-gke-audit.yaml]
+    asserts:
+      - containsDocument: {kind: Secret, apiVersion: v1, name: eventhub.secret}
+        template: templates/aks-eventhub-secret.yaml
+      - containsDocument: {kind: Secret, apiVersion: v1, name: gke.secret}
+        template: templates/gke-secret.yaml
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: GOOGLE_APPLICATION_CREDENTIALS, value: /run/secrets/gke/gke.secret}}
+        template: templates/deployment.yaml
+
+  # Profile: openshift.yaml – OpenShift, installed into "default", own nginx certificates.
+  # Expect:  SCC created; resources in uptycs-kubequery; disable_tables flag; chart does NOT create nginx-secret.
+  # Repro:   helm template kubequery charts/kubequery -n default -f ci/values-profiles/kubequery/openshift.yaml --api-versions security.openshift.io/v1 --api-versions config.openshift.io/v1
+  - it: "[profile openshift] -> SCC, namespace uptycs-kubequery, disable_tables flag, no nginx-secret"
+    templates: [templates/security-context-constraints.yaml, templates/deployment.yaml, templates/configmap.yaml, templates/nginx-secret.yaml]
+    release: {namespace: default}
+    capabilities: {apiVersions: [security.openshift.io/v1, config.openshift.io/v1]}
+    values: [../../../ci/values-profiles/kubequery/openshift.yaml]
+    asserts:
+      - isKind: {of: SecurityContextConstraints}
+        template: templates/security-context-constraints.yaml
+      - equal: {path: metadata.namespace, value: uptycs-kubequery}
+        template: templates/deployment.yaml
+      - matchRegex: {path: "data[\"kubequery.flags\"]", pattern: "--disable_tables=kubernetes_crds"}
+        template: templates/configmap.yaml
+      - hasDocuments: {count: 0}
+        template: templates/nginx-secret.yaml
+
+  # Profile: chart-defaults.yaml – customer installs with the chart's values.yaml unchanged (only hostname fixed).
+  # Expect:  the DEFAULT image from values.yaml (uptycs/uptycs-kubequery:_UPTYCS_IMAGE_VERSION_) is rendered and the
+  #          hostname is ci-cluster (not the time-based name), so the snapshot is stable.
+  # Repro:   helm template kubequery charts/kubequery -n kubequery -f ci/values-profiles/kubequery/chart-defaults.yaml --show-only templates/deployment.yaml
+  - it: "[profile chart-defaults] values.yaml unchanged -> default image _UPTYCS_IMAGE_VERSION_ rendered, hostname ci-cluster"
+    template: templates/deployment.yaml
+    values: [../../../ci/values-profiles/kubequery/chart-defaults.yaml]
+    asserts:
+      - equal: {path: "spec.template.spec.containers[0].image", value: "uptycs/uptycs-kubequery:_UPTYCS_IMAGE_VERSION_"}
+      - equal: {path: spec.template.spec.hostname, value: ci-cluster}

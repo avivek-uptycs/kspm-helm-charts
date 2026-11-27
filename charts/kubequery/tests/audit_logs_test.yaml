@@ -1,0 +1,147 @@
+# =============================================================================
+# kubequery – real-time detections on Kubernetes audit logs (AKS / EKS / GKE / self-managed)
+# templates/configmap.yaml (flags), aks-eventhub-secret.yaml, gke-secret.yaml, deployment.yaml, NOTES.txt
+# All are OFF by default. Each platform is switched on with auditLogDetections.<platform>.disable_audit: false.
+# Each test: Customer = situation, Expect = required result + why, Repro = command to see it yourself.
+# Common settings (add to every Repro): --set uptycsProtectDisabled=true --set isAgentless=false
+#   --set deployment.spec.hostname=ci-cluster --set deployment.spec.containers.image_name=uptycs/uptycs-kubequery:9.9.9
+# =============================================================================
+suite: "kubequery | Audit-log detections"
+templates:
+  - templates/configmap.yaml
+  - templates/aks-eventhub-secret.yaml
+  - templates/gke-secret.yaml
+  - templates/deployment.yaml
+  - templates/NOTES.txt
+release: {name: kubequery, namespace: kubequery}
+set:
+  uptycsCloud: acme.uptycs.io
+  uptycsProtectDisabled: true
+  isAgentless: false
+  deployment.spec.hostname: ci-cluster
+  deployment.spec.containers.image_name: uptycs/uptycs-kubequery:9.9.9
+tests:
+  # ------------------------------------------------------------- all off ---
+  # Customer: default install.
+  # Expect:   flags say all four are disabled; NO AKS/GKE secrets; install message says "Disabled".
+  # Repro:    helm template kubequery charts/kubequery -n kubequery <common>
+  - it: "[audit-off] default -> flags disable_aks/eks/gke/unmanaged audit = true, no audit secrets"
+    asserts:
+      - matchRegex: {path: "data[\"kubequery.flags\"]", pattern: "--disable_aks_audit=true"}
+        template: templates/configmap.yaml
+      - matchRegex: {path: "data[\"kubequery.flags\"]", pattern: "--disable_eks_audit=true"}
+        template: templates/configmap.yaml
+      - matchRegex: {path: "data[\"kubequery.flags\"]", pattern: "--disable_gke_audit=true"}
+        template: templates/configmap.yaml
+      - matchRegex: {path: "data[\"kubequery.flags\"]", pattern: "--disable_unmanaged_cluster_audit=true"}
+        template: templates/configmap.yaml
+      - hasDocuments: {count: 0}
+        template: templates/aks-eventhub-secret.yaml
+      - hasDocuments: {count: 0}
+        template: templates/gke-secret.yaml
+      - matchRegexRaw: {pattern: "Detections on Audit Logs for .* platform: Disabled"}
+        template: templates/NOTES.txt
+
+  # ------------------------------------------------------------------ AKS ---
+  # Customer: AKS, streams audit logs to Azure Event Hub.
+  # Expect:   Secret eventhub.secret with the key; flags carry the Event Hub details and the key
+  #           path; the key is mounted into the pod at that path.
+  # Repro:    helm template kubequery charts/kubequery -n kubequery <common> --set auditLogDetections.aks.disable_audit=false --set auditLogDetections.aks.aks_eventhub_ns=acme-ns --set auditLogDetections.aks.aks_eventhub_name=acme-hub --set auditLogDetections.aks.aks_eventhub_secret=KEY
+  - it: "[aks] AKS audit on -> Secret eventhub.secret, Event Hub flags, key mounted at /opt/uptycs/config/eventhub"
+    set:
+      auditLogDetections.aks.disable_audit: false
+      auditLogDetections.aks.aks_eventhub_ns: acme-ns
+      auditLogDetections.aks.aks_eventhub_name: acme-hub
+      auditLogDetections.aks.aks_eventhub_secret: S0VZ
+    asserts:
+      - equal: {path: "stringData[\"eventhub.secret\"]", value: S0VZ}
+        template: templates/aks-eventhub-secret.yaml
+      - matchRegex: {path: "data[\"kubequery.flags\"]", pattern: "--disable_aks_audit=false"}
+        template: templates/configmap.yaml
+      - matchRegex: {path: "data[\"kubequery.flags\"]", pattern: "--aks_eventhub_ns=acme-ns"}
+        template: templates/configmap.yaml
+      - matchRegex: {path: "data[\"kubequery.flags\"]", pattern: "--aks_eventhub_name=acme-hub"}
+        template: templates/configmap.yaml
+      - matchRegex: {path: "data[\"kubequery.flags\"]", pattern: "--aks_eventhub_key_path=/opt/uptycs/config/eventhub/eventhub.secret"}
+        template: templates/configmap.yaml
+      - contains: {path: "spec.template.spec.containers[0].volumeMounts", content: {mountPath: /opt/uptycs/config/eventhub, name: eventhubsecret, readOnly: true}}
+        template: templates/deployment.yaml
+      - contains: {path: spec.template.spec.volumes, content: {name: eventhubsecret, secret: {secretName: eventhub.secret, optional: true}}}
+        template: templates/deployment.yaml
+
+  # Customer: AKS audit on, leaves optional fields (e.g. keyname) empty.
+  # Expect:   empty fields are NOT written as flags (an empty --flag= could confuse kubequery).
+  # Repro:    helm template kubequery charts/kubequery -n kubequery <common> --set auditLogDetections.aks.disable_audit=false --show-only templates/configmap.yaml
+  - it: "[aks] AKS audit on with empty optional fields -> empty fields not written as flags"
+    template: templates/configmap.yaml
+    set: {auditLogDetections.aks.disable_audit: false}
+    asserts:
+      - notMatchRegex: {path: "data[\"kubequery.flags\"]", pattern: "--aks_eventhub_keyname="}
+
+  # ------------------------------------------------------------------ GKE ---
+  # Customer: GKE, reads audit logs via a Google service-account key.
+  # Expect:   Secret gke.secret with the (base64) key; mounted at /run/secrets/gke; env
+  #           GOOGLE_APPLICATION_CREDENTIALS points to it (Google SDK reads that); GKE flags set.
+  # Repro:    helm template kubequery charts/kubequery -n kubequery -f ci/values-profiles/kubequery/aks-gke-audit.yaml
+  - it: "[gke] GKE audit on -> Secret gke.secret mounted at /run/secrets/gke, GOOGLE_APPLICATION_CREDENTIALS set"
+    set:
+      auditLogDetections.gke.disable_audit: false
+      auditLogDetections.gke.gke_project_id: acme-proj
+      auditLogDetections.gke.gke_cluster_name: prod
+      auditLogDetections.gke.gke_secret: S0VZ
+    asserts:
+      - equal: {path: "data[\"gke.secret\"]", value: S0VZ}
+        template: templates/gke-secret.yaml
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: GOOGLE_APPLICATION_CREDENTIALS, value: /run/secrets/gke/gke.secret}}
+        template: templates/deployment.yaml
+      - contains: {path: "spec.template.spec.containers[0].volumeMounts", content: {name: gkesecret, mountPath: /run/secrets/gke}}
+        template: templates/deployment.yaml
+      - contains: {path: spec.template.spec.volumes, content: {name: gkesecret, secret: {secretName: gke.secret}}}
+        template: templates/deployment.yaml
+      - matchRegex: {path: "data[\"kubequery.flags\"]", pattern: "--disable_gke_audit=false"}
+        template: templates/configmap.yaml
+      - matchRegex: {path: "data[\"kubequery.flags\"]", pattern: "--gke_project_id=acme-proj"}
+        template: templates/configmap.yaml
+
+  # Customer: GKE audit OFF.
+  # Expect:   NO GOOGLE_APPLICATION_CREDENTIALS env and no gke mount (would point to a missing file).
+  # Repro:    helm template kubequery charts/kubequery -n kubequery <common> --show-only templates/deployment.yaml
+  - it: "[gke] GKE audit off -> no GOOGLE_APPLICATION_CREDENTIALS env and no gke mount"
+    template: templates/deployment.yaml
+    asserts:
+      - notContains: {path: "spec.template.spec.containers[0].env", content: {name: GOOGLE_APPLICATION_CREDENTIALS, value: /run/secrets/gke/gke.secret}}
+      - notContains: {path: "spec.template.spec.containers[0].volumeMounts", content: {name: gkesecret, mountPath: /run/secrets/gke}}
+
+  # ------------------------------------------------------------------ EKS ---
+  # Customer: EKS, audit logs in CloudWatch.
+  # Expect:   EKS flags (log group, stream, region); NO extra secret (EKS uses IAM/IRSA, not a key).
+  # Repro:    helm template kubequery charts/kubequery -n kubequery -f ci/values-profiles/kubequery/eks-irsa-audit.yaml
+  - it: "[eks] EKS audit on -> log group/stream/region flags, no AKS/GKE secret"
+    set:
+      auditLogDetections.eks.disable_audit: false
+      auditLogDetections.eks.eks_log_group: /aws/eks/prod/cluster
+      auditLogDetections.eks.eks_log_stream: kube-apiserver-audit
+      auditLogDetections.eks.eks_log_region: eu-west-1
+    asserts:
+      - matchRegex: {path: "data[\"kubequery.flags\"]", pattern: "--disable_eks_audit=false"}
+        template: templates/configmap.yaml
+      - matchRegex: {path: "data[\"kubequery.flags\"]", pattern: "--eks_log_group=/aws/eks/prod/cluster"}
+        template: templates/configmap.yaml
+      - matchRegex: {path: "data[\"kubequery.flags\"]", pattern: "--eks_log_region=eu-west-1"}
+        template: templates/configmap.yaml
+      - hasDocuments: {count: 0}
+        template: templates/aks-eventhub-secret.yaml
+      - hasDocuments: {count: 0}
+        template: templates/gke-secret.yaml
+
+  # ----------------------------------------------------------- self-managed ---
+  # Customer: self-managed (unmanaged) cluster turns audit detections on.
+  # Expect:   flag disable_unmanaged_cluster_audit=false; install message says Enabled.
+  # Repro:    helm install --dry-run kubequery charts/kubequery -n kubequery <common> --set auditLogDetections.unmanaged_cluster.disable_audit=false
+  - it: "[unmanaged] self-managed audit on -> flag disable_unmanaged_cluster_audit=false, message 'Enabled'"
+    set: {auditLogDetections.unmanaged_cluster.disable_audit: false}
+    asserts:
+      - matchRegex: {path: "data[\"kubequery.flags\"]", pattern: "--disable_unmanaged_cluster_audit=false"}
+        template: templates/configmap.yaml
+      - matchRegexRaw: {pattern: "Detections on Audit Logs for .* platform: Enabled"}
+        template: templates/NOTES.txt

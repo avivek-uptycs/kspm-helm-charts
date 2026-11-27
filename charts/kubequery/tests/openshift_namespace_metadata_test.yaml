@@ -1,0 +1,165 @@
+# =============================================================================
+# kubequery – OpenShift, namespace handling, common labels/annotations
+# OpenShift is detected from the cluster's APIs; tests simulate it with "capabilities.apiVersions"
+# (same as: helm template ... --api-versions security.openshift.io/v1 --api-versions config.openshift.io/v1).
+# On OpenShift, when installed into "default", kubequery uses namespace openshift.namespace.name
+# (uptycs-kubequery) instead of "kubequery".
+# Each test: Customer = situation, Expect = required result + why, Repro = command to see it yourself.
+# Common settings (add to every Repro): --set uptycsProtectDisabled=true --set isAgentless=false
+#   --set deployment.spec.hostname=ci-cluster --set deployment.spec.containers.image_name=uptycs/uptycs-kubequery:9.9.9
+# =============================================================================
+suite: "kubequery | OpenShift, namespace, common labels"
+release: {name: kubequery, namespace: kubequery}
+set:
+  uptycsCloud: acme.uptycs.io
+  uptycsProtectDisabled: true
+  isAgentless: false
+  deployment.spec.hostname: ci-cluster
+  deployment.spec.containers.image_name: uptycs/uptycs-kubequery:9.9.9
+tests:
+  # -------------------------------------------------------------- namespace ---
+  # Customer: helm install -n kubequery.
+  # Expect:   everything in "kubequery"; chart does NOT create a Namespace (helm/customer owns it).
+  # Repro:    helm template kubequery charts/kubequery -n kubequery <common>
+  - it: "[namespace] helm install -n kubequery -> resources in kubequery, no Namespace object"
+    templates: [templates/namespace.yaml, templates/deployment.yaml, templates/configmap.yaml]
+    asserts:
+      - hasDocuments: {count: 0}
+        template: templates/namespace.yaml
+      - equal: {path: metadata.namespace, value: kubequery}
+        template: templates/deployment.yaml
+      - equal: {path: metadata.namespace, value: kubequery}
+        template: templates/configmap.yaml
+
+  # Customer: helm install into "default" on plain Kubernetes.
+  # Expect:   chart creates Namespace "kubequery" and puts everything there.
+  # Repro:    helm template kubequery charts/kubequery -n default <common>
+  - it: "[namespace] install into 'default' on plain Kubernetes -> Namespace kubequery created and used"
+    templates: [templates/namespace.yaml, templates/deployment.yaml]
+    release: {namespace: default}
+    asserts:
+      - equal: {path: metadata.name, value: kubequery}
+        template: templates/namespace.yaml
+      - equal: {path: metadata.namespace, value: kubequery}
+        template: templates/deployment.yaml
+
+  # -------------------------------------------------------------- OpenShift ---
+  # Customer: plain Kubernetes.
+  # Expect:   NO SecurityContextConstraints.
+  # Repro:    helm template kubequery charts/kubequery -n kubequery <common> --show-only templates/security-context-constraints.yaml
+  - it: "[openshift] plain Kubernetes -> no SecurityContextConstraints"
+    template: templates/security-context-constraints.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+
+  # Customer: OpenShift, helm install into "default".
+  # Expect:   Namespace uptycs-kubequery created; Deployment, ConfigMap, Secrets and the RBAC
+  #           subject all use uptycs-kubequery.
+  # Repro:    helm template kubequery charts/kubequery -n default -f ci/values-profiles/kubequery/openshift.yaml --api-versions security.openshift.io/v1 --api-versions config.openshift.io/v1
+  - it: "[openshift] OpenShift + install into 'default' -> everything in namespace uptycs-kubequery"
+    templates: [templates/namespace.yaml, templates/deployment.yaml, templates/configmap.yaml, templates/enroll-secret.yaml, templates/clusterrolebinding.yaml]
+    release: {namespace: default}
+    capabilities: {apiVersions: [security.openshift.io/v1, config.openshift.io/v1]}
+    asserts:
+      - equal: {path: metadata.name, value: uptycs-kubequery}
+        template: templates/namespace.yaml
+      - equal: {path: metadata.namespace, value: uptycs-kubequery}
+        template: templates/deployment.yaml
+      - equal: {path: metadata.namespace, value: uptycs-kubequery}
+        template: templates/configmap.yaml
+      - equal: {path: metadata.namespace, value: uptycs-kubequery}
+        template: templates/enroll-secret.yaml
+      - equal: {path: "subjects[0].namespace", value: uptycs-kubequery}
+        template: templates/clusterrolebinding.yaml
+
+  # Customer: OpenShift + install into "default".
+  # Expect:   SCC kubequery-sa for system:serviceaccount:uptycs-kubequery:kubequery-sa, and it is
+  #           NOT privileged (kubequery needs no host access – least privilege).
+  # Repro:    helm template kubequery charts/kubequery -n default <common> --api-versions security.openshift.io/v1 --api-versions config.openshift.io/v1 --show-only templates/security-context-constraints.yaml
+  - it: "[openshift] OpenShift + 'default' -> SCC for uptycs-kubequery:kubequery-sa, NOT privileged, no host access"
+    template: templates/security-context-constraints.yaml
+    release: {namespace: default}
+    capabilities: {apiVersions: [security.openshift.io/v1, config.openshift.io/v1]}
+    asserts:
+      - isKind: {of: SecurityContextConstraints}
+      - equal: {path: users, value: ["system:serviceaccount:uptycs-kubequery:kubequery-sa"]}
+      - equal: {path: allowPrivilegedContainer, value: false}
+      - equal: {path: allowHostNetwork, value: false}
+      - equal: {path: allowHostPID, value: false}
+
+  # Customer: OpenShift, helm install -n security.
+  # Expect:   explicit namespace wins: SCC user is security:kubequery-sa.
+  # Repro:    helm template kubequery charts/kubequery -n security <common> --api-versions security.openshift.io/v1 --show-only templates/security-context-constraints.yaml
+  - it: "[openshift] OpenShift + helm install -n security -> SCC user is security:kubequery-sa"
+    template: templates/security-context-constraints.yaml
+    release: {namespace: security}
+    capabilities: {apiVersions: [security.openshift.io/v1, config.openshift.io/v1]}
+    asserts:
+      - equal: {path: users, value: ["system:serviceaccount:security:kubequery-sa"]}
+
+  # Customer: OpenShift + 'default' + Protect admission on.
+  # Expect:   webhooks call the Services in uptycs-kubequery (else the API server can't reach them).
+  # Repro:    helm template kubequery charts/kubequery -n default -f ci/values-profiles/kubequery/protect-admission.yaml --api-versions config.openshift.io/v1 --show-only templates/validating-webhooks.yaml
+  - it: "[openshift] OpenShift + 'default' + admission on -> webhooks call Services in uptycs-kubequery"
+    template: templates/validating-webhooks.yaml
+    release: {namespace: default}
+    capabilities: {apiVersions: [security.openshift.io/v1, config.openshift.io/v1]}
+    set:
+      uptycsProtectDisabled: false
+      admissionControllerParameters.disable_image_admission_controller: false
+    documentSelector: {path: metadata.name, value: kubequery-webhook}
+    asserts:
+      - equal: {path: "webhooks[0].clientConfig.service.namespace", value: uptycs-kubequery}
+      - equal: {path: "webhooks[0].name", value: kubequery-webhook.uptycs-kubequery.svc}
+
+  # ---------------------------------------------- common labels/annotations ---
+  # Customer: company policy requires label cost-center=sec and annotation owner=secops on everything.
+  # Expect:   EVERY kubequery resource carries both.
+  # Repro:    helm template kubequery charts/kubequery -n kubequery <common> --set commonLabels.cost-center=sec --set commonAnnotations.owner=secops
+  - it: "[metadata] commonLabels + commonAnnotations -> present on every kubequery resource"
+    templates:
+      - templates/deployment.yaml
+      - templates/configmap.yaml
+      - templates/serviceaccount.yaml
+      - templates/enroll-secret.yaml
+      - templates/nginx-secret.yaml
+      - templates/clusterrole.yaml
+      - templates/clusterrolebinding.yaml
+    set:
+      commonLabels: {cost-center: sec}
+      commonAnnotations: {owner: secops}
+    asserts:
+      - equal: {path: "metadata.labels[\"cost-center\"]", value: sec}
+      - equal: {path: metadata.annotations.owner, value: secops}
+
+  # Customer: same policy with audit secrets, admission Service and OpenShift resources.
+  # Expect:   those resources carry the label too.
+  # (service-webhook-gatekeeper.yaml is covered in known_bugs_test.yaml – duplicate labels bug)
+  # Repro:    helm template kubequery charts/kubequery -n default <common> --api-versions security.openshift.io/v1 --set commonLabels.cost-center=sec --set uptycsProtectDisabled=false --set admissionControllerParameters.disable_image_admission_controller=false --set auditLogDetections.aks.disable_audit=false --set auditLogDetections.gke.disable_audit=false
+  - it: "[metadata] commonLabels -> also on audit secrets, image-admission Service, SCC and Namespace"
+    templates:
+      - templates/aks-eventhub-secret.yaml
+      - templates/gke-secret.yaml
+      - templates/service-webhook.yaml
+      - templates/security-context-constraints.yaml
+      - templates/namespace.yaml
+    release: {namespace: default}
+    capabilities: {apiVersions: [security.openshift.io/v1]}
+    set:
+      commonLabels: {cost-center: sec}
+      uptycsProtectDisabled: false
+      admissionControllerParameters.disable_image_admission_controller: false
+      auditLogDetections.aks.disable_audit: false
+      auditLogDetections.gke.disable_audit: false
+    asserts:
+      - equal: {path: "metadata.labels[\"cost-center\"]", value: sec}
+
+  # Customer: commonLabels set.
+  # Expect:   the Deployment keeps its own app=kubequery label (its selector depends on it).
+  # Repro:    helm template kubequery charts/kubequery -n kubequery <common> --set commonLabels.cost-center=sec --show-only templates/deployment.yaml
+  - it: "[metadata] commonLabels set -> Deployment keeps its own app=kubequery label"
+    template: templates/deployment.yaml
+    set: {commonLabels: {cost-center: sec}}
+    asserts:
+      - equal: {path: metadata.labels.app, value: kubequery}
+      - equal: {path: spec.selector.matchLabels.app, value: kubequery}

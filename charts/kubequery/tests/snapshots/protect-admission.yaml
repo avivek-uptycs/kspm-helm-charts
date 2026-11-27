@@ -1,0 +1,638 @@
+---
+# Source: kubequery/templates/serviceaccount.yaml
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: kubequery-sa
+  namespace: kubequery
+secrets:
+  - name: webhook-server-tls
+---
+# Source: kubequery/templates/enroll-secret.yaml
+apiVersion: v1
+kind: Secret
+metadata:
+  name: enroll.secret
+  namespace: kubequery
+type: Opaque
+stringData:
+  enroll.secret: __UPTYCS_ENROLL_SECRET__
+---
+# Source: kubequery/templates/nginx-secret.yaml
+apiVersion: v1
+kind: Secret
+metadata:
+  name: nginx-secret
+  namespace: kubequery
+type: Opaque
+stringData:
+  ca.crt: "__UPTYCS_NGINX_CRT__"
+---
+# Source: kubequery/templates/validating-webhooks.yaml
+apiVersion: v1
+data:
+  tls.crt: "<MASKED: random cert generated on every render>"
+  tls.key: "<MASKED: random cert generated on every render>"
+kind: Secret
+metadata:
+  name: webhook-server-tls
+  namespace: kubequery
+type: kubernetes.io/tls
+---
+# Source: kubequery/templates/configmap.yaml
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: kubequery-config
+  namespace: kubequery
+data:
+  kubequery.flags: |-
+    --disable_gatekeeper_controller=false
+    --disable_gatekeeper_controller_psp=false
+    --disable_image_admission_controller=false
+    --gatekeeper_audit_interval=60
+    --image_security_policy=uptycs_default_image_security_policy
+    --disable_aks_audit=true
+    --disable_eks_audit=true
+    --disable_gke_audit=true
+    --is_agentless=false
+    --disable_unmanaged_cluster_audit=true
+    --gatekeeper_audit_interval=60
+    --disable_events=false
+    --vulnerabilities_refresh_mins=1
+    --extensions_interval=5
+    --extensions_timeout=5
+    --schedule_splay_percent=50
+    --tls_hostname=ci.uptycs.example
+    --tls_server_certs=/opt/uptycs/etc/nginx/ca.crt
+    --enroll_secret_path=/opt/uptycs/config/enroll/enroll.secret
+    --enroll_tls_endpoint=/agent/enroll
+    --config_plugin=tls
+    --config_tls_endpoint=/agent/config
+    --logger_plugin=tls
+    --logger_tls_endpoint=/agent/kubequery/log
+    --logger_tls_compress=true
+    --distributed_plugin=tls
+    --distributed_tls_read_endpoint=/agent/distributed_read
+    --distributed_tls_write_endpoint=/agent/distributed_write
+    --disable_distributed=false
+    --distributed_interval=0
+    --distributed_tls_max_attempts=3
+    --config_refresh=900
+  kubequery.conf: |-
+---
+# Source: kubequery/templates/templates.gatekeeper.sh_constrainttemplate.yaml
+# Create Gatekeeper ConstraintTemplate CRD only when both Uptycs protect & Gatekeeper admission controller are enabled & the CRD is not already present.
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.5.0
+  labels:
+    gatekeeper.sh/system: "yes"
+  name: constrainttemplates.templates.gatekeeper.sh
+spec:
+  group: templates.gatekeeper.sh
+  names:
+    kind: ConstraintTemplate
+    listKind: ConstraintTemplateList
+    plural: constrainttemplates
+    singular: constrainttemplate
+  preserveUnknownFields: false
+  scope: Cluster
+  versions:
+  - name: v1
+    schema:
+      openAPIV3Schema:
+        description: ConstraintTemplate is the Schema for the constrainttemplates API
+        properties:
+          apiVersion:
+            description: 'APIVersion defines the versioned schema of this representation of an object. Servers should convert recognized schemas to the latest internal value, and may reject unrecognized values. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources'
+            type: string
+          kind:
+            description: 'Kind is a string value representing the REST resource this object represents. Servers may infer this from the endpoint the client submits requests to. Cannot be updated. In CamelCase. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds'
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: ConstraintTemplateSpec defines the desired state of ConstraintTemplate.
+            properties:
+              crd:
+                properties:
+                  spec:
+                    properties:
+                      names:
+                        properties:
+                          kind:
+                            type: string
+                          shortNames:
+                            items:
+                              type: string
+                            type: array
+                        type: object
+                      validation:
+                        default:
+                          legacySchema: false
+                        properties:
+                          legacySchema:
+                            default: false
+                            type: boolean
+                          openAPIV3Schema:
+                            type: object
+                            x-kubernetes-preserve-unknown-fields: true
+                        type: object
+                    type: object
+                type: object
+              targets:
+                items:
+                  properties:
+                    libs:
+                      items:
+                        type: string
+                      type: array
+                    rego:
+                      type: string
+                    target:
+                      type: string
+                  type: object
+                type: array
+            type: object
+          status:
+            description: ConstraintTemplateStatus defines the observed state of ConstraintTemplate.
+            properties:
+              byPod:
+                items:
+                  description: ByPodStatus defines the observed state of ConstraintTemplate as seen by an individual controller
+                  properties:
+                    errors:
+                      items:
+                        description: CreateCRDError represents a single error caught during parsing, compiling, etc.
+                        properties:
+                          code:
+                            type: string
+                          location:
+                            type: string
+                          message:
+                            type: string
+                        required:
+                          - code
+                          - message
+                        type: object
+                      type: array
+                    id:
+                      description: a unique identifier for the pod that wrote the status
+                      type: string
+                    observedGeneration:
+                      format: int64
+                      type: integer
+                  type: object
+                  x-kubernetes-preserve-unknown-fields: true
+                type: array
+              created:
+                type: boolean
+            type: object
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}
+  - name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: ConstraintTemplate is the Schema for the constrainttemplates API
+        properties:
+          apiVersion:
+            description: 'APIVersion defines the versioned schema of this representation of an object. Servers should convert recognized schemas to the latest internal value, and may reject unrecognized values. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources'
+            type: string
+          kind:
+            description: 'Kind is a string value representing the REST resource this object represents. Servers may infer this from the endpoint the client submits requests to. Cannot be updated. In CamelCase. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds'
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: ConstraintTemplateSpec defines the desired state of ConstraintTemplate.
+            properties:
+              crd:
+                properties:
+                  spec:
+                    properties:
+                      names:
+                        properties:
+                          kind:
+                            type: string
+                          shortNames:
+                            items:
+                              type: string
+                            type: array
+                        type: object
+                      validation:
+                        default:
+                          legacySchema: true
+                        properties:
+                          legacySchema:
+                            default: true
+                            type: boolean
+                          openAPIV3Schema:
+                            type: object
+                            x-kubernetes-preserve-unknown-fields: true
+                        type: object
+                    type: object
+                type: object
+              targets:
+                items:
+                  properties:
+                    libs:
+                      items:
+                        type: string
+                      type: array
+                    rego:
+                      type: string
+                    target:
+                      type: string
+                  type: object
+                type: array
+            type: object
+          status:
+            description: ConstraintTemplateStatus defines the observed state of ConstraintTemplate.
+            properties:
+              byPod:
+                items:
+                  description: ByPodStatus defines the observed state of ConstraintTemplate as seen by an individual controller
+                  properties:
+                    errors:
+                      items:
+                        description: CreateCRDError represents a single error caught during parsing, compiling, etc.
+                        properties:
+                          code:
+                            type: string
+                          location:
+                            type: string
+                          message:
+                            type: string
+                        required:
+                          - code
+                          - message
+                        type: object
+                      type: array
+                    id:
+                      description: a unique identifier for the pod that wrote the status
+                      type: string
+                    observedGeneration:
+                      format: int64
+                      type: integer
+                  type: object
+                  x-kubernetes-preserve-unknown-fields: true
+                type: array
+              created:
+                type: boolean
+            type: object
+        type: object
+    served: true
+    storage: false
+    subresources:
+      status: {}
+  - name: v1beta1
+    schema:
+      openAPIV3Schema:
+        description: ConstraintTemplate is the Schema for the constrainttemplates API
+        properties:
+          apiVersion:
+            description: 'APIVersion defines the versioned schema of this representation of an object. Servers should convert recognized schemas to the latest internal value, and may reject unrecognized values. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources'
+            type: string
+          kind:
+            description: 'Kind is a string value representing the REST resource this object represents. Servers may infer this from the endpoint the client submits requests to. Cannot be updated. In CamelCase. More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds'
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: ConstraintTemplateSpec defines the desired state of ConstraintTemplate.
+            properties:
+              crd:
+                properties:
+                  spec:
+                    properties:
+                      names:
+                        properties:
+                          kind:
+                            type: string
+                          shortNames:
+                            items:
+                              type: string
+                            type: array
+                        type: object
+                      validation:
+                        default:
+                          legacySchema: true
+                        properties:
+                          legacySchema:
+                            default: true
+                            type: boolean
+                          openAPIV3Schema:
+                            type: object
+                            x-kubernetes-preserve-unknown-fields: true
+                        type: object
+                    type: object
+                type: object
+              targets:
+                items:
+                  properties:
+                    libs:
+                      items:
+                        type: string
+                      type: array
+                    rego:
+                      type: string
+                    target:
+                      type: string
+                  type: object
+                type: array
+            type: object
+          status:
+            description: ConstraintTemplateStatus defines the observed state of ConstraintTemplate.
+            properties:
+              byPod:
+                items:
+                  description: ByPodStatus defines the observed state of ConstraintTemplate as seen by an individual controller
+                  properties:
+                    errors:
+                      items:
+                        description: CreateCRDError represents a single error caught during parsing, compiling, etc.
+                        properties:
+                          code:
+                            type: string
+                          location:
+                            type: string
+                          message:
+                            type: string
+                        required:
+                          - code
+                          - message
+                        type: object
+                      type: array
+                    id:
+                      description: a unique identifier for the pod that wrote the status
+                      type: string
+                    observedGeneration:
+                      format: int64
+                      type: integer
+                  type: object
+                  x-kubernetes-preserve-unknown-fields: true
+                type: array
+              created:
+                type: boolean
+            type: object
+        type: object
+    served: true
+    storage: false
+    subresources:
+      status: {}
+status:
+  acceptedNames:
+    kind: ""
+    plural: ""
+  conditions: []
+  storedVersions: []
+---
+# Source: kubequery/templates/clusterrole.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: kubequery-cluster-role
+rules:
+- apiGroups: ["", "admissionregistration.k8s.io", "apps", "autoscaling", "batch", "events.k8s.io", "networking.k8s.io", "policy", "rbac.authorization.k8s.io", "storage.k8s.io", "apiextensions.k8s.io", "templates.gatekeeper.sh", "constraints.gatekeeper.sh"]
+  resources: ["*"]
+  verbs: ["get", "watch"]
+- apiGroups: [""]
+  resources: ["events"]
+  verbs: ["create", "patch"]
+- apiGroups: ["apiextensions.k8s.io"]
+  resources: ["customresourcedefinitions"]
+  verbs: ["create", "update", "patch"]
+- apiGroups: ["templates.gatekeeper.sh"]
+  resources: ["constrainttemplates"]
+  verbs: ["create", "patch", "update", "watch"]
+- apiGroups: ["constraints.gatekeeper.sh"]
+  resources: ["*"]
+  verbs: ["create", "patch", "update", "watch"]
+- apiGroups: ["*"]
+  resources: ["*"]
+  verbs: ["list"]
+- apiGroups: ["security.events.uptycs.io"]
+  resources: ["rules"]
+  verbs: ["create", "update", "patch", "watch"]
+- apiGroups: ["compliance.uptycs.io"]
+  resources: ["compliancerules"]
+  verbs: ["create", "update", "patch", "watch"]
+---
+# Source: kubequery/templates/clusterrolebinding.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: kube-sa-clusterrolebinding
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: kubequery-cluster-role
+subjects:
+  - kind: ServiceAccount
+    name: kubequery-sa  
+    namespace: kubequery
+---
+# Source: kubequery/templates/service-webhook-gatekeeper.yaml
+apiVersion: v1
+kind: Service
+metadata:
+  labels:
+    gatekeeper.sh/system: "yes"
+  name: kubequery-webhook-gatekeeper
+  namespace: kubequery
+spec:
+  ports:
+    - name: https-webhook-server
+      port: 443
+      targetPort: gk-webhook-api
+  selector:
+      app: kubequery
+---
+# Source: kubequery/templates/service-webhook.yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: kubequery-webhook
+  namespace: kubequery
+spec:
+  ports:
+    - port: 443
+      targetPort: webhook-api
+  selector:
+    app: kubequery
+---
+# Source: kubequery/templates/deployment.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  labels:
+    app: kubequery   
+  name: kubequery
+  namespace: kubequery
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: kubequery
+  template:
+    metadata:
+      labels:
+        app: kubequery
+        cloudprovider: 
+    spec:
+      
+      hostname: ci-cluster
+      hostNetwork: true
+      priorityClassName: ci-high-priority
+      nodeSelector:
+        kubernetes.io/os: linux
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+      terminationGracePeriodSeconds: 10
+      serviceAccountName: kubequery-sa
+      tolerations:
+      - effect: NoSchedule
+        key: install-kubequery
+        operator: Equal
+        value: "true"
+      containers:
+        - env:
+            # Add "GOMEMLIMIT" and "GOGC" env variables when Kubequery version is >= 5.0.6
+            - name: GOMEMLIMIT
+              value: "800MiB"
+            - name: GOGC
+              value: "50"
+            - name: UPTYCS_CLOUD
+              value: ci.uptycs.example
+          name: uptycs-kubequery
+          image: uptycs/uptycs-kubequery:9.9.9
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8443
+              name: webhook-api
+            - containerPort: 8444
+              name: gk-webhook-api
+          resources:
+            limits:
+              cpu: 1000m
+              memory: 1000Mi
+            requests:
+              cpu: 200m
+              memory: 500Mi
+          volumeMounts:
+          - name: config
+            mountPath: /opt/uptycs/config
+          - mountPath: /run/secrets/tls
+            name: webhook-tls-certs
+            readOnly: true
+          - mountPath: /opt/uptycs/config/enroll
+            name: enrollsecret
+            readOnly: true
+          - mountPath: /opt/uptycs/etc/nginx
+            name: nginxsecret
+            readOnly: true
+      volumes:
+      - name: config
+        configMap:
+          name: kubequery-config
+      - name: webhook-tls-certs
+        secret:
+          secretName: webhook-server-tls
+      - name: enrollsecret
+        secret:
+          secretName: enroll.secret
+          optional: false
+      - name: nginxsecret
+        secret:
+          secretName: nginx-secret
+          optional: false
+---
+# Source: kubequery/templates/compliance_rule_default_config.yaml
+# Create Compliance Rules only when compliancerules.compliance.uptycs.io CRD exists to prevent any installation errors
+---
+# Source: kubequery/templates/security-context-constraints.yaml
+# Create SecurityContextConstraints for uptycs-kubequery service account
+---
+# Source: kubequery/templates/validating-webhooks.yaml
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingWebhookConfiguration
+metadata:
+  labels:
+    gatekeeper.sh/system: "yes"
+  name: kubequery-webhook-gatekeeper
+webhooks:
+  - admissionReviewVersions:
+      - v1
+      - v1beta1
+    clientConfig:
+      caBundle: "<MASKED: random cert generated on every render>"
+      service:
+        name: kubequery-webhook-gatekeeper      
+        namespace: kubequery
+        path: /v1/admit
+    failurePolicy: Ignore
+    matchPolicy: Exact  
+    name: kubequery-webhook-gatekeeper.kubequery.svc
+    namespaceSelector:
+      matchExpressions:
+        - key: admission.gatekeeper.sh/ignore
+          operator: DoesNotExist
+    rules:
+      - apiGroups:
+          - '*'
+        apiVersions:
+          - '*'
+        operations:
+          - CREATE
+          - UPDATE
+        resources:
+          - '*'
+    sideEffects: None
+    timeoutSeconds: 3
+---
+# Source: kubequery/templates/validating-webhooks.yaml
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingWebhookConfiguration
+metadata:
+  name: kubequery-webhook
+webhooks:
+  - admissionReviewVersions:
+      - v1
+    clientConfig:
+      caBundle: "<MASKED: random cert generated on every render>"
+      service:
+        name: kubequery-webhook      
+        namespace: kubequery
+        path: /validate
+    failurePolicy: Ignore
+    sideEffects: None  
+    name: kubequery-webhook.kubequery.svc
+    rules:
+      - apiGroups:
+          - ""
+          - apps
+        apiVersions:
+          - v1beta1
+          - v1
+        operations:
+          - CREATE
+          - UPDATE
+        resources:
+          - pods
+          - deployments
+          - daemonsets
+          - replicasets
+          - statefulsets
+          - jobs
+          - cronjobs
+        scope: "Namespaced"
+    timeoutSeconds: 30

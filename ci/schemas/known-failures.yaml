@@ -1,0 +1,35 @@
+# Known chart bugs that the schema check (ci/scripts/validate-schemas.sh) reports.
+#
+# A failure listed here is shown as "known" and does not fail the build. Any OTHER failure still fails.
+# "error" must be the EXACT error text (as printed by the check after the profile name). kubeconform puts
+# all problems of one resource on one line, so exact matching makes sure a NEW mistake in the same
+# resource is not hidden behind a known bug.
+# When the chart is fixed and an entry no longer matches anything, the check FAILS and asks you to
+# delete the entry, so this list cannot silently go stale.
+#
+# Fields (all required):
+#   bug        id used in ci/DECISIONS.md "Confirmed chart bugs"
+#   profiles   <chart>/<profile> names where the failure is expected (all K8S_VERSIONS)
+#   error      exact error text
+#   impact     what the customer would see
+#   jira       ticket, or "none yet"
+#   owner      who will fix it, or "unassigned"
+#   review_by  YYYY-MM-DD; after this date the check prints a warning to re-check the entry
+known:
+- bug: 9
+  profiles: [k8sosquery/openshift]
+  error: "SecurityContextConstraints uptycs-osquery-privileged is invalid: problem validating schema. Check JSON formatting: jsonschema validation failed with 'ci/schemas/securitycontextconstraints_security.openshift.io_v1.json#' - at '': missing properties 'defaultAddCapabilities', 'priority', 'requiredDropCapabilities'"
+  impact: &bug9 >-
+    SecurityContextConstraints leaves out priority, defaultAddCapabilities and requiredDropCapabilities,
+    which OpenShift's own CRD marks as required. Install on OpenShift 4 likely fails with "Required value".
+    Needs confirming on a real OpenShift cluster.
+  jira: none yet
+  owner: unassigned
+  review_by: "2026-12-31"
+- bug: 9
+  profiles: [kubequery/openshift]
+  error: "SecurityContextConstraints kubequery-sa is invalid: problem validating schema. Check JSON formatting: jsonschema validation failed with 'ci/schemas/securitycontextconstraints_security.openshift.io_v1.json#' - at '': missing properties 'defaultAddCapabilities', 'priority', 'requiredDropCapabilities'"
+  impact: *bug9
+  jira: none yet
+  owner: unassigned
+  review_by: "2026-12-31"

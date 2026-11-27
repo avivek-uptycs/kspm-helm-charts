@@ -1,0 +1,262 @@
+# =============================================================================
+# k8sosquery – main DaemonSet (templates/daemonset.yaml)
+#
+# How to read a test:
+#   Customer: the situation the customer is in
+#   Expect:   what the chart must render, and why it matters
+#   Repro:    run this from the repo root to see the rendered YAML yourself
+# Run all tests:
+#   docker run --rm -v "$PWD":/workspace bparekhuptycs/kspm:helm-ci-tools-1.0 helm unittest charts/k8sosquery
+# =============================================================================
+suite: "k8sosquery | DaemonSet basics"
+templates: [templates/daemonset.yaml]
+release: {name: k8sosquery, namespace: uptycs}
+set:
+  daemonset.containers.image_name: uptycs/k8sosquery:9.9.9.9
+tests:
+  # Customer: installs with default settings.
+  # Expect:   exactly one DaemonSet named uptycs-osquery, so one osquery pod runs per node.
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs --show-only templates/daemonset.yaml
+  - it: "[basics] default install -> one DaemonSet named uptycs-osquery"
+    asserts:
+      - hasDocuments: {count: 1}
+      - isKind: {of: DaemonSet}
+      - equal: {path: metadata.name, value: uptycs-osquery}
+      - equal: {path: metadata.namespace, value: uptycs}
+
+  # Customer: default install.
+  # Expect:   pod shares host PID, IPC and network and runs privileged – osquery needs host-level
+  #           visibility to collect process/network/file telemetry. Losing any of these silently
+  #           breaks data collection.
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs --show-only templates/daemonset.yaml
+  - it: "[basics] default install -> pod has hostPID, hostIPC, hostNetwork and privileged=true"
+    asserts:
+      - equal: {path: spec.template.spec.hostPID, value: true}
+      - equal: {path: spec.template.spec.hostIPC, value: true}
+      - equal: {path: spec.template.spec.hostNetwork, value: true}
+      - equal: {path: "spec.template.spec.containers[0].securityContext.privileged", value: true}
+
+  # Customer: default install.
+  # Expect:   pod uses ServiceAccount uptycs-osquery and mounts ConfigMap uptycs-config (osquery flags).
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs --show-only templates/daemonset.yaml
+  - it: "[basics] default install -> uses ServiceAccount uptycs-osquery and ConfigMap uptycs-config"
+    asserts:
+      - equal: {path: spec.template.spec.serviceAccountName, value: uptycs-osquery}
+      - contains:
+          path: spec.template.spec.volumes
+          content: {name: config, configMap: {name: uptycs-config}}
+
+  # Customer: default install.
+  # Expect:   selector label matches the pod label, otherwise Kubernetes rejects the DaemonSet.
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs --show-only templates/daemonset.yaml
+  - it: "[basics] default install -> DaemonSet selector matches pod labels"
+    asserts:
+      - equal: {path: "spec.selector.matchLabels[\"app.kubernetes.io/name\"]", value: uptycs-osquery}
+      - equal: {path: "spec.template.metadata.labels[\"app.kubernetes.io/name\"]", value: uptycs-osquery}
+
+  # Customer: wants a different DaemonSet name (e.g. company naming rules).
+  # Expect:   DaemonSet takes the custom name.
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs --set daemonset.name=acme-osquery --show-only templates/daemonset.yaml
+  - it: "[basics] daemonset.name=acme-osquery -> DaemonSet is named acme-osquery"
+    set: {daemonset.name: acme-osquery}
+    asserts:
+      - equal: {path: metadata.name, value: acme-osquery}
+
+  # Customer: installs into their own namespace "security" (helm install -n security).
+  # Expect:   DaemonSet goes into "security", not the default "uptycs".
+  # Repro:    helm template k8sosquery charts/k8sosquery -n security --show-only templates/daemonset.yaml
+  - it: "[basics] helm install -n security -> DaemonSet is created in namespace security"
+    release: {namespace: security}
+    asserts:
+      - equal: {path: metadata.namespace, value: security}
+
+  # Customer: runs helm install without -n (namespace "default").
+  # Expect:   chart falls back to values.namespace ("uptycs") instead of polluting "default".
+  # Repro:    helm template k8sosquery charts/k8sosquery -n default --show-only templates/daemonset.yaml
+  - it: "[basics] helm install into 'default' namespace -> DaemonSet goes to values.namespace (uptycs)"
+    release: {namespace: default}
+    asserts:
+      - equal: {path: metadata.namespace, value: uptycs}
+
+  # ---------------------------------------------------------------- image ---
+  # Customer: pulls the image from their own registry with a custom pull policy.
+  # Expect:   image and imagePullPolicy are used exactly as given.
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs --set daemonset.containers.image_name=registry.acme.com/uptycs/k8sosquery:5.23.1.28 --set daemonset.containers.pullPolicy=Always --show-only templates/daemonset.yaml
+  - it: "[image] custom registry image + pullPolicy Always -> used exactly as given"
+    set:
+      daemonset.containers.image_name: registry.acme.com/uptycs/k8sosquery:5.23.1.28
+      daemonset.containers.pullPolicy: Always
+    asserts:
+      - equal: {path: "spec.template.spec.containers[0].image", value: registry.acme.com/uptycs/k8sosquery:5.23.1.28}
+      - equal: {path: "spec.template.spec.containers[0].imagePullPolicy", value: Always}
+
+  # Customer: image version 5.12.2.7 or newer.
+  # Expect:   nginx CA cert is mounted at /etc/osquery/cert (new path since 5.12.2.7).
+  #           Wrong path = osquery cannot verify Uptycs TLS = no data reaches Uptycs.
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs --set daemonset.containers.image_name=uptycs/k8sosquery:5.12.2.7 --show-only templates/daemonset.yaml
+  - it: "[image] version exactly 5.12.2.7 (boundary) -> nginx cert mounted at /etc/osquery/cert"
+    set: {daemonset.containers.image_name: uptycs/k8sosquery:5.12.2.7}
+    asserts:
+      - contains:
+          path: "spec.template.spec.containers[0].volumeMounts"
+          content: {name: nginxsecret, mountPath: /etc/osquery/cert, readOnly: true}
+
+  # Customer: newer image with a build suffix, as published in the registry.
+  # Expect:   suffix after "-" is ignored when reading the version -> new cert path.
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs --set daemonset.containers.image_name=uptycs/k8sosquery:5.23.1.28-Uptycs-Protect-202611190800 --show-only templates/daemonset.yaml
+  - it: "[image] version 5.23.1.28 with build suffix -> nginx cert mounted at /etc/osquery/cert"
+    set: {daemonset.containers.image_name: uptycs/k8sosquery:5.23.1.28-Uptycs-Protect-202611190800}
+    asserts:
+      - contains:
+          path: "spec.template.spec.containers[0].volumeMounts"
+          content: {name: nginxsecret, mountPath: /etc/osquery/cert, readOnly: true}
+
+  # Customer: still on an old image, 5.12.2.6 (one below the boundary).
+  # Expect:   nginx cert mounted at the OLD path /etc/osquery, which old images expect.
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs --set daemonset.containers.image_name=uptycs/k8sosquery:5.12.2.6 --show-only templates/daemonset.yaml
+  - it: "[image] version 5.12.2.6 (just below boundary) -> nginx cert mounted at old path /etc/osquery"
+    set: {daemonset.containers.image_name: uptycs/k8sosquery:5.12.2.6}
+    asserts:
+      - contains:
+          path: "spec.template.spec.containers[0].volumeMounts"
+          content: {name: nginxsecret, mountPath: /etc/osquery, readOnly: true}
+
+  # Customer: much newer minor version 5.13.0.0 (later parts are smaller than the boundary's).
+  # Expect:   still treated as newer than 5.12.2.7 -> new cert path.
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs --set daemonset.containers.image_name=uptycs/k8sosquery:5.13.0.0 --show-only templates/daemonset.yaml
+  - it: "[image] version 5.13.0.0 (higher minor, lower patch) -> nginx cert mounted at /etc/osquery/cert"
+    set: {daemonset.containers.image_name: uptycs/k8sosquery:5.13.0.0}
+    asserts:
+      - contains:
+          path: "spec.template.spec.containers[0].volumeMounts"
+          content: {name: nginxsecret, mountPath: /etc/osquery/cert, readOnly: true}
+
+  # ------------------------------------------------------- command / args ---
+  # Customer: does not override command/args (normal case).
+  # Expect:   no command/args in the pod, so the image's own entrypoint runs.
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs --show-only templates/daemonset.yaml
+  - it: "[command] command/args not set -> not rendered (image entrypoint is used)"
+    asserts:
+      - notExists: {path: "spec.template.spec.containers[0].command"}
+      - notExists: {path: "spec.template.spec.containers[0].args"}
+
+  # Customer: support asks them to override command and args for debugging.
+  # Expect:   command and args rendered exactly as given.
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs --set-json 'daemonset.containers.command=["/bin/sh","-c"]' --set-json 'daemonset.containers.args=["sleep 3600"]' --show-only templates/daemonset.yaml
+  - it: "[command] command and args set -> rendered exactly as given"
+    set:
+      daemonset.containers.command: ["/bin/sh", "-c"]
+      daemonset.containers.args: ["sleep 3600"]
+    asserts:
+      - equal: {path: "spec.template.spec.containers[0].command", value: ["/bin/sh", "-c"]}
+      - equal: {path: "spec.template.spec.containers[0].args", value: ["sleep 3600"]}
+
+  # --------------------------------------------------------------- probes ---
+  # Customer: default install (probes are opt-in).
+  # Expect:   no startup/liveness/readiness probes.
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs --show-only templates/daemonset.yaml
+  - it: "[probes] probes not set -> no startup, liveness or readiness probe rendered"
+    asserts:
+      - notExists: {path: "spec.template.spec.containers[0].startupProbe"}
+      - notExists: {path: "spec.template.spec.containers[0].livenessProbe"}
+      - notExists: {path: "spec.template.spec.containers[0].readinessProbe"}
+
+  # Customer: follows the Uptycs liveness-probe doc and sets all three probes.
+  # Expect:   each probe rendered exactly as given.
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs --set-json 'daemonset.containers.livenessProbe={"exec":{"command":["pgrep","osqueryd"]},"periodSeconds":30}' --show-only templates/daemonset.yaml
+  - it: "[probes] startup, liveness and readiness probes set -> all three rendered as given"
+    set:
+      daemonset.containers.startupProbe: {exec: {command: [pgrep, osqueryd]}, failureThreshold: 30}
+      daemonset.containers.livenessProbe: {exec: {command: [pgrep, osqueryd]}, periodSeconds: 30}
+      daemonset.containers.readinessProbe: {exec: {command: [pgrep, osqueryd]}, periodSeconds: 10}
+    asserts:
+      - equal: {path: "spec.template.spec.containers[0].startupProbe.failureThreshold", value: 30}
+      - equal: {path: "spec.template.spec.containers[0].livenessProbe.periodSeconds", value: 30}
+      - equal: {path: "spec.template.spec.containers[0].readinessProbe.periodSeconds", value: 10}
+
+  # ------------------------------------------------------------ dnsPolicy ---
+  # Customer: default install.
+  # Expect:   no dnsPolicy and no postStart hook (Kubernetes default DNS behaviour).
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs --show-only templates/daemonset.yaml
+  - it: "[dns] dnsPolicy not set -> no dnsPolicy and no postStart lifecycle hook"
+    asserts:
+      - notExists: {path: spec.template.spec.dnsPolicy}
+      - notExists: {path: "spec.template.spec.containers[0].lifecycle"}
+
+  # Customer: needs cluster DNS from a host-network pod (e.g. to reach an in-cluster proxy by service name).
+  # Expect:   dnsPolicy ClusterFirstWithHostNet AND a postStart hook that bind-mounts resolv.conf
+  #           into /host so osquery resolves cluster names too.
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs --set daemonset.dnsPolicy=ClusterFirstWithHostNet --show-only templates/daemonset.yaml
+  - it: "[dns] dnsPolicy=ClusterFirstWithHostNet -> dnsPolicy set and resolv.conf bind-mount postStart hook added"
+    set: {daemonset.dnsPolicy: ClusterFirstWithHostNet}
+    asserts:
+      - equal: {path: spec.template.spec.dnsPolicy, value: ClusterFirstWithHostNet}
+      - equal:
+          path: "spec.template.spec.containers[0].lifecycle.postStart.exec.command"
+          value: ["/bin/sh", "-c", "mount --bind /etc/resolv.conf /host/etc/resolv.conf"]
+
+  # Customer: sets a different dnsPolicy (Default).
+  # Expect:   dnsPolicy set, but NO resolv.conf hook (that hook is only for ClusterFirstWithHostNet).
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs --set daemonset.dnsPolicy=Default --show-only templates/daemonset.yaml
+  - it: "[dns] dnsPolicy=Default -> dnsPolicy set, no postStart hook"
+    set: {daemonset.dnsPolicy: Default}
+    asserts:
+      - equal: {path: spec.template.spec.dnsPolicy, value: Default}
+      - notExists: {path: "spec.template.spec.containers[0].lifecycle"}
+
+  # ------------------------------------------------------ env / resources ---
+  # Customer: default install.
+  # Expect:   CHROOT_DIR=/host and SOFTWARE_DIR=/opt/uptycs/osquery – osquery reads the host through these.
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs --show-only templates/daemonset.yaml
+  - it: "[env] default install -> CHROOT_DIR=/host and SOFTWARE_DIR=/opt/uptycs/osquery"
+    asserts:
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: CHROOT_DIR, value: /host}}
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: SOFTWARE_DIR, value: /opt/uptycs/osquery}}
+
+  # Customer: default install.
+  # Expect:   default CPU/memory limits and requests from values.yaml.
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs --show-only templates/daemonset.yaml
+  - it: "[resources] default install -> limits 1000m/500Mi, requests 200m/100Mi"
+    asserts:
+      - equal:
+          path: "spec.template.spec.containers[0].resources"
+          value: {limits: {cpu: 1000m, memory: 500Mi}, requests: {cpu: 200m, memory: 100Mi}}
+
+  # Customer: busy nodes, raises memory and adds ephemeral-storage (values.yaml says any resource is passed through).
+  # Expect:   whole resources map rendered as given, including ephemeral-storage.
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs --set daemonset.containers.resources.limits.memory=2Gi --set daemonset.containers.resources.limits.ephemeral-storage=1Gi --show-only templates/daemonset.yaml
+  - it: "[resources] custom memory limit + ephemeral-storage -> rendered as given"
+    set:
+      daemonset.containers.resources.limits.memory: 2Gi
+      daemonset.containers.resources.limits.ephemeral-storage: 1Gi
+    asserts:
+      - equal: {path: "spec.template.spec.containers[0].resources.limits.memory", value: 2Gi}
+      - equal: {path: "spec.template.spec.containers[0].resources.limits.ephemeral-storage", value: 1Gi}
+      - equal: {path: "spec.template.spec.containers[0].resources.requests.cpu", value: 200m}
+
+  # -------------------------------------------------------------- volumes ---
+  # Customer: default install.
+  # Expect:   host root mounted read-only at /host; osquery work dir read-write; secrets mounted.
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs --show-only templates/daemonset.yaml
+  - it: "[volumes] default install -> host / read-only at /host, osquery dir read-write, secrets mounted"
+    asserts:
+      - contains: {path: "spec.template.spec.containers[0].volumeMounts", content: {name: host, mountPath: /host, readOnly: true}}
+      - contains: {path: "spec.template.spec.containers[0].volumeMounts", content: {name: osquery, mountPath: /host/opt/uptycs/osquery, readOnly: false}}
+      - contains: {path: "spec.template.spec.containers[0].volumeMounts", content: {name: secret, mountPath: /etc/osquery/secrets}}
+      - contains: {path: spec.template.spec.volumes, content: {name: host, hostPath: {path: /}}}
+      - contains: {path: spec.template.spec.volumes, content: {name: secret, secret: {secretName: uptycs-secret}}}
+      - contains: {path: spec.template.spec.volumes, content: {name: nginxsecret, secret: {secretName: nginx-secret, optional: false}}}
+
+  # Customer: marks a secret volume optional and adds a mount with mountPropagation.
+  # Expect:   optional and mountPropagation are passed through.
+  # Repro:    see "set" below; use --set-json with the same values
+  - it: "[volumes] secret volume optional=true + mountPropagation set -> both passed through"
+    set:
+      daemonset.volumes:
+        - {name: host, hostPath: {path: /}}
+        - {name: secret, secret: {secretName: uptycs-secret, optional: true}}
+      daemonset.containers.volumeMounts:
+        - {name: host, mountPath: /host, readOnly: true, mountPropagation: HostToContainer}
+    asserts:
+      - contains: {path: spec.template.spec.volumes, content: {name: secret, secret: {secretName: uptycs-secret, optional: true}}}
+      - contains: {path: "spec.template.spec.containers[0].volumeMounts", content: {name: host, mountPath: /host, readOnly: true, mountPropagation: HostToContainer}}

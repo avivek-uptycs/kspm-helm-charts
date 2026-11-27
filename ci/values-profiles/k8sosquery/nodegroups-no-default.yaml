@@ -1,0 +1,17 @@
+# Setup: node groups only (default DaemonSet turned off) with a catch-all group
+# for every node not matched by another group.
+uptycsCloud: ci.uptycs.example
+daemonset:
+  containers:
+    image_name: uptycs/k8sosquery:9.9.9.9
+  nodeGroups:
+    enabled: true
+    disableDefault: true
+    groups:
+    - name: catchall
+    - name: large
+      nodeSelector:
+        node-type: large
+      resources:
+        limits:
+          memory: 1000Mi

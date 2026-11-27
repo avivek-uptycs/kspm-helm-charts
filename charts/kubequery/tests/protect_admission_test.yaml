@@ -1,0 +1,252 @@
+# =============================================================================
+# kubequery – Uptycs Protect admission controllers (image admission + Gatekeeper)
+# templates/validating-webhooks.yaml, service-webhook*.yaml, templates.gatekeeper.sh_constrainttemplate.yaml,
+# configmap.yaml (flags), NOTES.txt
+#
+# Rule (values.yaml): admission controllers need Protect ON (uptycsProtectDisabled: false). Each one
+# is then switched on separately:
+#   image admission  -> disable_image_admission_controller: false -> webhook + Service "kubequery-webhook"
+#   Gatekeeper       -> disable_gatekeeper_controller: false      -> webhook + Service "kubequery-webhook-gatekeeper"
+#                                                                  + Gatekeeper ConstraintTemplate CRD
+# Each test: Customer = situation, Expect = required result + why, Repro = command to see it yourself.
+# Common settings (add to every Repro): --set isAgentless=false --set deployment.spec.hostname=ci-cluster
+#   --set deployment.spec.containers.image_name=uptycs/uptycs-kubequery:9.9.9
+# =============================================================================
+suite: "kubequery | Protect admission controllers"
+templates:
+  - templates/validating-webhooks.yaml
+  - templates/service-webhook.yaml
+  - templates/service-webhook-gatekeeper.yaml
+  - templates/templates.gatekeeper.sh_constrainttemplate.yaml
+  - templates/configmap.yaml
+  - templates/NOTES.txt
+release: {name: kubequery, namespace: kubequery}
+set:
+  uptycsCloud: acme.uptycs.io
+  isAgentless: false
+  deployment.spec.hostname: ci-cluster
+  deployment.spec.containers.image_name: uptycs/uptycs-kubequery:9.9.9
+tests:
+  # ------------------------------------------------------------ Protect off ---
+  # Customer: Protect disabled, but turns both admission controllers on by mistake.
+  # Expect:   NO webhooks, NO webhook Services, NO Gatekeeper CRD – admission needs Protect.
+  # Repro:    helm template kubequery charts/kubequery -n kubequery <common> --set uptycsProtectDisabled=true --set admissionControllerParameters.disable_image_admission_controller=false --set admissionControllerParameters.disable_gatekeeper_controller=false
+  - it: "[protect-off] Protect disabled + both controllers 'on' by mistake -> NO webhooks, Services or CRD"
+    set:
+      uptycsProtectDisabled: true
+      admissionControllerParameters.disable_image_admission_controller: false
+      admissionControllerParameters.disable_gatekeeper_controller: false
+    asserts:
+      - containsDocument: {kind: ValidatingWebhookConfiguration, apiVersion: admissionregistration.k8s.io/v1, any: true}
+        not: true
+        template: templates/validating-webhooks.yaml
+      - hasDocuments: {count: 0}
+        template: templates/service-webhook.yaml
+      - hasDocuments: {count: 0}
+        template: templates/service-webhook-gatekeeper.yaml
+      - hasDocuments: {count: 0}
+        template: templates/templates.gatekeeper.sh_constrainttemplate.yaml
+
+  # Customer: Protect disabled.
+  # Expect:   the webhook TLS Secret is still created (the Deployment always mounts it; without it the pod won't start).
+  # Repro:    helm template kubequery charts/kubequery -n kubequery <common> --set uptycsProtectDisabled=true --show-only templates/validating-webhooks.yaml
+  - it: "[protect-off] Protect disabled -> webhook TLS Secret still created (pod always mounts it)"
+    template: templates/validating-webhooks.yaml
+    set: {uptycsProtectDisabled: true}
+    asserts:
+      - containsDocument: {kind: Secret, apiVersion: v1, name: webhook-server-tls, any: true}
+
+  # Customer: Protect ON, but leaves both controllers at default (disabled).
+  # Expect:   no webhooks – each controller must be switched on explicitly.
+  # Repro:    helm template kubequery charts/kubequery -n kubequery <common> --set uptycsProtectDisabled=false
+  - it: "[protect-on] Protect on, controllers left at default (disabled) -> NO webhooks or Services"
+    set: {uptycsProtectDisabled: false}
+    asserts:
+      - containsDocument: {kind: ValidatingWebhookConfiguration, apiVersion: admissionregistration.k8s.io/v1, any: true}
+        not: true
+        template: templates/validating-webhooks.yaml
+      - hasDocuments: {count: 0}
+        template: templates/service-webhook.yaml
+      - hasDocuments: {count: 0}
+        template: templates/service-webhook-gatekeeper.yaml
+
+  # -------------------------------------------------------- image admission ---
+  # Customer: Protect on, image admission controller only.
+  # Expect:   webhook + Service "kubequery-webhook" only; NO Gatekeeper webhook/Service/CRD.
+  # Repro:    helm template kubequery charts/kubequery -n kubequery <common> --set uptycsProtectDisabled=false --set admissionControllerParameters.disable_image_admission_controller=false
+  - it: "[image-admission] only image admission on -> kubequery-webhook + Service only, no Gatekeeper parts"
+    set:
+      uptycsProtectDisabled: false
+      admissionControllerParameters.disable_image_admission_controller: false
+    asserts:
+      - containsDocument: {kind: ValidatingWebhookConfiguration, apiVersion: admissionregistration.k8s.io/v1, name: kubequery-webhook, any: true}
+        template: templates/validating-webhooks.yaml
+      - containsDocument: {kind: ValidatingWebhookConfiguration, apiVersion: admissionregistration.k8s.io/v1, name: kubequery-webhook-gatekeeper, any: true}
+        not: true
+        template: templates/validating-webhooks.yaml
+      - hasDocuments: {count: 1}
+        template: templates/service-webhook.yaml
+      - hasDocuments: {count: 0}
+        template: templates/service-webhook-gatekeeper.yaml
+      - hasDocuments: {count: 0}
+        template: templates/templates.gatekeeper.sh_constrainttemplate.yaml
+
+  # Customer: image admission on.
+  # Expect:   webhook checks pods/deployments/daemonsets/... on CREATE/UPDATE, calls the kubequery-webhook
+  #           Service at /validate, and uses failurePolicy Ignore – if kubequery is down, the
+  #           customer's deployments must NOT be blocked.
+  # Repro:    (same command as above) --show-only templates/validating-webhooks.yaml
+  - it: "[image-admission] webhook -> checks workloads on CREATE/UPDATE, failurePolicy Ignore (never blocks cluster if kubequery is down)"
+    template: templates/validating-webhooks.yaml
+    documentSelector: {path: metadata.name, value: kubequery-webhook}
+    set:
+      uptycsProtectDisabled: false
+      admissionControllerParameters.disable_image_admission_controller: false
+    asserts:
+      - equal: {path: "webhooks[0].failurePolicy", value: Ignore}
+      - equal: {path: "webhooks[0].clientConfig.service", value: {name: kubequery-webhook, namespace: kubequery, path: /validate}}
+      - equal: {path: "webhooks[0].name", value: kubequery-webhook.kubequery.svc}
+      - equal: {path: "webhooks[0].rules[0].operations", value: [CREATE, UPDATE]}
+      - equal: {path: "webhooks[0].rules[0].resources", value: [pods, deployments, daemonsets, replicasets, statefulsets, jobs, cronjobs]}
+
+  # Customer: image admission on.
+  # Expect:   Service kubequery-webhook forwards port 443 to the pod's webhook-api port (8443).
+  # Repro:    (same command as above) --show-only templates/service-webhook.yaml
+  - it: "[image-admission] Service kubequery-webhook -> port 443 to webhook-api, selects app=kubequery"
+    template: templates/service-webhook.yaml
+    set:
+      uptycsProtectDisabled: false
+      admissionControllerParameters.disable_image_admission_controller: false
+    asserts:
+      - equal: {path: spec.ports, value: [{port: 443, targetPort: webhook-api}]}
+      - equal: {path: spec.selector, value: {app: kubequery}}
+
+  # ------------------------------------------------------------- Gatekeeper ---
+  # Customer: Protect on, Gatekeeper controller only.
+  # Expect:   Gatekeeper webhook + Service + ConstraintTemplate CRD; NO image-admission webhook/Service.
+  # Repro:    helm template kubequery charts/kubequery -n kubequery <common> --set uptycsProtectDisabled=false --set admissionControllerParameters.disable_gatekeeper_controller=false
+  - it: "[gatekeeper] only Gatekeeper on -> gatekeeper webhook + Service + CRD, no image-admission parts"
+    set:
+      uptycsProtectDisabled: false
+      admissionControllerParameters.disable_gatekeeper_controller: false
+    asserts:
+      - containsDocument: {kind: ValidatingWebhookConfiguration, apiVersion: admissionregistration.k8s.io/v1, name: kubequery-webhook-gatekeeper, any: true}
+        template: templates/validating-webhooks.yaml
+      - containsDocument: {kind: ValidatingWebhookConfiguration, apiVersion: admissionregistration.k8s.io/v1, name: kubequery-webhook, any: true}
+        not: true
+        template: templates/validating-webhooks.yaml
+      - hasDocuments: {count: 1}
+        template: templates/service-webhook-gatekeeper.yaml
+      - hasDocuments: {count: 0}
+        template: templates/service-webhook.yaml
+      - containsDocument: {kind: CustomResourceDefinition, apiVersion: apiextensions.k8s.io/v1, name: constrainttemplates.templates.gatekeeper.sh}
+        template: templates/templates.gatekeeper.sh_constrainttemplate.yaml
+
+  # Customer: Gatekeeper on.
+  # Expect:   webhook calls kubequery-webhook-gatekeeper at /v1/admit, failurePolicy Ignore, and skips
+  #           namespaces labelled admission.gatekeeper.sh/ignore (so system namespaces can opt out).
+  # Repro:    (same command as above) --show-only templates/validating-webhooks.yaml
+  - it: "[gatekeeper] webhook -> /v1/admit, failurePolicy Ignore, skips namespaces labelled admission.gatekeeper.sh/ignore"
+    template: templates/validating-webhooks.yaml
+    documentSelector: {path: metadata.name, value: kubequery-webhook-gatekeeper}
+    set:
+      uptycsProtectDisabled: false
+      admissionControllerParameters.disable_gatekeeper_controller: false
+    asserts:
+      - equal: {path: "webhooks[0].failurePolicy", value: Ignore}
+      - equal: {path: "webhooks[0].clientConfig.service", value: {name: kubequery-webhook-gatekeeper, namespace: kubequery, path: /v1/admit}}
+      - equal: {path: "webhooks[0].name", value: kubequery-webhook-gatekeeper.kubequery.svc}
+      - equal: {path: "webhooks[0].namespaceSelector.matchExpressions", value: [{key: admission.gatekeeper.sh/ignore, operator: DoesNotExist}]}
+
+  # Customer: both controllers on.
+  # Expect:   both webhooks and both Services.
+  # Repro:    helm template kubequery charts/kubequery -n kubequery -f ci/values-profiles/kubequery/protect-admission.yaml
+  - it: "[both] image admission + Gatekeeper on -> 2 webhooks and 2 Services"
+    set:
+      uptycsProtectDisabled: false
+      admissionControllerParameters.disable_image_admission_controller: false
+      admissionControllerParameters.disable_gatekeeper_controller: false
+    asserts:
+      - containsDocument: {kind: ValidatingWebhookConfiguration, apiVersion: admissionregistration.k8s.io/v1, name: kubequery-webhook, any: true}
+        template: templates/validating-webhooks.yaml
+      - containsDocument: {kind: ValidatingWebhookConfiguration, apiVersion: admissionregistration.k8s.io/v1, name: kubequery-webhook-gatekeeper, any: true}
+        template: templates/validating-webhooks.yaml
+      - hasDocuments: {count: 1}
+        template: templates/service-webhook.yaml
+      - hasDocuments: {count: 1}
+        template: templates/service-webhook-gatekeeper.yaml
+
+  # Customer: installs into their own namespace "security" with both controllers on.
+  # Expect:   webhooks point to the Services in "security" – a wrong namespace means the API server
+  #           can't reach the webhook.
+  # Repro:    helm template kubequery charts/kubequery -n security -f ci/values-profiles/kubequery/protect-admission.yaml --show-only templates/validating-webhooks.yaml
+  - it: "[both] helm install -n security -> webhooks call Services in namespace security"
+    template: templates/validating-webhooks.yaml
+    release: {namespace: security}
+    set:
+      uptycsProtectDisabled: false
+      admissionControllerParameters.disable_image_admission_controller: false
+      admissionControllerParameters.disable_gatekeeper_controller: false
+    asserts:
+      - equal: {path: "webhooks[0].clientConfig.service.namespace", value: security}
+        documentSelector: {path: metadata.name, value: kubequery-webhook}
+      - equal: {path: "webhooks[0].name", value: kubequery-webhook.security.svc}
+        documentSelector: {path: metadata.name, value: kubequery-webhook}
+      - equal: {path: "webhooks[0].clientConfig.service.namespace", value: security}
+        documentSelector: {path: metadata.name, value: kubequery-webhook-gatekeeper}
+
+  # ------------------------------------------------------- config flags ---
+  # Customer: both controllers on with a custom image security policy and PSPs.
+  # Expect:   kubequery is told the same thing via flags (otherwise webhooks exist but kubequery
+  #           doesn't enforce): controllers =false, policy name passed, psp =false.
+  # Repro:    helm template kubequery charts/kubequery -n kubequery -f ci/values-profiles/kubequery/protect-admission.yaml --show-only templates/configmap.yaml
+  - it: "[flags] controllers on + policy acme_policy -> flags disable_*=false and image_security_policy=acme_policy"
+    template: templates/configmap.yaml
+    set:
+      uptycsProtectDisabled: false
+      admissionControllerParameters.disable_image_admission_controller: false
+      admissionControllerParameters.disable_gatekeeper_controller: false
+      admissionControllerParameters.disable_gatekeeper_controller_psp: false
+      admissionControllerParameters.image_security_policy: acme_policy
+    asserts:
+      - matchRegex: {path: "data[\"kubequery.flags\"]", pattern: "--disable_image_admission_controller=false"}
+      - matchRegex: {path: "data[\"kubequery.flags\"]", pattern: "--disable_gatekeeper_controller=false"}
+      - matchRegex: {path: "data[\"kubequery.flags\"]", pattern: "--disable_gatekeeper_controller_psp=false"}
+      - matchRegex: {path: "data[\"kubequery.flags\"]", pattern: "--image_security_policy=acme_policy"}
+
+  # Customer: default (controllers off).
+  # Expect:   flags say disable_*=true.
+  # Repro:    helm template kubequery charts/kubequery -n kubequery <common> --set uptycsProtectDisabled=true --show-only templates/configmap.yaml
+  - it: "[flags] default (controllers off) -> flags disable_image_admission_controller=true, disable_gatekeeper_controller=true"
+    template: templates/configmap.yaml
+    set: {uptycsProtectDisabled: true}
+    asserts:
+      - matchRegex: {path: "data[\"kubequery.flags\"]", pattern: "--disable_image_admission_controller=true"}
+      - matchRegex: {path: "data[\"kubequery.flags\"]", pattern: "--disable_gatekeeper_controller=true"}
+
+  # ----------------------------------------------------- install message ---
+  # Customer: reads the message after helm install with Protect + both controllers, no policy name.
+  # Expect:   says Protect Enabled, both controllers Enabled, policy = uptycs_default_image_security_policy.
+  # Repro:    helm install --dry-run kubequery charts/kubequery -n kubequery <common> --set uptycsProtectDisabled=false --set admissionControllerParameters.disable_image_admission_controller=false --set admissionControllerParameters.disable_gatekeeper_controller=false
+  - it: "[notes] Protect + both controllers, no policy -> message shows Enabled and default image security policy"
+    template: templates/NOTES.txt
+    set:
+      uptycsProtectDisabled: false
+      admissionControllerParameters.disable_image_admission_controller: false
+      admissionControllerParameters.disable_gatekeeper_controller: false
+    asserts:
+      - matchRegexRaw: {pattern: "Uptycs Protect: Enabled"}
+      - matchRegexRaw: {pattern: "Image Admission Controller: Enabled"}
+      - matchRegexRaw: {pattern: "Gatekeeper Admission Controller: Enabled"}
+      - matchRegexRaw: {pattern: "Image Security Policy: uptycs_default_image_security_policy"}
+
+  # Customer: reads the install message with Protect off.
+  # Expect:   says Protect Disabled, controllers Disabled, "No Policy Configured".
+  # Repro:    helm install --dry-run kubequery charts/kubequery -n kubequery <common> --set uptycsProtectDisabled=true
+  - it: "[notes] Protect off -> message shows Protect Disabled and 'No Policy Configured'"
+    template: templates/NOTES.txt
+    set: {uptycsProtectDisabled: true}
+    asserts:
+      - matchRegexRaw: {pattern: "Uptycs Protect: Disabled"}
+      - matchRegexRaw: {pattern: "Image Admission Controller: Disabled"}
+      - matchRegexRaw: {pattern: "Image Security Policy: No Policy Configured"}

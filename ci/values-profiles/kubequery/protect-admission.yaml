@@ -1,0 +1,28 @@
+# Setup: customer with Protect on, image admission + Gatekeeper admission controllers
+# (validating webhooks). Also covers: priorityClass, tolerations, host network.
+uptycsCloud: ci.uptycs.example
+isAgentless: false
+uptycsProtectDisabled: false
+deployment:
+  spec:
+    hostname: ci-cluster
+    hostNetwork: true
+    priorityClassName: ci-high-priority
+    tolerations:
+    - key: install-kubequery
+      operator: Equal
+      value: "true"
+      effect: NoSchedule
+    containers:
+      image_name: uptycs/uptycs-kubequery:9.9.9
+admissionControllerParameters:
+  disable_image_admission_controller: false
+  image_security_policy: uptycs_default_image_security_policy
+  disable_gatekeeper_controller: false
+  disable_gatekeeper_controller_psp: false
+  gatekeeper_audit_interval: 60
+webhook:
+  caBundle: Q0ktVEVTVC1DQQ==
+webhookServerTLS:
+  crt: Q0ktVEVTVC1DUlQ=
+  key: Q0ktVEVTVC1LRVk=

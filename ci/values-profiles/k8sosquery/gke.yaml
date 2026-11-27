@@ -1,0 +1,6 @@
+# Setup: customer on Google GKE (standard). Base file: gke-values.yaml.
+uptycsCloud: ci.uptycs.example
+isGKEAutopilot: false
+daemonset:
+  containers:
+    image_name: uptycs/k8sosquery:9.9.9.9

@@ -1,0 +1,17 @@
+# Setup: customer on AWS EKS using IRSA (IAM role on the service account) and EKS audit logs.
+uptycsCloud: ci.uptycs.example
+isAgentless: false
+uptycsProtectDisabled: true
+cloudProvider: EKS
+IRSA: arn:aws:iam::000000000000:role/ci-kubequery
+deployment:
+  spec:
+    hostname: ci-cluster
+    containers:
+      image_name: uptycs/uptycs-kubequery:9.9.9
+auditLogDetections:
+  eks:
+    disable_audit: false
+    eks_log_group: /aws/eks/ci-cluster/cluster
+    eks_log_stream: kube-apiserver-audit
+    eks_log_region: us-east-1

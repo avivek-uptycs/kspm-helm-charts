@@ -1,0 +1,3 @@
+# local caches of CI scripts (kubeconform schemas)
+.cache/
+ci-results/

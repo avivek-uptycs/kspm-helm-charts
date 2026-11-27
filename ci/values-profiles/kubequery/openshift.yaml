@@ -1,0 +1,13 @@
+# Setup: customer on Red Hat OpenShift (detected via --api-versions, see profiles.yaml).
+# Also covers: customer-provided nginx certificates.
+uptycsCloud: ci.uptycs.example
+isAgentless: false
+uptycsProtectDisabled: true
+cloudProvider: Openshift
+deployment:
+  spec:
+    hostname: ci-cluster
+    containers:
+      image_name: uptycs/uptycs-kubequery:9.9.9
+secrets:
+  createNginxSecret: false

@@ -1,0 +1,194 @@
+#!/usr/bin/env bash
+# =============================================================================
+# Tests for ci/scripts/pr-checks.sh and the Jenkinsfile that calls it (C1 – PR pipeline)
+#
+# The "customer" is a developer whose PR is checked by Jenkins: they must see EVERY failing check in
+# one build, know which stage failed, and get a command to reproduce it. Every test copies the repo to
+# a temp folder, makes ONE change, runs the script there and checks exit code + message.
+# Your working copy is never touched.
+#
+# Run (from the repo root; run ci/scripts/validate-schemas.sh once first so the schema cache is warm):
+#   docker run --rm --network=host -u $(id -u):$(id -g) -v $PWD:/workspace bparekhuptycs/kspm:helm-ci-tools-1.0 \
+#     ci/scripts/tests/pr-checks_test.sh
+# Run one test:  add a part of its name as argument, e.g.  ... pr-checks_test.sh "usage"
+#
+# Each test: Situation = what happened, Expect = what the pipeline must do + why, Repro = by hand.
+# =============================================================================
+set -uo pipefail
+REPO=$(pwd)
+[ -f "$REPO/ci/scripts/pr-checks.sh" ] || { echo "ERROR: run from the repo root" >&2; exit 2; }
+FILTER=${1:-}
+PASS=0; FAILN=0; FAILED=()
+CHECK="ci/scripts/pr-checks.sh"
+
+# ---------------------------------------------------------------- helpers ---
+fresh_copy() {
+  WORK=$(mktemp -d)
+  tar -C "$REPO" --exclude=./.git --exclude=./.debug --exclude=./ci-results -cf - . | tar -C "$WORK" -xf -
+  cd "$WORK" || exit 1
+}
+run_check() { OUT=$(env "${ENVV[@]}" "$CHECK" "$@" 2>&1); RC=$?; }
+ENVV=(K8S_VERSIONS=1.33.0)          # one version keeps the tests fast; both versions are tested in validate-schemas_test.sh
+want_rc()        { [ "$RC" = "$1" ] || ERR+="  - exit code: expected $1, got $RC"$'\n'; }
+want_text()      { grep -qF -- "$1" <<<"$OUT" || ERR+="  - message should contain: $1"$'\n'; }
+want_no_text()   { ! grep -qF -- "$1" <<<"$OUT" || ERR+="  - message must NOT contain: $1"$'\n'; }
+want_summary()   { grep -qE "^  $1 +$2\$" <<<"$OUT" || ERR+="  - summary should show: $1 $2"$'\n'; }
+fail_if()        { ERR+="  - $1"$'\n'; }
+replace_first()  { local n; n=$(grep -n -m1 -F -- "$2" "$1" | cut -d: -f1)
+                   [ -n "$n" ] || { fail_if "test setup: '$2' not found in $1"; return 1; }
+                   sed -i "${n}s|$2|$3|" "$1"; }
+
+t() {
+  local name=$1 repro=$2 fn=$3
+  [ -n "$FILTER" ] && [[ "$name" != *"$FILTER"* ]] && return
+  ERR=""; OUT=""; RC=""
+  fresh_copy; "$fn"; cd "$REPO" || exit 1; rm -rf "$WORK"
+  if [ -z "$ERR" ]; then
+    PASS=$((PASS + 1)); echo "PASS  $name"
+  else
+    FAILN=$((FAILN + 1)); FAILED+=("$name")
+    echo "FAIL  $name"; printf '%s' "$ERR"; echo "  Repro: $repro"
+    echo "  Output (last 25 lines):"; tail -25 <<<"$OUT" | sed 's/^/    | /'
+  fi
+}
+
+# ================================================================ POSITIVE ===
+
+# Situation: PR that does not break anything.
+# Expect:    every stage PASSED, summary lists all 4, a log per stage for Jenkins to archive.
+test_all_pass() {
+  run_check all
+  want_rc 0; want_text "ALL PR CHECKS PASSED"
+  for s in lint unit snapshots schemas; do
+    want_summary "$s" PASSED
+    [ -s "ci-results/$s.log" ] || fail_if "ci-results/$s.log missing or empty"
+  done
+}
+t "[pr] clean PR -> all 4 stages PASSED, summary shown, ci-results/<stage>.log written" \
+  "ci/scripts/pr-checks.sh all" test_all_pass
+
+# Situation: Jenkins runs one stage (what the Jenkinsfile does).
+# Expect:    only that stage runs and only its log is written.
+test_one_stage() {
+  run_check lint
+  want_rc 0; want_text "STAGE lint: PASSED"; want_no_text "== unit"; want_no_text "summary"
+  [ -f ci-results/lint.log ] || fail_if "ci-results/lint.log missing"
+  [ ! -e ci-results/unit.log ] || fail_if "unit.log written although only lint ran"
+}
+t "[pr] stage 'lint' only -> runs lint only, writes only ci-results/lint.log" \
+  "ci/scripts/pr-checks.sh lint" test_one_stage
+
+# Situation: lint must cover every values file customers start from (values.yaml AND gke-values.yaml).
+# Expect:    one helm lint per chart and base values file in profiles.yaml.
+test_lint_all_bases() {
+  run_check lint
+  want_text "helm lint --strict charts/k8sosquery -f charts/k8sosquery/values.yaml"
+  want_text "helm lint --strict charts/k8sosquery -f charts/k8sosquery/gke-values.yaml"
+  want_text "helm lint --strict charts/kubequery -f charts/kubequery/values.yaml"
+}
+t "[pr][lint] lint runs for k8sosquery values.yaml + gke-values.yaml and kubequery values.yaml" \
+  "ci/scripts/pr-checks.sh lint | grep 'helm lint'" test_lint_all_bases
+
+# Situation: Jenkins archives logs from another folder.
+# Expect:    RESULTS_DIR is respected.
+test_results_dir() {
+  ENVV=(K8S_VERSIONS=1.33.0 RESULTS_DIR=out/logs); run_check lint
+  ENVV=(K8S_VERSIONS=1.33.0)
+  want_rc 0; [ -f out/logs/lint.log ] || fail_if "out/logs/lint.log missing"
+}
+t "[pr] RESULTS_DIR=out/logs -> log written to out/logs/lint.log" \
+  "RESULTS_DIR=out/logs ci/scripts/pr-checks.sh lint" test_results_dir
+
+# ================================================================ NEGATIVE ===
+
+# Situation: Chart.yaml version is not SemVer (would break the chart release).
+# Expect:    lint FAILED, and the other stages STILL RUN so the developer sees everything in one build.
+test_lint_fails_others_run() {
+  replace_first charts/kubequery/Chart.yaml 'version:' 'version: not-semver #'
+  run_check all
+  want_rc 1; want_text "STAGE lint: FAILED"; want_summary lint FAILED
+  for s in unit snapshots schemas; do want_text "================================================================ $s"; done
+  want_text "PR CHECKS FAILED"; want_text "Repro: docker run"; want_text "pr-checks.sh lint"
+}
+t "[pr][lint] kubequery Chart.yaml version 'not-semver' -> lint FAILED, other stages still run, Repro shown" \
+  "set 'version: not-semver' in charts/kubequery/Chart.yaml, run ci/scripts/pr-checks.sh all" test_lint_fails_others_run
+
+# Situation: template change breaks a feature a unit test protects (Protect sidecar removed).
+# Expect:    unit FAILED; overall exit 1; summary names the stage.
+test_unit_fails() {
+  sed -i 's/app: kubequery/app: kq/' charts/kubequery/templates/deployment.yaml
+  run_check unit
+  want_rc 1; want_text "STAGE unit: FAILED"; want_text "pr-checks.sh unit"
+}
+t "[pr][unit] kubequery Deployment label app: kubequery -> kq -> unit FAILED with Repro" \
+  "replace 'app: kubequery' with 'app: kq' in charts/kubequery/templates/deployment.yaml, run ci/scripts/pr-checks.sh unit" test_unit_fails
+
+# Situation: default memory limit changed without updating snapshots.
+# Expect:    snapshots FAILED (output changed), the stages before it still PASSED.
+test_snapshots_fail() {
+  replace_first charts/k8sosquery/values.yaml 'memory: 500Mi' 'memory: 600Mi'
+  run_check all
+  want_rc 1; want_summary lint PASSED; want_summary snapshots FAILED; want_text "600Mi"
+}
+t "[pr][snapshots] k8sosquery memory 500Mi->600Mi without --update -> snapshots FAILED, lint PASSED" \
+  "change the first 'memory: 500Mi' in charts/k8sosquery/values.yaml, run ci/scripts/pr-checks.sh all" test_snapshots_fail
+
+# Situation: misspelled field that only Kubernetes would reject.
+# Expect:    schemas FAILED with the field name.
+test_schemas_fail() {
+  replace_first charts/kubequery/templates/deployment.yaml 'replicas: 1' 'replica: 1'
+  run_check schemas
+  want_rc 1; want_text "STAGE schemas: FAILED"; want_text "additional properties 'replica' not allowed"
+}
+t "[pr][schemas] kubequery 'replicas' misspelled 'replica' -> schemas FAILED naming the field" \
+  "change 'replicas: 1' to 'replica: 1' in charts/kubequery/templates/deployment.yaml, run ci/scripts/pr-checks.sh schemas" test_schemas_fail
+
+# Situation: K8S_VERSIONS from the Jenkins parameter reaches the schema stage.
+# Expect:    a bad value fails the schema stage (it is not silently replaced by the default).
+test_k8s_versions_passed_through() {
+  ENVV=(K8S_VERSIONS=1.33); run_check schemas
+  ENVV=(K8S_VERSIONS=1.33.0)
+  want_rc 2; want_text "'1.33' is not a full version"
+}
+t "[pr][schemas] K8S_VERSIONS=1.33 -> schema stage stops with exit 2 'not a full version'" \
+  "K8S_VERSIONS=1.33 ci/scripts/pr-checks.sh schemas" test_k8s_versions_passed_through
+
+# ==================================================== SETUP / USAGE ERRORS ===
+
+test_no_argument()   { run_check;                want_rc 2; want_text "Usage:"; }
+test_unknown_stage() { run_check deploy;         want_rc 2; want_text "unknown stage 'deploy'"; want_text "Usage:"; }
+test_two_arguments() { run_check lint unit;      want_rc 2; want_text "Usage:"; }
+test_wrong_folder()  { cd ci || return; OUT=$(scripts/pr-checks.sh all 2>&1); RC=$?; cd ..
+                       want_rc 2; want_text "run from the repo root"; }
+t "[pr][usage] no argument -> exit 2 with usage"                     "ci/scripts/pr-checks.sh"            test_no_argument
+t "[pr][usage] unknown stage 'deploy' -> exit 2 'unknown stage'"     "ci/scripts/pr-checks.sh deploy"     test_unknown_stage
+t "[pr][usage] two stages 'lint unit' -> exit 2 with usage"          "ci/scripts/pr-checks.sh lint unit"  test_two_arguments
+t "[pr][usage] started from ci/ -> exit 2 'run from the repo root'"  "cd ci && scripts/pr-checks.sh all"  test_wrong_folder
+
+# ================================================================ JENKINSFILE ===
+
+# Situation: someone adds a stage to pr-checks.sh but forgets the Jenkinsfile (or the other way round).
+# Expect:    this test fails – Jenkins must run exactly the stages the script defines.
+test_jenkinsfile_stages_match() {
+  script_stages=$(sed -n 's/^STAGES="\(.*\)"/\1/p' "$CHECK" | tr ' ' '\n' | sort)
+  jenkins_stages=$(grep -o "prCheck('[a-z]*')" Jenkinsfile | sed "s/prCheck('\(.*\)')/\1/" | sort)
+  [ "$script_stages" = "$jenkins_stages" ] || fail_if "script stages [$(echo $script_stages)] != Jenkinsfile stages [$(echo $jenkins_stages)]"
+}
+t "[pr][jenkinsfile] Jenkinsfile runs exactly the stages pr-checks.sh defines (lint unit snapshots schemas)" \
+  "compare STAGES= in ci/scripts/pr-checks.sh with prCheck('...') in Jenkinsfile" test_jenkinsfile_stages_match
+
+# Situation: a failing stage must not stop the build before the other checks ran.
+# Expect:    every prCheck runs inside catchError, and logs are archived even on failure (post always).
+test_jenkinsfile_keeps_going() {
+  grep -q "catchError(buildResult: 'FAILURE', stageResult: 'FAILURE')" Jenkinsfile || fail_if "prCheck is not wrapped in catchError"
+  grep -A2 "always {" Jenkinsfile | grep -q "archiveArtifacts artifacts: 'ci-results/\*.log'" || fail_if "logs not archived in post { always }"
+  grep -q -- '-e K8S_VERSIONS' Jenkinsfile || fail_if "K8S_VERSIONS parameter not passed into the tool container"
+  grep -q "timeout(time:" Jenkinsfile || fail_if "no build timeout – a hung download could block the agent"
+}
+t "[pr][jenkinsfile] failing stage -> marked red, later stages still run, logs archived, K8S_VERSIONS passed, timeout set" \
+  "grep -n 'catchError\\|archiveArtifacts\\|K8S_VERSIONS\\|timeout' Jenkinsfile" test_jenkinsfile_keeps_going
+
+# ================================================================= SUMMARY ===
+echo
+echo "PR check tests: $PASS passed, $FAILN failed, $((PASS + FAILN)) total"
+if [ "$FAILN" -gt 0 ]; then printf '  failed: %s\n' "${FAILED[@]}"; exit 1; fi

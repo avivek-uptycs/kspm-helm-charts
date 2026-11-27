@@ -1,0 +1,122 @@
+# =============================================================================
+# kubequery – NOTES.txt (the summary printed after "helm install" / "helm upgrade")
+# The customer reads this to confirm the install did what they asked. A wrong line here makes them
+# believe a feature is on when it is off (or the other way round).
+# Not covered by snapshots: "helm template" does not print NOTES.txt.
+# Each test: Customer = situation, Expect = required line + why, Repro = command to see it yourself.
+# Repro note: NOTES are only shown by install/upgrade, so use a dry run against any cluster:
+#   helm install kubequery charts/kubequery -n kubequery --dry-run <flags>      (last part of the output)
+# Common settings (add to every Repro): --set uptycsCloud=acme.uptycs.io --set uptycsProtectDisabled=true
+#   --set deployment.spec.hostname=ci-cluster
+# =============================================================================
+suite: "kubequery | NOTES.txt after install"
+release: {name: kubequery, namespace: kubequery}
+templates: [templates/NOTES.txt]
+set:
+  uptycsCloud: acme.uptycs.io
+  uptycsProtectDisabled: true
+  isAgentless: false
+  deployment.spec.hostname: ci-cluster
+  deployment.spec.containers.image_name: uptycs/uptycs-kubequery:9.9.9
+tests:
+  # ------------------------------------------------------------- cluster name ---
+  # Customer: sets the cluster name ci-cluster.
+  # Expect:   NOTES confirm the name – this is the name they will search for in the Uptycs UI.
+  # Repro:    helm install kubequery charts/kubequery -n kubequery --dry-run <common>
+  - it: "[notes] cluster name ci-cluster set -> 'Cluster Name used: ci-cluster'"
+    asserts:
+      - matchRegexRaw: {pattern: "Cluster Name used: ci-cluster\n"}
+
+  # Customer: leaves the cluster name as the placeholder _UPTYCS_CLUSTER_NAME_.
+  # Expect:   NOTES show the generated name <tenant with dashes>-<unix time>, so the customer knows which name
+  #           to look for in the UI.
+  # Repro:    helm install kubequery charts/kubequery -n kubequery --dry-run <common> --set deployment.spec.hostname=_UPTYCS_CLUSTER_NAME_
+  - it: "[notes] cluster name left as placeholder -> generated name 'acme-uptycs-io-<unix time>' shown"
+    set: {deployment.spec.hostname: _UPTYCS_CLUSTER_NAME_}
+    asserts:
+      - matchRegexRaw: {pattern: "Cluster Name used: acme-uptycs-io-[0-9]{10}\n"}
+
+  # ------------------------------------------------------------------ Protect ---
+  # Customer: default install, Protect off.
+  # Expect:   Protect, both admission controllers and the default PSPs reported as off; no policy.
+  # Repro:    helm install kubequery charts/kubequery -n kubequery --dry-run <common>
+  - it: "[notes] Protect off (default) -> Protect Disabled, both controllers Disabled, PSPs Not Installed, No Policy"
+    asserts:
+      - matchRegexRaw: {pattern: "Uptycs Protect: Disabled"}
+      - matchRegexRaw: {pattern: "Image Admission Controller: Disabled"}
+      - matchRegexRaw: {pattern: "Image Security Policy: No Policy Configured"}
+      - matchRegexRaw: {pattern: "Gatekeeper Admission Controller: Disabled"}
+      - matchRegexRaw: {pattern: "Default Gatekeeper Pod Security Policies: Not Installed"}
+
+  # Customer: Protect on with image admission, no policy chosen (placeholder left).
+  # Expect:   NOTES say the default policy uptycs_default_image_security_policy is used (values.yaml promise).
+  # Repro:    helm install ... --dry-run <common> --set uptycsProtectDisabled=false --set admissionControllerParameters.disable_image_admission_controller=false
+  - it: "[notes] Protect + image admission on, policy placeholder -> 'Image Security Policy: uptycs_default_image_security_policy'"
+    set:
+      uptycsProtectDisabled: false
+      admissionControllerParameters.disable_image_admission_controller: false
+    asserts:
+      - matchRegexRaw: {pattern: "Uptycs Protect: Enabled"}
+      - matchRegexRaw: {pattern: "Image Admission Controller: Enabled"}
+      - matchRegexRaw: {pattern: "Image Security Policy: uptycs_default_image_security_policy"}
+
+  # Customer: Protect on with image admission, policy set to an empty value.
+  # Expect:   empty policy also falls back to the default policy.
+  # Repro:    ... --set uptycsProtectDisabled=false --set admissionControllerParameters.disable_image_admission_controller=false --set admissionControllerParameters.image_security_policy=
+  - it: "[notes] image admission on, policy empty -> falls back to uptycs_default_image_security_policy"
+    set:
+      uptycsProtectDisabled: false
+      admissionControllerParameters.disable_image_admission_controller: false
+      admissionControllerParameters.image_security_policy: ""
+    asserts:
+      - matchRegexRaw: {pattern: "Image Security Policy: uptycs_default_image_security_policy"}
+
+  # Customer: Protect on with image admission and their own policy "acme-strict".
+  # Expect:   NOTES show acme-strict, so they can confirm the right policy is enforced.
+  # Repro:    ... --set uptycsProtectDisabled=false --set admissionControllerParameters.disable_image_admission_controller=false --set admissionControllerParameters.image_security_policy=acme-strict
+  - it: "[notes] image admission on, policy acme-strict -> 'Image Security Policy: acme-strict'"
+    set:
+      uptycsProtectDisabled: false
+      admissionControllerParameters.disable_image_admission_controller: false
+      admissionControllerParameters.image_security_policy: acme-strict
+    asserts:
+      - matchRegexRaw: {pattern: "Image Security Policy: acme-strict"}
+
+  # Customer: Protect on with Gatekeeper and the default PSPs.
+  # Expect:   Gatekeeper Enabled and PSPs Installed.
+  # Repro:    ... --set uptycsProtectDisabled=false --set admissionControllerParameters.disable_gatekeeper_controller=false --set admissionControllerParameters.disable_gatekeeper_controller_psp=false
+  - it: "[notes] Protect + Gatekeeper + PSPs on -> Gatekeeper Enabled, PSPs Installed"
+    set:
+      uptycsProtectDisabled: false
+      admissionControllerParameters.disable_gatekeeper_controller: false
+      admissionControllerParameters.disable_gatekeeper_controller_psp: false
+    asserts:
+      - matchRegexRaw: {pattern: "Gatekeeper Admission Controller: Enabled"}
+      - matchRegexRaw: {pattern: "Default Gatekeeper Pod Security Policies: Installed"}
+
+  # --------------------------------------------------------------- audit logs ---
+  # Customer: default, no audit logs.
+  # Expect:   audit detections reported Disabled.
+  # Repro:    helm install ... --dry-run <common> --set cloudProvider=EKS
+  - it: "[notes] all audit logs off, cloudProvider EKS -> 'Detections on Audit Logs for EKS platform: Disabled'"
+    set: {cloudProvider: EKS}
+    asserts:
+      - matchRegexRaw: {pattern: "Detections on Audit Logs for EKS platform: Disabled"}
+
+  # Customer: EKS with EKS audit logs on.
+  # Expect:   audit detections reported Enabled for EKS.
+  # Repro:    ... --set cloudProvider=EKS --set auditLogDetections.eks.disable_audit=false
+  - it: "[notes] EKS audit on -> 'Detections on Audit Logs for EKS platform: Enabled'"
+    set:
+      cloudProvider: EKS
+      auditLogDetections.eks.disable_audit: false
+    asserts:
+      - matchRegexRaw: {pattern: "Detections on Audit Logs for EKS platform: Enabled"}
+
+  # Customer: self-managed cluster with unmanaged-cluster audit on (only that one).
+  # Expect:   Enabled – any single audit source switched on counts.
+  # Repro:    ... --set auditLogDetections.unmanaged_cluster.disable_audit=false
+  - it: "[notes] only unmanaged-cluster audit on -> audit detections Enabled"
+    set: {auditLogDetections.unmanaged_cluster.disable_audit: false}
+    asserts:
+      - matchRegexRaw: {pattern: "Detections on Audit Logs for .*platform: Enabled"}

@@ -1,0 +1,12 @@
+# ci/
+
+Everything for the Helm chart regression automation. See `DECISIONS.md` for why things are the way they are.
+
+| Folder | What goes here | Added in |
+|---|---|---|
+| `tool-image/` | Dockerfile for the CI tool image (`bparekhuptycs/kspm:helm-ci-tools-<ver>`) | Step 2 |
+| `values-profiles/<chart>/` | Sample values files the charts are rendered and tested with | Step 4 |
+| `scripts/` | Shell scripts the Jenkins pipeline runs (`pr-checks.sh` = the PR checks) | C1 |
+| `schemas/` | Pinned schemas for non-standard kinds + known chart bugs for the schema check | B4 |
+
+The pipeline itself is `Jenkinsfile` at the repo root – setup steps in `JENKINS_SETUP.md`. Unit tests and snapshots live in `charts/<chart>/tests/`. Developer spec files live in `specs/`.

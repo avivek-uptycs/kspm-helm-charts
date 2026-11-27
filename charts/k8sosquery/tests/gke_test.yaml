@@ -1,0 +1,81 @@
+# =============================================================================
+# k8sosquery – Google GKE and GKE Autopilot
+# GKE nodes use different folders, so GKE customers install with gke-values.yaml.
+# Autopilot forbids privileged pods: chart must use an allowlist + explicit capabilities instead.
+# Each test: Customer = situation, Expect = required result + why, Repro = command to see it yourself.
+# =============================================================================
+suite: "k8sosquery | GKE and GKE Autopilot"
+release: {name: k8sosquery, namespace: uptycs}
+values: [../gke-values.yaml]
+set:
+  daemonset.containers.image_name: uptycs/k8sosquery:9.9.9.9
+tests:
+  # Customer: GKE Standard cluster installs with gke-values.yaml.
+  # Expect:   osquery dir is /home/uptycs/osquery (GKE's writable path) and the node's
+  #           /home/kubernetes/bin is mounted with BINARY_DIR pointing to it.
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs -f charts/k8sosquery/gke-values.yaml --show-only templates/daemonset.yaml
+  - it: "[gke] GKE Standard with gke-values.yaml -> osquery dir /home/uptycs/osquery and /home/kubernetes/bin mounted"
+    template: templates/daemonset.yaml
+    asserts:
+      - contains: {path: spec.template.spec.volumes, content: {name: osquery, hostPath: {path: /home/uptycs/osquery}}}
+      - contains: {path: spec.template.spec.volumes, content: {name: binary, hostPath: {path: /home/kubernetes/bin}}}
+      - contains: {path: "spec.template.spec.containers[0].volumeMounts", content: {name: binary, mountPath: /host/home/kubernetes/bin, readOnly: false}}
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: SOFTWARE_DIR, value: /home/uptycs/osquery}}
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: BINARY_DIR, value: /home/kubernetes/bin}}
+
+  # Customer: GKE Standard (isGKEAutopilot: false).
+  # Expect:   normal privileged container and NO AllowlistSynchronizer.
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs -f charts/k8sosquery/gke-values.yaml
+  - it: "[gke] GKE Standard (isGKEAutopilot=false) -> privileged container, no AllowlistSynchronizer"
+    templates: [templates/daemonset.yaml, templates/gke-ap-allowlist-synchronizer-crd.yaml]
+    asserts:
+      - equal: {path: "spec.template.spec.containers[0].securityContext.privileged", value: true}
+        template: templates/daemonset.yaml
+      - hasDocuments: {count: 0}
+        template: templates/gke-ap-allowlist-synchronizer-crd.yaml
+
+  # Customer: GKE Autopilot cluster (isGKEAutopilot: true).
+  # Expect:   AllowlistSynchronizer for the Uptycs runtime sensor, created as a pre-install/pre-upgrade
+  #           hook so it exists BEFORE the DaemonSet (Autopilot rejects the DaemonSet otherwise).
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs -f charts/k8sosquery/gke-values.yaml --set isGKEAutopilot=true --show-only templates/gke-ap-allowlist-synchronizer-crd.yaml
+  - it: "[gke-autopilot] isGKEAutopilot=true -> AllowlistSynchronizer created as pre-install/pre-upgrade hook"
+    template: templates/gke-ap-allowlist-synchronizer-crd.yaml
+    set: {isGKEAutopilot: true}
+    asserts:
+      - isKind: {of: AllowlistSynchronizer}
+      - equal: {path: metadata.name, value: uptycs-runtime-sensor-v1.0.0}
+      - equal: {path: "metadata.annotations[\"helm.sh/hook\"]", value: "pre-install,pre-upgrade"}
+      - equal: {path: spec.allowlistPaths, value: [Uptycs/uptycs-runtime-sensor/uptycs-runtime-sensor-v1.0.0.yaml]}
+
+  # Customer: GKE Autopilot.
+  # Expect:   container is NOT privileged (Autopilot forbids it); it gets the exact capability list instead.
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs -f charts/k8sosquery/gke-values.yaml --set isGKEAutopilot=true --show-only templates/daemonset.yaml
+  - it: "[gke-autopilot] isGKEAutopilot=true -> container NOT privileged, gets SYS_ADMIN/BPF/... capabilities"
+    template: templates/daemonset.yaml
+    set: {isGKEAutopilot: true}
+    asserts:
+      - notExists: {path: "spec.template.spec.containers[0].securityContext.privileged"}
+      - equal:
+          path: "spec.template.spec.containers[0].securityContext.capabilities.add"
+          value: [SYS_ADMIN, BPF, PERFMON, PTRACE, NET_ADMIN, NET_RAW, SYS_CHROOT, FOWNER, SYS_RESOURCE]
+
+  # Customer: GKE Autopilot with company-wide annotations (commonAnnotations).
+  # Expect:   their annotations are added AND the helm hook annotations are kept.
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs -f charts/k8sosquery/gke-values.yaml --set isGKEAutopilot=true --set commonAnnotations.team=security --show-only templates/gke-ap-allowlist-synchronizer-crd.yaml
+  - it: "[gke-autopilot] commonAnnotations set -> AllowlistSynchronizer keeps hook annotations and adds customer ones"
+    template: templates/gke-ap-allowlist-synchronizer-crd.yaml
+    set:
+      isGKEAutopilot: true
+      commonAnnotations: {team: security}
+    asserts:
+      - equal: {path: metadata.annotations.team, value: security}
+      - equal: {path: "metadata.annotations[\"helm.sh/hook\"]", value: "pre-install,pre-upgrade"}
+
+  # Customer: regular (non-GKE) install using values.yaml with isGKEAutopilot not set.
+  # Expect:   no AllowlistSynchronizer (that resource type only exists on GKE).
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs --show-only templates/gke-ap-allowlist-synchronizer-crd.yaml
+  - it: "[gke] non-GKE install with values.yaml -> no AllowlistSynchronizer"
+    template: templates/gke-ap-allowlist-synchronizer-crd.yaml
+    values: [../values.yaml]
+    asserts:
+      - hasDocuments: {count: 0}

@@ -1,0 +1,106 @@
+# =============================================================================
+# kubequery – KNOWN BUGS (confirmed, not fixed yet)
+#
+# Each test describes the CORRECT behaviour. It is marked "skip" so the suite stays green today.
+# When the bug is fixed in the chart: delete the "skip" line -> the test then guards against the
+# bug ever coming back. Do NOT change the expected values to match the buggy output.
+# Each test: Customer = situation, Bug = what happens today, Expect = correct result, Repro = command.
+# Common settings (add to every Repro): --set isAgentless=false --set deployment.spec.hostname=ci-cluster
+# =============================================================================
+suite: "kubequery | KNOWN BUGS (skipped until fixed)"
+release: {name: kubequery, namespace: kubequery}
+set:
+  uptycsCloud: acme.uptycs.io
+  uptycsProtectDisabled: true
+  isAgentless: false
+  deployment.spec.hostname: ci-cluster
+  deployment.spec.containers.image_name: uptycs/uptycs-kubequery:9.9.9
+tests:
+  # Customer: EKS with IRSA AND company-wide annotations (commonAnnotations).
+  # Bug:      serviceaccount.yaml writes "annotations:" twice (once for IRSA, once for commonAnnotations)
+  #           -> invalid YAML (kubeconform: key "annotations" already set). Install fails, or one block is
+  #           silently dropped – if the IRSA role is lost, kubequery cannot read AWS audit logs.
+  # Expect:   ONE annotations block containing both the role-arn and the company annotation.
+  # Repro:    helm template kubequery charts/kubequery -n kubequery <common> --set cloudProvider=EKS --set IRSA=arn:aws:iam::1:role/x --set commonAnnotations.owner=secops --show-only templates/serviceaccount.yaml
+  - it: "[BUG] EKS + IRSA + commonAnnotations -> ServiceAccount must have ONE annotations block with both"
+    skip: {reason: "KNOWN BUG: duplicate 'annotations' key in serviceaccount.yaml – remove skip when fixed"}
+    template: templates/serviceaccount.yaml
+    set:
+      cloudProvider: EKS
+      IRSA: arn:aws:iam::1:role/x
+      commonAnnotations: {owner: secops}
+    asserts:
+      - equal: {path: "metadata.annotations[\"eks.amazonaws.com/role-arn\"]", value: "arn:aws:iam::1:role/x"}
+      - equal: {path: metadata.annotations.owner, value: secops}
+
+  # Customer: Protect with Gatekeeper on AND company-wide labels (commonLabels).
+  # Bug:      service-webhook-gatekeeper.yaml writes "labels:" twice (gatekeeper.sh/system + commonLabels)
+  #           -> invalid YAML. Install fails, or the gatekeeper.sh/system label is silently lost.
+  # Expect:   ONE labels block with gatekeeper.sh/system=yes and the company label.
+  # Repro:    helm template kubequery charts/kubequery -n kubequery <common> --set uptycsProtectDisabled=false --set admissionControllerParameters.disable_gatekeeper_controller=false --set commonLabels.cost-center=sec --show-only templates/service-webhook-gatekeeper.yaml
+  - it: "[BUG] Gatekeeper on + commonLabels -> gatekeeper Service must have ONE labels block with both"
+    skip: {reason: "KNOWN BUG: duplicate 'labels' key in service-webhook-gatekeeper.yaml – remove skip when fixed"}
+    template: templates/service-webhook-gatekeeper.yaml
+    set:
+      uptycsProtectDisabled: false
+      admissionControllerParameters.disable_gatekeeper_controller: false
+      commonLabels: {cost-center: sec}
+    asserts:
+      - equal: {path: "metadata.labels[\"gatekeeper.sh/system\"]", value: "yes"}
+      - equal: {path: "metadata.labels[\"cost-center\"]", value: sec}
+
+  # Customer: turns on AKS / GKE audit detections.
+  # Bug:      configmap.yaml loops over ALL auditLogDetections.aks / .gke values and writes them as
+  #           flags, so the Event Hub key (aks_eventhub_secret), the connection string and the Google
+  #           service-account key (gke_secret) end up in PLAIN TEXT in ConfigMap kubequery-config,
+  #           readable by anyone allowed to read ConfigMaps. They already have proper Secrets.
+  # Expect:   secrets only in the Secrets (eventhub.secret, gke.secret), never in the ConfigMap.
+  # Repro:    helm template kubequery charts/kubequery -n kubequery -f ci/values-profiles/kubequery/aks-gke-audit.yaml --show-only templates/configmap.yaml | grep -E 'secret|conn_string'
+  - it: "[BUG][security] AKS/GKE audit on -> Event Hub key, connection string and GKE key must NOT be in the ConfigMap"
+    skip: {reason: "KNOWN BUG (security): audit secrets copied into ConfigMap flags – remove skip when fixed"}
+    template: templates/configmap.yaml
+    set:
+      auditLogDetections.aks.disable_audit: false
+      auditLogDetections.aks.aks_conn_string: Endpoint=sb://acme/;SharedAccessKey=SECRET
+      auditLogDetections.aks.aks_eventhub_secret: AKSSECRET
+      auditLogDetections.gke.disable_audit: false
+      auditLogDetections.gke.gke_secret: GKESECRET
+    asserts:
+      - notMatchRegex: {path: "data[\"kubequery.flags\"]", pattern: "AKSSECRET"}
+      - notMatchRegex: {path: "data[\"kubequery.flags\"]", pattern: "GKESECRET"}
+      - notMatchRegex: {path: "data[\"kubequery.flags\"]", pattern: "SharedAccessKey"}
+
+  # Customer: private registry WITH A PORT, e.g. myreg.local:5000/uptycs/uptycs-kubequery:5.2.6.
+  # Bug:      _helpers.tpl "kubequery.version" splits the image on ":" and takes the 2nd part
+  #           ("5000/uptycs/uptycs-kubequery"), so the version reads as 0 -> GOMEMLIMIT/GOGC are not
+  #           set -> kubequery can exceed its memory limit and be OOM-killed on big clusters.
+  # Expect:   same result as without a port: GOMEMLIMIT=800MiB.
+  # Repro:    helm template kubequery charts/kubequery -n kubequery <common> --set deployment.spec.containers.image_name=myreg.local:5000/uptycs/uptycs-kubequery:5.2.6 --show-only templates/deployment.yaml | grep -A1 'name: GOMEMLIMIT'
+  - it: "[BUG] registry with port (myreg.local:5000/...:5.2.6) -> GOMEMLIMIT must still be set"
+    skip: {reason: "KNOWN BUG: kubequery.version breaks on registry host:port – remove skip when fixed"}
+    template: templates/deployment.yaml
+    set: {deployment.spec.containers.image_name: "myreg.local:5000/uptycs/uptycs-kubequery:5.2.6"}
+    asserts:
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: GOMEMLIMIT, value: "800MiB"}}
+
+  # NOT testable offline – recorded so it is not forgotten (needs a real cluster, Step 14):
+  # Customer: helm install into "default" when namespace "kubequery" already exists.
+  # Bug:      templates/namespace.yaml looks up a namespace literally named ".Values.namespace"
+  #           (value in quotes) -> check never matches -> chart always tries to create the namespace.
+
+  # Customer: Protect OFF but turns on the image admission controller (and/or Gatekeeper).
+  # Bug:      values.yaml says "Uptycs protect needs to be enabled to enable admission controllers" and the
+  #           webhooks are indeed NOT created, but NOTES.txt only looks at disable_image_admission_controller /
+  #           disable_gatekeeper_controller and prints "Enabled" -> customer believes images are being checked.
+  # Expect:   NOTES say Disabled when Protect is off.
+  # Repro:    helm install kubequery charts/kubequery -n kubequery --dry-run <common> --set uptycsCloud=acme.uptycs.io --set uptycsProtectDisabled=true --set admissionControllerParameters.disable_image_admission_controller=false --set admissionControllerParameters.disable_gatekeeper_controller=false
+  - it: "[BUG][notes] Protect off + admission controllers 'on' -> NOTES must say Disabled (webhooks are not created)"
+    skip: {reason: "KNOWN BUG: NOTES.txt ignores uptycsProtectDisabled for the admission controller lines – remove skip when fixed"}
+    template: templates/NOTES.txt
+    set:
+      uptycsProtectDisabled: true
+      admissionControllerParameters.disable_image_admission_controller: false
+      admissionControllerParameters.disable_gatekeeper_controller: false
+    asserts:
+      - matchRegexRaw: {pattern: "Image Admission Controller: Disabled"}
+      - matchRegexRaw: {pattern: "Gatekeeper Admission Controller: Disabled"}

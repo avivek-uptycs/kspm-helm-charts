@@ -1,0 +1,55 @@
+# Setup: customer with different node sizes, each getting its own CPU/memory.
+# Default DaemonSet stays on for all other nodes.
+# Also covers: proxy, osquery tags, priorityClass, tolerations (ARM nodes), affinity,
+# update strategy, pod annotations.
+uptycsCloud: ci.uptycs.example
+daemonset:
+  containers:
+    image_name: uptycs/k8sosquery:9.9.9.9
+  priorityClassName: ci-high-priority
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 1
+  tolerations:
+  - key: node-role.kubernetes.io/control-plane
+    effect: NoSchedule
+  - key: kubernetes.io/arch
+    operator: Equal
+    value: arm64
+    effect: NoSchedule
+  affinity:
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+        - matchExpressions:
+          - key: kubernetes.io/os
+            operator: In
+            values: [linux]
+  podAnnotations:
+    ci.example/profile: nodegroups
+  nodeGroups:
+    enabled: true
+    disableDefault: false
+    groups:
+    - name: medium
+      nodeSelector:
+        node-type: medium
+      resources:
+        limits:
+          cpu: 500m
+          memory: 500Mi
+    - name: large
+      nodeSelector:
+        node-type: [large, xlarge]
+      resources:
+        limits:
+          cpu: 2000m
+          memory: 2000Mi
+      configmap:
+        tags: team/large-nodes
+        local_proxy: large-proxy.proxy.svc.cluster.local
+configmap:
+  data:
+    tags: env/ci,team/qa
+    local_proxy: ci-proxy.proxy.svc.cluster.local
