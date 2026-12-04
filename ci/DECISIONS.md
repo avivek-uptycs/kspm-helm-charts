@@ -220,3 +220,20 @@ Result: catalog coverage 52 unit / 0 snapshot only / 0 none.
 
 Example `ci/specs/pr-60.yaml` (bugfix, written after the fact). Not checked yet (left for D6): that `charts:` matches the charts the branch really changes.
 Tests: `check-spec_test.sh` 31 (10/10 script breaks caught), `pr-checks_test.sh` +5 (spec stage, Jenkins order; 4/4 breaks caught after making the stage-order test exact). Found on the way: `ENVV+=` in pr-checks_test leaked into later tests – now reset per test.
+
+## Rule-based test generator (D4)
+
+| Decision | Why |
+|---|---|
+| **Auto-detect** where a key renders (user choice 2026-12-04): per values profile, render with a generated value (text `gen-marker-<n>`, true/false flipped, number +1, empty map `{gen-marker-<n>: gen-marker-<n>}`) vs. the key at its chart default, compare field by field | No extra spec work; covers every profile (node-group DaemonSets, OpenShift, GKE) automatically |
+| The spec decides WHAT is correct, the generator only WHERE; output is a DRAFT reviewed by QA against `expected_behavior` | Generated tests describe current behaviour – only a human check against the spec makes them a spec check |
+| Key that changes nothing in any profile = ERROR; list keys, list-item keys (`a[].b`), non-empty maps and values that break rendering = WARNING "write by hand" | The generator never invents list entries or guesses; a silent "0 tests" must not look like success |
+| Baseline rendered twice per profile, **1 s apart**; leaves that differ are random and never asserted. If a profile sets the key itself, a separate baseline with the key at its chart default | kubequery webhook certs are random per render and the default hostname is `<cloud>-<unix seconds>`; first version asserted a timestamp (caught by the self-check) |
+| Tests only for profiles where the key shows up somewhere NEW | No duplicate tests (priorityClassName: default + nodegroups + nodegroups-no-default, not gke/protect/openshift) |
+| Self-check: the draft must pass on the charts it was generated from, else exit 1 "do not commit" | Catches generator limits, e.g. a value random only when the key is set |
+| Generate ONCE: existing `ci/generated/pr-<N>/` never overwritten without `--force` | Reviewed/edited drafts must not be lost (design rule "generate once and commit") |
+| Jenkins stage **Generate** after Spec: no committed tests -> draft to Build Artifacts + build **yellow**; committed -> Unit tests run them with ours (copied into `charts/<chart>/tests/` for the run only) | QA gets the draft from the run that tested the branch; nothing is pushed anywhere automatically |
+| After merge: move the file to `charts/<chart>/tests/` and the catalog | Then it guards the feature on every build |
+
+Not done yet (later D steps): "feature tests must fail on main" as an automatic check (shown by hand in `generate-tests_test.sh`), mapping each spec line to a test, schema-invalid values (charts have no `values.schema.json`).
+Tests: `generate-tests_test.sh` 16 (generator breaks: 7/8 caught – removing the 1 s gap is only caught when renders cross a second boundary, not testable reliably); `pr-checks_test.sh` +5 = 31 (3/3 wiring breaks caught).

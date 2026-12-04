@@ -9,6 +9,11 @@
 #
 #   spec       ci/scripts/check-spec.sh $SPEC_FILE – D3: the PR spec (ci/specs/pr-<N>.yaml) is complete.
 #              SPEC_FILE empty -> nothing to check: "spec" alone passes, "all" lists it as SKIPPED
+#   generate   D4: with SPEC_FILE and no committed ci/generated/pr-<N>/ yet -> ci/scripts/generate-tests.sh writes a
+#              DRAFT to $RESULTS_DIR/generated/pr-<N>/ (+ marker file NEEDS_REVIEW: Jenkins turns yellow) for QA to
+#              review and commit. Already committed -> nothing to do. SPEC_FILE empty -> SKIPPED like spec.
+#   unit       ... with SPEC_FILE, the committed ci/generated/pr-<N>/<chart>_test.yaml run too (copied into the
+#              chart's tests/ for this run only, removed afterwards)
 #   lint       helm lint --strict, every chart with every base values file used by a profile
 #   unit       helm unittest for every chart (charts/<chart>/tests/*_test.yaml)
 #   snapshots  ci/scripts/check-snapshots.sh – chart output unchanged vs. reviewed snapshots
@@ -26,7 +31,7 @@
 # =============================================================================
 set -uo pipefail
 
-STAGES="spec lint unit snapshots schemas catalog"
+STAGES="spec generate lint unit snapshots schemas catalog"
 PROFILES=ci/values-profiles/profiles.yaml
 RESULTS_DIR=${RESULTS_DIR:-ci-results}
 # shellcheck source=lib/junit.sh
@@ -54,8 +59,38 @@ stage_lint() {
   junit_close
   return $rc
 }
+spec_pr() { local n; n=$(basename "${SPEC_FILE:-}"); n=${n#pr-}; n=${n%.yaml}; [[ "$n" =~ ^[1-9][0-9]*$ ]] && echo "$n"; }
+stage_generate() {
+  if [ -z "${SPEC_FILE:-}" ]; then echo "SPEC_FILE not set – nothing to generate"; return 0; fi
+  local n; n=$(spec_pr) || { echo "ERROR: SPEC_FILE must be ci/specs/pr-<N>.yaml (got $SPEC_FILE)"; return 1; }
+  if [ -d "ci/generated/pr-$n" ]; then
+    echo "Committed generated tests found: ci/generated/pr-$n/ – they run in the unit stage. Nothing to generate."
+    echo "(Spec changed on purpose? regenerate: ci/scripts/generate-tests.sh --force $SPEC_FILE, review, commit.)"
+    return 0
+  fi
+  local out="$RESULTS_DIR/generated/pr-$n" rc
+  rm -rf "$RESULTS_DIR/generated"
+  OUT_DIR="$out" ci/scripts/generate-tests.sh "$SPEC_FILE"; rc=$?
+  if [ "$rc" = 0 ] && [ -d "$out" ]; then
+    : > "$RESULTS_DIR/generated/NEEDS_REVIEW"
+    echo
+    echo "ACTION (QA): draft tests written to $out/ (Jenkins: Build Artifacts). Review them against $SPEC_FILE,"
+    echo "  then commit them as ci/generated/pr-$n/ on helm-automation and re-run – they then run in the unit stage."
+  fi
+  return "$rc"
+}
 stage_unit() {
-  local chart rc=0
+  local chart rc=0 n="" added=()
+  # D4: committed generated tests of the PR under test run together with ours (this run only)
+  if [ -n "${SPEC_FILE:-}" ] && n=$(spec_pr) && [ -d "ci/generated/pr-$n" ]; then
+    for chart in $CHARTS; do
+      if [ -f "ci/generated/pr-$n/${chart}_test.yaml" ]; then
+        cp "ci/generated/pr-$n/${chart}_test.yaml" "charts/$chart/tests/pr${n}_generated_test.yaml"
+        added+=("charts/$chart/tests/pr${n}_generated_test.yaml")
+        echo "--- + generated tests of PR #$n: ci/generated/pr-$n/${chart}_test.yaml"
+      fi
+    done
+  fi
   for chart in $CHARTS; do
     echo "--- helm unittest charts/$chart"
     local report="$RESULTS_DIR/junit-unit-$chart.xml" out crc=0
@@ -75,6 +110,7 @@ stage_unit() {
       fi
     fi
   done
+  rm -f "${added[@]}"
   return $rc
 }
 stage_spec() {
@@ -101,7 +137,11 @@ stage_catalog() {
 }
 
 repro() {   # how to run the same stage by hand
-  local env=""; [ "$1" = spec ] && env="-e SPEC_FILE=${SPEC_FILE:-ci/specs/pr-<N>.yaml} "
+  local env=""   # spec/generate always need SPEC_FILE; unit only when generated tests were included
+  case "$1" in
+    spec|generate) env="-e SPEC_FILE=${SPEC_FILE:-ci/specs/pr-<N>.yaml} " ;;
+    unit)          [ -z "${SPEC_FILE:-}" ] || env="-e SPEC_FILE=$SPEC_FILE " ;;
+  esac
   echo "docker run --rm --network=host -u \$(id -u):\$(id -g) -v \$PWD:/workspace $env""bparekhuptycs/kspm:helm-ci-tools-1.0 ci/scripts/pr-checks.sh $1"
 }
 
@@ -133,7 +173,7 @@ if [ "$1" != all ]; then run_stage "$1"; exit $?; fi
 
 declare -A RESULT; failed=0
 for s in $STAGES; do
-  if [ "$s" = spec ] && [ -z "${SPEC_FILE:-}" ]; then RESULT[$s]="SKIPPED (SPEC_FILE not set)"; continue; fi
+  if { [ "$s" = spec ] || [ "$s" = generate ]; } && [ -z "${SPEC_FILE:-}" ]; then RESULT[$s]="SKIPPED (SPEC_FILE not set)"; continue; fi
   if run_stage "$s"; then RESULT[$s]=PASSED; else RESULT[$s]=FAILED; failed=1; fi
 done
 echo

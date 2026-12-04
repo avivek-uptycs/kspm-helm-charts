@@ -1,5 +1,5 @@
 // =============================================================================
-// Helm chart PR checks (C1 + C2 + D1 catalog + D3 spec) – k8sosquery + kubequery
+// Helm chart PR checks (C1 + C2 + D1 catalog + D3 spec + D4 generated tests) – k8sosquery + kubequery
 //
 // CHART_BRANCH empty  -> test the charts on this branch (helm-automation).
 // CHART_BRANCH set    -> test that developer branch, combined with the latest main of CHART_REPO
@@ -8,6 +8,9 @@
 //                        Snapshot differences -> UNSTABLE (yellow): expected for an intended change, review the diff.
 // SPEC_FILE set       -> D3: check the PR spec (ci/specs/pr-<N>.yaml on helm-automation) against the charts under
 //                        test, right after the Chart branch stage. Rejected spec -> build FAILS (red).
+//                        D4: no committed ci/generated/pr-<N>/ yet -> Generate writes DRAFT tests to the build
+//                        artifacts and the build turns UNSTABLE (yellow) until QA reviews and commits them;
+//                        committed -> they run in Unit tests together with ours.
 //
 // Every stage runs ci/scripts/pr-checks.sh <stage> inside the CI tool image, so the result is the
 // same as on a laptop. A failing stage is marked red but the next stages still run, so one build
@@ -78,6 +81,18 @@ pipeline {
       when { expression { return (env.SPEC_FILE ?: '') != '' } }
       steps { prCheck('spec') }
     }
+    // D4: draft tests from the spec (needs the branch's charts -> after Chart branch). Yellow = QA must review + commit.
+    stage('Generate') {
+      when { expression { return (env.SPEC_FILE ?: '') != '' } }
+      steps {
+        prCheck('generate')
+        script {
+          if (fileExists('ci-results/generated/NEEDS_REVIEW')) {
+            unstable('Draft tests generated from the spec – download ci-results/generated/ (Build Artifacts), review, commit as ci/generated/pr-<N>/')
+          }
+        }
+      }
+    }
     stage('Lint')      { steps { prCheck('lint') } }
     stage('Unit tests') { steps { prCheck('unit') } }
     stage('Snapshots') { steps { prCheck('snapshots', env.CHART_BRANCH ? 'UNSTABLE' : 'FAILURE') } }
@@ -88,7 +103,7 @@ pipeline {
 
   post {
     always {
-      archiveArtifacts artifacts: 'ci-results/*.log, ci-results/*.txt, ci-results/*.xml', allowEmptyArchive: true
+      archiveArtifacts artifacts: 'ci-results/*.log, ci-results/*.txt, ci-results/*.xml, ci-results/generated/**', allowEmptyArchive: true
       script {
         // C4: per-test results on the "Test Result" page. Stage colours stay as set above (red/yellow),
         // so the JUnit step must not change the build result itself.
@@ -103,7 +118,7 @@ pipeline {
       echo 'PR checks FAILED – open the red stage(s); each ends with "STAGE <name>: FAILED" (or the branch problem) and a Repro command. Spec stage red = fix ci/specs/pr-<N>.yaml (lines marked -).'
     }
     unstable {
-      echo 'UNSTABLE: snapshots differ (chart output of this branch changed – expected for an intended change, review the diff in the Snapshots stage) and/or the feature catalog on helm-automation needs updating (Catalog stage – not the branch\'s fault).'
+      echo 'UNSTABLE: draft tests were generated (Generate stage – review and commit them) and/or snapshots differ (chart output of this branch changed – expected for an intended change, review the diff in the Snapshots stage) and/or the feature catalog on helm-automation needs updating (Catalog stage – not the branch\'s fault).'
     }
   }
 }

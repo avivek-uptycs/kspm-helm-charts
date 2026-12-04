@@ -75,10 +75,10 @@ test_all_pass() {
     want_summary "$s" PASSED
     [ -s "ci-results/$s.log" ] || fail_if "ci-results/$s.log missing or empty"
   done
-  want_summary spec "SKIPPED \\(SPEC_FILE not set\\)"
+  want_summary spec "SKIPPED \\(SPEC_FILE not set\\)"; want_summary generate "SKIPPED \\(SPEC_FILE not set\\)"
   [ ! -e ci-results/junit-spec.xml ] || fail_if "junit-spec.xml written although no spec was checked"
 }
-t "[pr] clean PR -> all 5 stages PASSED, spec SKIPPED (no SPEC_FILE), summary shown, ci-results/<stage>.log written" \
+t "[pr] clean PR -> all 5 stages PASSED, spec + generate SKIPPED (no SPEC_FILE), summary shown, ci-results/<stage>.log written" \
   "ci/scripts/pr-checks.sh all" test_all_pass
 
 # Situation: Jenkins runs one stage (what the Jenkinsfile does).
@@ -288,6 +288,75 @@ test_spec_all_keeps_going() {
 t "[pr][spec] all with missing spec file -> spec FAILED, other stages still run and pass" \
   "SPEC_FILE=ci/specs/pr-404.yaml ci/scripts/pr-checks.sh all" test_spec_all_keeps_going
 
+# ================================================================ GENERATE (D4) ===
+pr70_spec() {   # complete feature spec for an existing key (daemonset.priorityClassName)
+  cat > ci/specs/pr-70.yaml <<'EOF2'
+pr: 70
+jira: CON-1234
+type: feature
+title: "Customer can set a priority class for the osquery pods"
+charts: [k8sosquery]
+feature: k8sosquery.priority-class
+values_keys:
+  k8sosquery: [daemonset.priorityClassName]
+expected_behavior:
+  positive: ["priorityClassName high-prio -> DaemonSet pod spec has priorityClassName high-prio"]
+  negative: ["priorityClassName unset -> no priorityClassName field in the pod spec"]
+  edge: ["node groups enabled -> every node-group DaemonSet gets the same priorityClassName"]
+EOF2
+}
+
+# Situation: QA runs a new spec for the first time (nothing committed in ci/generated/pr-70/ yet).
+# Expect:    generate PASSED, draft in ci-results/generated/pr-70/ + NEEDS_REVIEW (Jenkins: yellow), ACTION text;
+#            nothing written into ci/generated/ (QA commits after review).
+test_generate_draft() {
+  pr70_spec; ENVV+=(SPEC_FILE=ci/specs/pr-70.yaml); run_check generate
+  want_rc 0; want_text "STAGE generate: PASSED"; want_text "ACTION (QA): draft tests written to ci-results/generated/pr-70/"
+  [ -s ci-results/generated/pr-70/k8sosquery_test.yaml ] || fail_if "draft ci-results/generated/pr-70/k8sosquery_test.yaml missing"
+  [ -e ci-results/generated/NEEDS_REVIEW ] || fail_if "NEEDS_REVIEW marker missing (Jenkins would not turn yellow)"
+  [ ! -e ci/generated/pr-70 ] || fail_if "draft must not be written to ci/generated/ (QA commits it after review)"
+}
+t "[pr][generate] new spec, nothing committed -> draft in ci-results/generated/pr-70 + NEEDS_REVIEW, ACTION text" \
+  "SPEC_FILE=ci/specs/pr-70.yaml ci/scripts/pr-checks.sh generate" test_generate_draft
+
+# Situation: spec whose keys cannot be generated (pr-60: only a list-item key).
+# Expect:    PASSED, 'NOTHING GENERATED', no NEEDS_REVIEW (build must not turn yellow for nothing).
+test_generate_nothing() {
+  ENVV+=(SPEC_FILE=ci/specs/pr-60.yaml); run_check generate
+  want_rc 0; want_text "NOTHING GENERATED"
+  [ ! -e ci-results/generated/NEEDS_REVIEW ] || fail_if "NEEDS_REVIEW written although nothing was generated"
+}
+t "[pr][generate] spec with only list-item keys (pr-60) -> NOTHING GENERATED, no NEEDS_REVIEW" \
+  "SPEC_FILE=ci/specs/pr-60.yaml ci/scripts/pr-checks.sh generate" test_generate_nothing
+
+# Situation: QA reviewed and committed ci/generated/pr-70/.
+# Expect:    generate does nothing; unit runs the generated tests too (+6) and removes the copy afterwards.
+test_generated_tests_in_unit() {
+  pr70_spec; ENVV+=(SPEC_FILE=ci/specs/pr-70.yaml)
+  run_check generate; mkdir -p ci/generated; mv ci-results/generated/pr-70 ci/generated/pr-70; rm -rf ci-results/generated
+  run_check generate
+  want_rc 0; want_text "Committed generated tests found: ci/generated/pr-70/"
+  [ ! -e ci-results/generated/NEEDS_REVIEW ] || fail_if "NEEDS_REVIEW although the tests are committed"
+  run_check unit
+  want_rc 0; want_text "--- + generated tests of PR #70"; want_text "generated pr-70: Customer can set a priority class"
+  want_text "Tests:       136 passed, 2 skipped, 138 total"
+  ! ls charts/*/tests/pr70_generated_test.yaml >/dev/null 2>&1 || fail_if "generated test copy left in charts/*/tests after the run"
+}
+t "[pr][generate] committed ci/generated/pr-70 -> generate idle, unit runs +6 generated tests, copy removed after" \
+  "commit the draft as ci/generated/pr-70/, SPEC_FILE=ci/specs/pr-70.yaml ci/scripts/pr-checks.sh unit" test_generated_tests_in_unit
+
+# Situation: committed generated tests, then the branch breaks the feature (node groups lose priorityClassName).
+# Expect:    unit FAILED naming the generated test – the generated tests guard the PR's behaviour.
+test_generated_tests_catch_break() {
+  pr70_spec; ENVV+=(SPEC_FILE=ci/specs/pr-70.yaml)
+  run_check generate; mkdir -p ci/generated; mv ci-results/generated/pr-70 ci/generated/pr-70
+  sed -i '/priorityClassName/d' charts/k8sosquery/templates/daemonset-nodegroups.yaml
+  run_check unit
+  want_rc 1; want_text "STAGE unit: FAILED"; want_text "[gen pr-70] daemonset.priorityClassName set (profile nodegroups)"
+}
+t "[pr][generate] committed generated tests + branch drops the field in node groups -> unit FAILED on the generated test" \
+  "SPEC_FILE=ci/specs/pr-70.yaml ci/scripts/pr-checks.sh unit after removing priorityClassName from daemonset-nodegroups.yaml" test_generated_tests_catch_break
+
 # ================================================================ JENKINSFILE ===
 
 # Situation: someone adds a stage to pr-checks.sh but forgets the Jenkinsfile (or the other way round).
@@ -297,7 +366,7 @@ test_jenkinsfile_stages_match() {
   jenkins_stages=$(grep -o "prCheck('[a-z]*'" Jenkinsfile | sed "s/prCheck('\(.*\)'/\1/" | sort)
   [ "$script_stages" = "$jenkins_stages" ] || fail_if "script stages [$(echo $script_stages)] != Jenkinsfile stages [$(echo $jenkins_stages)]"
 }
-t "[pr][jenkinsfile] Jenkinsfile runs exactly the stages pr-checks.sh defines (spec lint unit snapshots schemas catalog)" \
+t "[pr][jenkinsfile] Jenkinsfile runs exactly the stages pr-checks.sh defines (spec generate lint unit snapshots schemas catalog)" \
   "compare STAGES= in ci/scripts/pr-checks.sh with prCheck('...') in Jenkinsfile" test_jenkinsfile_stages_match
 
 # Situation: a failing stage must not stop the build before the other checks ran.
@@ -322,11 +391,23 @@ test_jenkinsfile_spec() {
   grep -q "steps { prCheck('spec') }" Jenkinsfile || fail_if "Spec stage must use prCheck('spec') with the default FAILURE (red)"
   grep -A1 "stage('Spec')" Jenkinsfile | grep -q "env.SPEC_FILE" || fail_if "Spec stage must run only when SPEC_FILE is set"
   local order; order=$(grep -o "stage('[A-Za-z ]*')" Jenkinsfile | tr '\n' ' ')
-  local want="stage('Tool image') stage('Chart branch') stage('Spec') stage('Lint') stage('Unit tests') stage('Snapshots') stage('Schemas') stage('Catalog') "
+  local want="stage('Tool image') stage('Chart branch') stage('Spec') stage('Generate') stage('Lint') stage('Unit tests') stage('Snapshots') stage('Schemas') stage('Catalog') "
   [ "$order" = "$want" ] || fail_if "stages must be exactly (each once, in this order): $want – got: $order"
 }
 t "[pr][jenkinsfile] Spec stage: only with SPEC_FILE, after Chart branch, before Lint, red on reject" \
   "grep -n \"SPEC_FILE\\|stage('\" Jenkinsfile" test_jenkinsfile_spec
+
+# Situation: Generate wrote a draft.
+# Expect:    Jenkins Generate stage only with SPEC_FILE, marks the build UNSTABLE when NEEDS_REVIEW exists, and
+#            archives ci-results/generated/** so QA can download the draft.
+test_jenkinsfile_generate() {
+  grep -A1 "stage('Generate')" Jenkinsfile | grep -q "env.SPEC_FILE" || fail_if "Generate stage must run only when SPEC_FILE is set"
+  grep -q "fileExists('ci-results/generated/NEEDS_REVIEW')" Jenkinsfile || fail_if "Generate stage must check NEEDS_REVIEW"
+  grep -A2 "fileExists('ci-results/generated/NEEDS_REVIEW')" Jenkinsfile | grep -q "unstable(" || fail_if "NEEDS_REVIEW must turn the build UNSTABLE"
+  grep -q "ci-results/generated/\*\*" Jenkinsfile || fail_if "draft tests (ci-results/generated/**) not archived"
+}
+t "[pr][jenkinsfile] Generate stage: only with SPEC_FILE, NEEDS_REVIEW -> UNSTABLE, drafts archived" \
+  "grep -n 'Generate\\|NEEDS_REVIEW\\|generated' Jenkinsfile" test_jenkinsfile_generate
 
 # ================================================================= SUMMARY ===
 echo

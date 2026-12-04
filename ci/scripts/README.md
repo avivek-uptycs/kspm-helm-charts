@@ -14,6 +14,7 @@ docker run --rm -u $(id -u):$(id -g) -v $PWD:/workspace bparekhuptycs/kspm:helm-
 | `pr-checks.sh all\|spec\|lint\|unit\|snapshots\|schemas\|catalog` | The PR checks. Jenkins runs one stage at a time; `all` runs every stage, keeps going after a failure and prints a summary. Logs in `ci-results/<stage>.log` | C1 |
 | `use-chart-branch.sh <repo> <branch>` | Puts the charts of a developer branch, combined with the latest main of that repo, into the workspace (our tests stay). Fails if the branch conflicts with main (developer must pull main). Nothing is committed or pushed | C2 |
 | `check-spec.sh ci/specs/pr-<N>.yaml` | Checks a PR spec is complete: fields, catalog id, values keys exist in the charts under test, positive/negative/edge lines per type, no placeholders. Rejects, never fills in. Stage `spec` (only with `SPEC_FILE`) | D3 |
+| `generate-tests.sh [--force] ci/specs/pr-<N>.yaml` | D4 rule-based generator: per values key and profile, renders the chart with a generated value vs. the chart default, finds where it shows up and writes draft tests (set -> rendered, default -> not rendered) to `ci/generated/pr-<N>/` (or `OUT_DIR`). Random output (certs, time-based names) is never asserted; a key that changes nothing is an ERROR; list keys are WARNINGs (write by hand); the draft must pass on the charts it came from. Stage `generate` | D4 |
 | `check-catalog.sh` | Checks the feature catalog `ci/features/catalog.yaml`: every PR merged to `MAIN_REF` (default `origin/main`) is listed, every test/profile it names is real; prints coverage per feature (unit / snapshot only / none) and the known gaps | D1 |
 | `validate-schemas.sh` | Checks every profile against the Kubernetes schemas of each version in `K8S_VERSIONS` (default `1.29.0 1.33.0`); cache in `.cache/kubeconform`; known chart bugs in `ci/schemas/known-failures.yaml` | B4 |
 
@@ -36,11 +37,18 @@ on the laptop:
 docker run --rm --network=host -u $(id -u):$(id -g) -v $PWD:/workspace bparekhuptycs/kspm:helm-ci-tools-1.0 ci/scripts/tests/validate-schemas_test.sh
 ```
 
-`tests/pr-checks_test.sh` – 26 tests for the PR check script and the Jenkinsfile (each stage passing/failing,
+`tests/pr-checks_test.sh` – 31 tests for the PR check script and the Jenkinsfile (each stage passing/failing,
 later stages still run after a failure, logs, usage errors, Jenkinsfile runs exactly the script's stages; catalog
 stage: up to date, uncatalogued PR, wording for developer branches, fetch of main, fetch failure, bad MAIN_REPO;
 spec stage: passed, rejected with Repro, SPEC_FILE unset = SKIPPED in `all`, other stages keep going, Jenkins
-stage order Chart branch -> Spec -> Lint).
+stage order Chart branch -> Spec -> Generate -> Lint; generate stage: draft + NEEDS_REVIEW, nothing to generate,
+committed tests run in unit and are removed after, committed tests catch a branch break; Jenkins UNSTABLE + archive).
+
+`tests/generate-tests_test.sh` – 16 tests for the generator: text key (incl. node groups, no duplicate profile
+tests), non-empty default, true/false removing a resource, empty map on every resource + OpenShift api-versions,
+random certs and time-based hostname never asserted, new key only on the developer branch (passes there, fails on
+main), generated tests fail when the chart breaks, key rendering nowhere, list keys, value that breaks rendering,
+broken charts, incomplete spec, no overwrite without --force, self-check catches a bad draft, usage (~2 minutes).
 
 `tests/check-spec_test.sh` – 31 tests for the spec check: committed example, every type, new vs existing feature,
 both charts, list-item keys, key only on the developer branch, every way a field can be wrong (typos, duplicates

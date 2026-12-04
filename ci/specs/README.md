@@ -19,6 +19,8 @@ tests and AI never invent expected behaviour.
    `SPEC_FILE=ci/specs/pr-<N>.yaml`. The **Spec** stage runs right after the developer's charts are
    checked out, so new values keys are found. A rejected spec turns the build **red**.
 
+4. Stage **Generate** then writes draft tests from the spec (D4) – see `ci/generated/README.md`.
+
 Example: `pr-60.yaml` (written after the fact for merged PR #60).
 
 ## Fields (all required)
