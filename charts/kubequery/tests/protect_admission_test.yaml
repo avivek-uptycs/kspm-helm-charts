@@ -142,6 +142,33 @@ tests:
       - containsDocument: {kind: CustomResourceDefinition, apiVersion: apiextensions.k8s.io/v1, name: constrainttemplates.templates.gatekeeper.sh}
         template: templates/templates.gatekeeper.sh_constrainttemplate.yaml
 
+  # Customer: Protect + Gatekeeper on, and Gatekeeper's ConstraintTemplate CRD is ALREADY in the cluster
+  #           (e.g. the customer runs their own Gatekeeper) – spec ci/specs/pr-21.yaml negative.
+  # Expect:   the chart does not create the CRD again (template comment: "... & the CRD is not already present"),
+  #           so it does not take over or overwrite the customer's CRD. Webhook + Service are still created.
+  #           Cluster faked with kubernetesProvider (D2 technique); a real install is Phase E.
+  # Repro:    (cluster with the CRD) helm template kubequery charts/kubequery -n kubequery --set uptycsCloud=acme.uptycs.io --set uptycsProtectDisabled=false --set admissionControllerParameters.disable_gatekeeper_controller=false --dry-run=server --show-only templates/templates.gatekeeper.sh_constrainttemplate.yaml
+  - it: "[gatekeeper] Gatekeeper on, ConstraintTemplate CRD already in the cluster -> CRD not created again, webhook still created"
+    set:
+      uptycsProtectDisabled: false
+      admissionControllerParameters.disable_gatekeeper_controller: false
+    kubernetesProvider:
+      scheme:
+        "apiextensions.k8s.io/v1/CustomResourceDefinition":
+          gvr: {group: apiextensions.k8s.io, version: v1, resource: customresourcedefinitions}
+          namespaced: false
+      objects:
+        - apiVersion: apiextensions.k8s.io/v1
+          kind: CustomResourceDefinition
+          metadata: {name: constrainttemplates.templates.gatekeeper.sh}
+    asserts:
+      - hasDocuments: {count: 0}
+        template: templates/templates.gatekeeper.sh_constrainttemplate.yaml
+      - containsDocument: {kind: ValidatingWebhookConfiguration, apiVersion: admissionregistration.k8s.io/v1, name: kubequery-webhook-gatekeeper, any: true}
+        template: templates/validating-webhooks.yaml
+      - hasDocuments: {count: 1}
+        template: templates/service-webhook-gatekeeper.yaml
+
   # Customer: Gatekeeper on.
   # Expect:   webhook calls kubequery-webhook-gatekeeper at /v1/admit, failurePolicy Ignore, and skips
   #           namespaces labelled admission.gatekeeper.sh/ignore (so system namespaces can opt out).

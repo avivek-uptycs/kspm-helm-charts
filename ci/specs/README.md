@@ -24,7 +24,7 @@ tests and AI never invent expected behaviour.
 Examples: `pr-60.yaml` (bugfix), `pr-45.yaml` (feature, both charts).
 
 **Backfill (D5):** merged PRs get a spec too, written from the commit message, diff and values.yaml
-comments (`pr-4.yaml` … `pr-12.yaml` so far). Their reviewed tests go straight to `charts/<chart>/tests/` –
+comments (`pr-4.yaml` … `pr-29.yaml` so far). Their reviewed tests go straight to `charts/<chart>/tests/` –
 see `ci/DECISIONS.md` "Backfill of merged PRs (D5)".
 
 ## Fields (all required)

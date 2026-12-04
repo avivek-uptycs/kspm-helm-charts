@@ -1,0 +1,17 @@
+# Backfill (D5) for merged PR #19 "CON-5585: Clean-up & Simplify Helm values.yaml files to contain only customizable parameters"
+# Intent from: commit message + diff: fixed settings (hostPID/IPC/Network, terminationGracePeriodSeconds, the osquery
+# flag list) moved from values.yaml into the templates; values.yaml keeps only what a customer should change.
+pr: 19
+jira: CON-5585
+type: refactor
+title: "values.yaml only holds customer settings; host access and osquery flags are fixed in the templates"
+charts: [k8sosquery, kubequery]
+feature: k8sosquery.configmap-name
+values_keys:
+  k8sosquery: [configmap.name]
+  kubequery: []
+expected_behavior:
+  positive:
+    - "default install -> osquery DaemonSet still runs with hostPID, hostIPC and hostNetwork true"
+    - "default install -> ConfigMap uptycs-config still carries the osquery flags and is mounted by the DaemonSet"
+    - "configmap.name set -> the ConfigMap gets that name and the DaemonSet mounts it under that name"

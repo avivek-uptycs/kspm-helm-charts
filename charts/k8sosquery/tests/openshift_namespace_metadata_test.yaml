@@ -60,6 +60,35 @@ tests:
     asserts:
       - notContains: {path: spec.template.spec.tolerations, content: {key: node-role.kubernetes.io/infra, effect: NoSchedule}}
 
+  # Customer: installs with helm install -n security (spec ci/specs/pr-16.yaml positive).
+  # Expect:   EVERY namespaced resource goes to the release namespace security (PR #16: -n wins over values
+  #           namespace), not only the DaemonSet – a Secret or ConfigMap left in "uptycs" breaks the pod mounts.
+  # Repro:    helm template k8sosquery charts/k8sosquery -n security | grep -E '^kind|^  namespace'
+  - it: "[namespace] helm install -n security -> ConfigMap, DaemonSet, ServiceAccount and both Secrets in security"
+    templates: [templates/configmap.yaml, templates/daemonset.yaml, templates/serviceaccount.yaml, templates/uptycs-secret.yaml, templates/nginx-secret.yaml]
+    release: {namespace: security}
+    asserts:
+      - equal: {path: metadata.namespace, value: security}
+        template: templates/configmap.yaml
+      - equal: {path: metadata.namespace, value: security}
+        template: templates/daemonset.yaml
+      - equal: {path: metadata.namespace, value: security}
+        template: templates/serviceaccount.yaml
+      - equal: {path: metadata.namespace, value: security}
+        template: templates/uptycs-secret.yaml
+      - equal: {path: metadata.namespace, value: security}
+        template: templates/nginx-secret.yaml
+
+  # Customer: OpenShift, helm install -n security (spec ci/specs/pr-16.yaml positive).
+  # Expect:   the SCC grants privileged access to the ServiceAccount in security, else the pods are refused.
+  # Repro:    helm template k8sosquery charts/k8sosquery -n security --api-versions security.openshift.io/v1 --api-versions config.openshift.io/v1 --show-only templates/security-context-constraints.yaml
+  - it: "[namespace] OpenShift + helm install -n security -> SCC user system:serviceaccount:security:uptycs-osquery"
+    template: templates/security-context-constraints.yaml
+    release: {namespace: security}
+    capabilities: {apiVersions: [security.openshift.io/v1, config.openshift.io/v1]}
+    asserts:
+      - contains: {path: users, content: "system:serviceaccount:security:uptycs-osquery"}
+
   # -------------------------------------------------------------- namespace ---
   # Customer: helm install -n uptycs (namespace created by helm --create-namespace or beforehand).
   # Expect:   chart does NOT create a Namespace object (helm/customer owns it).

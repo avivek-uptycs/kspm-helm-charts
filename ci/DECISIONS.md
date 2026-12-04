@@ -256,3 +256,10 @@ Batch 1 (PRs #4 #6 #7 #8 #9 #10 #11 #12, plus #45 moved):
 - Already covered, no new test: #7 control-plane toleration (`scheduling_test` + node groups), kubequery liveness probe (#6), kubequery namespace (#8).
 - Generator bug fixed: jq `@tsv` doubled backslashes, so a value with a newline (`osquery.tags: |`) was asserted as `\\n` and the draft failed its self-check. Now joined with a tab (fields are JSON, cannot hold a raw tab). New test in `generate-tests_test.sh` (17), fails on the old code.
 - Spec line corrected in review: pr-10 edge "policy not used when the controller is off" had no source (the chart writes every `admissionControllerParameters` key into the flags) -> replaced by the documented NOTES text.
+
+Batch 2 (PRs #15 #16 #18 #19 #21 #23 #28 #29):
+- Generated + reviewed: pr18_proxy (2), pr19_configmap-name (8, incl. node-group ConfigMaps `<name>-large`), pr21_gatekeeper (4), pr28_openshift-namespace (2), pr29_image (6 – image passthrough; the version -> cert-path rule is covered by the 4 existing `[image]` boundary tests).
+- Hand-written: Gatekeeper ConstraintTemplate CRD already in the cluster -> not created again (#21, faked cluster – closes the "needs a cluster" gap offline); `helm install -n security` -> every namespaced resource of both charts + SCC user + ClusterRoleBinding subject in `security` (#16 – before, only the DaemonSet was checked: the uptycs-secret could ignore `-n` unnoticed). 3/3 mutations caught.
+- Already covered, no new test: #15 tolerations (both charts), #23 IRSA (`IRSA`/`cloudProvider` not declared in values.yaml -> spec has no keys).
+- PR #29's own version compare was wrong (component-wise AND, e.g. 5.13.0.0 counted as old); fixed by PR #32 – the spec checks today's behaviour, history is not a bug.
+- Generator bug fixed: a true/false key that only flips a word inside the long flags text produced a test with 0 asserts ("no asserts found" -> draft failed). Now such a test is dropped with a WARNING. New test in `generate-tests_test.sh` (18), fails on the old code.

@@ -178,7 +178,7 @@ for chart in $(yq '.values_keys | keys | .[]' "$SPEC"); do
       repro="helm template $chart charts/$chart -n $ns -f charts/$chart/$base -f ci/values-profiles/$pfile $hargs"
       shown_d=$(jq -c '.' <<<"$dflt")
       for side in set default; do
-        NT=$((NT + 1))
+        NT=$((NT + 1)); pos=$(wc -c < "$TESTS")
         if [ $side = set ]; then
           name="[$TAG] $key set (profile $pname) -> rendered in $where"
           setv=$mval
@@ -242,6 +242,10 @@ for chart in $(yq '.values_keys | keys | .[]' "$SPEC"); do
           NA=$((NA + 1))
         done < "$R/changes.tsv" >> "$TESTS"
         echo >> "$TESTS"
+        if [ "$NA" = 0 ]; then   # only long text changed (no marker in it): a test without asserts is an error
+          head -c "$pos" "$TESTS" > "$TESTS.cut" && mv "$TESTS.cut" "$TESTS"; NT=$((NT - 1))
+          [ $side = set ] && WARNINGS+=("$chart: '$key' (profile $pname) only changes long text (e.g. the flags list) – not asserted, the snapshot covers it; write a test by hand if the spec needs it")
+        fi
       done
     done
     if [ -n "$manual" ]; then

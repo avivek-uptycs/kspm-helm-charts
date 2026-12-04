@@ -1,0 +1,20 @@
+# Backfill (D5) for merged PR #23 "Added support for IAM Role based Service Account for audits"
+# Intent from: merge message + diff (helper kubequery.sa.irsa: annotation eks.amazonaws.com/role-arn when
+# cloudProvider is EKS and IRSA is set). IRSA and cloudProvider are NOT declared in kubequery values.yaml
+# (observation in DECISIONS), so they cannot be listed – covered by hand-written [irsa] tests.
+pr: 23
+jira: none                       # no Jira key in the merge commit
+type: feature
+title: "EKS customer can give the kubequery ServiceAccount an IAM role (IRSA) for reading audit logs"
+charts: [kubequery]
+feature: kubequery.irsa
+values_keys:
+  kubequery: []
+expected_behavior:
+  positive:
+    - "cloudProvider EKS + IRSA arn:aws:iam::123:role/x -> ServiceAccount annotation eks.amazonaws.com/role-arn with that ARN"
+  negative:
+    - "IRSA not set -> ServiceAccount has no role-arn annotation"
+    - "IRSA set but cloudProvider is not EKS -> no role-arn annotation"
+  edge:
+    - "EKS + IRSA + commonAnnotations -> one annotations block with both (Bug #4, skipped test)"

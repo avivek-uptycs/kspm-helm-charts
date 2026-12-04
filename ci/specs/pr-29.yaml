@@ -1,0 +1,19 @@
+# Backfill (D5) for merged PR #29 "CON-5838: Set volumeMount path for nginx secret dynamically based on OSQ version from image_name"
+# Intent from: commit message + template comment "Beginning K8sosquery version 5.12.2.7 the nginx cert path has been
+# updated". The version compare of this PR was wrong for e.g. 5.13.0.0 and fixed by PR #32 – today's behaviour is checked.
+pr: 29
+jira: CON-5838
+type: feature
+title: "nginx CA cert is mounted where the osquery version expects it (/etc/osquery/cert from 5.12.2.7, else /etc/osquery)"
+charts: [k8sosquery]
+feature: k8sosquery.nginx-cert-path
+values_keys:
+  k8sosquery: [daemonset.containers.image_name]
+expected_behavior:
+  positive:
+    - "image uptycs/k8sosquery:5.23.1.28 -> nginx cert mounted at /etc/osquery/cert"
+  negative:
+    - "image uptycs/k8sosquery:5.12.2.6 -> nginx cert mounted at the old path /etc/osquery"
+  edge:
+    - "image exactly 5.12.2.7 -> /etc/osquery/cert (boundary included)"
+    - "image 5.13.0.0 (higher minor, lower patch) -> /etc/osquery/cert"

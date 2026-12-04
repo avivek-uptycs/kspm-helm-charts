@@ -1,0 +1,18 @@
+# Backfill (D5) for merged PR #28 "CON-5807: Kubequery Helm Chart custom namespace installation support for Openshift clusters"
+# Intent from: commit message + diff: on OpenShift, installing into 'default' uses openshift.namespace.name for
+# every resource and for the webhook Service names.
+pr: 28
+jira: CON-5807
+type: feature
+title: "OpenShift customer can choose the kubequery namespace (openshift.namespace.name) when installing into 'default'"
+charts: [kubequery]
+feature: kubequery.openshift
+values_keys:
+  kubequery: [openshift.namespace.name]
+expected_behavior:
+  positive:
+    - "OpenShift + install into 'default' + openshift.namespace.name acme-kq -> all namespaced resources in acme-kq"
+  negative:
+    - "plain Kubernetes + install into 'default' -> openshift.namespace.name is not used (values namespace kubequery)"
+  edge:
+    - "OpenShift + Protect admission on -> webhooks call kubequery-webhook.<that namespace>.svc"

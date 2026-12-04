@@ -131,6 +131,23 @@ test_value_with_newline() {
 t "[gen][edge] value with a newline (block text configmap.data.tags) -> newline asserted correctly, draft passes" \
   "values_keys.k8sosquery: [configmap.data.tags]; ci/scripts/generate-tests.sh ci/specs/pr-80.yaml" test_value_with_newline
 
+# Situation: true/false key that, in profile default, only flips a word inside the long kubequery flags text
+#            (admissionControllerParameters.disable_gatekeeper_controller; Protect off there), but in profile
+#            protect-admission also adds the Gatekeeper webhook/Service/CRD.
+# Expect:    no test without asserts for profile default (helm-unittest rejects it: "no asserts found" – bug found
+#            in D5 batch 2), a WARNING that only long text changed, tests for protect-admission, draft passes.
+test_only_long_text_changes() {
+  spec 81 feature kubequery:admissionControllerParameters.disable_gatekeeper_controller
+  gen ci/specs/pr-81.yaml
+  local F=ci/generated/pr-81/kubequery_test.yaml
+  want_rc 0; want_text "ok    $F passes on the current charts"
+  want_text "(profile default) only changes long text"
+  want_not_file "$F" "(profile default)"
+  want_file "$F" "(profile protect-admission)"
+}
+t "[gen][edge] key that only changes long text in one profile (gatekeeper switch, Protect off) -> no empty test, WARNING, draft passes" \
+  "values_keys.kubequery: [admissionControllerParameters.disable_gatekeeper_controller]; ci/scripts/generate-tests.sh ci/specs/pr-81.yaml" test_only_long_text_changes
+
 # Situation: true/false key whose change REMOVES a resource (secrets.createNginxSecret true -> false).
 # Expect:    set-test: Secret nginx-secret must NOT be rendered; default-test: it must be rendered.
 test_bool_removes_doc() {

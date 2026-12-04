@@ -1,0 +1,18 @@
+# Backfill (D5) for merged PR #16 "Add Support namespace parameter for helm charts"
+# Intent from: merge message + diff: helper "<chart>.namespace" – release namespace (helm -n) wins, values.namespace
+# is only used when installing into 'default'; Namespace object only for 'default'. No values key added.
+pr: 16
+jira: none                       # no Jira key in the merge commit
+type: feature
+title: "helm install -n <namespace> puts every resource in that namespace (values namespace only for 'default')"
+charts: [k8sosquery, kubequery]
+feature: k8sosquery.namespace
+values_keys: {}
+expected_behavior:
+  positive:
+    - "helm install -n security -> every namespaced resource of both charts is in namespace security"
+    - "OpenShift + helm install -n security -> SCC grants access to system:serviceaccount:security:uptycs-osquery"
+  negative:
+    - "helm install -n security -> chart creates no Namespace object"
+  edge:
+    - "helm install into 'default' -> resources go to values namespace (uptycs / kubequery), which the chart creates"

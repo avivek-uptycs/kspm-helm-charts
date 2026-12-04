@@ -17,6 +17,38 @@ set:
   deployment.spec.hostname: ci-cluster
   deployment.spec.containers.image_name: uptycs/uptycs-kubequery:9.9.9
 tests:
+  # Customer: installs with helm install -n security, Protect + both admission controllers on (spec ci/specs/pr-16.yaml).
+  # Expect:   EVERY namespaced resource is in security and the ClusterRoleBinding points at the ServiceAccount
+  #           in security – otherwise kubequery has no API access or the webhooks call a Service that is not there.
+  # Repro:    helm template kubequery charts/kubequery -n security --set uptycsCloud=acme.uptycs.io --set deployment.spec.hostname=ci-cluster --set uptycsProtectDisabled=false --set admissionControllerParameters.disable_image_admission_controller=false --set admissionControllerParameters.disable_gatekeeper_controller=false | grep -E '^kind|namespace'
+  - it: "[namespace] helm install -n security -> every namespaced resource in security, ClusterRoleBinding subject in security"
+    templates: [templates/configmap.yaml, templates/deployment.yaml, templates/enroll-secret.yaml, templates/nginx-secret.yaml, templates/serviceaccount.yaml, templates/service-webhook.yaml, templates/service-webhook-gatekeeper.yaml, templates/validating-webhooks.yaml, templates/clusterrolebinding.yaml]
+    release: {namespace: security}
+    set:
+      uptycsProtectDisabled: false
+      admissionControllerParameters.disable_image_admission_controller: false
+      admissionControllerParameters.disable_gatekeeper_controller: false
+    asserts:
+      - equal: {path: metadata.namespace, value: security}
+        template: templates/configmap.yaml
+      - equal: {path: metadata.namespace, value: security}
+        template: templates/deployment.yaml
+      - equal: {path: metadata.namespace, value: security}
+        template: templates/enroll-secret.yaml
+      - equal: {path: metadata.namespace, value: security}
+        template: templates/nginx-secret.yaml
+      - equal: {path: metadata.namespace, value: security}
+        template: templates/serviceaccount.yaml
+      - equal: {path: metadata.namespace, value: security}
+        template: templates/service-webhook.yaml
+      - equal: {path: metadata.namespace, value: security}
+        template: templates/service-webhook-gatekeeper.yaml
+      - equal: {path: metadata.namespace, value: security}
+        template: templates/validating-webhooks.yaml
+        documentSelector: {path: kind, value: Secret}
+      - equal: {path: "subjects[0].namespace", value: security}
+        template: templates/clusterrolebinding.yaml
+
   # -------------------------------------------------------------- namespace ---
   # Customer: helm install -n kubequery.
   # Expect:   everything in "kubequery"; chart does NOT create a Namespace (helm/customer owns it).

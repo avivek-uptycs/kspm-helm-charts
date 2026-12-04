@@ -1,0 +1,23 @@
+# Backfill (D5) for merged PR #21 "CON-5600: Create Gatekeeper templates CRD conditionally in Kubequery Helm charts"
+# Intent from: commit message + template comment "Create Gatekeeper ConstraintTemplate CRD only when both Uptycs
+# protect & Gatekeeper admission controller are enabled & the CRD is not already present" + "added missing
+# gatekeeper_audit_interval kubequery flag".
+pr: 21
+jira: CON-5600
+type: feature
+title: "Gatekeeper ConstraintTemplate CRD only created when Protect + Gatekeeper are on and it is not in the cluster yet"
+charts: [kubequery]
+feature: kubequery.admission-controllers
+values_keys:
+  kubequery:
+    - admissionControllerParameters.disable_gatekeeper_controller
+    - admissionControllerParameters.gatekeeper_audit_interval
+expected_behavior:
+  positive:
+    - "Protect on + Gatekeeper on, CRD not in the cluster -> CRD constrainttemplates.templates.gatekeeper.sh is created"
+    - "gatekeeper_audit_interval 60 -> kubequery flags contain --gatekeeper_audit_interval=60"
+  negative:
+    - "Protect on + Gatekeeper on, CRD already in the cluster -> chart does not create it again"
+    - "Gatekeeper off (chart default) or Protect off -> no ConstraintTemplate CRD"
+  edge:
+    - "Protect off but Gatekeeper on by mistake -> no CRD (Protect is required)"

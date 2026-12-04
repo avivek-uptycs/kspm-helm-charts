@@ -52,6 +52,7 @@ features:
     tests:
       - {file: daemonset_test.yaml, match: "nginx cert mounted"}
       - {file: known_bugs_test.yaml, match: "registry with port"}
+      - {file: pr29_image_test.yaml, match: "[gen pr-29]"}
     profiles: [default]
     gaps: []
 
@@ -94,6 +95,7 @@ features:
     prs: [18]
     tests:
       - {file: config_secrets_test.yaml, match: "local_proxy"}
+      - {file: pr18_proxy_test.yaml, match: "[gen pr-18]"}
     profiles: [nodegroups]
     gaps: []
 
@@ -104,6 +106,7 @@ features:
     prs: [19]
     tests:
       - {file: config_secrets_test.yaml, match: "configmap.name"}
+      - {file: pr19_configmap-name_test.yaml, match: "[gen pr-19]"}
     profiles: []
     gaps: []
 
@@ -506,9 +509,10 @@ features:
       - {file: protect_admission_test.yaml, match: "["}
       - {file: known_bugs_test.yaml, match: "Gatekeeper"}
       - {file: pr10_image-security-policy_test.yaml, match: "[gen pr-10]"}
+      - {file: pr21_gatekeeper_test.yaml, match: "[gen pr-21]"}
     profiles: [protect-admission]
     gaps:
-      - "Gatekeeper CRD 'already in cluster' case uses lookup - needs a cluster (Phase E)"
+      - "Gatekeeper CRD 'already in cluster' is unit-tested with a faked cluster (D5); a real install needs a cluster (Phase E)"
 
   - id: kubequery.compliance-rules
     chart: kubequery
@@ -530,6 +534,7 @@ features:
     prs: [28]
     tests:
       - {file: openshift_namespace_metadata_test.yaml, match: "[openshift]"}
+      - {file: pr28_openshift-namespace_test.yaml, match: "[gen pr-28]"}
     profiles: [openshift]
     gaps:
       - "Bug #9: SCC misses required fields - needs a real OpenShift cluster"

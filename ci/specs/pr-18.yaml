@@ -1,0 +1,18 @@
+# Backfill (D5) for merged PR #18 "CON-5374: K8sosquery Helm charts should support proxy setting as parameters"
+# Intent from: commit message + values.yaml comment "In order to use a proxy running in the same cluster by service
+# name please specify the complete service name below like this: local_proxy: <proxy_name>.<proxy_namespace>.svc.cluster.local"
+pr: 18
+jira: CON-5374
+type: feature
+title: "Customer can point osquery at an in-cluster proxy service (configmap.data.local_proxy)"
+charts: [k8sosquery]
+feature: k8sosquery.proxy
+values_keys:
+  k8sosquery: [configmap.data.local_proxy]
+expected_behavior:
+  positive:
+    - "local_proxy squid.proxy.svc.cluster.local -> ConfigMap uptycs-config has osquery.local_proxy with that service name"
+  negative:
+    - "local_proxy left empty (chart default) -> ConfigMap has no osquery.local_proxy key"
+  edge:
+    - "node groups enabled, group without own configmap -> the shared ConfigMap carries the proxy"

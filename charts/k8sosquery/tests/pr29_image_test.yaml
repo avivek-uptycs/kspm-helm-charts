@@ -1,0 +1,119 @@
+# =============================================================================
+# GENERATED DRAFT by ci/scripts/generate-tests.sh from ci/specs/pr-29.yaml (D4, rule-based) – feature: nginx CA cert is mounted where the osquery version expects it (/etc/osquery/cert from 5.12.2.7, else /etc/osquery)
+#
+# Each values key of the spec was set to a generated value (gen-marker-<n>, the opposite true/false,
+# +1, or {gen-marker-<n>: gen-marker-<n>}) and the chart output compared with the key at its chart
+# default, per values profile. Only profiles where the key shows up somewhere NEW get tests.
+#
+# REVIEWED 2026-12-04 (D5 backfill) against ci/specs/pr-29.yaml – merged PR, runs on every build.
+# Review checklist that was used:
+#   1. Every '-> rendered in ...' place is what expected_behavior says (positive / edge).
+#   2. Every 'left at chart default' test matches expected_behavior.negative.
+#   3. Spec lines no generated test covers -> write those tests by hand (see WARNINGs of the run).
+# Run:  docker run --rm -v "$PWD":/workspace bparekhuptycs/kspm:helm-ci-tools-1.0 helm unittest -f 'tests/pr29_image_test.yaml' charts/k8sosquery
+# =============================================================================
+suite: "k8sosquery | generated pr-29: nginx CA cert is mounted where the osquery version expects it (/etc/osquery/cert from 5.12.2.7, else /etc/osquery)"
+release: {name: k8sosquery}
+tests:
+  # Customer: sets daemonset.containers.image_name (generated value "gen-marker-1") on top of profile default.
+  #   Expect:   the value reaches DaemonSet uptycs-osquery – as the spec says (review: matches expected_behavior.positive?).
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs -f charts/k8sosquery/values.yaml -f ci/values-profiles/k8sosquery/default.yaml  --set-json 'daemonset.containers.image_name="gen-marker-1"'
+  - it: "[gen pr-29] daemonset.containers.image_name set (profile default) -> rendered in DaemonSet uptycs-osquery"
+    templates: [templates/daemonset.yaml]
+    release: {namespace: uptycs}
+    values: [../../../ci/values-profiles/k8sosquery/default.yaml]
+    set:
+      daemonset.containers.image_name: "gen-marker-1"
+    asserts:
+      - equal: {path: "spec.template.spec.containers[0].image", value: "gen-marker-1"}
+        template: templates/daemonset.yaml
+        documentSelector: {path: metadata.name, value: "uptycs-osquery"}
+
+  # Customer: does not set daemonset.containers.image_name (chart default "uptycs/k8sosquery:_IMAGE_TAG_") on top of profile default.
+  #   Expect:   nothing from the set-case appears – same output as before the PR (review: matches expected_behavior.negative?).
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs -f charts/k8sosquery/values.yaml -f ci/values-profiles/k8sosquery/default.yaml  --set-json 'daemonset.containers.image_name="uptycs/k8sosquery:_IMAGE_TAG_"'
+  - it: "[gen pr-29] daemonset.containers.image_name left at chart default \"uptycs/k8sosquery:_IMAGE_TAG_\" (profile default) -> generated value not rendered in DaemonSet uptycs-osquery"
+    templates: [templates/daemonset.yaml]
+    release: {namespace: uptycs}
+    values: [../../../ci/values-profiles/k8sosquery/default.yaml]
+    set:
+      daemonset.containers.image_name: "uptycs/k8sosquery:_IMAGE_TAG_"
+    asserts:
+      - equal: {path: "spec.template.spec.containers[0].image", value: "uptycs/k8sosquery:_IMAGE_TAG_"}
+        template: templates/daemonset.yaml
+        documentSelector: {path: metadata.name, value: "uptycs-osquery"}
+
+  # Customer: sets daemonset.containers.image_name (generated value "gen-marker-1") on top of profile nodegroups.
+  #   Expect:   the value reaches DaemonSet uptycs-osquery, DaemonSet uptycs-osquery-large, DaemonSet uptycs-osquery-medium – as the spec says (review: matches expected_behavior.positive?).
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs -f charts/k8sosquery/values.yaml -f ci/values-profiles/k8sosquery/nodegroups.yaml  --set-json 'daemonset.containers.image_name="gen-marker-1"'
+  - it: "[gen pr-29] daemonset.containers.image_name set (profile nodegroups) -> rendered in DaemonSet uptycs-osquery, DaemonSet uptycs-osquery-large, DaemonSet uptycs-osquery-medium"
+    templates: [templates/daemonset-nodegroups.yaml, templates/daemonset.yaml]
+    release: {namespace: uptycs}
+    values: [../../../ci/values-profiles/k8sosquery/nodegroups.yaml]
+    set:
+      daemonset.containers.image_name: "gen-marker-1"
+    asserts:
+      - equal: {path: "spec.template.spec.containers[0].image", value: "gen-marker-1"}
+        template: templates/daemonset-nodegroups.yaml
+        documentSelector: {path: metadata.name, value: "uptycs-osquery-large"}
+      - equal: {path: "spec.template.spec.containers[0].image", value: "gen-marker-1"}
+        template: templates/daemonset-nodegroups.yaml
+        documentSelector: {path: metadata.name, value: "uptycs-osquery-medium"}
+      - equal: {path: "spec.template.spec.containers[0].image", value: "gen-marker-1"}
+        template: templates/daemonset.yaml
+        documentSelector: {path: metadata.name, value: "uptycs-osquery"}
+
+  # Customer: does not set daemonset.containers.image_name (chart default "uptycs/k8sosquery:_IMAGE_TAG_") on top of profile nodegroups.
+  #   Expect:   nothing from the set-case appears – same output as before the PR (review: matches expected_behavior.negative?).
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs -f charts/k8sosquery/values.yaml -f ci/values-profiles/k8sosquery/nodegroups.yaml  --set-json 'daemonset.containers.image_name="uptycs/k8sosquery:_IMAGE_TAG_"'
+  - it: "[gen pr-29] daemonset.containers.image_name left at chart default \"uptycs/k8sosquery:_IMAGE_TAG_\" (profile nodegroups) -> generated value not rendered in DaemonSet uptycs-osquery, DaemonSet uptycs-osquery-large, DaemonSet uptycs-osquery-medium"
+    templates: [templates/daemonset-nodegroups.yaml, templates/daemonset.yaml]
+    release: {namespace: uptycs}
+    values: [../../../ci/values-profiles/k8sosquery/nodegroups.yaml]
+    set:
+      daemonset.containers.image_name: "uptycs/k8sosquery:_IMAGE_TAG_"
+    asserts:
+      - equal: {path: "spec.template.spec.containers[0].image", value: "uptycs/k8sosquery:_IMAGE_TAG_"}
+        template: templates/daemonset-nodegroups.yaml
+        documentSelector: {path: metadata.name, value: "uptycs-osquery-large"}
+      - equal: {path: "spec.template.spec.containers[0].image", value: "uptycs/k8sosquery:_IMAGE_TAG_"}
+        template: templates/daemonset-nodegroups.yaml
+        documentSelector: {path: metadata.name, value: "uptycs-osquery-medium"}
+      - equal: {path: "spec.template.spec.containers[0].image", value: "uptycs/k8sosquery:_IMAGE_TAG_"}
+        template: templates/daemonset.yaml
+        documentSelector: {path: metadata.name, value: "uptycs-osquery"}
+
+  # Customer: sets daemonset.containers.image_name (generated value "gen-marker-1") on top of profile nodegroups-no-default.
+  #   Expect:   the value reaches DaemonSet uptycs-osquery-catchall, DaemonSet uptycs-osquery-large – as the spec says (review: matches expected_behavior.positive?).
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs -f charts/k8sosquery/values.yaml -f ci/values-profiles/k8sosquery/nodegroups-no-default.yaml  --set-json 'daemonset.containers.image_name="gen-marker-1"'
+  - it: "[gen pr-29] daemonset.containers.image_name set (profile nodegroups-no-default) -> rendered in DaemonSet uptycs-osquery-catchall, DaemonSet uptycs-osquery-large"
+    templates: [templates/daemonset-nodegroups.yaml]
+    release: {namespace: uptycs}
+    values: [../../../ci/values-profiles/k8sosquery/nodegroups-no-default.yaml]
+    set:
+      daemonset.containers.image_name: "gen-marker-1"
+    asserts:
+      - equal: {path: "spec.template.spec.containers[0].image", value: "gen-marker-1"}
+        template: templates/daemonset-nodegroups.yaml
+        documentSelector: {path: metadata.name, value: "uptycs-osquery-catchall"}
+      - equal: {path: "spec.template.spec.containers[0].image", value: "gen-marker-1"}
+        template: templates/daemonset-nodegroups.yaml
+        documentSelector: {path: metadata.name, value: "uptycs-osquery-large"}
+
+  # Customer: does not set daemonset.containers.image_name (chart default "uptycs/k8sosquery:_IMAGE_TAG_") on top of profile nodegroups-no-default.
+  #   Expect:   nothing from the set-case appears – same output as before the PR (review: matches expected_behavior.negative?).
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs -f charts/k8sosquery/values.yaml -f ci/values-profiles/k8sosquery/nodegroups-no-default.yaml  --set-json 'daemonset.containers.image_name="uptycs/k8sosquery:_IMAGE_TAG_"'
+  - it: "[gen pr-29] daemonset.containers.image_name left at chart default \"uptycs/k8sosquery:_IMAGE_TAG_\" (profile nodegroups-no-default) -> generated value not rendered in DaemonSet uptycs-osquery-catchall, DaemonSet uptycs-osquery-large"
+    templates: [templates/daemonset-nodegroups.yaml]
+    release: {namespace: uptycs}
+    values: [../../../ci/values-profiles/k8sosquery/nodegroups-no-default.yaml]
+    set:
+      daemonset.containers.image_name: "uptycs/k8sosquery:_IMAGE_TAG_"
+    asserts:
+      - equal: {path: "spec.template.spec.containers[0].image", value: "uptycs/k8sosquery:_IMAGE_TAG_"}
+        template: templates/daemonset-nodegroups.yaml
+        documentSelector: {path: metadata.name, value: "uptycs-osquery-catchall"}
+      - equal: {path: "spec.template.spec.containers[0].image", value: "uptycs/k8sosquery:_IMAGE_TAG_"}
+        template: templates/daemonset-nodegroups.yaml
+        documentSelector: {path: metadata.name, value: "uptycs-osquery-large"}
+

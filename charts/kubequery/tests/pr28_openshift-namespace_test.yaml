@@ -1,0 +1,96 @@
+# =============================================================================
+# GENERATED DRAFT by ci/scripts/generate-tests.sh from ci/specs/pr-28.yaml (D4, rule-based) – feature: OpenShift customer can choose the kubequery namespace (openshift.namespace.name) when installing into 'default'
+#
+# Each values key of the spec was set to a generated value (gen-marker-<n>, the opposite true/false,
+# +1, or {gen-marker-<n>: gen-marker-<n>}) and the chart output compared with the key at its chart
+# default, per values profile. Only profiles where the key shows up somewhere NEW get tests.
+#
+# REVIEWED 2026-12-04 (D5 backfill) against ci/specs/pr-28.yaml – merged PR, runs on every build.
+# Review checklist that was used:
+#   1. Every '-> rendered in ...' place is what expected_behavior says (positive / edge).
+#   2. Every 'left at chart default' test matches expected_behavior.negative.
+#   3. Spec lines no generated test covers -> write those tests by hand (see WARNINGs of the run).
+# Run:  docker run --rm -v "$PWD":/workspace bparekhuptycs/kspm:helm-ci-tools-1.0 helm unittest -f 'tests/pr28_openshift-namespace_test.yaml' charts/kubequery
+# =============================================================================
+suite: "kubequery | generated pr-28: OpenShift customer can choose the kubequery namespace (openshift.namespace.name) when installing into 'default'"
+release: {name: kubequery}
+tests:
+  # Customer: sets openshift.namespace.name (generated value "gen-marker-1") on top of profile openshift.
+  #   Expect:   the value reaches ClusterRoleBinding kube-sa-clusterrolebinding, ConfigMap kubequery-config, Deployment kubequery (+6 more) – as the spec says (review: matches expected_behavior.positive?).
+  # Repro:    helm template kubequery charts/kubequery -n default -f charts/kubequery/values.yaml -f ci/values-profiles/kubequery/openshift.yaml --api-versions security.openshift.io/v1 --api-versions config.openshift.io/v1 --set-json 'openshift.namespace.name="gen-marker-1"'
+  - it: "[gen pr-28] openshift.namespace.name set (profile openshift) -> rendered in ClusterRoleBinding kube-sa-clusterrolebinding, ConfigMap kubequery-config, Deployment kubequery (+6 more)"
+    templates: [templates/clusterrolebinding.yaml, templates/configmap.yaml, templates/deployment.yaml, templates/enroll-secret.yaml, templates/namespace.yaml, templates/security-context-constraints.yaml, templates/serviceaccount.yaml, templates/validating-webhooks.yaml]
+    release: {namespace: default}
+    capabilities: {apiVersions: [security.openshift.io/v1, config.openshift.io/v1]}
+    values: [../../../ci/values-profiles/kubequery/openshift.yaml]
+    set:
+      openshift.namespace.name: "gen-marker-1"
+    asserts:
+      - equal: {path: "subjects[0].namespace", value: "gen-marker-1"}
+        template: templates/clusterrolebinding.yaml
+        documentSelector: {path: metadata.name, value: "kube-sa-clusterrolebinding"}
+      - equal: {path: "metadata.namespace", value: "gen-marker-1"}
+        template: templates/configmap.yaml
+        documentSelector: {path: metadata.name, value: "kubequery-config"}
+      - equal: {path: "metadata.namespace", value: "gen-marker-1"}
+        template: templates/deployment.yaml
+        documentSelector: {path: metadata.name, value: "kubequery"}
+      - equal: {path: "metadata.namespace", value: "gen-marker-1"}
+        template: templates/enroll-secret.yaml
+        documentSelector: {path: metadata.name, value: "enroll.secret"}
+      - equal: {path: "users[0]", value: "system:serviceaccount:gen-marker-1:kubequery-sa"}
+        template: templates/security-context-constraints.yaml
+        documentSelector: {path: metadata.name, value: "kubequery-sa"}
+      - equal: {path: "metadata.namespace", value: "gen-marker-1"}
+        template: templates/serviceaccount.yaml
+        documentSelector: {path: metadata.name, value: "kubequery-sa"}
+      - equal: {path: "metadata.namespace", value: "gen-marker-1"}
+        template: templates/validating-webhooks.yaml
+        documentSelector: {path: metadata.name, value: "webhook-server-tls"}
+      - containsDocument: {kind: Namespace, apiVersion: v1, name: "gen-marker-1", any: true}
+        template: templates/namespace.yaml
+      - containsDocument: {kind: Namespace, apiVersion: v1, name: "uptycs-kubequery", any: true}
+        not: true
+        template: templates/namespace.yaml
+      - equal: {path: "metadata.name", value: "gen-marker-1"}
+        template: templates/namespace.yaml
+        documentSelector: {path: metadata.name, value: "gen-marker-1"}
+
+  # Customer: does not set openshift.namespace.name (chart default "uptycs-kubequery") on top of profile openshift.
+  #   Expect:   nothing from the set-case appears – same output as before the PR (review: matches expected_behavior.negative?).
+  # Repro:    helm template kubequery charts/kubequery -n default -f charts/kubequery/values.yaml -f ci/values-profiles/kubequery/openshift.yaml --api-versions security.openshift.io/v1 --api-versions config.openshift.io/v1 --set-json 'openshift.namespace.name="uptycs-kubequery"'
+  - it: "[gen pr-28] openshift.namespace.name left at chart default \"uptycs-kubequery\" (profile openshift) -> generated value not rendered in ClusterRoleBinding kube-sa-clusterrolebinding, ConfigMap kubequery-config, Deployment kubequery (+6 more)"
+    templates: [templates/clusterrolebinding.yaml, templates/configmap.yaml, templates/deployment.yaml, templates/enroll-secret.yaml, templates/namespace.yaml, templates/security-context-constraints.yaml, templates/serviceaccount.yaml, templates/validating-webhooks.yaml]
+    release: {namespace: default}
+    capabilities: {apiVersions: [security.openshift.io/v1, config.openshift.io/v1]}
+    values: [../../../ci/values-profiles/kubequery/openshift.yaml]
+    set:
+      openshift.namespace.name: "uptycs-kubequery"
+    asserts:
+      - equal: {path: "subjects[0].namespace", value: "uptycs-kubequery"}
+        template: templates/clusterrolebinding.yaml
+        documentSelector: {path: metadata.name, value: "kube-sa-clusterrolebinding"}
+      - equal: {path: "metadata.namespace", value: "uptycs-kubequery"}
+        template: templates/configmap.yaml
+        documentSelector: {path: metadata.name, value: "kubequery-config"}
+      - equal: {path: "metadata.namespace", value: "uptycs-kubequery"}
+        template: templates/deployment.yaml
+        documentSelector: {path: metadata.name, value: "kubequery"}
+      - equal: {path: "metadata.namespace", value: "uptycs-kubequery"}
+        template: templates/enroll-secret.yaml
+        documentSelector: {path: metadata.name, value: "enroll.secret"}
+      - equal: {path: "users[0]", value: "system:serviceaccount:uptycs-kubequery:kubequery-sa"}
+        template: templates/security-context-constraints.yaml
+        documentSelector: {path: metadata.name, value: "kubequery-sa"}
+      - equal: {path: "metadata.namespace", value: "uptycs-kubequery"}
+        template: templates/serviceaccount.yaml
+        documentSelector: {path: metadata.name, value: "kubequery-sa"}
+      - equal: {path: "metadata.namespace", value: "uptycs-kubequery"}
+        template: templates/validating-webhooks.yaml
+        documentSelector: {path: metadata.name, value: "webhook-server-tls"}
+      - containsDocument: {kind: Namespace, apiVersion: v1, name: "gen-marker-1", any: true}
+        not: true
+        template: templates/namespace.yaml
+      - containsDocument: {kind: Namespace, apiVersion: v1, name: "uptycs-kubequery", any: true}
+        template: templates/namespace.yaml
+

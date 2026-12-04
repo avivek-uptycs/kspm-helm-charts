@@ -1,0 +1,84 @@
+# =============================================================================
+# GENERATED DRAFT by ci/scripts/generate-tests.sh from ci/specs/pr-21.yaml (D4, rule-based) – feature: Gatekeeper ConstraintTemplate CRD only created when Protect + Gatekeeper are on and it is not in the cluster yet
+#
+# Each values key of the spec was set to a generated value (gen-marker-<n>, the opposite true/false,
+# +1, or {gen-marker-<n>: gen-marker-<n>}) and the chart output compared with the key at its chart
+# default, per values profile. Only profiles where the key shows up somewhere NEW get tests.
+#
+# REVIEWED 2026-12-04 (D5 backfill) against ci/specs/pr-21.yaml – merged PR, runs on every build.
+# Review checklist that was used:
+#   1. Every '-> rendered in ...' place is what expected_behavior says (positive / edge).
+#   2. Every 'left at chart default' test matches expected_behavior.negative.
+#   3. Spec lines no generated test covers -> write those tests by hand (see WARNINGs of the run).
+# Run:  docker run --rm -v "$PWD":/workspace bparekhuptycs/kspm:helm-ci-tools-1.0 helm unittest -f 'tests/pr21_gatekeeper_test.yaml' charts/kubequery
+# =============================================================================
+suite: "kubequery | generated pr-21: Gatekeeper ConstraintTemplate CRD only created when Protect + Gatekeeper are on and it is not in the cluster yet"
+release: {name: kubequery}
+tests:
+  # Customer: sets admissionControllerParameters.disable_gatekeeper_controller (generated value false) on top of profile protect-admission.
+  #   Expect:   the value reaches ConfigMap kubequery-config, CustomResourceDefinition constrainttemplates.templates.gatekeeper.sh, Service kubequery-webhook-gatekeeper (+1 more) – as the spec says (review: matches expected_behavior.positive?).
+  # Repro:    helm template kubequery charts/kubequery -n kubequery -f charts/kubequery/values.yaml -f ci/values-profiles/kubequery/protect-admission.yaml  --set-json 'admissionControllerParameters.disable_gatekeeper_controller=false'
+  - it: "[gen pr-21] admissionControllerParameters.disable_gatekeeper_controller set (profile protect-admission) -> rendered in ConfigMap kubequery-config, CustomResourceDefinition constrainttemplates.templates.gatekeeper.sh, Service kubequery-webhook-gatekeeper (+1 more)"
+    templates: [templates/configmap.yaml, templates/service-webhook-gatekeeper.yaml, templates/templates.gatekeeper.sh_constrainttemplate.yaml, templates/validating-webhooks.yaml]
+    release: {namespace: kubequery}
+    values: [../../../ci/values-profiles/kubequery/protect-admission.yaml]
+    set:
+      admissionControllerParameters.disable_gatekeeper_controller: false
+    asserts:
+      # long text at data["kubequery.flags"] changes too – not asserted here (covered by the snapshot)
+      - containsDocument: {kind: Service, apiVersion: v1, name: "kubequery-webhook-gatekeeper", any: true}
+        template: templates/service-webhook-gatekeeper.yaml
+      - containsDocument: {kind: CustomResourceDefinition, apiVersion: apiextensions.k8s.io/v1, name: "constrainttemplates.templates.gatekeeper.sh", any: true}
+        template: templates/templates.gatekeeper.sh_constrainttemplate.yaml
+      - containsDocument: {kind: ValidatingWebhookConfiguration, apiVersion: admissionregistration.k8s.io/v1, name: "kubequery-webhook-gatekeeper", any: true}
+        template: templates/validating-webhooks.yaml
+
+  # Customer: does not set admissionControllerParameters.disable_gatekeeper_controller (chart default true) on top of profile protect-admission.
+  #   Expect:   nothing from the set-case appears – same output as before the PR (review: matches expected_behavior.negative?).
+  # Repro:    helm template kubequery charts/kubequery -n kubequery -f charts/kubequery/values.yaml -f ci/values-profiles/kubequery/protect-admission.yaml  --set-json 'admissionControllerParameters.disable_gatekeeper_controller=true'
+  - it: "[gen pr-21] admissionControllerParameters.disable_gatekeeper_controller left at chart default true (profile protect-admission) -> generated value not rendered in ConfigMap kubequery-config, CustomResourceDefinition constrainttemplates.templates.gatekeeper.sh, Service kubequery-webhook-gatekeeper (+1 more)"
+    templates: [templates/configmap.yaml, templates/service-webhook-gatekeeper.yaml, templates/templates.gatekeeper.sh_constrainttemplate.yaml, templates/validating-webhooks.yaml]
+    release: {namespace: kubequery}
+    values: [../../../ci/values-profiles/kubequery/protect-admission.yaml]
+    set:
+      admissionControllerParameters.disable_gatekeeper_controller: true
+    asserts:
+      # long text at data["kubequery.flags"] changes too – not asserted here (covered by the snapshot)
+      - containsDocument: {kind: Service, apiVersion: v1, name: "kubequery-webhook-gatekeeper", any: true}
+        not: true
+        template: templates/service-webhook-gatekeeper.yaml
+      - containsDocument: {kind: CustomResourceDefinition, apiVersion: apiextensions.k8s.io/v1, name: "constrainttemplates.templates.gatekeeper.sh", any: true}
+        not: true
+        template: templates/templates.gatekeeper.sh_constrainttemplate.yaml
+      - containsDocument: {kind: ValidatingWebhookConfiguration, apiVersion: admissionregistration.k8s.io/v1, name: "kubequery-webhook-gatekeeper", any: true}
+        not: true
+        template: templates/validating-webhooks.yaml
+
+  # Customer: sets admissionControllerParameters.gatekeeper_audit_interval (generated value "gen-marker-2") on top of profile default.
+  #   Expect:   the value reaches ConfigMap kubequery-config – as the spec says (review: matches expected_behavior.positive?).
+  # Repro:    helm template kubequery charts/kubequery -n kubequery -f charts/kubequery/values.yaml -f ci/values-profiles/kubequery/default.yaml  --set-json 'admissionControllerParameters.gatekeeper_audit_interval="gen-marker-2"'
+  - it: "[gen pr-21] admissionControllerParameters.gatekeeper_audit_interval set (profile default) -> rendered in ConfigMap kubequery-config"
+    templates: [templates/configmap.yaml]
+    release: {namespace: kubequery}
+    values: [../../../ci/values-profiles/kubequery/default.yaml]
+    set:
+      admissionControllerParameters.gatekeeper_audit_interval: "gen-marker-2"
+    asserts:
+      - matchRegex: {path: "data[\"kubequery.flags\"]", pattern: gen-marker-2}
+        template: templates/configmap.yaml
+        documentSelector: {path: metadata.name, value: "kubequery-config"}
+
+  # Customer: does not set admissionControllerParameters.gatekeeper_audit_interval (chart default "_UPTYCS_PROTECT_AUDIT_INTERVAL_") on top of profile default.
+  #   Expect:   nothing from the set-case appears – same output as before the PR (review: matches expected_behavior.negative?).
+  # Repro:    helm template kubequery charts/kubequery -n kubequery -f charts/kubequery/values.yaml -f ci/values-profiles/kubequery/default.yaml  --set-json 'admissionControllerParameters.gatekeeper_audit_interval="_UPTYCS_PROTECT_AUDIT_INTERVAL_"'
+  - it: "[gen pr-21] admissionControllerParameters.gatekeeper_audit_interval left at chart default \"_UPTYCS_PROTECT_AUDIT_INTERVAL_\" (profile default) -> generated value not rendered in ConfigMap kubequery-config"
+    templates: [templates/configmap.yaml]
+    release: {namespace: kubequery}
+    values: [../../../ci/values-profiles/kubequery/default.yaml]
+    set:
+      admissionControllerParameters.gatekeeper_audit_interval: "_UPTYCS_PROTECT_AUDIT_INTERVAL_"
+    asserts:
+      - notMatchRegex: {path: "data[\"kubequery.flags\"]", pattern: gen-marker-2}
+        template: templates/configmap.yaml
+        documentSelector: {path: metadata.name, value: "kubequery-config"}
+
