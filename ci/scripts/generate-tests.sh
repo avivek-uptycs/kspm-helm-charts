@@ -63,7 +63,7 @@ flatten() {
          ($p | map(if type == "number" then "[\(.)]"
                    elif test("^[A-Za-z0-9_]+$") then ".\(.)"
                    else "[\"\(.)\"]" end) | join("") | ltrimstr(".")),
-         (getpath($p) | tojson)] | @tsv'
+         (getpath($p) | tojson)] | join("\t")'
   done
 }
 # render <chart> <ns> <base> <profile file> <args> <override file or ""> <out dir>

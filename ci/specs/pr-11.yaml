@@ -1,0 +1,18 @@
+# Backfill (D5) for merged PR #11 "fix if condition for k8sosquery & kubequery namespace resource"
+# Intent from: commit message – only create the Namespace object when it does not exist yet.
+# NOTE: the fix looks up the literal string ".Values.namespace" (Bug #7), so the negative line below
+# is a KNOWN BUG test (skipped until fixed). No values key changed (template only).
+pr: 11
+jira: none                       # no Jira key in the commit
+type: bugfix
+title: "Chart creates the Namespace only when it is not already in the cluster"
+charts: [k8sosquery, kubequery]
+feature: k8sosquery.namespace
+values_keys: {}
+expected_behavior:
+  positive:
+    - "install into 'default', namespace uptycs not in the cluster -> chart creates Namespace uptycs (kubequery: kubequery)"
+  negative:
+    - "install into 'default', namespace uptycs already in the cluster -> chart does not create it again"
+  edge:
+    - "helm install -n security -> no Namespace object at all"

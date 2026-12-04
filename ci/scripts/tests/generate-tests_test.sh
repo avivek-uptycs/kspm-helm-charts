@@ -116,6 +116,21 @@ test_string_key_with_default() {
 t "[gen] text key with non-empty default (pullPolicy IfNotPresent) -> set: marker, default: IfNotPresent kept" \
   "values_keys.k8sosquery: [daemonset.containers.pullPolicy]" test_string_key_with_default
 
+# Situation: text key the template writes as a block (configmap.data.tags -> "osquery.tags: |"), so the
+#            rendered value ends with a newline – its JSON form has a backslash escape ("gen-marker-1\n").
+# Expect:    the newline is asserted as a real newline (YAML "\n"), not as a backslash + n (bug found in
+#            D5 batch 1: jq @tsv doubled every backslash -> "\\n" -> the draft failed its own self-check).
+test_value_with_newline() {
+  spec 80 feature k8sosquery:configmap.data.tags
+  gen ci/specs/pr-80.yaml
+  local F=ci/generated/pr-80/k8sosquery_test.yaml
+  want_rc 0; want_text "ok    $F passes on the current charts"
+  want_file "$F" 'equal: {path: "data[\"osquery.tags\"]", value: "gen-marker-1\n"}'
+  want_not_file "$F" 'gen-marker-1\\n'
+}
+t "[gen][edge] value with a newline (block text configmap.data.tags) -> newline asserted correctly, draft passes" \
+  "values_keys.k8sosquery: [configmap.data.tags]; ci/scripts/generate-tests.sh ci/specs/pr-80.yaml" test_value_with_newline
+
 # Situation: true/false key whose change REMOVES a resource (secrets.createNginxSecret true -> false).
 # Expect:    set-test: Secret nginx-secret must NOT be rendered; default-test: it must be rendered.
 test_bool_removes_doc() {

@@ -83,10 +83,23 @@ tests:
     asserts:
       - contains: {path: "spec.template.spec.containers[0].env", content: {name: GOMEMLIMIT, value: "800MiB"}}
 
-  # NOT testable offline – recorded so it is not forgotten (needs a real cluster, Step 14):
-  # Customer: helm install into "default" when namespace "kubequery" already exists.
-  # Bug:      templates/namespace.yaml looks up a namespace literally named ".Values.namespace"
-  #           (value in quotes) -> check never matches -> chart always tries to create the namespace.
+  # Customer: helm install into "default" when namespace "kubequery" already exists in the cluster.
+  # Bug #7:   templates/namespace.yaml looks up a namespace literally named ".Values.namespace"
+  #           (value in quotes, added by PR #11) -> check never matches -> chart always creates the namespace.
+  # Expect:   Namespace object only created when it does not exist yet (spec ci/specs/pr-11.yaml negative).
+  #           Cluster faked with kubernetesProvider (D2); a real install is Phase E.
+  # Repro:    (cluster with namespace kubequery) helm template kubequery charts/kubequery -n default <common> --dry-run=server --show-only templates/namespace.yaml
+  - it: "[BUG] install into 'default', namespace kubequery already in the cluster -> chart must not create it again"
+    skip: {reason: "KNOWN BUG #7: namespace.yaml looks up the literal string \".Values.namespace\" – remove skip when fixed"}
+    template: templates/namespace.yaml
+    release: {namespace: default}
+    kubernetesProvider:
+      scheme:
+        "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
+      objects:
+        - {apiVersion: v1, kind: Namespace, metadata: {name: kubequery}}
+    asserts:
+      - hasDocuments: {count: 0}
 
   # Customer: Protect OFF but turns on the image admission controller (and/or Gatekeeper).
   # Bug:      values.yaml says "Uptycs protect needs to be enabled to enable admission controllers" and the

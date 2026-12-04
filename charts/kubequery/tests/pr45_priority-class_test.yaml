@@ -5,12 +5,12 @@
 # +1, or {gen-marker-<n>: gen-marker-<n>}) and the chart output compared with the key at its chart
 # default, per values profile. Only profiles where the key shows up somewhere NEW get tests.
 #
-# REVIEW BEFORE COMMITTING (the spec decides what is correct, not this file):
+# REVIEWED 2026-12-04 (D5 backfill) against ci/specs/pr-45.yaml – merged PR, runs on every build.
+# Review checklist that was used:
 #   1. Every '-> rendered in ...' place is what expected_behavior says (positive / edge).
 #   2. Every 'left at chart default' test matches expected_behavior.negative.
 #   3. Spec lines no generated test covers -> write those tests by hand (see WARNINGs of the run).
-# Run:  docker run --rm -v "$PWD":/workspace bparekhuptycs/kspm:helm-ci-tools-1.0 helm unittest -f 'tests/pr45_generated_test.yaml' charts/kubequery
-#       (copy this file to charts/kubequery/tests/pr45_generated_test.yaml first)
+# Run:  docker run --rm -v "$PWD":/workspace bparekhuptycs/kspm:helm-ci-tools-1.0 helm unittest -f 'tests/pr45_priority-class_test.yaml' charts/kubequery
 # =============================================================================
 suite: "kubequery | generated pr-45: Customer can give the osquery and kubequery pods a Kubernetes PriorityClass"
 release: {name: kubequery}

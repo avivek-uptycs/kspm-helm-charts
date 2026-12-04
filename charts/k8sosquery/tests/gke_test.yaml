@@ -23,6 +23,27 @@ tests:
       - contains: {path: "spec.template.spec.containers[0].env", content: {name: SOFTWARE_DIR, value: /home/uptycs/osquery}}
       - contains: {path: "spec.template.spec.containers[0].env", content: {name: BINARY_DIR, value: /home/kubernetes/bin}}
 
+  # Customer: GKE Standard installs with gke-values.yaml into the 'default' namespace (spec ci/specs/pr-9.yaml).
+  # Expect:   gke-values.yaml uses the plain string namespace (PR #9, like values.yaml after PR #8) ->
+  #           Namespace uptycs is created and the DaemonSet goes there (a map here would render "map[name:uptycs]").
+  # Repro:    helm template k8sosquery charts/k8sosquery -n default -f charts/k8sosquery/gke-values.yaml --show-only templates/namespace.yaml --show-only templates/daemonset.yaml
+  - it: "[gke] gke-values.yaml + install into 'default' -> Namespace uptycs created, DaemonSet in namespace uptycs"
+    templates: [templates/namespace.yaml, templates/daemonset.yaml]
+    release: {namespace: default}
+    asserts:
+      - containsDocument: {kind: Namespace, apiVersion: v1, name: uptycs}
+        template: templates/namespace.yaml
+      - equal: {path: metadata.namespace, value: uptycs}
+        template: templates/daemonset.yaml
+
+  # Customer: GKE Standard installs with gke-values.yaml (spec ci/specs/pr-12.yaml).
+  # Expect:   no osquery volumeMount sets mountPropagation – PR #12 removed "Bidirectional" from gke-values.yaml too.
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs -f charts/k8sosquery/gke-values.yaml --show-only templates/daemonset.yaml | grep mountPropagation   (no output)
+  - it: "[gke] gke-values.yaml -> no volumeMount sets mountPropagation (no Bidirectional)"
+    template: templates/daemonset.yaml
+    asserts:
+      - notExists: {path: "spec.template.spec.containers[0].volumeMounts[*].mountPropagation"}
+
   # Customer: GKE Standard (isGKEAutopilot: false).
   # Expect:   normal privileged container and NO AllowlistSynchronizer.
   # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs -f charts/k8sosquery/gke-values.yaml

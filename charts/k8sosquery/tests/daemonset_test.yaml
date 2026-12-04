@@ -247,6 +247,14 @@ tests:
       - contains: {path: spec.template.spec.volumes, content: {name: secret, secret: {secretName: uptycs-secret}}}
       - contains: {path: spec.template.spec.volumes, content: {name: nginxsecret, secret: {secretName: nginx-secret, optional: false}}}
 
+  # Customer: default install with values.yaml (spec ci/specs/pr-12.yaml).
+  # Expect:   no osquery volumeMount sets mountPropagation – PR #12 removed "Bidirectional" from the defaults
+  #           (Bidirectional lets mounts made in the container leak back to the node).
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs --show-only templates/daemonset.yaml | grep mountPropagation   (no output)
+  - it: "[volumes] default install -> no volumeMount sets mountPropagation (no Bidirectional)"
+    asserts:
+      - notExists: {path: "spec.template.spec.containers[0].volumeMounts[*].mountPropagation"}
+
   # Customer: marks a secret volume optional and adds a mount with mountPropagation.
   # Expect:   optional and mountPropagation are passed through.
   # Repro:    see "set" below; use --set-json with the same values

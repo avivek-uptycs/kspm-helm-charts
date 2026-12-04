@@ -1,0 +1,18 @@
+# Backfill (D5) for merged PR #7 "added toleration for control-plane/master node in k8sosquery daemonset"
+# Intent from: commit message. The toleration was hard-coded in the template then; today it is the
+# default of daemonset.tolerations in values.yaml (list key -> hand-written tests, no generated ones).
+pr: 7
+jira: none                       # no Jira key in the commit
+type: feature
+title: "osquery also runs on control-plane / master nodes (tolerates their NoSchedule taint by default)"
+charts: [k8sosquery]
+feature: k8sosquery.tolerations
+values_keys:
+  k8sosquery: [daemonset.tolerations]
+expected_behavior:
+  positive:
+    - "default install -> DaemonSet tolerates node-role.kubernetes.io/control-plane and node-role.kubernetes.io/master NoSchedule"
+  negative:
+    - "customer sets daemonset.tolerations to an empty list -> no tolerations rendered"
+  edge:
+    - "node groups enabled -> every node-group DaemonSet has the same control-plane toleration"

@@ -83,6 +83,7 @@ features:
     prs: [4]
     tests:
       - {file: config_secrets_test.yaml, match: "tags"}
+      - {file: pr4_tags_test.yaml, match: "[gen pr-4]"}
     profiles: [default, nodegroups]
     gaps: []
 
@@ -123,6 +124,7 @@ features:
     prs: [6, 54]
     tests:
       - {file: daemonset_test.yaml, match: "[probes]"}
+      - {file: pr6_probes_test.yaml, match: "[gen pr-6]"}
     profiles: [default]
     gaps: []
 
@@ -195,6 +197,7 @@ features:
     prs: [45]
     tests:
       - {file: scheduling_test.yaml, match: "[priorityClass]"}
+      - {file: pr45_priority-class_test.yaml, match: "[gen pr-45]"}
     profiles: [nodegroups]
     gaps: []
 
@@ -278,9 +281,10 @@ features:
     prs: [8, 11]
     tests:
       - {file: openshift_namespace_metadata_test.yaml, match: "[namespace]"}
+      - {file: pr8_namespace_test.yaml, match: "[gen pr-8]"}
     profiles: [openshift]
     gaps:
-      - "Bug #7: lookup of an existing namespace needs a cluster (Phase E)"
+      - "Bug #7: chart creates the Namespace again when it already exists (skipped test in known_bugs_test.yaml, cluster faked); real install needs a cluster (Phase E)"
 
   - id: k8sosquery.common-metadata
     chart: k8sosquery
@@ -383,6 +387,7 @@ features:
     prs: [15, 45]
     tests:
       - {file: deployment_test.yaml, match: "[scheduling]"}
+      - {file: pr45_priority-class_test.yaml, match: "[gen pr-45]"}
     profiles: [protect-admission]
     gaps: []
 
@@ -500,6 +505,7 @@ features:
     tests:
       - {file: protect_admission_test.yaml, match: "["}
       - {file: known_bugs_test.yaml, match: "Gatekeeper"}
+      - {file: pr10_image-security-policy_test.yaml, match: "[gen pr-10]"}
     profiles: [protect-admission]
     gaps:
       - "Gatekeeper CRD 'already in cluster' case uses lookup - needs a cluster (Phase E)"
@@ -537,7 +543,7 @@ features:
       - {file: openshift_namespace_metadata_test.yaml, match: "[namespace]"}
     profiles: [openshift]
     gaps:
-      - "Bug #7: lookup of an existing namespace needs a cluster (Phase E)"
+      - "Bug #7: chart creates the Namespace again when it already exists (skipped test in known_bugs_test.yaml, cluster faked); real install needs a cluster (Phase E)"
 
   - id: kubequery.common-metadata
     chart: kubequery

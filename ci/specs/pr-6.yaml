@@ -1,0 +1,21 @@
+# Backfill (D5) for merged PR #6 "CON-4627: Added livenessProbe fields in K8sosquery & Kubequery chart templates"
+# Intent from: commit message + values.yaml comment "To enable Liveness Probe ... follow the instructions" (KB article).
+# kubequery: deployment.spec.containers.livenessProbe is NOT declared in kubequery/values.yaml (only the
+# comment), so it cannot be listed under values_keys – its lines are covered by hand-written tests.
+pr: 6
+jira: CON-4627
+type: feature
+title: "Customer can switch on a liveness probe for the osquery and kubequery containers"
+charts: [k8sosquery, kubequery]
+feature: k8sosquery.probes
+values_keys:
+  k8sosquery: [daemonset.containers.livenessProbe]
+  kubequery: []
+expected_behavior:
+  positive:
+    - "daemonset.containers.livenessProbe set -> osquery container has that livenessProbe"
+    - "deployment.spec.containers.livenessProbe exec command, delay 60, period 30 -> kubequery container has that exec probe"
+  negative:
+    - "livenessProbe not set (chart default) -> no livenessProbe on the osquery or kubequery container"
+  edge:
+    - "k8sosquery node groups enabled -> every node-group DaemonSet gets the same livenessProbe"

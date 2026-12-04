@@ -1,0 +1,13 @@
+# Backfill (D5) for merged PR #9 "CON-4867: Change namespace map to string for GKE values"
+# Intent from: commit message – PR #8 changed values.yaml only; gke-values.yaml still had namespace.name.
+pr: 9
+jira: CON-4867
+type: regression
+title: "GKE install with gke-values.yaml uses the string namespace uptycs like values.yaml"
+charts: [k8sosquery]
+feature: k8sosquery.gke
+values_keys:
+  k8sosquery: [namespace]
+expected_behavior:
+  positive:
+    - "install into 'default' with gke-values.yaml -> Namespace uptycs created and DaemonSet in namespace uptycs"

@@ -1,0 +1,18 @@
+# Backfill (D5) for merged PR #12 "Remove bidrectional mount propagation in osquery charts"
+# Intent from: commit message + diff (mountPropagation: Bidirectional removed from the default
+# volumeMounts in values.yaml and gke-values.yaml). List key -> hand-written tests.
+pr: 12
+jira: none                       # no Jira key in the commit
+type: bugfix
+title: "Default osquery volume mounts no longer use Bidirectional mount propagation"
+charts: [k8sosquery]
+feature: k8sosquery.volumes
+values_keys:
+  k8sosquery: [daemonset.containers.volumeMounts]
+expected_behavior:
+  positive:
+    - "default install (values.yaml or gke-values.yaml) -> no osquery volumeMount has a mountPropagation field"
+  negative:
+    - "default install -> mountPropagation Bidirectional appears nowhere in the DaemonSet"
+  edge:
+    - "customer sets mountPropagation on one of their own mounts -> passed through as given"

@@ -15,4 +15,6 @@ How they get here:
    `charts/<chart>/tests/pr<N>_<feature>_test.yaml` so it runs on every build, and add it to the feature's
    `tests:` in `ci/features/catalog.yaml`.
 
+Merged PRs (D5 backfill, and #45): already moved – the `pr<N>_<feature>_test.yaml` files in `charts/*/tests/`.
+
 Generate once, never on every run: an existing `pr-<N>/` is never overwritten (only `--force`, when the spec changed).

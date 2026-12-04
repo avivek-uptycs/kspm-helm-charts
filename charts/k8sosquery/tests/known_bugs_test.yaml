@@ -7,7 +7,6 @@
 # Each test: Customer = situation, Bug = what happens today, Expect = correct result, Repro = command.
 # =============================================================================
 suite: "k8sosquery | KNOWN BUGS (skipped until fixed)"
-templates: [templates/daemonset.yaml]
 release: {name: k8sosquery, namespace: uptycs}
 tests:
   # Customer: private registry WITH A PORT, e.g. myreg.local:5000/uptycs/k8sosquery:5.23.1.28.
@@ -18,6 +17,7 @@ tests:
   # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs --set daemonset.containers.image_name=myreg.local:5000/uptycs/k8sosquery:5.23.1.28 --show-only templates/daemonset.yaml | grep -B1 'name: nginxsecret'
   - it: "[BUG] registry with port (myreg.local:5000/...:5.23.1.28) -> nginx cert must be at /etc/osquery/cert"
     skip: {reason: "KNOWN BUG: k8sosquery.version breaks on registry host:port – remove skip when fixed"}
+    templates: [templates/daemonset.yaml]
     set: {daemonset.containers.image_name: "myreg.local:5000/uptycs/k8sosquery:5.23.1.28"}
     asserts:
       - contains:
@@ -31,15 +31,28 @@ tests:
   # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs --set-json 'daemonset.containers.env=[{"name":"OSQUERY_WORKERS","value":"4"}]' --show-only templates/daemonset.yaml | grep -A1 OSQUERY_WORKERS
   - it: "[BUG] env value \"4\" (number-like string) -> must stay the string \"4\""
     skip: {reason: "KNOWN BUG: k8sosquery.env does not quote values – remove skip when fixed"}
+    templates: [templates/daemonset.yaml]
     set:
       daemonset.containers.image_name: uptycs/k8sosquery:9.9.9.9
       daemonset.containers.env: [{name: OSQUERY_WORKERS, value: "4"}]
     asserts:
       - equal: {path: "spec.template.spec.containers[0].env[0].value", value: "4"}
 
-  # NOT testable offline – recorded here so it is not forgotten (needs a real cluster, Step 14):
-  # Customer: helm install into "default" when namespace "uptycs" already exists.
-  # Bug:      templates/namespace.yaml looks up a namespace literally named ".Values.namespace"
-  #           (the value is in quotes), so the check never finds the real namespace and the chart
-  #           always tries to create it -> install can fail with "namespaces uptycs already exists".
-  # Expect:   Namespace object only created when it does not exist yet.
+  # Customer: helm install into "default" when namespace "uptycs" already exists in the cluster.
+  # Bug #7:   templates/namespace.yaml looks up a namespace literally named ".Values.namespace"
+  #           (the value is in quotes, added by PR #11), so the check never finds the real namespace and the
+  #           chart always creates it -> install can fail with "namespaces uptycs already exists".
+  # Expect:   Namespace object only created when it does not exist yet (spec ci/specs/pr-11.yaml negative).
+  #           The cluster is faked with kubernetesProvider (D2), so this runs offline; a real install is Phase E.
+  # Repro:    (cluster with namespace uptycs) helm template k8sosquery charts/k8sosquery -n default --dry-run=server --show-only templates/namespace.yaml
+  - it: "[BUG] install into 'default', namespace uptycs already in the cluster -> chart must not create it again"
+    skip: {reason: "KNOWN BUG #7: namespace.yaml looks up the literal string \".Values.namespace\" – remove skip when fixed"}
+    templates: [templates/namespace.yaml]
+    release: {namespace: default}
+    kubernetesProvider:
+      scheme:
+        "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
+      objects:
+        - {apiVersion: v1, kind: Namespace, metadata: {name: uptycs}}
+    asserts:
+      - hasDocuments: {count: 0}

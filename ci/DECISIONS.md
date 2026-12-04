@@ -102,7 +102,7 @@ Test-writing rules (apply to all future and generated tests):
 | 4 | kubequery | EKS + IRSA + commonAnnotations -> ServiceAccount has two `annotations:` keys (invalid YAML) | Install fails or IRSA role silently lost | Medium |
 | 5 | kubequery | Gatekeeper on + commonLabels -> gatekeeper Service has two `labels:` keys (invalid YAML) | Install fails or gatekeeper label lost | Medium |
 | 6 | k8sosquery | env values not quoted -> `"4"` becomes number 4 | Kubernetes rejects the DaemonSet | Medium |
-| 7 | both | `namespace.yaml` looks up the literal string `".Values.namespace"` | Install into `default` may fail if namespace exists (needs cluster test, Step 14) | Low |
+| 7 | both | `namespace.yaml` looks up the literal string `".Values.namespace"` (introduced by PR #11, whose intent was the opposite). Reproduced offline in D5 2026-12-04 with a faked cluster (`kubernetesProvider`): skipped test in both `known_bugs_test.yaml` fails today, passes with the lookup fixed | Install into `default` fails with "namespaces uptycs already exists" when the namespace is already there (real install still to confirm, Phase E) | Low |
 | 8 | kubequery | NOTES.txt prints admission controllers "Enabled" when Protect is off (webhooks are not created) | Customer believes images are being checked when they are not | Medium |
 | 9 | both | OpenShift `SecurityContextConstraints` leaves out `priority`, `defaultAddCapabilities`, `requiredDropCapabilities` (required in OpenShift's own CRD, openshift/api). Found by schema check (B4) 2026-11-27; listed in `ci/schemas/known-failures.yaml` | Install on OpenShift 4 likely fails with "Required value" – needs confirming on a real OpenShift cluster | High (if confirmed) |
 | 10 | kubequery | The 19 default `ComplianceRule` objects get no `commonLabels`/`commonAnnotations` (values.yaml says they go on "all created resources"). Found in D2 2026-12-04; skipped test in `known_bugs_test.yaml` | Policy tools requiring labels flag/block the rules; label-based cleanup misses them | Low |
@@ -115,6 +115,7 @@ Test-writing rules (apply to all future and generated tests):
 - GKE values mount the node's `/home/kubernetes/bin` read-write.
 - Not deterministic for snapshots (Step 5): kubequery hostname when unset (uses current time) and webhook TLS certs (generated on every render).
 - kubeconform schema download is slow/flaky – solved in B4 (cache + pinned schemas + time limit).
+- kubequery `deployment.spec.containers.livenessProbe` is not declared in kubequery values.yaml (only a comment points to the KB article), unlike k8sosquery `livenessProbe: {}`; the template also only supports an `exec` probe. Found in D5 (spec pr-6 cannot list the key).
 - `nameOverride` / `fullnameOverride` (from `helm create`) change no resource name in either chart; k8sosquery values.yaml still says "Override the release's name". Agreed 2026-12-04: fixed names are intended – suggest chart owners remove the two keys or reword the comment. Guarded by `name_override_test.yaml` in both charts (D2).
 
 ## Snapshots (Step 5)
@@ -237,3 +238,21 @@ Tests: `check-spec_test.sh` 31 (10/10 script breaks caught), `pr-checks_test.sh`
 
 Not done yet (later D steps): "feature tests must fail on main" as an automatic check (shown by hand in `generate-tests_test.sh`), mapping each spec line to a test, schema-invalid values (charts have no `values.schema.json`).
 Tests: `generate-tests_test.sh` 16 (generator breaks: 7/8 caught – removing the 1 s gap is only caught when renders cross a second boundary, not testable reliably); `pr-checks_test.sh` +5 = 31 (3/3 wiring breaks caught).
+
+## Backfill of merged PRs (D5)
+
+| Decision | Why |
+|---|---|
+| Values-key PRs first, batches of ~8 in PR order, one Jenkins run per batch (user choice 2026-12-04); PRs without a values key (flags, RBAC, NOTES, compliance rules, #1) in a later batch | The generator can test values keys; small batches keep each review readable |
+| Expected behaviour only from documented intent: commit message, diff, values.yaml comments, READMEs (no PR text / Jira on the QA laptop). A line with no source is left out, not guessed; code that disagrees with intent -> bug | Same rule as D3: the spec decides what is correct |
+| Spec describes the behaviour the PR's feature must have TODAY (later PRs may have extended it); `values_keys` must exist in today's values.yaml | Backfill specs guard the current charts; keys that existed only in the past cannot be tested |
+| Reviewed generated tests of merged PRs go straight to `charts/<chart>/tests/pr<N>_<feature>_test.yaml` + catalog `tests:` (not `ci/generated/`) – PR #45 moved there too | Merged features must be guarded on every build, not only when `SPEC_FILE` is set |
+| Spec lines the generator cannot cover (list keys, keys only working with another setting, values files other than values.yaml) get hand-written tests in the existing suites | Generator limits are known (D4); coverage must not depend on them |
+
+Batch 1 (PRs #4 #6 #7 #8 #9 #10 #11 #12, plus #45 moved):
+- Generated + reviewed: pr4_tags (2), pr6_probes (6), pr8_namespace (2, OpenShift profile – the only one installing into `default`), pr10_image-security-policy (2), pr45_priority-class (6 + 2).
+- Hand-written: gke-values namespace string (#9), no `mountPropagation` in default mounts for values.yaml and gke-values.yaml (#12); 3/3 mutations caught (Bidirectional back in either file, namespace back to a map).
+- Bug #7 (#11) reproduced offline in both charts (see bug table); the test's own mistake (suite-level `templates:` hid namespace.yaml) was caught by also running it against a FIXED chart copy – every known-bug test is now checked both ways.
+- Already covered, no new test: #7 control-plane toleration (`scheduling_test` + node groups), kubequery liveness probe (#6), kubequery namespace (#8).
+- Generator bug fixed: jq `@tsv` doubled backslashes, so a value with a newline (`osquery.tags: |`) was asserted as `\\n` and the draft failed its self-check. Now joined with a tab (fields are JSON, cannot hold a raw tab). New test in `generate-tests_test.sh` (17), fails on the old code.
+- Spec line corrected in review: pr-10 edge "policy not used when the controller is off" had no source (the chart writes every `admissionControllerParameters` key into the flags) -> replaced by the documented NOTES text.

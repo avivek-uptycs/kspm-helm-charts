@@ -21,7 +21,11 @@ tests and AI never invent expected behaviour.
 
 4. Stage **Generate** then writes draft tests from the spec (D4) – see `ci/generated/README.md`.
 
-Example: `pr-60.yaml` (written after the fact for merged PR #60).
+Examples: `pr-60.yaml` (bugfix), `pr-45.yaml` (feature, both charts).
+
+**Backfill (D5):** merged PRs get a spec too, written from the commit message, diff and values.yaml
+comments (`pr-4.yaml` … `pr-12.yaml` so far). Their reviewed tests go straight to `charts/<chart>/tests/` –
+see `ci/DECISIONS.md` "Backfill of merged PRs (D5)".
 
 ## Fields (all required)
 
