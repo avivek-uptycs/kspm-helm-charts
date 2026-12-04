@@ -11,8 +11,9 @@ docker run --rm -u $(id -u):$(id -g) -v $PWD:/workspace bparekhuptycs/kspm:helm-
 | `render-profiles.sh <dir>` | Renders every profile in `ci/values-profiles/profiles.yaml` to `<dir>/<chart>/<profile>.yaml` (random webhook certs masked) | 5 |
 | `check-snapshots.sh` | Fails if any chart output differs from `charts/<chart>/tests/snapshots/<profile>.yaml`; shows the resource and field that changed | 5 |
 | `check-snapshots.sh --update` | Rewrites the snapshots after an **intended** change; commit them with the chart change | 5 |
-| `pr-checks.sh all\|lint\|unit\|snapshots\|schemas\|catalog` | The PR checks. Jenkins runs one stage at a time; `all` runs every stage, keeps going after a failure and prints a summary. Logs in `ci-results/<stage>.log` | C1 |
+| `pr-checks.sh all\|spec\|lint\|unit\|snapshots\|schemas\|catalog` | The PR checks. Jenkins runs one stage at a time; `all` runs every stage, keeps going after a failure and prints a summary. Logs in `ci-results/<stage>.log` | C1 |
 | `use-chart-branch.sh <repo> <branch>` | Puts the charts of a developer branch, combined with the latest main of that repo, into the workspace (our tests stay). Fails if the branch conflicts with main (developer must pull main). Nothing is committed or pushed | C2 |
+| `check-spec.sh ci/specs/pr-<N>.yaml` | Checks a PR spec is complete: fields, catalog id, values keys exist in the charts under test, positive/negative/edge lines per type, no placeholders. Rejects, never fills in. Stage `spec` (only with `SPEC_FILE`) | D3 |
 | `check-catalog.sh` | Checks the feature catalog `ci/features/catalog.yaml`: every PR merged to `MAIN_REF` (default `origin/main`) is listed, every test/profile it names is real; prints coverage per feature (unit / snapshot only / none) and the known gaps | D1 |
 | `validate-schemas.sh` | Checks every profile against the Kubernetes schemas of each version in `K8S_VERSIONS` (default `1.29.0 1.33.0`); cache in `.cache/kubeconform`; known chart bugs in `ci/schemas/known-failures.yaml` | B4 |
 
@@ -35,9 +36,16 @@ on the laptop:
 docker run --rm --network=host -u $(id -u):$(id -g) -v $PWD:/workspace bparekhuptycs/kspm:helm-ci-tools-1.0 ci/scripts/tests/validate-schemas_test.sh
 ```
 
-`tests/pr-checks_test.sh` – 21 tests for the PR check script and the Jenkinsfile (each stage passing/failing,
+`tests/pr-checks_test.sh` – 26 tests for the PR check script and the Jenkinsfile (each stage passing/failing,
 later stages still run after a failure, logs, usage errors, Jenkinsfile runs exactly the script's stages; catalog
-stage: up to date, uncatalogued PR, wording for developer branches, fetch of main, fetch failure, bad MAIN_REPO).
+stage: up to date, uncatalogued PR, wording for developer branches, fetch of main, fetch failure, bad MAIN_REPO;
+spec stage: passed, rejected with Repro, SPEC_FILE unset = SKIPPED in `all`, other stages keep going, Jenkins
+stage order Chart branch -> Spec -> Lint).
+
+`tests/check-spec_test.sh` – 31 tests for the spec check: committed example, every type, new vs existing feature,
+both charts, list-item keys, key only on the developer branch, every way a field can be wrong (typos, duplicates
+YAML would silently drop, placeholders, too short, wrong shapes), the untouched template, all errors in one run,
+shell injection in SPEC_FILE, usage errors.
 
 `tests/use-chart-branch_test.sh` – 27 tests: every state a developer branch can be in (up to date, behind,
 conflict, already merged), what it changes (add/delete template, new chart, our tests, .helmignore, docs only),

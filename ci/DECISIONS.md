@@ -25,6 +25,7 @@ Principle: **AI generates the test implementation; it never decides expected beh
 | Pipeline runner (QA/engineer who triggers the run) | Mandatory review and approval; hand-written cluster tests for high-risk features (webhooks, IRSA, Protect) |
 
 ### Spec file (mandatory for chart behaviour changes; incomplete specs are rejected, never filled in by AI)
+**Changed in D3 (2026-12-04):** the spec is written by QA (pipeline runner) as `ci/specs/pr-<N>.yaml` on helm-automation, not by the developer in `specs/` – see "PR spec file (D3)" below. Final format: `ci/specs/README.md`.
 ```yaml
 pr: 70
 jira: CON-1234
@@ -201,3 +202,21 @@ D2 wrote complete tests for the 3 features the catalog showed as "none". They ar
 Files: `charts/kubequery/tests/compliance_rules_test.yaml` (8), `charts/k8sosquery/tests/name_override_test.yaml` (8), `charts/kubequery/tests/name_override_test.yaml` (8), +1 skipped known-bug test (Bug #10).
 Mutation check 2026-12-04: compliance rules 10/10 breaks caught; name override 16/16. Two test weaknesses found and fixed on the way: Rego check matched `package filters` (now exact line); first label-break attempt produced invalid YAML (re-done cleanly).
 Result: catalog coverage 52 unit / 0 snapshot only / 0 none.
+
+## PR spec file (D3)
+
+| Decision | Why |
+|---|---|
+| QA (whoever runs the pipeline) writes `ci/specs/pr-<N>.yaml` on helm-automation; developers and the PR template on main are unchanged (user choice 2026-12-04) | helm-automation is never merged to main and we have no write access on uptycslabs; works today without the chart owners |
+| Jenkins parameter `SPEC_FILE`; stage **Spec** runs only when it is set, right **after Chart branch**, before Lint | Values keys added by the PR exist only in the developer branch's `values.yaml`, which Chart branch puts in place |
+| Rejected spec = **red** | The spec is the explicit input of that run; D4 would generate wrong tests from it |
+| Format: pr, jira (or `none`), type, title, charts, feature (catalog id), values_keys (per chart), expected_behavior positive/negative/edge | `feature` links the spec to the D1 catalog; `values_keys` drive the D4 rule-based generator |
+| Required lists per type: feature = positive+negative+edge; bugfix = positive+negative; regression/refactor = positive | A bugfix must state the wrong output that must not come back; a refactor states what stays the same |
+| Only `type: feature` may use a NEW catalog id (warning: add to catalog after merge) | bugfix/regression/refactor always change an existing feature – an unknown id is a typo |
+| Values key check: the part before the first `[]` must exist in `values.yaml` (`daemonset.volumes[].hostPath`) | List items are often empty by default; the list itself must be documented |
+| Duplicate keys rejected explicitly | YAML (yq) silently keeps only the last of two equal keys – half a spec would vanish without an error |
+| Placeholders (`<...>`, TODO, TBD, `...`) and lines under 15 characters rejected; every problem reported in one run | A vague line cannot become a test; one run should show everything to fix |
+| `jira: none` allowed | External contributor PRs (e.g. #60) have no Jira ticket – never invent one |
+
+Example `ci/specs/pr-60.yaml` (bugfix, written after the fact). Not checked yet (left for D6): that `charts:` matches the charts the branch really changes.
+Tests: `check-spec_test.sh` 31 (10/10 script breaks caught), `pr-checks_test.sh` +5 (spec stage, Jenkins order; 4/4 breaks caught after making the stage-order test exact). Found on the way: `ENVV+=` in pr-checks_test leaked into later tests – now reset per test.

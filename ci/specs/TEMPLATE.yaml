@@ -1,0 +1,18 @@
+# Spec for one chart PR – copy to ci/specs/pr-<PR number>.yaml and replace every <...>.
+# Rules and examples: ci/specs/README.md. Check it: ci/scripts/check-spec.sh ci/specs/pr-<N>.yaml
+pr: 0                                  # PR number in uptycslabs/kspm-helm-charts (same as the file name)
+jira: CON-0                            # Jira key of the change, or none (e.g. external contributor PR)
+type: feature                          # feature | bugfix | regression | refactor
+title: "<one line: what the customer gets or what is fixed>"
+charts: [k8sosquery]                   # charts the PR changes: k8sosquery, kubequery
+feature: k8sosquery.<feature-name>     # catalog id (ci/features/catalog.yaml); a NEW id only for type feature
+values_keys:                           # values keys the PR adds or changes, per chart ({} if none)
+  k8sosquery:                          # one key per line (a key with [] breaks the [a, b] form)
+    - <daemonset.someKey>
+expected_behavior:                     # one testable sentence per line: situation -> expected chart output
+  positive:
+    - "<customer sets X -> the chart renders Y>"
+  negative:
+    - "<customer leaves X unset / sets it wrong -> the chart renders no Z / fails with message M>"
+  edge:
+    - "<unusual but valid setup, e.g. node groups, OpenShift, empty list -> expected output>"

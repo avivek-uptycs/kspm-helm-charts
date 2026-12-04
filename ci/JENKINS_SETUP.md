@@ -23,12 +23,16 @@ the same result as running the script on a laptop.
 - `CHART_REPO`   = where that branch lives (default `https://github.com/uptycslabs/kspm-helm-charts.git`;
   a developer fork URL also works)
 
+- `SPEC_FILE`    = optional, the PR spec on helm-automation, e.g. `ci/specs/pr-70.yaml` (D3, see `ci/specs/README.md`).
+  Commit + push the spec to helm-automation first. Empty = no spec check (stage **Spec** is skipped)
+
 Jenkins combines the branch with the latest `main` of that repo inside the workspace only and runs our tests.
 
 | Result | Meaning | Who acts |
 |---|---|---|
 | Red at stage **Chart branch**: `has NOT pulled the latest changes from main` | Branch conflicts with main, nothing was tested | Developer: `git pull origin main`, resolve, push, re-run |
 | Red at stage **Chart branch**: `could not fetch branch` / `not a valid branch name` | Typo in the branch name or repo URL | Whoever started the build |
+| Red at stage **Spec**: lines marked `-` | The spec is incomplete/wrong (typo, missing list, placeholder, values key not in the branch's values.yaml) | Us: fix `ci/specs/pr-<N>.yaml`, push, re-run. A key "not in values.yaml" may also mean the developer forgot to add it there – ask |
 | Red at Lint / Unit tests / Schemas | The branch breaks something | Developer fixes the chart (Repro command in the log) |
 | Red at stage **Catalog** (helm-automation) / **yellow** (CHART_BRANCH set): `missing from the catalog: <N>` | A PR was merged to main and not added to `ci/features/catalog.yaml` – not the developer's fault | Us: add the PR to its feature (or `not_features`) |
 | Stage **Catalog**: `could not fetch main` | Agent cannot reach github.com/uptycslabs | agent admin, or set `MAIN_REPO` |
@@ -48,7 +52,7 @@ git diff charts/*/tests/snapshots     # review, then commit + push
 After each build: build page -> **Test Result** (needs the JUnit plugin, installed on most Jenkins; without it the
 build still works and only this page is missing). One row per check, grouped by stage and chart:
 `lint.<chart>`, `unit.<chart>` (one class per test suite), `snapshots.<chart>`, `schemas.k8s-<version>.<chart>`,
-`catalog.check` (4 catalog checks) and `catalog.coverage` (one row per feature). Known chart bugs show as
+`catalog.check` (4 catalog checks), `catalog.coverage` (one row per feature) and, with SPEC_FILE, `spec.pr-<N>` (5 spec checks). Known chart bugs show as
 skipped with the bug number; features nothing tests show as skipped too. Click a failed row to see the reason (for snapshots: the diff). The job page shows a
 trend graph over the last builds.
 

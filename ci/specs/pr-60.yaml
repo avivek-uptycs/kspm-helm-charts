@@ -1,0 +1,20 @@
+# Example spec, written after the fact for a merged PR (D3) – shows the format on a real change.
+# PR #60 "fix(k8sosquery): pass the whole hostPath map through to volumes"
+pr: 60
+jira: none                       # external contributor PR, no Jira ticket
+type: bugfix
+title: "hostPath volumes keep every field the customer sets (e.g. type: DirectoryOrCreate), not only path"
+charts: [k8sosquery]
+feature: k8sosquery.volumes
+values_keys:
+  k8sosquery:
+    - daemonset.volumes[].hostPath
+expected_behavior:
+  positive:
+    - "volume with hostPath path /var/log/uptycs-osquery and type DirectoryOrCreate -> DaemonSet volume has both path and type"
+    - "same volume with node groups enabled -> every node-group DaemonSet volume has both path and type"
+  negative:
+    - "hostPath with only path (chart default volumes) -> rendered volume has path only, no type key added"
+    - "volume without hostPath (secret volume) -> no hostPath key rendered for it"
+  edge:
+    - "default values.yaml and gke-values.yaml -> DaemonSet output identical to before the fix (existing installs unchanged)"

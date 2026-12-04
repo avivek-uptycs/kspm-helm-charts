@@ -1,11 +1,13 @@
 // =============================================================================
-// Helm chart PR checks (C1 + C2 + D1 catalog) – k8sosquery + kubequery
+// Helm chart PR checks (C1 + C2 + D1 catalog + D3 spec) – k8sosquery + kubequery
 //
 // CHART_BRANCH empty  -> test the charts on this branch (helm-automation).
 // CHART_BRANCH set    -> test that developer branch, combined with the latest main of CHART_REPO
 //                        (in this workspace only – nothing is committed or pushed), with OUR tests.
 //                        Branch conflicts with main -> build FAILS, developer must update from main.
 //                        Snapshot differences -> UNSTABLE (yellow): expected for an intended change, review the diff.
+// SPEC_FILE set       -> D3: check the PR spec (ci/specs/pr-<N>.yaml on helm-automation) against the charts under
+//                        test, right after the Chart branch stage. Rejected spec -> build FAILS (red).
 //
 // Every stage runs ci/scripts/pr-checks.sh <stage> inside the CI tool image, so the result is the
 // same as on a laptop. A failing stage is marked red but the next stages still run, so one build
@@ -22,6 +24,8 @@ pipeline {
            description: 'Developer branch whose charts to test (e.g. add-priority-class). Empty = the charts on helm-automation itself')
     string(name: 'CHART_REPO', defaultValue: 'https://github.com/uptycslabs/kspm-helm-charts.git',
            description: 'Repository that holds CHART_BRANCH and main (a developer fork is fine)')
+    string(name: 'SPEC_FILE', defaultValue: '',
+           description: 'PR spec to check, e.g. ci/specs/pr-70.yaml (written by QA on helm-automation, see ci/specs/README.md). Empty = no spec check')
     string(name: 'K8S_VERSIONS', defaultValue: '1.29.0 1.33.0',
            description: 'Kubernetes versions the rendered charts must be valid for (space separated, full versions like 1.33.0)')
     string(name: 'TOOL_IMAGE', defaultValue: 'bparekhuptycs/kspm:helm-ci-tools-1.0',
@@ -38,6 +42,7 @@ pipeline {
   environment {
     CHART_BRANCH    = "${(params.CHART_BRANCH ?: '').trim()}"
     CHART_REPO      = "${(params.CHART_REPO ?: 'https://github.com/uptycslabs/kspm-helm-charts.git').trim()}"
+    SPEC_FILE       = "${(params.SPEC_FILE ?: '').trim()}"
     // params are empty on the very first build of a new job; fall back to the defaults
     K8S_VERSIONS    = "${params.K8S_VERSIONS ?: '1.29.0 1.33.0'}"
     TOOL_IMAGE      = "${params.TOOL_IMAGE ?: 'bparekhuptycs/kspm:helm-ci-tools-1.0'}"
@@ -51,7 +56,10 @@ pipeline {
         // Undo everything an earlier build left in this reused workspace (replaced charts, logs),
         // keep only the schema cache. Tracked files were already reset by the checkout.
         sh 'git clean -ffdxq -e .cache/'
-        script { currentBuild.description = env.CHART_BRANCH ? "charts: ${env.CHART_BRANCH}" : 'charts: helm-automation' }
+        script {
+          currentBuild.description = (env.CHART_BRANCH ? "charts: ${env.CHART_BRANCH}" : 'charts: helm-automation') +
+                                     (env.SPEC_FILE ? ", spec: ${env.SPEC_FILE}" : '')
+        }
       }
     }
     stage('Chart branch') {
@@ -64,6 +72,11 @@ pipeline {
             "\$TOOL_IMAGE" ci/scripts/use-chart-branch.sh "\$CHART_REPO" "\$CHART_BRANCH"
         """
       }
+    }
+    // D3: after Chart branch, so values keys the developer added are found. Red when rejected.
+    stage('Spec') {
+      when { expression { return (env.SPEC_FILE ?: '') != '' } }
+      steps { prCheck('spec') }
     }
     stage('Lint')      { steps { prCheck('lint') } }
     stage('Unit tests') { steps { prCheck('unit') } }
@@ -87,7 +100,7 @@ pipeline {
       }
     }
     failure {
-      echo 'PR checks FAILED – open the red stage(s); each ends with "STAGE <name>: FAILED" (or the branch problem) and a Repro command.'
+      echo 'PR checks FAILED – open the red stage(s); each ends with "STAGE <name>: FAILED" (or the branch problem) and a Repro command. Spec stage red = fix ci/specs/pr-<N>.yaml (lines marked -).'
     }
     unstable {
       echo 'UNSTABLE: snapshots differ (chart output of this branch changed – expected for an intended change, review the diff in the Snapshots stage) and/or the feature catalog on helm-automation needs updating (Catalog stage – not the branch\'s fault).'
@@ -102,7 +115,7 @@ def prCheck(String stage, String onFail = 'FAILURE') {
   catchError(buildResult: onFail, stageResult: onFail) {
     sh """
       docker run --rm \$DOCKER_RUN_ARGS -u "\$(id -u):\$(id -g)" \\
-        -v "\$WORKSPACE":/workspace -w /workspace -e K8S_VERSIONS -e CHART_BRANCH \\
+        -v "\$WORKSPACE":/workspace -w /workspace -e K8S_VERSIONS -e CHART_BRANCH -e SPEC_FILE \\
         "\$TOOL_IMAGE" ci/scripts/pr-checks.sh ${stage}
     """
   }

@@ -38,7 +38,8 @@ fresh_copy() {
 merge_pr() { "${G[@]}" commit -q --allow-empty -m "$1"; }       # pretend a PR was merged to main
 # MAIN_REF=main by default; a test can override it (later env assignments win), e.g. ENVV+=(MAIN_REF=)
 run_check() { OUT=$(env MAIN_REF=main "${ENVV[@]}" "$CHECK" "$@" 2>&1); RC=$?; }
-ENVV=(K8S_VERSIONS=1.33.0)          # one version keeps the tests fast; both versions are tested in validate-schemas_test.sh
+ENVV_DEFAULT=(K8S_VERSIONS=1.33.0)  # one version keeps the tests fast; both versions are tested in validate-schemas_test.sh
+ENVV=("${ENVV_DEFAULT[@]}")         # reset by t() before every test, so ENVV+=(...) in one test never leaks into the next
 want_rc()        { [ "$RC" = "$1" ] || ERR+="  - exit code: expected $1, got $RC"$'\n'; }
 want_text()      { grep -qF -- "$1" <<<"$OUT" || ERR+="  - message should contain: $1"$'\n'; }
 want_no_text()   { ! grep -qF -- "$1" <<<"$OUT" || ERR+="  - message must NOT contain: $1"$'\n'; }
@@ -51,7 +52,7 @@ replace_first()  { local n; n=$(grep -n -m1 -F -- "$2" "$1" | cut -d: -f1)
 t() {
   local name=$1 repro=$2 fn=$3
   [ -n "$FILTER" ] && [[ "$name" != *"$FILTER"* ]] && return
-  ERR=""; OUT=""; RC=""
+  ERR=""; OUT=""; RC=""; ENVV=("${ENVV_DEFAULT[@]}")
   fresh_copy; "$fn"; cd "$REPO" || exit 1; rm -rf "$WORK"
   if [ -z "$ERR" ]; then
     PASS=$((PASS + 1)); echo "PASS  $name"
@@ -66,6 +67,7 @@ t() {
 
 # Situation: PR that does not break anything.
 # Expect:    every stage PASSED, summary lists all 5, a log per stage for Jenkins to archive.
+#            No SPEC_FILE -> spec is listed as SKIPPED (never shown as PASSED) and writes no report.
 test_all_pass() {
   run_check all
   want_rc 0; want_text "ALL PR CHECKS PASSED"
@@ -73,8 +75,10 @@ test_all_pass() {
     want_summary "$s" PASSED
     [ -s "ci-results/$s.log" ] || fail_if "ci-results/$s.log missing or empty"
   done
+  want_summary spec "SKIPPED \\(SPEC_FILE not set\\)"
+  [ ! -e ci-results/junit-spec.xml ] || fail_if "junit-spec.xml written although no spec was checked"
 }
-t "[pr] clean PR -> all 5 stages PASSED, summary shown, ci-results/<stage>.log written" \
+t "[pr] clean PR -> all 5 stages PASSED, spec SKIPPED (no SPEC_FILE), summary shown, ci-results/<stage>.log written" \
   "ci/scripts/pr-checks.sh all" test_all_pass
 
 # Situation: Jenkins runs one stage (what the Jenkinsfile does).
@@ -240,6 +244,50 @@ t "[pr][usage] unknown stage 'deploy' -> exit 2 'unknown stage'"     "ci/scripts
 t "[pr][usage] two stages 'lint unit' -> exit 2 with usage"          "ci/scripts/pr-checks.sh lint unit"  test_two_arguments
 t "[pr][usage] started from ci/ -> exit 2 'run from the repo root'"  "cd ci && scripts/pr-checks.sh all"  test_wrong_folder
 
+# ================================================================ SPEC (D3) ===
+
+# Situation: QA runs the spec stage for the committed example spec.
+# Expect:    STAGE spec: PASSED, JUnit report junit-spec.xml for the Test Result page.
+test_spec_ok() {
+  ENVV+=(SPEC_FILE=ci/specs/pr-60.yaml); run_check spec
+  want_rc 0; want_text "STAGE spec: PASSED"
+  [ -s ci-results/junit-spec.xml ] || fail_if "ci-results/junit-spec.xml missing"
+  [ -s ci-results/spec.log ] || fail_if "ci-results/spec.log missing"
+}
+t "[pr][spec] SPEC_FILE=ci/specs/pr-60.yaml -> spec PASSED, junit-spec.xml written" \
+  "SPEC_FILE=ci/specs/pr-60.yaml ci/scripts/pr-checks.sh spec" test_spec_ok
+
+# Situation: spec with a values key that is not in values.yaml.
+# Expect:    STAGE spec: FAILED, exit 1, Repro command carries -e SPEC_FILE=<that spec>.
+test_spec_rejected() {
+  replace_first ci/specs/pr-60.yaml "    - daemonset.volumes" "    - daemonset.volumez"
+  ENVV+=(SPEC_FILE=ci/specs/pr-60.yaml); run_check spec
+  want_rc 1; want_text "STAGE spec: FAILED"; want_text "daemonset.volumez"
+  want_text "-e SPEC_FILE=ci/specs/pr-60.yaml bparekhuptycs/kspm:helm-ci-tools-1.0 ci/scripts/pr-checks.sh spec"
+}
+t "[pr][spec] spec names key daemonset.volumez -> spec FAILED, Repro includes -e SPEC_FILE" \
+  "change the key in ci/specs/pr-60.yaml; SPEC_FILE=ci/specs/pr-60.yaml ci/scripts/pr-checks.sh spec" test_spec_rejected
+
+# Situation: 'spec' stage called without SPEC_FILE (e.g. laptop).
+# Expect:    exit 0 with 'SPEC_FILE not set' – nothing to check is not an error; no report written.
+test_spec_not_set() {
+  run_check spec
+  want_rc 0; want_text "SPEC_FILE not set – no PR spec to check"
+  [ ! -e ci-results/junit-spec.xml ] || fail_if "junit-spec.xml written although no spec was checked"
+}
+t "[pr][spec] stage spec without SPEC_FILE -> exit 0 'SPEC_FILE not set', no report" \
+  "ci/scripts/pr-checks.sh spec" test_spec_not_set
+
+# Situation: 'all' with a rejected spec.
+# Expect:    spec FAILED in the summary, but every other stage still runs (one build shows every problem).
+test_spec_all_keeps_going() {
+  ENVV+=(SPEC_FILE=ci/specs/pr-404.yaml); run_check all
+  want_rc 1; want_summary spec FAILED; want_summary lint PASSED; want_summary catalog PASSED
+  want_text "file not found: ci/specs/pr-404.yaml"
+}
+t "[pr][spec] all with missing spec file -> spec FAILED, other stages still run and pass" \
+  "SPEC_FILE=ci/specs/pr-404.yaml ci/scripts/pr-checks.sh all" test_spec_all_keeps_going
+
 # ================================================================ JENKINSFILE ===
 
 # Situation: someone adds a stage to pr-checks.sh but forgets the Jenkinsfile (or the other way round).
@@ -249,7 +297,7 @@ test_jenkinsfile_stages_match() {
   jenkins_stages=$(grep -o "prCheck('[a-z]*'" Jenkinsfile | sed "s/prCheck('\(.*\)'/\1/" | sort)
   [ "$script_stages" = "$jenkins_stages" ] || fail_if "script stages [$(echo $script_stages)] != Jenkinsfile stages [$(echo $jenkins_stages)]"
 }
-t "[pr][jenkinsfile] Jenkinsfile runs exactly the stages pr-checks.sh defines (lint unit snapshots schemas catalog)" \
+t "[pr][jenkinsfile] Jenkinsfile runs exactly the stages pr-checks.sh defines (spec lint unit snapshots schemas catalog)" \
   "compare STAGES= in ci/scripts/pr-checks.sh with prCheck('...') in Jenkinsfile" test_jenkinsfile_stages_match
 
 # Situation: a failing stage must not stop the build before the other checks ran.
@@ -264,6 +312,21 @@ test_jenkinsfile_keeps_going() {
 }
 t "[pr][jenkinsfile] failing stage -> marked red, later stages still run, logs archived, K8S_VERSIONS passed, timeout set" \
   "grep -n 'catchError\\|archiveArtifacts\\|K8S_VERSIONS\\|timeout' Jenkinsfile" test_jenkinsfile_keeps_going
+
+# Situation: QA sets SPEC_FILE in Jenkins.
+# Expect:    Spec stage runs only when SPEC_FILE is set, AFTER Chart branch (so the branch's new values keys
+#            exist) and BEFORE Lint; SPEC_FILE reaches the container; a rejected spec is red (default FAILURE).
+test_jenkinsfile_spec() {
+  grep -q "string(name: 'SPEC_FILE'" Jenkinsfile || fail_if "no SPEC_FILE parameter"
+  grep -q -- '-e SPEC_FILE' Jenkinsfile || fail_if "SPEC_FILE not passed into the tool container"
+  grep -q "steps { prCheck('spec') }" Jenkinsfile || fail_if "Spec stage must use prCheck('spec') with the default FAILURE (red)"
+  grep -A1 "stage('Spec')" Jenkinsfile | grep -q "env.SPEC_FILE" || fail_if "Spec stage must run only when SPEC_FILE is set"
+  local order; order=$(grep -o "stage('[A-Za-z ]*')" Jenkinsfile | tr '\n' ' ')
+  local want="stage('Tool image') stage('Chart branch') stage('Spec') stage('Lint') stage('Unit tests') stage('Snapshots') stage('Schemas') stage('Catalog') "
+  [ "$order" = "$want" ] || fail_if "stages must be exactly (each once, in this order): $want – got: $order"
+}
+t "[pr][jenkinsfile] Spec stage: only with SPEC_FILE, after Chart branch, before Lint, red on reject" \
+  "grep -n \"SPEC_FILE\\|stage('\" Jenkinsfile" test_jenkinsfile_spec
 
 # ================================================================= SUMMARY ===
 echo

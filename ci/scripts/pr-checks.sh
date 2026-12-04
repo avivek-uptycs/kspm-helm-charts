@@ -5,8 +5,10 @@
 #
 # Usage (from the repo root, inside the CI tool image):
 #   ci/scripts/pr-checks.sh all         # every stage; keeps going after a failure, summary at the end
-#   ci/scripts/pr-checks.sh <stage>     # one stage: lint | unit | snapshots | schemas | catalog
+#   ci/scripts/pr-checks.sh <stage>     # one stage: spec | lint | unit | snapshots | schemas | catalog
 #
+#   spec       ci/scripts/check-spec.sh $SPEC_FILE – D3: the PR spec (ci/specs/pr-<N>.yaml) is complete.
+#              SPEC_FILE empty -> nothing to check: "spec" alone passes, "all" lists it as SKIPPED
 #   lint       helm lint --strict, every chart with every base values file used by a profile
 #   unit       helm unittest for every chart (charts/<chart>/tests/*_test.yaml)
 #   snapshots  ci/scripts/check-snapshots.sh – chart output unchanged vs. reviewed snapshots
@@ -24,7 +26,7 @@
 # =============================================================================
 set -uo pipefail
 
-STAGES="lint unit snapshots schemas catalog"
+STAGES="spec lint unit snapshots schemas catalog"
 PROFILES=ci/values-profiles/profiles.yaml
 RESULTS_DIR=${RESULTS_DIR:-ci-results}
 # shellcheck source=lib/junit.sh
@@ -75,6 +77,10 @@ stage_unit() {
   done
   return $rc
 }
+stage_spec() {
+  if [ -z "${SPEC_FILE:-}" ]; then echo "SPEC_FILE not set – no PR spec to check"; return 0; fi
+  JUNIT_FILE="$RESULTS_DIR/junit-spec.xml" ci/scripts/check-spec.sh "$SPEC_FILE"
+}
 stage_snapshots() { JUNIT_FILE="$RESULTS_DIR/junit-snapshots.xml" ci/scripts/check-snapshots.sh; }
 stage_schemas()   { JUNIT_FILE="$RESULTS_DIR/junit-schemas.xml" ci/scripts/validate-schemas.sh; }
 stage_catalog() {
@@ -95,7 +101,8 @@ stage_catalog() {
 }
 
 repro() {   # how to run the same stage by hand
-  echo "docker run --rm --network=host -u \$(id -u):\$(id -g) -v \$PWD:/workspace bparekhuptycs/kspm:helm-ci-tools-1.0 ci/scripts/pr-checks.sh $1"
+  local env=""; [ "$1" = spec ] && env="-e SPEC_FILE=${SPEC_FILE:-ci/specs/pr-<N>.yaml} "
+  echo "docker run --rm --network=host -u \$(id -u):\$(id -g) -v \$PWD:/workspace $env""bparekhuptycs/kspm:helm-ci-tools-1.0 ci/scripts/pr-checks.sh $1"
 }
 
 run_stage() {   # run_stage <stage> – prints and logs, returns the stage result
@@ -126,6 +133,7 @@ if [ "$1" != all ]; then run_stage "$1"; exit $?; fi
 
 declare -A RESULT; failed=0
 for s in $STAGES; do
+  if [ "$s" = spec ] && [ -z "${SPEC_FILE:-}" ]; then RESULT[$s]="SKIPPED (SPEC_FILE not set)"; continue; fi
   if run_stage "$s"; then RESULT[$s]=PASSED; else RESULT[$s]=FAILED; failed=1; fi
 done
 echo

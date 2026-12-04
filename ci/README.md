@@ -8,6 +8,7 @@ Everything for the Helm chart regression automation. See `DECISIONS.md` for why 
 | `values-profiles/<chart>/` | Sample values files the charts are rendered and tested with | Step 4 |
 | `scripts/` | Shell scripts the Jenkins pipeline runs (`pr-checks.sh` = the PR checks) | C1 |
 | `features/` | Feature catalog: every chart feature, the PRs that made it, the tests that check it, known gaps | D1 |
+| `specs/` | PR spec files `pr-<N>.yaml`: what a chart PR must do (written by QA), template + example | D3 |
 | `schemas/` | Pinned schemas for non-standard kinds + known chart bugs for the schema check | B4 |
 
-The pipeline itself is `Jenkinsfile` at the repo root – setup steps in `JENKINS_SETUP.md`. Unit tests and snapshots live in `charts/<chart>/tests/`. Developer spec files live in `specs/`.
+The pipeline itself is `Jenkinsfile` at the repo root – setup steps in `JENKINS_SETUP.md`. Unit tests and snapshots live in `charts/<chart>/tests/`. PR spec files live in `ci/specs/` (see its README).
