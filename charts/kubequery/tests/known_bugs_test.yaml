@@ -104,3 +104,31 @@ tests:
     asserts:
       - matchRegexRaw: {pattern: "Image Admission Controller: Disabled"}
       - matchRegexRaw: {pattern: "Gatekeeper Admission Controller: Disabled"}
+
+  # Customer: company policy needs labels/annotations on every object (commonLabels / commonAnnotations),
+  #           e.g. for cost tracking or ownership; the ComplianceRule CRD is in the cluster.
+  # Bug:      values.yaml says commonLabels/commonAnnotations are added to "all created Kubernetes
+  #           resources", but the 19 ComplianceRule objects (compliance_rule_default_config.yaml) get none.
+  #           Policy tools (e.g. "every object needs owner") flag or block them; label-based cleanup misses them.
+  # Expect:   every ComplianceRule carries the common labels and annotations.
+  # Repro:    (cluster with the CRD) kubectl apply -f charts/kubequery/crds/compliance_rule_crd.yaml, then
+  #           helm template kubequery charts/kubequery -n kubequery <common> --set commonLabels.cost-center=sec --set commonAnnotations.owner=secops --dry-run=server --show-only templates/compliance_rule_default_config.yaml
+  - it: "[BUG] commonLabels + commonAnnotations -> must also be on the 19 ComplianceRule objects"
+    skip: {reason: "KNOWN BUG #10: compliance_rule_default_config.yaml ignores commonLabels/commonAnnotations – remove skip when fixed"}
+    template: templates/compliance_rule_default_config.yaml
+    kubernetesProvider:
+      scheme:
+        "apiextensions.k8s.io/v1/CustomResourceDefinition":
+          gvr: {group: apiextensions.k8s.io, version: v1, resource: customresourcedefinitions}
+          namespaced: false
+      objects:
+        - apiVersion: apiextensions.k8s.io/v1
+          kind: CustomResourceDefinition
+          metadata: {name: compliancerules.compliance.uptycs.io}
+    set:
+      commonLabels: {cost-center: sec}
+      commonAnnotations: {owner: secops}
+    asserts:
+      - hasDocuments: {count: 19}
+      - equal: {path: "metadata.labels[\"cost-center\"]", value: sec}
+      - equal: {path: "metadata.annotations.owner", value: secops}

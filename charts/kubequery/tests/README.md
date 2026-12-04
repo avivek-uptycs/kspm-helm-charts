@@ -12,6 +12,9 @@ Run (from repo root):
 Every test has a clear name `[area] <customer situation> -> <expected result>` and a comment with
 Customer / Expect / Repro. When a test fails: read its comment, run the Repro command, compare.
 
+Templates that check the cluster with `lookup` (e.g. compliance rules: only when the CRD exists) render
+nothing offline. Their tests fake the cluster with `kubernetesProvider` – see `compliance_rules_test.yaml`.
+
 This folder is excluded from the packaged chart via `.helmignore`.
 
 ## Snapshots (`snapshots/`)

@@ -78,8 +78,10 @@ t "[catalog] catalog as committed -> PASSED, every PR on main listed, coverage t
 
 # Situation: Jenkins asks for a JUnit report.
 # Expect:    valid XML; 4 checks + one coverage case per feature; features nobody tests are SKIPPED
-#            (visible on the Test Result page), not passed.
+#            (visible on the Test Result page), not passed. Since D2 every real feature is tested, so the
+#            test empties kubequery.compliance-rules (tests + profiles) to create an untested one.
 test_junit() {
+  edit '(.features[] | select(.id == "kubequery.compliance-rules") | (.tests, .profiles)) = []'
   run_check JUNIT_FILE=out/junit-catalog.xml
   want_rc 0
   [ -f out/junit-catalog.xml ] || { fail_if "out/junit-catalog.xml not written"; return; }
@@ -90,6 +92,7 @@ test_junit() {
   [ "$ncase" = $((nfeat + 4)) ] || fail_if "expected $((nfeat + 4)) test cases (4 checks + $nfeat features), got $ncase"
   nskip=$(grep -c '<skipped' out/junit-catalog.xml)
   [ "$nskip" = "$(grep -c 'NONE' <<<"$OUT")" ] || fail_if "skipped cases ($nskip) differ from features with coverage NONE"
+  [ "$nskip" = 1 ] || fail_if "expected exactly 1 skipped case (the emptied feature), got $nskip"
   grep -q 'name="kubequery.compliance-rules"><skipped' out/junit-catalog.xml || fail_if "kubequery.compliance-rules (no tests) not reported as skipped"
 }
 t "[catalog][junit] JUNIT_FILE set -> valid XML, 4 checks + 1 case per feature, untested features skipped" \
@@ -292,16 +295,17 @@ test_known_bug_not_counted() {
 t "[catalog][edge] feature tested only by a skipped known-bug test -> coverage 'snapshot only'" \
   "leave only the known_bugs_test.yaml entry in tests:" test_known_bug_not_counted
 
-# Situation: no tests and no profile.
+# Situation: a feature with no tests and no profile (test empties kubequery.compliance-rules).
 # Expect:    coverage NONE, listed in the summary count, but the run still passes (it is a report).
 test_none_is_report() {
+  edit '(.features[] | select(.id == "kubequery.compliance-rules") | (.tests, .profiles)) = []'
   run_check
   want_rc 0
   grep -qE '^  kubequery.compliance-rules +NONE' <<<"$OUT" || fail_if "kubequery.compliance-rules should be NONE"
-  want_text "3 none"
+  want_text "1 none"
 }
 t "[catalog][edge] feature with no tests/profiles -> coverage NONE in report, run still PASSED" \
-  "ci/scripts/check-catalog.sh | grep NONE" test_none_is_report
+  "set tests: [] and profiles: [] for kubequery.compliance-rules, then ci/scripts/check-catalog.sh | grep NONE" test_none_is_report
 
 # Situation: counting – one match text used by several tests.
 # Expect:    every matching test counted (protect-inspector has 18 tests named [protect]).

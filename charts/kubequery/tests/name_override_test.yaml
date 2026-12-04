@@ -1,0 +1,164 @@
+# =============================================================================
+# kubequery – nameOverride / fullnameOverride (feature kubequery.name-override, PR #1)
+# Reference tests for Phase D2.
+#
+# Agreed behaviour (2026-12-04): resource names are FIXED. nameOverride / fullnameOverride are not in
+# values.yaml and are used by no resource name (only as the common name inside the generated
+# webhook certificate, which Kubernetes does not check – it checks the DNS names). Fixed names
+# matter here: the admission webhooks call Service kubequery-webhook(-gatekeeper), the ClusterRole is
+# bound to ServiceAccount kubequery-sa, and Uptycs docs/support use these names.
+# These tests make sure a customer setting these values – or using a different release name –
+# can never rename anything or break one of these links.
+#
+# How to read a test:
+#   Customer: the situation the customer is in
+#   Expect:   what the chart must render, and why it matters
+#   Repro:    run this from the repo root to see the rendered YAML yourself
+# Run all tests:
+#   docker run --rm -v "$PWD":/workspace bparekhuptycs/kspm:helm-ci-tools-1.0 helm unittest charts/kubequery
+# Common settings (add to every Repro): --set uptycsProtectDisabled=true --set isAgentless=false
+#   --set deployment.spec.hostname=ci-cluster --set deployment.spec.containers.image_name=uptycs/uptycs-kubequery:9.9.9
+# Protect settings (the tests marked "Protect on"): --set uptycsProtectDisabled=false
+#   --set admissionControllerParameters.disable_image_admission_controller=false
+#   --set admissionControllerParameters.disable_gatekeeper_controller=false
+# =============================================================================
+suite: "kubequery | nameOverride / fullnameOverride (names stay fixed)"
+templates:
+  - templates/deployment.yaml
+  - templates/serviceaccount.yaml
+  - templates/clusterrole.yaml
+  - templates/clusterrolebinding.yaml
+  - templates/configmap.yaml
+  - templates/enroll-secret.yaml
+  - templates/service-webhook.yaml
+  - templates/service-webhook-gatekeeper.yaml
+  - templates/validating-webhooks.yaml
+  - templates/security-context-constraints.yaml
+release: {name: kubequery, namespace: kubequery}
+set:
+  uptycsCloud: acme.uptycs.io
+  uptycsProtectDisabled: true
+  isAgentless: false
+  deployment.spec.hostname: ci-cluster
+  deployment.spec.containers.image_name: uptycs/uptycs-kubequery:9.9.9
+tests:
+  # ---------------------------------------------------------------- positive
+  # Customer: copies a values file from another chart that sets nameOverride.
+  # Expect:   every object keeps its fixed name: Deployment kubequery, ServiceAccount kubequery-sa,
+  #           ClusterRole kubequery-cluster-role, binding kube-sa-clusterrolebinding,
+  #           ConfigMap kubequery-config, Secret enroll.secret.
+  # Repro:    helm template kubequery charts/kubequery -n kubequery <common> --set nameOverride=myname
+  - it: "[name-override] nameOverride=myname -> all names unchanged (kubequery, kubequery-sa, kubequery-cluster-role, ...)"
+    set:
+      nameOverride: myname
+    asserts:
+      - {equal: {path: metadata.name, value: kubequery},                  template: templates/deployment.yaml}
+      - {equal: {path: metadata.name, value: kubequery-sa},               template: templates/serviceaccount.yaml}
+      - {equal: {path: metadata.name, value: kubequery-cluster-role},     template: templates/clusterrole.yaml}
+      - {equal: {path: metadata.name, value: kube-sa-clusterrolebinding}, template: templates/clusterrolebinding.yaml}
+      - {equal: {path: metadata.name, value: kubequery-config},           template: templates/configmap.yaml}
+      - {equal: {path: metadata.name, value: enroll.secret},              template: templates/enroll-secret.yaml}
+
+  # Customer: sets fullnameOverride (common habit with other charts).
+  # Expect:   same fixed names as above.
+  # Repro:    helm template kubequery charts/kubequery -n kubequery <common> --set fullnameOverride=myfull
+  - it: "[name-override] fullnameOverride=myfull -> all names unchanged"
+    set:
+      fullnameOverride: myfull
+    asserts:
+      - {equal: {path: metadata.name, value: kubequery},                  template: templates/deployment.yaml}
+      - {equal: {path: metadata.name, value: kubequery-sa},               template: templates/serviceaccount.yaml}
+      - {equal: {path: metadata.name, value: kubequery-cluster-role},     template: templates/clusterrole.yaml}
+      - {equal: {path: metadata.name, value: kube-sa-clusterrolebinding}, template: templates/clusterrolebinding.yaml}
+      - {equal: {path: metadata.name, value: kubequery-config},           template: templates/configmap.yaml}
+      - {equal: {path: metadata.name, value: enroll.secret},              template: templates/enroll-secret.yaml}
+
+  # Customer: upgrades an existing install and adds nameOverride / fullnameOverride.
+  # Expect:   Deployment selector and pod label stay app=kubequery. The selector cannot be changed on a
+  #           live Deployment – a change would make "helm upgrade" fail with "field is immutable".
+  # Repro:    helm template kubequery charts/kubequery -n kubequery <common> --set nameOverride=myname --set fullnameOverride=myfull --show-only templates/deployment.yaml
+  - it: "[name-override] both overrides set -> Deployment selector + pod label app=kubequery unchanged (upgrade cannot break)"
+    template: templates/deployment.yaml
+    set:
+      nameOverride: myname
+      fullnameOverride: myfull
+    asserts:
+      - equal: {path: spec.selector.matchLabels, value: {app: kubequery}}
+      - equal: {path: spec.template.metadata.labels.app, value: kubequery}
+
+  # Customer: both overrides set.
+  # Expect:   the links between objects stay intact: the pod runs as kubequery-sa, and the binding gives
+  #           kubequery-cluster-role to kubequery-sa in the release namespace. If one side were renamed,
+  #           kubequery would get "forbidden" errors and send no cluster data.
+  # Repro:    helm template kubequery charts/kubequery -n kubequery <common> --set nameOverride=myname --set fullnameOverride=myfull --show-only templates/deployment.yaml --show-only templates/clusterrolebinding.yaml
+  - it: "[name-override] both overrides set -> pod still runs as kubequery-sa and the RBAC binding still points to it"
+    set:
+      nameOverride: myname
+      fullnameOverride: myfull
+    asserts:
+      - {equal: {path: spec.template.spec.serviceAccountName, value: kubequery-sa}, template: templates/deployment.yaml}
+      - {equal: {path: roleRef.name, value: kubequery-cluster-role}, template: templates/clusterrolebinding.yaml}
+      - {equal: {path: subjects, value: [{kind: ServiceAccount, name: kubequery-sa, namespace: kubequery}]}, template: templates/clusterrolebinding.yaml}
+
+  # Customer: Protect on with both admission controllers, plus nameOverride.
+  # Expect:   the webhooks still call Services kubequery-webhook / kubequery-webhook-gatekeeper, those
+  #           Services exist under exactly these names and still select the kubequery pod (app=kubequery).
+  #           A mismatch means every pod creation in the cluster hits a webhook that cannot be reached.
+  # Repro:    helm template kubequery charts/kubequery -n kubequery <common> <Protect settings> --set nameOverride=myname --show-only templates/validating-webhooks.yaml --show-only templates/service-webhook.yaml --show-only templates/service-webhook-gatekeeper.yaml
+  - it: "[name-override] Protect on + nameOverride -> webhooks still call Services kubequery-webhook(-gatekeeper), which select app=kubequery"
+    set:
+      nameOverride: myname
+      uptycsProtectDisabled: false
+      admissionControllerParameters.disable_image_admission_controller: false
+      admissionControllerParameters.disable_gatekeeper_controller: false
+    asserts:
+      - {equal: {path: metadata.name, value: kubequery-webhook},           template: templates/service-webhook.yaml}
+      - {equal: {path: spec.selector, value: {app: kubequery}},            template: templates/service-webhook.yaml}
+      - {equal: {path: metadata.name, value: kubequery-webhook-gatekeeper}, template: templates/service-webhook-gatekeeper.yaml}
+      - {equal: {path: spec.selector, value: {app: kubequery}},            template: templates/service-webhook-gatekeeper.yaml}
+      - equal: {path: "webhooks[0].clientConfig.service.name", value: kubequery-webhook}
+        template: templates/validating-webhooks.yaml
+        documentSelector: {path: metadata.name, value: kubequery-webhook}
+      - equal: {path: "webhooks[0].clientConfig.service.name", value: kubequery-webhook-gatekeeper}
+        template: templates/validating-webhooks.yaml
+        documentSelector: {path: metadata.name, value: kubequery-webhook-gatekeeper}
+
+  # ---------------------------------------------------------------- edge
+  # Customer: installs with a different release name (helm install prod-kubequery ...).
+  # Expect:   names do NOT include the release name – still kubequery / kubequery-sa.
+  # Repro:    helm template prod-kubequery charts/kubequery -n kubequery <common>
+  - it: "[name-override] release name prod-kubequery -> names unchanged (no release-name prefix)"
+    release: {name: prod-kubequery}
+    asserts:
+      - {equal: {path: metadata.name, value: kubequery},    template: templates/deployment.yaml}
+      - {equal: {path: metadata.name, value: kubequery-sa}, template: templates/serviceaccount.yaml}
+
+  # Customer: OpenShift cluster with nameOverride.
+  # Expect:   SecurityContextConstraints still grants ServiceAccount kubequery-sa in the release namespace.
+  # Repro:    helm template kubequery charts/kubequery -n kubequery <common> --set nameOverride=myname --api-versions security.openshift.io/v1 --show-only templates/security-context-constraints.yaml
+  - it: "[name-override] OpenShift + nameOverride -> SCC still grants ServiceAccount kubequery-sa"
+    template: templates/security-context-constraints.yaml
+    capabilities:
+      apiVersions: [security.openshift.io/v1]
+    set:
+      nameOverride: myname
+    asserts:
+      - contains: {path: users, content: "system:serviceaccount:kubequery:kubequery-sa"}
+
+  # ---------------------------------------------------------------- negative (customer mistakes)
+  # Customer: types an invalid or too-long value (capitals/underscore, 70 characters), with Protect on
+  #           (the only place nameOverride is read: the webhook certificate).
+  # Expect:   the chart still renders – certificate is generated, names unchanged, nothing fails.
+  # Repro:    helm template kubequery charts/kubequery -n kubequery <common> <Protect settings> --set nameOverride=My_Name --set fullnameOverride=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  - it: "[name-override] invalid nameOverride (My_Name) + 70-char fullnameOverride, Protect on -> renders, cert created, names unchanged"
+    set:
+      nameOverride: My_Name
+      fullnameOverride: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      uptycsProtectDisabled: false
+      admissionControllerParameters.disable_image_admission_controller: false
+    asserts:
+      - {equal: {path: metadata.name, value: kubequery}, template: templates/deployment.yaml}
+      - exists: {path: "data[\"tls.crt\"]"}
+        template: templates/validating-webhooks.yaml
+        documentSelector: {path: metadata.name, value: webhook-server-tls}
+      - {equal: {path: metadata.name, value: kubequery-webhook}, template: templates/service-webhook.yaml}

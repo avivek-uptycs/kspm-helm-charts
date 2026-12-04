@@ -1,0 +1,138 @@
+# =============================================================================
+# k8sosquery – nameOverride / fullnameOverride (feature k8sosquery.name-override, PR #1)
+# Reference tests for Phase D2.
+#
+# Agreed behaviour (2026-12-04): resource names are FIXED. nameOverride and fullnameOverride
+# (left over from "helm create") are not used by any template. The fixed names are relied on by
+# the Uptycs install scripts, docs and support runbooks (e.g. "kubectl -n uptycs get ds uptycs-osquery"),
+# and a changed DaemonSet selector would make "helm upgrade" fail (selectors are immutable).
+# These tests make sure a customer setting these values – or using a different release name –
+# can never rename or re-label anything by accident.
+# Observation (DECISIONS.md): values.yaml still says "Override the release's name" – misleading.
+#
+# How to read a test:
+#   Customer: the situation the customer is in
+#   Expect:   what the chart must render, and why it matters
+#   Repro:    run this from the repo root to see the rendered YAML yourself
+# Run all tests:
+#   docker run --rm -v "$PWD":/workspace bparekhuptycs/kspm:helm-ci-tools-1.0 helm unittest charts/k8sosquery
+# Common settings (add to every Repro): --set daemonset.containers.image_name=uptycs/k8sosquery:9.9.9.9
+# =============================================================================
+suite: "k8sosquery | nameOverride / fullnameOverride (names stay fixed)"
+templates:
+  - templates/daemonset.yaml
+  - templates/daemonset-nodegroups.yaml
+  - templates/serviceaccount.yaml
+  - templates/configmap.yaml
+  - templates/uptycs-secret.yaml
+  - templates/nginx-secret.yaml
+  - templates/security-context-constraints.yaml
+release: {name: k8sosquery, namespace: uptycs}
+set:
+  daemonset.containers.image_name: uptycs/k8sosquery:9.9.9.9
+tests:
+  # ---------------------------------------------------------------- positive
+  # Customer: copies a values file from another chart that sets nameOverride.
+  # Expect:   every object keeps its fixed name: DaemonSet + ServiceAccount uptycs-osquery,
+  #           ConfigMap uptycs-config, Secrets uptycs-secret and nginx-secret.
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs <common> --set nameOverride=myname
+  - it: "[name-override] nameOverride=myname -> all names unchanged (uptycs-osquery, uptycs-config, uptycs-secret, nginx-secret)"
+    set:
+      nameOverride: myname
+    asserts:
+      - {equal: {path: metadata.name, value: uptycs-osquery}, template: templates/daemonset.yaml}
+      - {equal: {path: metadata.name, value: uptycs-osquery}, template: templates/serviceaccount.yaml}
+      - {equal: {path: metadata.name, value: uptycs-config},  template: templates/configmap.yaml}
+      - {equal: {path: metadata.name, value: uptycs-secret},  template: templates/uptycs-secret.yaml}
+      - {equal: {path: metadata.name, value: nginx-secret},   template: templates/nginx-secret.yaml}
+
+  # Customer: sets fullnameOverride (common habit with other charts).
+  # Expect:   same fixed names as above.
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs <common> --set fullnameOverride=myfull
+  - it: "[name-override] fullnameOverride=myfull -> all names unchanged"
+    set:
+      fullnameOverride: myfull
+    asserts:
+      - {equal: {path: metadata.name, value: uptycs-osquery}, template: templates/daemonset.yaml}
+      - {equal: {path: metadata.name, value: uptycs-osquery}, template: templates/serviceaccount.yaml}
+      - {equal: {path: metadata.name, value: uptycs-config},  template: templates/configmap.yaml}
+      - {equal: {path: metadata.name, value: uptycs-secret},  template: templates/uptycs-secret.yaml}
+      - {equal: {path: metadata.name, value: nginx-secret},   template: templates/nginx-secret.yaml}
+
+  # Customer: upgrades an existing install and adds nameOverride / fullnameOverride.
+  # Expect:   DaemonSet selector and pod labels stay app.kubernetes.io/name=uptycs-osquery. The selector
+  #           cannot be changed on a live DaemonSet – a change would make "helm upgrade" fail with
+  #           "field is immutable".
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs <common> --set nameOverride=myname --set fullnameOverride=myfull --show-only templates/daemonset.yaml
+  - it: "[name-override] both overrides set -> DaemonSet selector + pod label unchanged (upgrade cannot break)"
+    template: templates/daemonset.yaml
+    set:
+      nameOverride: myname
+      fullnameOverride: myfull
+    asserts:
+      - equal: {path: spec.selector.matchLabels, value: {app.kubernetes.io/name: uptycs-osquery}}
+      - equal: {path: "spec.template.metadata.labels[\"app.kubernetes.io/name\"]", value: uptycs-osquery}
+      - notExists: {path: "metadata.labels[\"app.kubernetes.io/instance\"]"}
+
+  # Customer: both overrides set.
+  # Expect:   the pod still runs as ServiceAccount uptycs-osquery – the same name the ServiceAccount
+  #           object has. If only one of them changed, pods would fail with "serviceaccount not found".
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs <common> --set nameOverride=myname --set fullnameOverride=myfull --show-only templates/daemonset.yaml
+  - it: "[name-override] both overrides set -> DaemonSet still uses ServiceAccount uptycs-osquery (link not broken)"
+    template: templates/daemonset.yaml
+    set:
+      nameOverride: myname
+      fullnameOverride: myfull
+    asserts:
+      - equal: {path: spec.template.spec.serviceAccountName, value: uptycs-osquery}
+
+  # ---------------------------------------------------------------- edge
+  # Customer: installs with a different release name (helm install prod-osquery ...).
+  # Expect:   names do NOT include the release name – still uptycs-osquery etc. Docs and support
+  #           commands work for every customer regardless of the release name they chose.
+  # Repro:    helm template prod-osquery charts/k8sosquery -n uptycs <common>
+  - it: "[name-override] release name prod-osquery -> names unchanged (no release-name prefix)"
+    release: {name: prod-osquery}
+    asserts:
+      - {equal: {path: metadata.name, value: uptycs-osquery}, template: templates/daemonset.yaml}
+      - {equal: {path: metadata.name, value: uptycs-osquery}, template: templates/serviceaccount.yaml}
+      - {equal: {path: metadata.name, value: uptycs-config},  template: templates/configmap.yaml}
+
+  # Customer: node groups enabled together with nameOverride.
+  # Expect:   per-group DaemonSets keep their names uptycs-osquery-<group> and their ConfigMaps
+  #           uptycs-config-<group> (a group gets its own ConfigMap only when it sets configmap:).
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs <common> --set nameOverride=myname --set daemonset.nodeGroups.enabled=true --set daemonset.nodeGroups.groups[0].name=large --set daemonset.nodeGroups.groups[0].nodeSelector.size=large --set daemonset.nodeGroups.groups[0].configmap.tags=team/large
+  - it: "[name-override] node groups + nameOverride -> group DaemonSet uptycs-osquery-large, ConfigMap uptycs-config-large"
+    set:
+      nameOverride: myname
+      daemonset.nodeGroups.enabled: true
+      daemonset.nodeGroups.groups: [{name: large, nodeSelector: {size: large}, configmap: {tags: team/large}}]
+    asserts:
+      - {containsDocument: {kind: DaemonSet, apiVersion: apps/v1, name: uptycs-osquery-large, any: true}, template: templates/daemonset-nodegroups.yaml}
+      - {containsDocument: {kind: ConfigMap, apiVersion: v1, name: uptycs-config-large, any: true}, template: templates/configmap.yaml}
+
+  # Customer: OpenShift cluster with nameOverride.
+  # Expect:   SecurityContextConstraints keeps the name uptycs-osquery-privileged and still grants it to
+  #           ServiceAccount uptycs-osquery in the release namespace.
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs <common> --set nameOverride=myname --api-versions security.openshift.io/v1 --show-only templates/security-context-constraints.yaml
+  - it: "[name-override] OpenShift + nameOverride -> SCC uptycs-osquery-privileged still grants ServiceAccount uptycs-osquery"
+    template: templates/security-context-constraints.yaml
+    capabilities:
+      apiVersions: [security.openshift.io/v1]
+    set:
+      nameOverride: myname
+    asserts:
+      - equal: {path: metadata.name, value: uptycs-osquery-privileged}
+      - contains: {path: users, content: "system:serviceaccount:uptycs:uptycs-osquery"}
+
+  # ---------------------------------------------------------------- negative (customer mistakes)
+  # Customer: types an invalid or too-long value (capitals/underscore, 70 characters).
+  # Expect:   the chart still renders with the fixed names – the bad value is ignored, nothing fails.
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs <common> --set nameOverride=My_Name --set fullnameOverride=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  - it: "[name-override] invalid nameOverride (My_Name) + 70-char fullnameOverride -> renders, names unchanged"
+    set:
+      nameOverride: My_Name
+      fullnameOverride: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    asserts:
+      - {equal: {path: metadata.name, value: uptycs-osquery}, template: templates/daemonset.yaml}
+      - {equal: {path: metadata.name, value: uptycs-osquery}, template: templates/serviceaccount.yaml}

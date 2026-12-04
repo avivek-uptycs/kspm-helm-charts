@@ -104,6 +104,7 @@ Test-writing rules (apply to all future and generated tests):
 | 7 | both | `namespace.yaml` looks up the literal string `".Values.namespace"` | Install into `default` may fail if namespace exists (needs cluster test, Step 14) | Low |
 | 8 | kubequery | NOTES.txt prints admission controllers "Enabled" when Protect is off (webhooks are not created) | Customer believes images are being checked when they are not | Medium |
 | 9 | both | OpenShift `SecurityContextConstraints` leaves out `priority`, `defaultAddCapabilities`, `requiredDropCapabilities` (required in OpenShift's own CRD, openshift/api). Found by schema check (B4) 2026-11-27; listed in `ci/schemas/known-failures.yaml` | Install on OpenShift 4 likely fails with "Required value" – needs confirming on a real OpenShift cluster | High (if confirmed) |
+| 10 | kubequery | The 19 default `ComplianceRule` objects get no `commonLabels`/`commonAnnotations` (values.yaml says they go on "all created resources"). Found in D2 2026-12-04; skipped test in `known_bugs_test.yaml` | Policy tools requiring labels flag/block the rules; label-based cleanup misses them | Low |
 
 ### Other observations (questions for chart owners, no test yet)
 - k8sosquery on OpenShift: if a customer sets `tolerations: []`, the OpenShift infra toleration is also dropped.
@@ -113,6 +114,7 @@ Test-writing rules (apply to all future and generated tests):
 - GKE values mount the node's `/home/kubernetes/bin` read-write.
 - Not deterministic for snapshots (Step 5): kubequery hostname when unset (uses current time) and webhook TLS certs (generated on every render).
 - kubeconform schema download is slow/flaky – solved in B4 (cache + pinned schemas + time limit).
+- `nameOverride` / `fullnameOverride` (from `helm create`) change no resource name in either chart; k8sosquery values.yaml still says "Override the release's name". Agreed 2026-12-04: fixed names are intended – suggest chart owners remove the two keys or reword the comment. Guarded by `name_override_test.yaml` in both charts (D2).
 
 ## Snapshots (Step 5)
 
@@ -155,7 +157,7 @@ Test-writing rules (apply to all future and generated tests):
 
 ## Test reports (C4)
 
-- Every stage writes JUnit XML to `ci-results/junit-<stage>*.xml`; Jenkins `junit` step (post always) shows them as "Test Result" with per-test history. 262 test cases on a clean run: lint 3 (chart x values file), unit 214 (helm-unittest's own JUnit, one file per chart), snapshots 15 (one per profile, failure text = dyff diff), schemas 30 (profile x K8s version).
+- Every stage writes JUnit XML to `ci-results/junit-<stage>*.xml`; Jenkins `junit` step (post always) shows them as "Test Result" with per-test history. 262 test cases on a clean run at C4 (343 after D2): lint 3 (chart x values file), unit 214 (helm-unittest's own JUnit, one file per chart), snapshots 15 (one per profile, failure text = dyff diff), schemas 30 (profile x K8s version).
 - Known bugs are SKIPPED with the reason (unit: 7 `skip:` tests; schemas: "known chart bug #9 (jira, owner)"); a stale known-failures entry is a failed test `schemas.known-failures`.
 - `skipMarkingBuildUnstable: true`: the stage colours (red/yellow from catchError) decide the build result, the report never changes it. Wrapped in try/catch so a Jenkins without the JUnit plugin still works (logs archived).
 - A stage that fails without a report gets a placeholder failing test ("<stage> stage produced no test results" + log tail). helm-unittest skips the WHOLE chart on a broken test file and writes an empty report -> an extra failing test `unit.<chart>.(not run)` is added, so the Test Result page is never green while a stage is red.
@@ -185,3 +187,17 @@ Result 2026-12-02: 49 features unit-tested, 0 snapshot only, 3 not checked at al
 - `k8sosquery.name-override`, `kubequery.name-override` – `nameOverride`/`fullnameOverride` have no test and no profile.
 
 Partial gaps (feature tested, one detail not): k8sosquery osquery flag values (#13/#14/#24/#26) and hostPath extra fields (#60); kubequery `terminationGracePeriodSeconds`, `--gatekeeper_audit_interval` (#21), ClusterRole rules; cluster-only cases (GKE Autopilot admission, OpenShift SCC bug #9, namespace lookup bug #7, Gatekeeper CRD already present). Full list: `ci/scripts/check-catalog.sh` "Known gaps".
+
+## Reference tests (D2)
+
+D2 wrote complete tests for the 3 features the catalog showed as "none". They are the example that the spec file (D3) and the rule-based generator (D4) will copy: header with what the feature does, then positive / negative / edge tests, each with Customer / Expect / Repro.
+
+| Decision | Why |
+|---|---|
+| Features that use `lookup` (cluster state) are tested with helm-unittest's fake cluster (`kubernetesProvider`) | Offline `helm template` never finds anything, so without it the feature is never rendered in CI. Real install order (helm installs `crds/` first) still needs a cluster – Phase E |
+| `nameOverride` / `fullnameOverride`: resource names are **fixed on purpose** (user decision 2026-12-04); tests guard that the overrides and the release name change nothing | Install scripts, docs and support use the fixed names; webhooks, RBAC binding and SCC refer to them; selectors cannot change on upgrade |
+| Every new test file is mutation-checked: break the chart on purpose in a copy, the tests must fail | A test that passes on a broken chart protects nothing |
+
+Files: `charts/kubequery/tests/compliance_rules_test.yaml` (8), `charts/k8sosquery/tests/name_override_test.yaml` (8), `charts/kubequery/tests/name_override_test.yaml` (8), +1 skipped known-bug test (Bug #10).
+Mutation check 2026-12-04: compliance rules 10/10 breaks caught; name override 16/16. Two test weaknesses found and fixed on the way: Rego check matched `package filters` (now exact line); first label-break attempt produced invalid YAML (re-done cleanly).
+Result: catalog coverage 52 unit / 0 snapshot only / 0 none.

@@ -304,13 +304,13 @@ features:
 
   - id: k8sosquery.name-override
     chart: k8sosquery
-    title: nameOverride / fullnameOverride
+    title: "nameOverride / fullnameOverride: ignored on purpose, resource names stay fixed (agreed 2026-12-04)"
     values: [nameOverride, fullnameOverride]
     prs: [1]
-    tests: []
+    tests:
+      - {file: name_override_test.yaml, match: "[name-override]"}
     profiles: []
-    gaps:
-      - "No unit test; not set in any profile"
+    gaps: []
 
   # ----------------------------------------------------------------- kubequery
   - id: kubequery.deployment
@@ -509,11 +509,13 @@ features:
     title: Compliance CRDs (crds/) and default ComplianceRules (created only when the CRD exists)
     values: []
     prs: [20, 25, 27]
-    tests: []
+    tests:
+      - {file: compliance_rules_test.yaml, match: "[compliance]"}
     profiles: []
     gaps:
-      - "Rules are created only when the CRD is in the cluster (lookup) - never rendered offline; needs a cluster (Phase E)"
+      - "Unit tests fake the CRD with kubernetesProvider; a real install (helm installs crds/ first, then lookup finds it) needs a cluster (Phase E)"
       - "CRDs in crds/ are not part of helm template output, so snapshots and schema checks skip them"
+      - "Bug #10: rules ignore commonLabels/commonAnnotations (skipped test in known_bugs_test.yaml)"
 
   - id: kubequery.openshift
     chart: kubequery
@@ -560,13 +562,13 @@ features:
 
   - id: kubequery.name-override
     chart: kubequery
-    title: nameOverride / fullnameOverride
+    title: "nameOverride / fullnameOverride: ignored on purpose, resource names stay fixed (agreed 2026-12-04)"
     values: [nameOverride, fullnameOverride]
     prs: [1]
-    tests: []
+    tests:
+      - {file: name_override_test.yaml, match: "[name-override]"}
     profiles: []
-    gaps:
-      - "No unit test; not set in any profile"
+    gaps: []
 
 # PRs on main that do not change chart behaviour
 not_features:

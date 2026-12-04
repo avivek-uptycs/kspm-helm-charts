@@ -1,0 +1,181 @@
+# =============================================================================
+# kubequery – default Compliance Rules (templates/compliance_rule_default_config.yaml)
+# Reference tests for Phase D2 (feature kubequery.compliance-rules, PRs #20 #25 #27).
+#
+# What the feature does:
+#   The chart ships the ComplianceRule CRD in crds/ and 19 default NSA rules (N001..N033).
+#   The rules are rendered ONLY when the CRD compliancerules.compliance.uptycs.io already exists
+#   in the cluster (template uses "lookup"), so an install never fails with
+#   "no matches for kind ComplianceRule".
+#   Offline (helm template, CI) lookup always returns nothing -> no rules. These tests use
+#   helm-unittest's fake cluster (kubernetesProvider) to say "the CRD exists".
+#
+# How to read a test:
+#   Customer: the situation the customer is in
+#   Expect:   what the chart must render, and why it matters
+#   Repro:    command to see it yourself
+#     - offline (no cluster, lookup finds nothing -> no rules):
+#         helm template kubequery charts/kubequery -n kubequery <common --set> --show-only templates/compliance_rule_default_config.yaml
+#     - with the CRD in a real cluster (kubectl context set, CRD applied first with
+#       kubectl apply -f charts/kubequery/crds/compliance_rule_crd.yaml):
+#         helm template kubequery charts/kubequery -n kubequery <common --set> --dry-run=server --show-only templates/compliance_rule_default_config.yaml
+# Run all tests:
+#   docker run --rm -v "$PWD":/workspace bparekhuptycs/kspm:helm-ci-tools-1.0 helm unittest charts/kubequery
+# Common settings (add to every Repro): --set uptycsProtectDisabled=true --set isAgentless=false
+#   --set deployment.spec.hostname=ci-cluster --set deployment.spec.containers.image_name=uptycs/uptycs-kubequery:9.9.9
+# =============================================================================
+suite: "kubequery | Compliance rules (created only when the CRD exists)"
+templates: [templates/compliance_rule_default_config.yaml]
+release: {name: kubequery, namespace: kubequery}
+set:
+  uptycsCloud: acme.uptycs.io
+  uptycsProtectDisabled: true
+  isAgentless: false
+  deployment.spec.hostname: ci-cluster
+  deployment.spec.containers.image_name: uptycs/uptycs-kubequery:9.9.9
+
+# Fake cluster objects, reused below with *crd_present / *other_crd_only
+x-fake-clusters:
+  crd_present: &crd_present
+    scheme:
+      "apiextensions.k8s.io/v1/CustomResourceDefinition":
+        gvr: {group: apiextensions.k8s.io, version: v1, resource: customresourcedefinitions}
+        namespaced: false
+    objects:
+      - apiVersion: apiextensions.k8s.io/v1
+        kind: CustomResourceDefinition
+        metadata: {name: compliancerules.compliance.uptycs.io}
+  other_crd_only: &other_crd_only
+    scheme:
+      "apiextensions.k8s.io/v1/CustomResourceDefinition":
+        gvr: {group: apiextensions.k8s.io, version: v1, resource: customresourcedefinitions}
+        namespaced: false
+    objects:
+      - apiVersion: apiextensions.k8s.io/v1
+        kind: CustomResourceDefinition
+        metadata: {name: rules.security.events.uptycs.io}
+
+tests:
+  # ---------------------------------------------------------------- negative
+  # Customer: renders the chart without a cluster (helm template, ArgoCD/Flux, CI) or installs into
+  #           a cluster where the ComplianceRule CRD is not there yet.
+  # Expect:   NO ComplianceRule is rendered. If the chart rendered them, the API server would reject
+  #           the install with "no matches for kind ComplianceRule" and the whole install would fail.
+  # Repro:    offline command above -> prints nothing for this template
+  - it: "[compliance] CRD NOT in cluster (or helm template) -> no ComplianceRule rendered, install cannot fail"
+    asserts:
+      - hasDocuments: {count: 0}
+
+  # Customer: cluster has the OTHER Uptycs CRD (rules.security.events.uptycs.io) but not the
+  #           compliance CRD.
+  # Expect:   still NO rules – the check must look for exactly compliancerules.compliance.uptycs.io,
+  #           not "any Uptycs CRD".
+  # Repro:    cluster command above, after: kubectl apply -f charts/kubequery/crds/security.events.uptycs.io_rule.yaml (only this one)
+  - it: "[compliance] only the security-events CRD in cluster -> no ComplianceRule rendered (exact CRD name checked)"
+    kubernetesProvider: *other_crd_only
+    asserts:
+      - hasDocuments: {count: 0}
+
+  # ---------------------------------------------------------------- positive
+  # Customer: normal install – helm installs crds/ first, so the CRD exists when the rules are rendered.
+  # Expect:   exactly 19 ComplianceRule objects with apiVersion compliance.uptycs.io/v1beta1 (the
+  #           version the CRD serves). A different count means a rule was added or lost – update this
+  #           test only if that was intended.
+  # Repro:    cluster command above | grep -c "^kind: ComplianceRule"   -> 19
+  - it: "[compliance] CRD in cluster -> exactly 19 ComplianceRule objects, apiVersion compliance.uptycs.io/v1beta1"
+    kubernetesProvider: *crd_present
+    asserts:
+      - hasDocuments: {count: 19}
+      - isKind: {of: ComplianceRule}
+      - isAPIVersion: {of: compliance.uptycs.io/v1beta1}
+
+  # Customer: security team expects every NSA check listed in the Uptycs UI to be evaluated.
+  # Expect:   each of the 19 rules exists under its fixed name. Uptycs matches results by name, so a
+  #           renamed rule would show up as a NEW check and its history would be lost.
+  # Repro:    cluster command above | grep "^  name:"
+  - it: "[compliance] CRD in cluster -> all 19 NSA rules present by name (renaming breaks history in Uptycs)"
+    kubernetesProvider: *crd_present
+    asserts:
+      - containsDocument: {kind: ComplianceRule, apiVersion: compliance.uptycs.io/v1beta1, name: compliance-rule-non-root-user, any: true}
+      - containsDocument: {kind: ComplianceRule, apiVersion: compliance.uptycs.io/v1beta1, name: compliance-rule-immutable-container, any: true}
+      - containsDocument: {kind: ComplianceRule, apiVersion: compliance.uptycs.io/v1beta1, name: compliance-rule-no-psp, any: true}
+      - containsDocument: {kind: ComplianceRule, apiVersion: compliance.uptycs.io/v1beta1, name: compliance-rule-priv-container, any: true}
+      - containsDocument: {kind: ComplianceRule, apiVersion: compliance.uptycs.io/v1beta1, name: compliance-rule-hostpid, any: true}
+      - containsDocument: {kind: ComplianceRule, apiVersion: compliance.uptycs.io/v1beta1, name: compliance-rule-hostipc, any: true}
+      - containsDocument: {kind: ComplianceRule, apiVersion: compliance.uptycs.io/v1beta1, name: compliance-rule-hostnetwork, any: true}
+      - containsDocument: {kind: ComplianceRule, apiVersion: compliance.uptycs.io/v1beta1, name: compliance-rule-psp-allowed-host-path, any: true}
+      - containsDocument: {kind: ComplianceRule, apiVersion: compliance.uptycs.io/v1beta1, name: compliance-rule-psp-allow-priv-escalation, any: true}
+      - containsDocument: {kind: ComplianceRule, apiVersion: compliance.uptycs.io/v1beta1, name: compliance-rule-psp-execute-as-root, any: true}
+      - containsDocument: {kind: ComplianceRule, apiVersion: compliance.uptycs.io/v1beta1, name: compliance-rule-psp-selinux, any: true}
+      - containsDocument: {kind: ComplianceRule, apiVersion: compliance.uptycs.io/v1beta1, name: compliance-rule-network-podselector, any: true}
+      - containsDocument: {kind: ComplianceRule, apiVersion: compliance.uptycs.io/v1beta1, name: compliance-rule-network-ingress, any: true}
+      - containsDocument: {kind: ComplianceRule, apiVersion: compliance.uptycs.io/v1beta1, name: compliance-rule-network-policy, any: true}
+      - containsDocument: {kind: ComplianceRule, apiVersion: compliance.uptycs.io/v1beta1, name: compliance-rule-resource-quota, any: true}
+      - containsDocument: {kind: ComplianceRule, apiVersion: compliance.uptycs.io/v1beta1, name: compliance-rule-limit-range-pod, any: true}
+      - containsDocument: {kind: ComplianceRule, apiVersion: compliance.uptycs.io/v1beta1, name: compliance-rule-limitrange, any: true}
+      - containsDocument: {kind: ComplianceRule, apiVersion: compliance.uptycs.io/v1beta1, name: compliance-rule-automount-service-account-token, any: true}
+      - containsDocument: {kind: ComplianceRule, apiVersion: compliance.uptycs.io/v1beta1, name: compliance-rule-rbac, any: true}
+
+  # Customer: reads a compliance finding in the Uptycs UI, which shows the NSA control ID.
+  # Expect:   each rule keeps its compliance ID (N001 = non-root user ... N033 = RBAC). A swapped ID
+  #           would report a finding under the wrong NSA control.
+  # Repro:    cluster command above | grep -E "^complianceID|^  name:"
+  - it: "[compliance] CRD in cluster -> each rule keeps its NSA compliance ID (N001 non-root ... N033 RBAC)"
+    kubernetesProvider: *crd_present
+    asserts:
+      - {equal: {path: complianceID, value: N001}, documentSelector: {path: metadata.name, value: compliance-rule-non-root-user}}
+      - {equal: {path: complianceID, value: N002}, documentSelector: {path: metadata.name, value: compliance-rule-immutable-container}}
+      - {equal: {path: complianceID, value: N003}, documentSelector: {path: metadata.name, value: compliance-rule-no-psp}}
+      - {equal: {path: complianceID, value: N004}, documentSelector: {path: metadata.name, value: compliance-rule-priv-container}}
+      - {equal: {path: complianceID, value: N005}, documentSelector: {path: metadata.name, value: compliance-rule-hostpid}}
+      - {equal: {path: complianceID, value: N006}, documentSelector: {path: metadata.name, value: compliance-rule-hostipc}}
+      - {equal: {path: complianceID, value: N007}, documentSelector: {path: metadata.name, value: compliance-rule-hostnetwork}}
+      - {equal: {path: complianceID, value: N008}, documentSelector: {path: metadata.name, value: compliance-rule-psp-allowed-host-path}}
+      - {equal: {path: complianceID, value: N009}, documentSelector: {path: metadata.name, value: compliance-rule-psp-allow-priv-escalation}}
+      - {equal: {path: complianceID, value: N010}, documentSelector: {path: metadata.name, value: compliance-rule-psp-execute-as-root}}
+      - {equal: {path: complianceID, value: N011}, documentSelector: {path: metadata.name, value: compliance-rule-psp-selinux}}
+      - {equal: {path: complianceID, value: N018}, documentSelector: {path: metadata.name, value: compliance-rule-network-podselector}}
+      - {equal: {path: complianceID, value: N019}, documentSelector: {path: metadata.name, value: compliance-rule-network-ingress}}
+      - {equal: {path: complianceID, value: N020}, documentSelector: {path: metadata.name, value: compliance-rule-network-policy}}
+      - {equal: {path: complianceID, value: N023}, documentSelector: {path: metadata.name, value: compliance-rule-resource-quota}}
+      - {equal: {path: complianceID, value: N024}, documentSelector: {path: metadata.name, value: compliance-rule-limit-range-pod}}
+      - {equal: {path: complianceID, value: N026}, documentSelector: {path: metadata.name, value: compliance-rule-limitrange}}
+      - {equal: {path: complianceID, value: N032}, documentSelector: {path: metadata.name, value: compliance-rule-automount-service-account-token}}
+      - {equal: {path: complianceID, value: N033}, documentSelector: {path: metadata.name, value: compliance-rule-rbac}}
+
+  # Customer: kubequery evaluates each rule's Rego policy against cluster objects.
+  # Expect:   every rule is complete: NSA standard, a title, the resources it watches, and a Rego
+  #           policy in "package filter" (the package kubequery queries). A rule without Rego or
+  #           resources would be accepted by the API server but never report anything.
+  # Repro:    cluster command above, look at each rule's standards / resources / spec.rego
+  - it: "[compliance] CRD in cluster -> every rule complete: standards nsa, title, watched resources, Rego 'package filter'"
+    kubernetesProvider: *crd_present
+    asserts:
+      - equal: {path: standards, value: nsa}
+      - exists: {path: title}
+      - exists: {path: reason}
+      - exists: {path: "resources[0].resource[0]"}
+      - matchRegex: {path: spec.rego, pattern: "(?m)^package filter[ \t]*$"}
+
+  # Customer: installs kubequery into its own namespace (here: kubequery).
+  # Expect:   rules have NO metadata.namespace – the CRD is cluster-scoped (scope: Cluster); a
+  #           namespace on a cluster-scoped object is wrong and confuses GitOps tools (permanent diff).
+  # Repro:    cluster command above | grep -c "namespace:"   -> 0
+  - it: "[compliance] custom release namespace -> rules stay cluster-scoped (no metadata.namespace)"
+    kubernetesProvider: *crd_present
+    release: {namespace: my-security}
+    asserts:
+      - notExists: {path: metadata.namespace}
+
+  # ---------------------------------------------------------------- edge
+  # Customer: Protect ON and agentless ON (other big switches of the chart).
+  # Expect:   still all 19 rules – compliance rules depend ONLY on the CRD being present, no other
+  #           value turns them off (there is no values key for them).
+  # Repro:    cluster command above with --set uptycsProtectDisabled=false --set isAgentless=true
+  - it: "[compliance] Protect on + agentless on -> still 19 rules (only the CRD decides)"
+    kubernetesProvider: *crd_present
+    set:
+      uptycsProtectDisabled: false
+      isAgentless: true
+    asserts:
+      - hasDocuments: {count: 19}
