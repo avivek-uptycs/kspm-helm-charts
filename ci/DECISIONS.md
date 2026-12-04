@@ -163,3 +163,25 @@ Test-writing rules (apply to all future and generated tests):
 - Grouping: Jenkins splits a classname at its LAST dot into package and class. helm-unittest writes "<chart> | <suite>" (no dot), so the first Jenkins run (9dce0db) showed 204 unit tests under "(root)" and "NOTES.txt after install" as its own package "kubequery | NOTES". `junit_group` (lib/junit.sh) rewrites them to `unit.<chart>.<suite>` with dots in the suite name changed to "-".
 - Developer branches: snapshot stage prints "OUTPUT CHANGED by branch ... review" (matches the yellow build) instead of "FAILED ... --update".
 
+
+## Feature catalog (D1)
+
+`ci/features/catalog.yaml` lists every customer-facing feature of both charts (52 on 2026-12-02: k8sosquery 28, kubequery 24), built by reading every PR on main – 19 merge-button PRs and 38 squash-merged "(#N)" commits, 57 PRs in total. 4 PRs change no chart behaviour (`not_features`: CI, README, lint fix, LICENSE).
+
+| Decision | Why |
+|---|---|
+| One entry per **feature**, not per PR; a feature lists all PRs that added/changed it | Later PRs reshape earlier ones (node groups: #58, #59, #62); tests belong to the behaviour, not to a PR |
+| Tests are referenced by test file + text in the test name (e.g. `[protect]`), matched literally | Our test names already carry an area tag; renaming/deleting a test makes `check-catalog.sh` fail, so a feature can never silently lose its tests |
+| Coverage is computed by the script, never typed by hand: unit / snapshot only / none | A hand-written "covered: yes" goes stale |
+| Known-bug tests do not count as coverage | They are skipped, so they check nothing until the bug is fixed |
+| Every PR on main must be in the catalog (feature or `not_features`) | D6 will block PRs whose feature has no tests; that only works if every PR is catalogued |
+| `MAIN_REF` missing = failure, never a skip | A silently skipped PR check would let uncatalogued PRs through |
+| Jenkins stage **Catalog** (`pr-checks.sh catalog`), last stage | Runs on every build, shows as group `catalog` on the Test Result page (52 features; untested ones = skipped) |
+| Catalog stage fetches `main` from uptycslabs (`MAIN_REPO`) into `refs/catalog/main`, not from `CHART_REPO` | Jenkins checks out only helm-automation from the fork; a developer fork's `main` may be old. Laptop: `MAIN_REF=origin/main` skips the fetch |
+| Catalog failure: red on helm-automation, **yellow** when `CHART_BRANCH` is set | The catalog is our file – a PR merged to main but not catalogued is not the developer's fault |
+
+Result 2026-12-02: 49 features unit-tested, 0 snapshot only, 3 not checked at all:
+- `kubequery.compliance-rules` – default ComplianceRules are only created when the Compliance CRD is already in the cluster (`lookup`), so offline rendering never shows them; the CRDs in `crds/` are not in `helm template` output either. Needs a cluster (Phase E).
+- `k8sosquery.name-override`, `kubequery.name-override` – `nameOverride`/`fullnameOverride` have no test and no profile.
+
+Partial gaps (feature tested, one detail not): k8sosquery osquery flag values (#13/#14/#24/#26) and hostPath extra fields (#60); kubequery `terminationGracePeriodSeconds`, `--gatekeeper_audit_interval` (#21), ClusterRole rules; cluster-only cases (GKE Autopilot admission, OpenShift SCC bug #9, namespace lookup bug #7, Gatekeeper CRD already present). Full list: `ci/scripts/check-catalog.sh` "Known gaps".

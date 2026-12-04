@@ -11,8 +11,9 @@ docker run --rm -u $(id -u):$(id -g) -v $PWD:/workspace bparekhuptycs/kspm:helm-
 | `render-profiles.sh <dir>` | Renders every profile in `ci/values-profiles/profiles.yaml` to `<dir>/<chart>/<profile>.yaml` (random webhook certs masked) | 5 |
 | `check-snapshots.sh` | Fails if any chart output differs from `charts/<chart>/tests/snapshots/<profile>.yaml`; shows the resource and field that changed | 5 |
 | `check-snapshots.sh --update` | Rewrites the snapshots after an **intended** change; commit them with the chart change | 5 |
-| `pr-checks.sh all\|lint\|unit\|snapshots\|schemas` | The PR checks. Jenkins runs one stage at a time; `all` runs every stage, keeps going after a failure and prints a summary. Logs in `ci-results/<stage>.log` | C1 |
+| `pr-checks.sh all\|lint\|unit\|snapshots\|schemas\|catalog` | The PR checks. Jenkins runs one stage at a time; `all` runs every stage, keeps going after a failure and prints a summary. Logs in `ci-results/<stage>.log` | C1 |
 | `use-chart-branch.sh <repo> <branch>` | Puts the charts of a developer branch, combined with the latest main of that repo, into the workspace (our tests stay). Fails if the branch conflicts with main (developer must pull main). Nothing is committed or pushed | C2 |
+| `check-catalog.sh` | Checks the feature catalog `ci/features/catalog.yaml`: every PR merged to `MAIN_REF` (default `origin/main`) is listed, every test/profile it names is real; prints coverage per feature (unit / snapshot only / none) and the known gaps | D1 |
 | `validate-schemas.sh` | Checks every profile against the Kubernetes schemas of each version in `K8S_VERSIONS` (default `1.29.0 1.33.0`); cache in `.cache/kubeconform`; known chart bugs in `ci/schemas/known-failures.yaml` | B4 |
 
 ## Tests for these scripts (`tests/`)
@@ -34,14 +35,20 @@ on the laptop:
 docker run --rm --network=host -u $(id -u):$(id -g) -v $PWD:/workspace bparekhuptycs/kspm:helm-ci-tools-1.0 ci/scripts/tests/validate-schemas_test.sh
 ```
 
-`tests/pr-checks_test.sh` – 15 tests for the PR check script and the Jenkinsfile (each stage passing/failing,
-later stages still run after a failure, logs, usage errors, Jenkinsfile runs exactly the script's stages).
+`tests/pr-checks_test.sh` – 21 tests for the PR check script and the Jenkinsfile (each stage passing/failing,
+later stages still run after a failure, logs, usage errors, Jenkinsfile runs exactly the script's stages; catalog
+stage: up to date, uncatalogued PR, wording for developer branches, fetch of main, fetch failure, bad MAIN_REPO).
 
 `tests/use-chart-branch_test.sh` – 27 tests: every state a developer branch can be in (up to date, behind,
 conflict, already merged), what it changes (add/delete template, new chart, our tests, .helmignore, docs only),
 bad input (missing branch, case, slashes, injection attempts, wrong repo, no main), workspace reuse, and end to end
 with pr-checks (regression -> red, intended change -> only snapshots differ, syntax error -> lint red).
 Uses a local fake upstream repo – never touches GitHub.
+
+`tests/check-catalog_test.sh` – 25 tests for the catalog check: PR merged but not catalogued (squash and merge
+button), PR typo, test renamed or deleted, profile typo, duplicate/badly named ids, missing fields, broken/empty
+catalog, missing main branch, known-bug tests not counted as coverage, JUnit report. Builds a fake `main` from the
+real commit subjects of `origin/main` – your git history is never touched.
 
 `lib/junit.sh` – helper that writes JUnit XML (used by pr-checks.sh, check-snapshots.sh, validate-schemas.sh;
 `JUNIT_FILE=<file>` enables it in the two check scripts; `junit_group` puts helm-unittest cases into `unit.<chart>`).

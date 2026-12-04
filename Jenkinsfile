@@ -1,5 +1,5 @@
 // =============================================================================
-// Helm chart PR checks (C1 + C2) – k8sosquery + kubequery
+// Helm chart PR checks (C1 + C2 + D1 catalog) – k8sosquery + kubequery
 //
 // CHART_BRANCH empty  -> test the charts on this branch (helm-automation).
 // CHART_BRANCH set    -> test that developer branch, combined with the latest main of CHART_REPO
@@ -69,6 +69,8 @@ pipeline {
     stage('Unit tests') { steps { prCheck('unit') } }
     stage('Snapshots') { steps { prCheck('snapshots', env.CHART_BRANCH ? 'UNSTABLE' : 'FAILURE') } }
     stage('Schemas')   { steps { prCheck('schemas') } }
+    // D1: catalog is ours (helm-automation) – when testing a developer branch a stale catalog is not their fault -> yellow.
+    stage('Catalog')   { steps { prCheck('catalog', env.CHART_BRANCH ? 'UNSTABLE' : 'FAILURE') } }
   }
 
   post {
@@ -88,7 +90,7 @@ pipeline {
       echo 'PR checks FAILED – open the red stage(s); each ends with "STAGE <name>: FAILED" (or the branch problem) and a Repro command.'
     }
     unstable {
-      echo 'Only the snapshots differ: the chart output of this branch changed. Expected for an intended change – review the diff in the Snapshots stage.'
+      echo 'UNSTABLE: snapshots differ (chart output of this branch changed – expected for an intended change, review the diff in the Snapshots stage) and/or the feature catalog on helm-automation needs updating (Catalog stage – not the branch\'s fault).'
     }
   }
 }

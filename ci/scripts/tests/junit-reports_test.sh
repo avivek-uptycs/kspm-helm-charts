@@ -19,12 +19,20 @@ REPO=$(pwd)
 FILTER=${1:-}
 PASS=0; FAILN=0; FAILED=()
 R=ci-results
+G=(git -c safe.directory='*' -c user.name=ci -c user.email=ci@example.invalid)
+# The catalog stage needs main's merged-PR list: rebuilt offline from the real origin/main subjects.
+SUBJECTS=$(mktemp)
+"${G[@]}" -C "$REPO" log origin/main --reverse --format=%s > "$SUBJECTS" 2>/dev/null
+[ -s "$SUBJECTS" ] || { echo "ERROR: origin/main not found in $REPO – run 'git fetch origin main' first" >&2; exit 2; }
+trap 'rm -f "$SUBJECTS"' EXIT
+export MAIN_REF=main
 
 # ---------------------------------------------------------------- helpers ---
 fresh_copy() {
   WORK=$(mktemp -d)
   tar -C "$REPO" --exclude=./.git --exclude=./.debug --exclude=./ci-results -cf - . | tar -C "$WORK" -xf -
   cd "$WORK" || exit 1
+  "${G[@]}" init -q -b main . && while IFS= read -r s; do "${G[@]}" commit -q --allow-empty -m "$s"; done < "$SUBJECTS"
 }
 pr()        { OUT=$(env K8S_VERSIONS=1.33.0 "$@" 2>&1); RC=$?; }          # pr ci/scripts/pr-checks.sh <stage> (with env)
 fail_if()   { ERR+="  - $1"$'\n'; }
@@ -56,12 +64,13 @@ t() {
 # ================================================================ POSITIVE ===
 
 # Situation: clean run of all stages.
-# Expect:    5 valid reports, every check is a test case (3 lint, 124+90 unit, 15 snapshots, 30 schemas),
-#            no failures; known bugs are SKIPPED (7 unit, 4 schema) – not hidden, not failed.
+# Expect:    6 valid reports, every check is a test case (3 lint, 124+90 unit, 15 snapshots, 30 schemas,
+#            56 catalog = 4 checks + 52 features), no failures; known bugs are SKIPPED (7 unit, 4 schema) and
+#            features nothing tests are SKIPPED (3 catalog) – not hidden, not failed.
 test_clean_run() {
   OUT=$(ci/scripts/pr-checks.sh all 2>&1); RC=$?   # both default K8s versions here
   want_rc 0
-  for f in junit-lint junit-unit-k8sosquery junit-unit-kubequery junit-snapshots junit-schemas; do
+  for f in junit-lint junit-unit-k8sosquery junit-unit-kubequery junit-snapshots junit-schemas junit-catalog; do
     [ -f "$R/$f.xml" ] || { fail_if "$R/$f.xml missing"; continue; }
     valid_xml "$R/$f.xml"; want_count "$R/$f.xml" failures "<failure" 0
   done
@@ -73,8 +82,10 @@ test_clean_run() {
   want_count $R/junit-unit-k8sosquery.xml skipped "<skipped" 2
   want_count $R/junit-unit-kubequery.xml skipped "<skipped" 5
   want_count $R/junit-schemas.xml skipped "<skipped" 4
+  want_count $R/junit-catalog.xml test-cases "<testcase" 56
+  want_count $R/junit-catalog.xml skipped "<skipped" 3
 }
-t "[junit] clean run -> 5 valid reports, 262 test cases (3 lint, 214 unit, 15 snapshots, 30 schemas), 0 failures, 11 known bugs skipped" \
+t "[junit] clean run -> 6 valid reports, 318 test cases (3 lint, 214 unit, 15 snapshots, 30 schemas, 56 catalog), 0 failures, 14 skipped (11 known bugs + 3 untested features)" \
   "ci/scripts/pr-checks.sh all; ls ci-results/junit-*.xml" test_clean_run
 
 # Situation: OpenShift profiles hit known chart Bug 9 in the schema check.

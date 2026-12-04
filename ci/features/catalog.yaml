@@ -1,0 +1,576 @@
+# Feature catalog (Phase D1)
+#
+# One entry per customer-facing feature of the two charts, built from every
+# PR merged to main (19 merge commits + squash-merged "(#N)" commits).
+# Checked by ci/scripts/check-catalog.sh:
+#   - every PR on main is listed in a feature (prs:) or in not_features
+#   - every tests: entry matches at least one real unit test
+#   - coverage is computed, never typed by hand:
+#       unit      = at least one unit test checks it
+#       snapshot  = no unit test, only a values profile snapshot shows it
+#       none      = nothing checks it (cluster-only or untested) -> gap
+#
+# Fields
+#   id        <chart>.<feature>, unique, never reused
+#   chart     k8sosquery | kubequery
+#   title     what the customer gets, in plain words
+#   values    values keys that switch it on / configure it (empty = always on)
+#   prs       PR numbers that added or changed it (oldest first)
+#   tests     unit tests that check it: test file (in charts/<chart>/tests/)
+#             + text that appears in the test names ("it:")
+#   profiles  values profiles whose snapshot shows it (ci/values-profiles/)
+#   gaps      what is NOT checked yet, in plain words (empty = none known)
+
+features:
+
+  # ---------------------------------------------------------------- k8sosquery
+  - id: k8sosquery.daemonset
+    chart: k8sosquery
+    title: osquery DaemonSet on every node with host access (hostPID/IPC/Network, privileged)
+    values: [daemonset.name, namespace]
+    prs: [1, 8, 9, 19]
+    tests:
+      - {file: daemonset_test.yaml, match: "[basics]"}
+    profiles: [default, chart-defaults]
+    gaps: []
+
+  - id: k8sosquery.image
+    chart: k8sosquery
+    title: Customer chooses the osquery image and pull policy
+    values: [daemonset.containers.image_name, daemonset.containers.pullPolicy]
+    prs: [1]
+    tests:
+      - {file: daemonset_test.yaml, match: "[image] custom registry"}
+    profiles: [default, chart-defaults]
+    gaps: []
+
+  - id: k8sosquery.nginx-cert-path
+    chart: k8sosquery
+    title: nginx CA mounted at /etc/osquery/cert for osquery >= 5.12.2.7, else /etc/osquery
+    values: [daemonset.containers.image_name]
+    prs: [29, 32]
+    tests:
+      - {file: daemonset_test.yaml, match: "nginx cert mounted"}
+      - {file: known_bugs_test.yaml, match: "registry with port"}
+    profiles: [default]
+    gaps: []
+
+  - id: k8sosquery.secrets
+    chart: k8sosquery
+    title: Enroll secret and nginx CA secret; nginx secret can be left to the customer (GitOps)
+    values: [secrets.enroll_secret, secrets.nginx_secret, secrets.createNginxSecret]
+    prs: [1, 43, 44]
+    tests:
+      - {file: config_secrets_test.yaml, match: "[secrets]"}
+    profiles: [default, openshift]
+    gaps: []
+
+  - id: k8sosquery.osquery-flags
+    chart: k8sosquery
+    title: Fixed osquery flags (config_refresh=60, ignore_network_home_directories=true, try_audit_based_events_first=false)
+    values: []
+    prs: [13, 14, 24, 26]
+    tests:
+      - {file: config_secrets_test.yaml, match: "has osquery.flags"}
+    profiles: [default]
+    gaps:
+      - "Unit test only checks that osquery.flags exists; the three flag values are only seen in snapshots"
+
+  - id: k8sosquery.tags
+    chart: k8sosquery
+    title: osquery tags (e.g. env/prod) sent to Uptycs
+    values: [configmap.data.tags]
+    prs: [4]
+    tests:
+      - {file: config_secrets_test.yaml, match: "tags"}
+    profiles: [default, nodegroups]
+    gaps: []
+
+  - id: k8sosquery.proxy
+    chart: k8sosquery
+    title: osquery talks to Uptycs through a customer proxy
+    values: [configmap.data.local_proxy]
+    prs: [18]
+    tests:
+      - {file: config_secrets_test.yaml, match: "local_proxy"}
+    profiles: [nodegroups]
+    gaps: []
+
+  - id: k8sosquery.configmap-name
+    chart: k8sosquery
+    title: Customer renames the osquery ConfigMap
+    values: [configmap.name]
+    prs: [19]
+    tests:
+      - {file: config_secrets_test.yaml, match: "configmap.name"}
+    profiles: []
+    gaps: []
+
+  - id: k8sosquery.image-pull-secret
+    chart: k8sosquery
+    title: Private registry pull secret attached to the ServiceAccount
+    values: [daemonset.imagePullSecrets]
+    prs: [30]
+    tests:
+      - {file: config_secrets_test.yaml, match: "[serviceaccount]"}
+    profiles: [default]
+    gaps: []
+
+  - id: k8sosquery.probes
+    chart: k8sosquery
+    title: startup, liveness and readiness probes
+    values: [daemonset.containers.startupProbe, daemonset.containers.livenessProbe, daemonset.containers.readinessProbe]
+    prs: [6, 54]
+    tests:
+      - {file: daemonset_test.yaml, match: "[probes]"}
+    profiles: [default]
+    gaps: []
+
+  - id: k8sosquery.command-args
+    chart: k8sosquery
+    title: Override the container command / args
+    values: [daemonset.containers.command, daemonset.containers.args]
+    prs: [61]
+    tests:
+      - {file: daemonset_test.yaml, match: "[command]"}
+    profiles: []
+    gaps: []
+
+  - id: k8sosquery.env
+    chart: k8sosquery
+    title: Container environment variables
+    values: [daemonset.containers.env]
+    prs: [1]
+    tests:
+      - {file: daemonset_test.yaml, match: "[env]"}
+      - {file: known_bugs_test.yaml, match: "env value"}
+    profiles: [default, gke]
+    gaps: []
+
+  - id: k8sosquery.resources
+    chart: k8sosquery
+    title: CPU / memory / ephemeral-storage limits and requests (whole map passed through)
+    values: [daemonset.containers.resources]
+    prs: [55]
+    tests:
+      - {file: daemonset_test.yaml, match: "[resources]"}
+    profiles: [default]
+    gaps: []
+
+  - id: k8sosquery.volumes
+    chart: k8sosquery
+    title: Host volumes and mounts (whole hostPath map passed through, no Bidirectional propagation)
+    values: [daemonset.volumes, daemonset.containers.volumeMounts]
+    prs: [12, 60]
+    tests:
+      - {file: daemonset_test.yaml, match: "[volumes]"}
+    profiles: [default, gke]
+    gaps:
+      - "PR #60: extra hostPath fields (e.g. type: Directory) are not checked by a unit test"
+
+  - id: k8sosquery.dns-policy
+    chart: k8sosquery
+    title: dnsPolicy, with resolv.conf hook for ClusterFirstWithHostNet
+    values: [daemonset.dnsPolicy]
+    prs: [58]
+    tests:
+      - {file: daemonset_test.yaml, match: "[dns]"}
+    profiles: []
+    gaps: []
+
+  - id: k8sosquery.tolerations
+    chart: k8sosquery
+    title: Tolerations (default tolerates master / control-plane)
+    values: [daemonset.tolerations]
+    prs: [7, 15]
+    tests:
+      - {file: scheduling_test.yaml, match: "[tolerations]"}
+    profiles: [nodegroups]
+    gaps: []
+
+  - id: k8sosquery.priority-class
+    chart: k8sosquery
+    title: PriorityClass for osquery pods
+    values: [daemonset.priorityClassName]
+    prs: [45]
+    tests:
+      - {file: scheduling_test.yaml, match: "[priorityClass]"}
+    profiles: [nodegroups]
+    gaps: []
+
+  - id: k8sosquery.affinity
+    chart: k8sosquery
+    title: Custom affinity for osquery pods
+    values: [daemonset.affinity]
+    prs: [49]
+    tests:
+      - {file: scheduling_test.yaml, match: "[affinity]"}
+    profiles: []
+    gaps: []
+
+  - id: k8sosquery.update-strategy
+    chart: k8sosquery
+    title: DaemonSet update strategy (RollingUpdate / OnDelete)
+    values: [daemonset.updateStrategy]
+    prs: [50]
+    tests:
+      - {file: scheduling_test.yaml, match: "[updateStrategy]"}
+    profiles: [nodegroups]
+    gaps: []
+
+  - id: k8sosquery.pod-annotations
+    chart: k8sosquery
+    title: Annotations on the osquery pods (e.g. sidecar.istio.io/inject=false)
+    values: [daemonset.podAnnotations]
+    prs: [52]
+    tests:
+      - {file: scheduling_test.yaml, match: "[podAnnotations]"}
+    profiles: [nodegroups]
+    gaps: []
+
+  - id: k8sosquery.node-groups
+    chart: k8sosquery
+    title: Separate DaemonSets per node group (own selector, resources, ConfigMap), optional default off
+    values: [daemonset.nodeGroups.enabled, daemonset.nodeGroups.disableDefault, daemonset.nodeGroups.groups]
+    prs: [58, 59, 62]
+    tests:
+      - {file: nodegroups_test.yaml, match: "[nodegroups]"}
+      - {file: nodegroups_test.yaml, match: "[nodegroups-error]"}
+    profiles: [nodegroups, nodegroups-no-default]
+    gaps: []
+
+  - id: k8sosquery.gke
+    chart: k8sosquery
+    title: GKE Standard values file (osquery dir under /home, /home/kubernetes/bin mounted)
+    values: []
+    prs: [9]
+    tests:
+      - {file: gke_test.yaml, match: "[gke]"}
+    profiles: [gke]
+    gaps: []
+
+  - id: k8sosquery.gke-autopilot
+    chart: k8sosquery
+    title: GKE Autopilot (no privileged, capabilities instead, AllowlistSynchronizer hook)
+    values: [isGKEAutopilot]
+    prs: [34, 36]
+    tests:
+      - {file: gke_test.yaml, match: "[gke-autopilot]"}
+    profiles: [gke-autopilot]
+    gaps:
+      - "Autopilot accepting the pod needs a real Autopilot cluster (Phase E)"
+
+  - id: k8sosquery.openshift
+    chart: k8sosquery
+    title: OpenShift (SCC for the ServiceAccount, infra-node toleration)
+    values: []
+    prs: [1]
+    tests:
+      - {file: openshift_namespace_metadata_test.yaml, match: "[openshift]"}
+    profiles: [openshift]
+    gaps:
+      - "Bug #9: SCC misses required fields - needs a real OpenShift cluster"
+
+  - id: k8sosquery.namespace
+    chart: k8sosquery
+    title: Namespace created by the chart when installed into 'default'
+    values: [namespace]
+    prs: [8, 11]
+    tests:
+      - {file: openshift_namespace_metadata_test.yaml, match: "[namespace]"}
+    profiles: [openshift]
+    gaps:
+      - "Bug #7: lookup of an existing namespace needs a cluster (Phase E)"
+
+  - id: k8sosquery.common-metadata
+    chart: k8sosquery
+    title: Company labels / annotations on every resource
+    values: [commonLabels, commonAnnotations]
+    prs: [48]
+    tests:
+      - {file: openshift_namespace_metadata_test.yaml, match: "[metadata]"}
+    profiles: [default]
+    gaps: []
+
+  - id: k8sosquery.protect-inspector
+    chart: k8sosquery
+    title: Uptycs Protect sidecar osquery-protect-inspector (Protect image >= minImageVersion)
+    values: [daemonset.protectInspector]
+    prs: [64]
+    tests:
+      - {file: protect_inspector_test.yaml, match: "[protect]"}
+    profiles: [protect]
+    gaps: []
+
+  - id: k8sosquery.name-override
+    chart: k8sosquery
+    title: nameOverride / fullnameOverride
+    values: [nameOverride, fullnameOverride]
+    prs: [1]
+    tests: []
+    profiles: []
+    gaps:
+      - "No unit test; not set in any profile"
+
+  # ----------------------------------------------------------------- kubequery
+  - id: kubequery.deployment
+    chart: kubequery
+    title: kubequery Deployment (1 replica, non-root, Linux nodes only)
+    values: [namespace]
+    prs: [1, 8, 19, 42]
+    tests:
+      - {file: deployment_test.yaml, match: "[basics]"}
+    profiles: [default, chart-defaults]
+    gaps:
+      - "terminationGracePeriodSeconds (fixed 10) has no unit test"
+
+  - id: kubequery.image
+    chart: kubequery
+    title: Customer chooses the kubequery image and pull policy
+    values: [deployment.spec.containers.image_name, deployment.spec.containers.pullPolicy]
+    prs: [1]
+    tests:
+      - {file: deployment_test.yaml, match: "[image]"}
+    profiles: [default, chart-defaults]
+    gaps: []
+
+  - id: kubequery.cluster-name
+    chart: kubequery
+    title: Cluster name shown in Uptycs (generated when not given)
+    values: [deployment.spec.hostname]
+    prs: [31]
+    tests:
+      - {file: deployment_test.yaml, match: "[hostname]"}
+      - {file: notes_test.yaml, match: "cluster name"}
+    profiles: [chart-defaults]
+    gaps: []
+
+  - id: kubequery.go-memory
+    chart: kubequery
+    title: GOMEMLIMIT (MiB) and GOGC for kubequery >= 5.0.6
+    values: [deployment.spec.containers.image_name]
+    prs: [37, 39]
+    tests:
+      - {file: deployment_test.yaml, match: "[version]"}
+      - {file: known_bugs_test.yaml, match: "GOMEMLIMIT"}
+    profiles: [default]
+    gaps: []
+
+  - id: kubequery.probes
+    chart: kubequery
+    title: liveness probe
+    values: [deployment.spec.containers.livenessProbe]
+    prs: [6]
+    tests:
+      - {file: deployment_test.yaml, match: "[probes]"}
+    profiles: [default]
+    gaps: []
+
+  - id: kubequery.resources
+    chart: kubequery
+    title: CPU / memory limits and requests (whole map passed through)
+    values: [deployment.spec.containers.resources]
+    prs: [55]
+    tests:
+      - {file: deployment_test.yaml, match: "[resources]"}
+    profiles: [default]
+    gaps: []
+
+  - id: kubequery.scheduling
+    chart: kubequery
+    title: PriorityClass, tolerations and hostNetwork
+    values: [deployment.spec.priorityClassName, deployment.spec.tolerations, deployment.spec.hostNetwork]
+    prs: [15, 45]
+    tests:
+      - {file: deployment_test.yaml, match: "[scheduling]"}
+    profiles: [protect-admission]
+    gaps: []
+
+  - id: kubequery.flags
+    chart: kubequery
+    title: kubequery flags (Uptycs host, CA and enroll secret paths)
+    values: [uptycsCloud]
+    prs: [1]
+    tests:
+      - {file: config_irsa_secrets_test.yaml, match: "[flags] default"}
+    profiles: [default]
+    gaps:
+      - "--gatekeeper_audit_interval value (PR #21) only seen in snapshots; it is written twice (observation)"
+
+  - id: kubequery.compliance-tag
+    chart: kubequery
+    title: Compliance auto-assignment tag at enroll time
+    values: [complianceTag]
+    prs: [46]
+    tests:
+      - {file: config_irsa_secrets_test.yaml, match: "complianceTag"}
+    profiles: [default]
+    gaps: []
+
+  - id: kubequery.agentless
+    chart: kubequery
+    title: Agentless mode flag
+    values: [isAgentless]
+    prs: [33]
+    tests:
+      - {file: config_irsa_secrets_test.yaml, match: "isAgentless"}
+    profiles: [agentless]
+    gaps: []
+
+  - id: kubequery.cloud-provider
+    chart: kubequery
+    title: Cloud provider flag and pod label
+    values: [cloudProvider]
+    prs: [35]
+    tests:
+      - {file: config_irsa_secrets_test.yaml, match: "cloudProvider=Openshift"}
+      - {file: deployment_test.yaml, match: "cloudProvider=EKS"}
+    profiles: [openshift, eks-irsa-audit]
+    gaps: []
+
+  - id: kubequery.disable-tables
+    chart: kubequery
+    title: Disable kubequery tables (kubernetes_crds off by default on OpenShift)
+    values: [disableTables]
+    prs: [38, 40, 41]
+    tests:
+      - {file: config_irsa_secrets_test.yaml, match: "disable_tables"}
+      - {file: config_irsa_secrets_test.yaml, match: "disableTables"}
+    profiles: [openshift]
+    gaps: []
+
+  - id: kubequery.irsa
+    chart: kubequery
+    title: EKS IAM role for the ServiceAccount (IRSA)
+    values: [IRSA, cloudProvider]
+    prs: [23]
+    tests:
+      - {file: config_irsa_secrets_test.yaml, match: "[irsa]"}
+      - {file: known_bugs_test.yaml, match: "IRSA"}
+    profiles: [eks-irsa-audit]
+    gaps: []
+
+  - id: kubequery.secrets
+    chart: kubequery
+    title: Enroll secret and nginx CA secret; nginx secret can be left to the customer (GitOps)
+    values: [secrets.enroll_secret, secrets.nginx_secret, secrets.createNginxSecret]
+    prs: [1, 43, 44]
+    tests:
+      - {file: config_irsa_secrets_test.yaml, match: "[secrets]"}
+    profiles: [default, openshift]
+    gaps: []
+
+  - id: kubequery.image-pull-secret
+    chart: kubequery
+    title: Private registry pull secret attached to the ServiceAccount
+    values: [deployment.spec.imagePullSecrets]
+    prs: [30]
+    tests:
+      - {file: config_irsa_secrets_test.yaml, match: "[serviceaccount]"}
+    profiles: [default]
+    gaps: []
+
+  - id: kubequery.rbac
+    chart: kubequery
+    title: ClusterRole + binding so kubequery can read the cluster
+    values: []
+    prs: [1]
+    tests:
+      - {file: config_irsa_secrets_test.yaml, match: "[rbac]"}
+    profiles: [default]
+    gaps:
+      - "Which resources the ClusterRole allows is only seen in snapshots"
+
+  - id: kubequery.audit-logs
+    chart: kubequery
+    title: Detections on audit logs for AKS, EKS, GKE and self-managed clusters
+    values: [auditLogDetections]
+    prs: [1]
+    tests:
+      - {file: audit_logs_test.yaml, match: "["}
+      - {file: known_bugs_test.yaml, match: "[security]"}
+    profiles: [aks-gke-audit, eks-irsa-audit]
+    gaps: []
+
+  - id: kubequery.admission-controllers
+    chart: kubequery
+    title: Uptycs Protect admission webhooks (image admission + Gatekeeper) with image security policy
+    values: [uptycsProtectDisabled, admissionControllerParameters]
+    prs: [10, 16, 21]
+    tests:
+      - {file: protect_admission_test.yaml, match: "["}
+      - {file: known_bugs_test.yaml, match: "Gatekeeper"}
+    profiles: [protect-admission]
+    gaps:
+      - "Gatekeeper CRD 'already in cluster' case uses lookup - needs a cluster (Phase E)"
+
+  - id: kubequery.compliance-rules
+    chart: kubequery
+    title: Compliance CRDs (crds/) and default ComplianceRules (created only when the CRD exists)
+    values: []
+    prs: [20, 25, 27]
+    tests: []
+    profiles: []
+    gaps:
+      - "Rules are created only when the CRD is in the cluster (lookup) - never rendered offline; needs a cluster (Phase E)"
+      - "CRDs in crds/ are not part of helm template output, so snapshots and schema checks skip them"
+
+  - id: kubequery.openshift
+    chart: kubequery
+    title: OpenShift (SCC, namespace uptycs-kubequery or custom namespace)
+    values: [openshift.namespace.name]
+    prs: [28]
+    tests:
+      - {file: openshift_namespace_metadata_test.yaml, match: "[openshift]"}
+    profiles: [openshift]
+    gaps:
+      - "Bug #9: SCC misses required fields - needs a real OpenShift cluster"
+
+  - id: kubequery.namespace
+    chart: kubequery
+    title: Namespace created by the chart when installed into 'default'
+    values: [namespace]
+    prs: [8, 11]
+    tests:
+      - {file: openshift_namespace_metadata_test.yaml, match: "[namespace]"}
+    profiles: [openshift]
+    gaps:
+      - "Bug #7: lookup of an existing namespace needs a cluster (Phase E)"
+
+  - id: kubequery.common-metadata
+    chart: kubequery
+    title: Company labels / annotations on every resource
+    values: [commonLabels, commonAnnotations]
+    prs: [48]
+    tests:
+      - {file: openshift_namespace_metadata_test.yaml, match: "[metadata]"}
+    profiles: [default]
+    gaps: []
+
+  - id: kubequery.notes
+    chart: kubequery
+    title: Install message (cluster name, Protect / controllers / audit status)
+    values: []
+    prs: [13]
+    tests:
+      - {file: notes_test.yaml, match: "[notes]"}
+      - {file: known_bugs_test.yaml, match: "[notes]"}
+    profiles: []
+    gaps: []
+
+  - id: kubequery.name-override
+    chart: kubequery
+    title: nameOverride / fullnameOverride
+    values: [nameOverride, fullnameOverride]
+    prs: [1]
+    tests: []
+    profiles: []
+    gaps:
+      - "No unit test; not set in any profile"
+
+# PRs on main that do not change chart behaviour
+not_features:
+  - {pr: 2,  reason: "CODEOWNERS and GitHub workflows (CI only)"}
+  - {pr: 3,  reason: "README install instructions"}
+  - {pr: 17, reason: "helm lint fix, no behaviour change"}
+  - {pr: 51, reason: "LICENSE file"}

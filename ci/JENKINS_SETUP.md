@@ -30,6 +30,8 @@ Jenkins combines the branch with the latest `main` of that repo inside the works
 | Red at stage **Chart branch**: `has NOT pulled the latest changes from main` | Branch conflicts with main, nothing was tested | Developer: `git pull origin main`, resolve, push, re-run |
 | Red at stage **Chart branch**: `could not fetch branch` / `not a valid branch name` | Typo in the branch name or repo URL | Whoever started the build |
 | Red at Lint / Unit tests / Schemas | The branch breaks something | Developer fixes the chart (Repro command in the log) |
+| Red at stage **Catalog** (helm-automation) / **yellow** (CHART_BRANCH set): `missing from the catalog: <N>` | A PR was merged to main and not added to `ci/features/catalog.yaml` – not the developer's fault | Us: add the PR to its feature (or `not_features`) |
+| Stage **Catalog**: `could not fetch main` | Agent cannot reach github.com/uptycslabs | agent admin, or set `MAIN_REPO` |
 | **Yellow** (UNSTABLE), only Snapshots | Chart output changed. Expected for an intended change | Reviewer reads the diff in the Snapshots stage; after merge we update the snapshots |
 | Green | Same output, all checks pass | – |
 
@@ -45,8 +47,9 @@ git diff charts/*/tests/snapshots     # review, then commit + push
 ## 4. Test Result page (C4)
 After each build: build page -> **Test Result** (needs the JUnit plugin, installed on most Jenkins; without it the
 build still works and only this page is missing). One row per check, grouped by stage and chart:
-`lint.<chart>`, `unit.<chart>` (one class per test suite), `snapshots.<chart>`, `schemas.k8s-<version>.<chart>`. Known chart bugs show as
-skipped with the bug number. Click a failed row to see the reason (for snapshots: the diff). The job page shows a
+`lint.<chart>`, `unit.<chart>` (one class per test suite), `snapshots.<chart>`, `schemas.k8s-<version>.<chart>`,
+`catalog.check` (4 catalog checks) and `catalog.coverage` (one row per feature). Known chart bugs show as
+skipped with the bug number; features nothing tests show as skipped too. Click a failed row to see the reason (for snapshots: the diff). The job page shows a
 trend graph over the last builds.
 
 ## 4b. Later: build every PR automatically
@@ -55,7 +58,7 @@ with trust "From users with Admin or Write permission"). Make the check required
 then the GitHub Actions lint workflows can be retired (DECISIONS #2).
 
 ## 5. What a good first build looks like
-Stages `Tool image`, `Lint`, `Unit tests`, `Snapshots`, `Schemas` all green. In the console:
+Stages `Tool image`, `Lint`, `Unit tests`, `Snapshots`, `Schemas`, `Catalog` all green. In the console:
 ```
 STAGE lint: PASSED
 Tests:       122 passed, 2 skipped, 124 total          (k8sosquery; skipped = known chart bugs)

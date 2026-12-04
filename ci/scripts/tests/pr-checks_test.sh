@@ -20,14 +20,24 @@ REPO=$(pwd)
 FILTER=${1:-}
 PASS=0; FAILN=0; FAILED=()
 CHECK="ci/scripts/pr-checks.sh"
+G=(git -c safe.directory='*' -c user.name=ci -c user.email=ci@example.invalid)
+# The catalog stage needs main's merged-PR list. Tests rebuild it offline from the real origin/main subjects.
+SUBJECTS=$(mktemp)
+"${G[@]}" -C "$REPO" log origin/main --reverse --format=%s > "$SUBJECTS" 2>/dev/null
+[ -s "$SUBJECTS" ] || { echo "ERROR: origin/main not found in $REPO – run 'git fetch origin main' first" >&2; exit 2; }
+trap 'rm -f "$SUBJECTS"' EXIT
 
 # ---------------------------------------------------------------- helpers ---
 fresh_copy() {
   WORK=$(mktemp -d)
   tar -C "$REPO" --exclude=./.git --exclude=./.debug --exclude=./ci-results -cf - . | tar -C "$WORK" -xf -
   cd "$WORK" || exit 1
+  # local branch "main" = same PR subjects as the real main (no network needed)
+  "${G[@]}" init -q -b main . && while IFS= read -r s; do "${G[@]}" commit -q --allow-empty -m "$s"; done < "$SUBJECTS"
 }
-run_check() { OUT=$(env "${ENVV[@]}" "$CHECK" "$@" 2>&1); RC=$?; }
+merge_pr() { "${G[@]}" commit -q --allow-empty -m "$1"; }       # pretend a PR was merged to main
+# MAIN_REF=main by default; a test can override it (later env assignments win), e.g. ENVV+=(MAIN_REF=)
+run_check() { OUT=$(env MAIN_REF=main "${ENVV[@]}" "$CHECK" "$@" 2>&1); RC=$?; }
 ENVV=(K8S_VERSIONS=1.33.0)          # one version keeps the tests fast; both versions are tested in validate-schemas_test.sh
 want_rc()        { [ "$RC" = "$1" ] || ERR+="  - exit code: expected $1, got $RC"$'\n'; }
 want_text()      { grep -qF -- "$1" <<<"$OUT" || ERR+="  - message should contain: $1"$'\n'; }
@@ -55,16 +65,16 @@ t() {
 # ================================================================ POSITIVE ===
 
 # Situation: PR that does not break anything.
-# Expect:    every stage PASSED, summary lists all 4, a log per stage for Jenkins to archive.
+# Expect:    every stage PASSED, summary lists all 5, a log per stage for Jenkins to archive.
 test_all_pass() {
   run_check all
   want_rc 0; want_text "ALL PR CHECKS PASSED"
-  for s in lint unit snapshots schemas; do
+  for s in lint unit snapshots schemas catalog; do
     want_summary "$s" PASSED
     [ -s "ci-results/$s.log" ] || fail_if "ci-results/$s.log missing or empty"
   done
 }
-t "[pr] clean PR -> all 4 stages PASSED, summary shown, ci-results/<stage>.log written" \
+t "[pr] clean PR -> all 5 stages PASSED, summary shown, ci-results/<stage>.log written" \
   "ci/scripts/pr-checks.sh all" test_all_pass
 
 # Situation: Jenkins runs one stage (what the Jenkinsfile does).
@@ -107,7 +117,7 @@ test_lint_fails_others_run() {
   replace_first charts/kubequery/Chart.yaml 'version:' 'version: not-semver #'
   run_check all
   want_rc 1; want_text "STAGE lint: FAILED"; want_summary lint FAILED
-  for s in unit snapshots schemas; do want_text "================================================================ $s"; done
+  for s in unit snapshots schemas catalog; do want_text "================================================================ $s"; done
   want_text "PR CHECKS FAILED"; want_text "Repro: docker run"; want_text "pr-checks.sh lint"
 }
 t "[pr][lint] kubequery Chart.yaml version 'not-semver' -> lint FAILED, other stages still run, Repro shown" \
@@ -153,6 +163,71 @@ test_k8s_versions_passed_through() {
 t "[pr][schemas] K8S_VERSIONS=1.33 -> schema stage stops with exit 2 'not a full version'" \
   "K8S_VERSIONS=1.33 ci/scripts/pr-checks.sh schemas" test_k8s_versions_passed_through
 
+# ================================================================= CATALOG (D1) ===
+
+# Situation: catalog up to date with main.
+# Expect:    catalog PASSED and its JUnit report written (shows as group "catalog" on the Test Result page).
+test_catalog_pass() {
+  run_check catalog
+  want_rc 0; want_text "STAGE catalog: PASSED"; want_text "every PR merged to main is in the catalog"
+  [ -s ci-results/junit-catalog.xml ] || fail_if "ci-results/junit-catalog.xml missing"
+  grep -q 'classname="catalog.check"' ci-results/junit-catalog.xml 2>/dev/null || fail_if "junit-catalog.xml has no catalog.check tests"
+}
+t "[pr][catalog] catalog up to date -> catalog PASSED, junit-catalog.xml written" \
+  "MAIN_REF=origin/main ci/scripts/pr-checks.sh catalog" test_catalog_pass
+
+# Situation: a new PR (#999) was merged to main, nobody added it to the catalog.
+# Expect:    catalog FAILED naming #999 (on helm-automation itself -> red in Jenkins).
+test_catalog_new_pr() {
+  merge_pr "Add shiny feature (#999)"
+  run_check catalog
+  want_rc 1; want_text "STAGE catalog: FAILED – see the messages above"; want_text "missing from the catalog: 999"; want_no_text "NOT caused by branch"
+}
+t "[pr][catalog] PR #999 merged to main but not catalogued -> catalog FAILED naming #999" \
+  "merge a PR to main without adding it to ci/features/catalog.yaml, run ci/scripts/pr-checks.sh catalog" test_catalog_new_pr
+
+# Situation: testing a developer branch (CHART_BRANCH) while our catalog is behind main.
+# Expect:    FAILED, but the message says it is the catalog's fault, not the developer's (Jenkins: UNSTABLE).
+test_catalog_dev_branch() {
+  merge_pr "Add shiny feature (#999)"
+  ENVV=(K8S_VERSIONS=1.33.0 CHART_BRANCH=add-shiny); run_check catalog; ENVV=(K8S_VERSIONS=1.33.0)
+  want_rc 1; want_text "NOT caused by branch 'add-shiny'"; want_text "(Jenkins: UNSTABLE)"
+}
+t "[pr][catalog] CHART_BRANCH set + catalog behind main -> message: catalog needs updating, NOT the branch's fault" \
+  "CHART_BRANCH=add-shiny ci/scripts/pr-checks.sh catalog (with an uncatalogued PR on main)" test_catalog_dev_branch
+
+# Situation: Jenkins – MAIN_REF not set, so the stage fetches main from MAIN_REPO (here a local copy, offline).
+# Expect:    fetch shown, refs/catalog/main created, catalog PASSED.
+test_catalog_fetch() {
+  local up; up=$(mktemp -d)
+  "${G[@]}" clone -q --bare . "$up/up.git"
+  ENVV=(K8S_VERSIONS=1.33.0 MAIN_REF= MAIN_REPO="$up/up.git"); run_check catalog; ENVV=(K8S_VERSIONS=1.33.0)
+  want_rc 0; want_text "git fetch main from $up/up.git"; want_text "every PR merged to refs/catalog/main is in the catalog"
+  "${G[@]}" rev-parse -q --verify refs/catalog/main >/dev/null || fail_if "refs/catalog/main was not created"
+  rm -rf "$up"
+}
+t "[pr][catalog] MAIN_REF empty -> fetches main from MAIN_REPO into refs/catalog/main, PASSED" \
+  "MAIN_REF= MAIN_REPO=<repo url> ci/scripts/pr-checks.sh catalog" test_catalog_fetch
+
+# Situation: Jenkins agent cannot reach GitHub (or MAIN_REPO is wrong).
+# Expect:    stage fails with a clear fix hint, and a failing JUnit test so the Test Result page shows it.
+test_catalog_fetch_fails() {
+  ENVV=(K8S_VERSIONS=1.33.0 MAIN_REF= MAIN_REPO=/nonexistent/repo.git); run_check catalog; ENVV=(K8S_VERSIONS=1.33.0)
+  want_rc 2; want_text "could not fetch main from /nonexistent/repo.git"; want_text "set MAIN_REF"; want_text "STAGE catalog: FAILED"
+  grep -q "<failure" ci-results/junit-catalog.xml 2>/dev/null || fail_if "no failing test in ci-results/junit-catalog.xml"
+}
+t "[pr][catalog] main cannot be fetched -> exit 2 'could not fetch', fix hint, failing JUnit test" \
+  "MAIN_REF= MAIN_REPO=/nonexistent/repo.git ci/scripts/pr-checks.sh catalog" test_catalog_fetch_fails
+
+# Situation: MAIN_REPO looks like a git option (typo or injection, e.g. "--upload-pack=...").
+# Expect:    refused before git runs.
+test_catalog_repo_option() {
+  ENVV=(K8S_VERSIONS=1.33.0 MAIN_REF= MAIN_REPO=--upload-pack=touch); run_check catalog; ENVV=(K8S_VERSIONS=1.33.0)
+  want_rc 2; want_text "MAIN_REPO must not start with '-'"; want_no_text "git fetch main from"
+}
+t "[pr][catalog][edge] MAIN_REPO starting with '-' -> refused before git runs" \
+  "MAIN_REF= MAIN_REPO=--upload-pack=x ci/scripts/pr-checks.sh catalog" test_catalog_repo_option
+
 # ==================================================== SETUP / USAGE ERRORS ===
 
 test_no_argument()   { run_check;                want_rc 2; want_text "Usage:"; }
@@ -174,7 +249,7 @@ test_jenkinsfile_stages_match() {
   jenkins_stages=$(grep -o "prCheck('[a-z]*'" Jenkinsfile | sed "s/prCheck('\(.*\)'/\1/" | sort)
   [ "$script_stages" = "$jenkins_stages" ] || fail_if "script stages [$(echo $script_stages)] != Jenkinsfile stages [$(echo $jenkins_stages)]"
 }
-t "[pr][jenkinsfile] Jenkinsfile runs exactly the stages pr-checks.sh defines (lint unit snapshots schemas)" \
+t "[pr][jenkinsfile] Jenkinsfile runs exactly the stages pr-checks.sh defines (lint unit snapshots schemas catalog)" \
   "compare STAGES= in ci/scripts/pr-checks.sh with prCheck('...') in Jenkinsfile" test_jenkinsfile_stages_match
 
 # Situation: a failing stage must not stop the build before the other checks ran.
@@ -185,6 +260,7 @@ test_jenkinsfile_keeps_going() {
   grep -A2 "always {" Jenkinsfile | grep -q "archiveArtifacts artifacts: 'ci-results/\*.log" || fail_if "logs not archived in post { always }"
   grep -q -- '-e K8S_VERSIONS' Jenkinsfile || fail_if "K8S_VERSIONS parameter not passed into the tool container"
   grep -q "timeout(time:" Jenkinsfile || fail_if "no build timeout – a hung download could block the agent"
+  grep -q "prCheck('catalog', env.CHART_BRANCH ? 'UNSTABLE' : 'FAILURE')" Jenkinsfile || fail_if "Catalog stage must be yellow (not red) for developer branches"
 }
 t "[pr][jenkinsfile] failing stage -> marked red, later stages still run, logs archived, K8S_VERSIONS passed, timeout set" \
   "grep -n 'catchError\\|archiveArtifacts\\|K8S_VERSIONS\\|timeout' Jenkinsfile" test_jenkinsfile_keeps_going

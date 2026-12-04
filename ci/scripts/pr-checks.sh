@@ -5,12 +5,16 @@
 #
 # Usage (from the repo root, inside the CI tool image):
 #   ci/scripts/pr-checks.sh all         # every stage; keeps going after a failure, summary at the end
-#   ci/scripts/pr-checks.sh <stage>     # one stage: lint | unit | snapshots | schemas
+#   ci/scripts/pr-checks.sh <stage>     # one stage: lint | unit | snapshots | schemas | catalog
 #
 #   lint       helm lint --strict, every chart with every base values file used by a profile
 #   unit       helm unittest for every chart (charts/<chart>/tests/*_test.yaml)
 #   snapshots  ci/scripts/check-snapshots.sh – chart output unchanged vs. reviewed snapshots
 #   schemas    ci/scripts/validate-schemas.sh – Kubernetes would accept the output (K8S_VERSIONS)
+#   catalog    ci/scripts/check-catalog.sh – D1: every PR merged to main is in ci/features/catalog.yaml
+#              and every test the catalog names still exists. Needs main of the upstream repo:
+#                MAIN_REF set   -> use that branch as it is (e.g. MAIN_REF=origin/main on a laptop)
+#                MAIN_REF empty -> fetch main from MAIN_REPO (default uptycslabs) into refs/catalog/main
 #
 # Each stage also writes its output to $RESULTS_DIR/<stage>.log (default ci-results/) and a JUnit report
 # $RESULTS_DIR/junit-<stage>*.xml (C4) – Jenkins archives the logs and shows the reports as "Test Result".
@@ -20,7 +24,7 @@
 # =============================================================================
 set -uo pipefail
 
-STAGES="lint unit snapshots schemas"
+STAGES="lint unit snapshots schemas catalog"
 PROFILES=ci/values-profiles/profiles.yaml
 RESULTS_DIR=${RESULTS_DIR:-ci-results}
 # shellcheck source=lib/junit.sh
@@ -73,6 +77,22 @@ stage_unit() {
 }
 stage_snapshots() { JUNIT_FILE="$RESULTS_DIR/junit-snapshots.xml" ci/scripts/check-snapshots.sh; }
 stage_schemas()   { JUNIT_FILE="$RESULTS_DIR/junit-schemas.xml" ci/scripts/validate-schemas.sh; }
+stage_catalog() {
+  local ref=${MAIN_REF:-} repo=${MAIN_REPO:-https://github.com/uptycslabs/kspm-helm-charts.git}
+  if [ -z "$ref" ]; then
+    # Jenkins checks out only helm-automation (from the fork), so the list of merged PRs must come from
+    # the real main. Always uptycslabs – not CHART_REPO, whose main may be an old fork copy.
+    case "$repo" in -*) echo "ERROR: MAIN_REPO must not start with '-'"; return 2 ;; esac
+    echo "--- git fetch main from $repo"
+    if ! git -c safe.directory="$PWD" fetch --quiet --no-tags -- "$repo" "+refs/heads/main:refs/catalog/main" 2>&1; then
+      echo "ERROR: could not fetch main from $repo – the catalog check needs it to list merged PRs."
+      echo "  fix: check network/credentials, or set MAIN_REF to a local branch (e.g. MAIN_REF=origin/main)"
+      return 2
+    fi
+    ref=refs/catalog/main
+  fi
+  JUNIT_FILE="$RESULTS_DIR/junit-catalog.xml" MAIN_REF="$ref" ci/scripts/check-catalog.sh
+}
 
 repro() {   # how to run the same stage by hand
   echo "docker run --rm --network=host -u \$(id -u):\$(id -g) -v \$PWD:/workspace bparekhuptycs/kspm:helm-ci-tools-1.0 ci/scripts/pr-checks.sh $1"
@@ -95,6 +115,9 @@ run_stage() {   # run_stage <stage> – prints and logs, returns the stage resul
   if [ "$rc" = 0 ]; then echo "STAGE $s: PASSED"
   elif [ "$s" = snapshots ] && [ -n "${CHART_BRANCH:-}" ]; then
     echo "STAGE $s: OUTPUT CHANGED by branch '$CHART_BRANCH' – review the diff above (Jenkins: UNSTABLE)"; echo "  Repro: $(repro "$s")"
+  elif [ "$s" = catalog ] && [ -n "${CHART_BRANCH:-}" ]; then
+    # The catalog lives on helm-automation, so this is our job, not the developer's (Jenkins: UNSTABLE).
+    echo "STAGE $s: FAILED – the feature catalog on helm-automation needs updating; NOT caused by branch '$CHART_BRANCH' (Jenkins: UNSTABLE)"; echo "  Repro: $(repro "$s")"
   else echo "STAGE $s: FAILED – see the messages above (log: $RESULTS_DIR/$s.log)"; echo "  Repro: $(repro "$s")"; fi
   return "$rc"
 }
