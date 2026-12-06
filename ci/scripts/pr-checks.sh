@@ -5,7 +5,7 @@
 #
 # Usage (from the repo root, inside the CI tool image):
 #   ci/scripts/pr-checks.sh all         # every stage; keeps going after a failure, summary at the end
-#   ci/scripts/pr-checks.sh <stage>     # one stage: spec | lint | unit | snapshots | schemas | catalog
+#   ci/scripts/pr-checks.sh <stage>     # one stage: spec | lint | unit | snapshots | schemas | catalog | coverage
 #
 #   spec       ci/scripts/check-spec.sh $SPEC_FILE – D3: the PR spec (ci/specs/pr-<N>.yaml) is complete.
 #              SPEC_FILE empty -> nothing to check: "spec" alone passes, "all" lists it as SKIPPED
@@ -22,6 +22,8 @@
 #              and every test the catalog names still exists. Needs main of the upstream repo:
 #                MAIN_REF set   -> use that branch as it is (e.g. MAIN_REF=origin/main on a laptop)
 #                MAIN_REF empty -> fetch main from MAIN_REPO (default uptycslabs) into refs/catalog/main
+#   coverage   ci/scripts/check-coverage.sh keys – D5b: does a test change every values key? REPORT ONLY for now
+#              (gaps are skipped test cases, never a failure); COVERAGE_GATE=1 turns gaps into failures
 #
 # Each stage also writes its output to $RESULTS_DIR/<stage>.log (default ci-results/) and a JUnit report
 # $RESULTS_DIR/junit-<stage>*.xml (C4) – Jenkins archives the logs and shows the reports as "Test Result".
@@ -31,7 +33,7 @@
 # =============================================================================
 set -uo pipefail
 
-STAGES="spec generate lint unit snapshots schemas catalog"
+STAGES="spec generate lint unit snapshots schemas catalog coverage"
 PROFILES=ci/values-profiles/profiles.yaml
 RESULTS_DIR=${RESULTS_DIR:-ci-results}
 # shellcheck source=lib/junit.sh
@@ -135,6 +137,8 @@ stage_catalog() {
   fi
   JUNIT_FILE="$RESULTS_DIR/junit-catalog.xml" MAIN_REF="$ref" ci/scripts/check-catalog.sh
 }
+
+stage_coverage()  { JUNIT_FILE="$RESULTS_DIR/junit-coverage.xml" ci/scripts/check-coverage.sh keys; }
 
 repro() {   # how to run the same stage by hand
   local env=""   # spec/generate always need SPEC_FILE; unit only when generated tests were included

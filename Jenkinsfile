@@ -1,5 +1,5 @@
 // =============================================================================
-// Helm chart PR checks (C1 + C2 + D1 catalog + D3 spec + D4 generated tests) – k8sosquery + kubequery
+// Helm chart PR checks (C1 + C2 + D1 catalog + D3 spec + D4 generated tests + D5b coverage) – k8sosquery + kubequery
 //
 // CHART_BRANCH empty  -> test the charts on this branch (helm-automation).
 // CHART_BRANCH set    -> test that developer branch, combined with the latest main of CHART_REPO
@@ -99,6 +99,9 @@ pipeline {
     stage('Schemas')   { steps { prCheck('schemas') } }
     // D1: catalog is ours (helm-automation) – when testing a developer branch a stale catalog is not their fault -> yellow.
     stage('Catalog')   { steps { prCheck('catalog', env.CHART_BRANCH ? 'UNSTABLE' : 'FAILURE') } }
+    // D5b: values-key coverage. REPORT ONLY until every gap is closed: gaps show as skipped tests on the
+    // Test Result page (coverage.keys.<chart>), the stage stays green. Later: COVERAGE_GATE=1 makes it a gate.
+    stage('Coverage')  { steps { prCheck('coverage') } }
   }
 
   post {

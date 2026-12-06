@@ -64,13 +64,14 @@ t() {
 # ================================================================ POSITIVE ===
 
 # Situation: clean run of all stages.
-# Expect:    6 valid reports, every check is a test case (3 lint, 251+160 unit, 15 snapshots, 30 schemas,
-#            56 catalog = 4 checks + 52 features), no failures; known bugs are SKIPPED (10 unit, 4 schema); a
-#            feature nothing tests would be SKIPPED in catalog (0 since D2) – not hidden, not failed.
+# Expect:    7 valid reports, every check is a test case (3 lint, 251+160 unit, 15 snapshots, 30 schemas,
+#            56 catalog = 4 checks + 52 features, 105 coverage = 51 + 54 values keys), no failures; known bugs
+#            are SKIPPED (13 unit, 4 schema); a feature nothing tests would be SKIPPED in catalog (0 since D2);
+#            values keys no test changes are SKIPPED in coverage (17 today, D5b report only) – not hidden, not failed.
 test_clean_run() {
   OUT=$(ci/scripts/pr-checks.sh all 2>&1); RC=$?   # both default K8s versions here
   want_rc 0
-  for f in junit-lint junit-unit-k8sosquery junit-unit-kubequery junit-snapshots junit-schemas junit-catalog; do
+  for f in junit-lint junit-unit-k8sosquery junit-unit-kubequery junit-snapshots junit-schemas junit-catalog junit-coverage; do
     [ -f "$R/$f.xml" ] || { fail_if "$R/$f.xml missing"; continue; }
     valid_xml "$R/$f.xml"; want_count "$R/$f.xml" failures "<failure" 0
   done
@@ -84,8 +85,10 @@ test_clean_run() {
   want_count $R/junit-schemas.xml skipped "<skipped" 4
   want_count $R/junit-catalog.xml test-cases "<testcase" 56
   want_count $R/junit-catalog.xml skipped "<skipped" 0
+  want_count $R/junit-coverage.xml test-cases "<testcase" 105
+  want_count $R/junit-coverage.xml skipped "<skipped" 17
 }
-t "[junit] clean run -> 6 valid reports, 515 test cases (3 lint, 411 unit, 15 snapshots, 30 schemas, 56 catalog), 0 failures, 17 skipped (17 known bugs)" \
+t "[junit] clean run -> 7 valid reports, 620 test cases (3 lint, 411 unit, 15 snapshots, 30 schemas, 56 catalog, 105 coverage), 0 failures, 34 skipped (17 known bugs + 17 coverage gaps)" \
   "ci/scripts/pr-checks.sh all; ls ci-results/junit-*.xml" test_clean_run
 
 # Situation: OpenShift profiles hit known chart Bug 9 in the schema check.

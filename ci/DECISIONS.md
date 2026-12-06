@@ -312,3 +312,31 @@ to main now has a spec (53 specs = 57 PRs minus #2 #3 #17 #51, which are not fea
   it, not only the snapshots – QA confirms it against the PR's spec and updates the test with the reason. Only brand-new
   output (new feature) is snapshot-only (yellow). use-chart-branch_test.sh e2e split into these two cases.
 - Totals: unit 251 (3 skip) + 160 (10 skip); Jenkins expected 515 tests / 17 skipped.
+
+## Coverage measures (D5b)
+Goal (agreed 2026-12-06): prove 100% coverage with numbers, not claim it – three measures, each with its own script,
+tests and Jenkins stage; the only allowed gaps are named in `ci/coverage/exceptions.yaml` (cluster-only, known-bug,
+equivalent, intent-question). Report only until all gaps are closed, then a gate. Full mutation run nightly + manual.
+
+### Step 1 – values-key coverage (`check-coverage.sh keys`, stage `coverage`)
+- A key counts as covered only when an ACTIVE test gives it a value DIFFERENT from its values.yaml default (setting the
+  default proves nothing; skipped known-bug tests check nothing; setting a parent to null does not test the child).
+- Lists are one key (set as a whole); a sub-key under an empty map (`podAnnotations.foo`) covers the map.
+- Undeclared keys a template reads are part of the list (customers can set them).
+- "No effect" detection follows helper calls: a key read only inside a `define` that no template (directly or via other
+  helpers) includes changes nothing – the right test is a negative one, plus a question for the chart owners.
+- First report (2026-12-06): k8sosquery 40/51 (78.4%), kubequery 48/54 (88.9%) – 17 gaps:
+  - not changed by any test: k8sosquery `daemonset.containers.name`, cpu/requests of the osquery container and all 4
+    sidecar resource values; kubequery `namespace` (value, not the release namespace), cpu/requests of the container.
+  - no effect today: k8sosquery `serviceAccount.create/name/annotations`, kubequery `serviceAccount.create/name`
+    (undeclared) – the `serviceAccountName` helper is never called; ServiceAccount names are fixed.
+- New observations (questions for chart owners):
+  - kubequery `webhook.caBundle` and `webhookServerTLS.crt/key` are declared in values.yaml but NO template reads them –
+    the chart generates its own CA and certificate on every render (genCA in validating-webhooks.yaml). A customer who
+    sets their own certificate is silently ignored.
+  - `serviceAccount.*` in both charts has no effect (helper never called) – same family as nameOverride/fullnameOverride.
+- Script bugs found while building it (each now guarded by a test): yq `path` counts from the top of the test file
+  (every key looked uncovered – the pinned numbers catch this); yq `,` binds looser than `|`; bash `read` merges empty
+  tab fields; `grep -q` in a pipe + pipefail gives random results.
+- Tests: check-coverage_test.sh 22 tests; 13/13 deliberate script breaks caught. Jenkins: +105 test cases
+  (coverage.keys.<chart>), 17 skipped (the gaps), stage green (report only).

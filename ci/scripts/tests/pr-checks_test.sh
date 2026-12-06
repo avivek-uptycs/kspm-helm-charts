@@ -357,6 +357,22 @@ test_generated_tests_catch_break() {
 t "[pr][generate] committed generated tests + branch drops the field in node groups -> unit FAILED on the generated test" \
   "SPEC_FILE=ci/specs/pr-70.yaml ci/scripts/pr-checks.sh unit after removing priorityClassName from daemonset-nodegroups.yaml" test_generated_tests_catch_break
 
+# ================================================================ COVERAGE (D5b) ===
+
+# Situation: coverage stage on the repo as committed – values keys exist that no test changes.
+# Expect:    stage PASSED (report only: gaps must not turn Jenkins red yet), junit-coverage.xml written
+#            with the gaps as SKIPPED cases in group coverage.keys.<chart>, numbers in the log.
+test_coverage_report_only() {
+  run_check coverage
+  want_rc 0; want_text "STAGE coverage: PASSED"; want_text "REPORT ONLY"; want_text "k8sosquery keys: "
+  [ -s ci-results/junit-coverage.xml ] || fail_if "ci-results/junit-coverage.xml missing"
+  grep -q 'classname="coverage.keys.kubequery"' ci-results/junit-coverage.xml 2>/dev/null || fail_if "junit-coverage.xml has no coverage.keys.kubequery cases"
+  grep -q '<skipped message="NOT COVERED' ci-results/junit-coverage.xml 2>/dev/null || fail_if "gaps not reported as skipped"
+  ! grep -q '<failure' ci-results/junit-coverage.xml 2>/dev/null || fail_if "report only must not write failures"
+}
+t "[pr][coverage] keys not covered (report only) -> coverage PASSED, gaps skipped in junit-coverage.xml" \
+  "ci/scripts/pr-checks.sh coverage" test_coverage_report_only
+
 # ================================================================ JENKINSFILE ===
 
 # Situation: someone adds a stage to pr-checks.sh but forgets the Jenkinsfile (or the other way round).
@@ -366,7 +382,7 @@ test_jenkinsfile_stages_match() {
   jenkins_stages=$(grep -o "prCheck('[a-z]*'" Jenkinsfile | sed "s/prCheck('\(.*\)'/\1/" | sort)
   [ "$script_stages" = "$jenkins_stages" ] || fail_if "script stages [$(echo $script_stages)] != Jenkinsfile stages [$(echo $jenkins_stages)]"
 }
-t "[pr][jenkinsfile] Jenkinsfile runs exactly the stages pr-checks.sh defines (spec generate lint unit snapshots schemas catalog)" \
+t "[pr][jenkinsfile] Jenkinsfile runs exactly the stages pr-checks.sh defines (spec generate lint unit snapshots schemas catalog coverage)" \
   "compare STAGES= in ci/scripts/pr-checks.sh with prCheck('...') in Jenkinsfile" test_jenkinsfile_stages_match
 
 # Situation: a failing stage must not stop the build before the other checks ran.
@@ -391,7 +407,7 @@ test_jenkinsfile_spec() {
   grep -q "steps { prCheck('spec') }" Jenkinsfile || fail_if "Spec stage must use prCheck('spec') with the default FAILURE (red)"
   grep -A1 "stage('Spec')" Jenkinsfile | grep -q "env.SPEC_FILE" || fail_if "Spec stage must run only when SPEC_FILE is set"
   local order; order=$(grep -o "stage('[A-Za-z ]*')" Jenkinsfile | tr '\n' ' ')
-  local want="stage('Tool image') stage('Chart branch') stage('Spec') stage('Generate') stage('Lint') stage('Unit tests') stage('Snapshots') stage('Schemas') stage('Catalog') "
+  local want="stage('Tool image') stage('Chart branch') stage('Spec') stage('Generate') stage('Lint') stage('Unit tests') stage('Snapshots') stage('Schemas') stage('Catalog') stage('Coverage') "
   [ "$order" = "$want" ] || fail_if "stages must be exactly (each once, in this order): $want – got: $order"
 }
 t "[pr][jenkinsfile] Spec stage: only with SPEC_FILE, after Chart branch, before Lint, red on reject" \

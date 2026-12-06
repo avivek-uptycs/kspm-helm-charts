@@ -1,0 +1,12 @@
+# D5b – the ONLY allowed coverage gaps. Read by ci/scripts/check-coverage.sh.
+# Each entry names one item a measure reports as a gap, and why it cannot (yet) be covered offline:
+#   measure:  keys                          (later also: branches, mutations)
+#   chart:    k8sosquery | kubequery
+#   item:     the key / branch / mutant exactly as the report prints it
+#   category: cluster-only     needs a real cluster (Phase E)
+#             known-bug        a chart bug blocks the test (name the bug: "KNOWN BUG #N ...")
+#             equivalent       the change makes no real difference (e.g. whitespace)
+#             intent-question  we must ask the chart owners what is intended
+#   reason:   one line a reviewer understands – never empty
+# An exception for an item that is covered now, or does not exist, is reported STALE: remove it.
+exceptions: []
