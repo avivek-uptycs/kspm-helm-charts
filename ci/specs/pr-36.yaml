@@ -1,0 +1,19 @@
+# Backfill (D5) for merged PR #36 "CON-6408: Add AllowlistSynchronizer CRD support for GKE Autopilot clusters"
+# Intent from: commit message + diff: AllowlistSynchronizer uptycs-runtime-sensor-v1.0.0 as a pre-install/pre-upgrade
+# hook, so Autopilot allows the privileged-like workload before the DaemonSet is created. isGKEAutopilot only in
+# gke-values.yaml -> hand-written tests.
+pr: 36
+jira: CON-6408
+type: feature
+title: "GKE Autopilot: chart installs the AllowlistSynchronizer that lets Autopilot accept the osquery pods"
+charts: [k8sosquery]
+feature: k8sosquery.gke-autopilot
+values_keys:
+  k8sosquery: []
+expected_behavior:
+  positive:
+    - "isGKEAutopilot true -> AllowlistSynchronizer uptycs-runtime-sensor-v1.0.0 created as pre-install and pre-upgrade hook"
+  negative:
+    - "isGKEAutopilot false (GKE Standard) -> no AllowlistSynchronizer"
+  edge:
+    - "Autopilot + commonAnnotations -> AllowlistSynchronizer keeps the hook annotations and adds the customer ones"

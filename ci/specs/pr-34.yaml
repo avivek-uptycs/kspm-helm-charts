@@ -1,0 +1,19 @@
+# Backfill (D5) for merged PR #34 "added gke-autopilot support for k8sosquery daemonset helm chart"
+# Intent from: commit message + gke-values.yaml comment "Set to true for GKE Autopilot clusters." Autopilot forbids
+# privileged pods, so the container gets explicit capabilities instead. isGKEAutopilot is only declared in
+# gke-values.yaml, not values.yaml, so it cannot be listed below – covered by hand-written [gke-autopilot] tests.
+pr: 34
+jira: none                       # no Jira key in the commit
+type: feature
+title: "osquery runs on GKE Autopilot: not privileged, explicit capabilities (SYS_ADMIN, BPF, ...) instead"
+charts: [k8sosquery]
+feature: k8sosquery.gke-autopilot
+values_keys:
+  k8sosquery: []
+expected_behavior:
+  positive:
+    - "gke-values.yaml + isGKEAutopilot true -> osquery container not privileged, capabilities SYS_ADMIN, BPF, PERFMON and others added"
+  negative:
+    - "gke-values.yaml with isGKEAutopilot false -> privileged container as on any other cluster"
+  edge:
+    - "GKE Autopilot + Protect image -> no Protect sidecar (it needs privileges Autopilot refuses)"

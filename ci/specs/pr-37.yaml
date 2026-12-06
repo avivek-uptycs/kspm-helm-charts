@@ -1,0 +1,19 @@
+# Backfill (D5) for merged PR #37 "CON-6483: Add GOMEMLIMIT and GOGC env variables for Kubequery deployment"
+# Intent from: commit message + helper comment "We need to add GOMEMLIMIT and GOGC env variables in Kubequery
+# Deployment spec when version is >= 5.0.6". Value today: GOMEMLIMIT=800MiB, GOGC=50.
+pr: 37
+jira: CON-6483
+type: feature
+title: "kubequery 5.0.6 and newer gets Go memory settings (GOMEMLIMIT, GOGC) to avoid OOM kills"
+charts: [kubequery]
+feature: kubequery.go-memory
+values_keys:
+  kubequery: [deployment.spec.containers.image_name]
+expected_behavior:
+  positive:
+    - "image uptycs/uptycs-kubequery:5.2.6 -> kubequery container env has GOMEMLIMIT and GOGC"
+  negative:
+    - "image uptycs/uptycs-kubequery:5.0.5 -> no GOMEMLIMIT and no GOGC env"
+  edge:
+    - "image exactly 5.0.6 -> GOMEMLIMIT and GOGC set (boundary included)"
+    - "image 5.1.0 (higher minor, lower patch) -> GOMEMLIMIT and GOGC set"

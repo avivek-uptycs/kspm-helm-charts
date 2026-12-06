@@ -1,0 +1,45 @@
+# =============================================================================
+# GENERATED DRAFT by ci/scripts/generate-tests.sh from ci/specs/pr-31.yaml (D4, rule-based) – feature: kubequery installs without a cluster name; a name <tenant>-<unix time> is generated and shown after install
+#
+# Each values key of the spec was set to a generated value (gen-marker-<n>, the opposite true/false,
+# +1, or {gen-marker-<n>: gen-marker-<n>}) and the chart output compared with the key at its chart
+# default, per values profile. Only profiles where the key shows up somewhere NEW get tests.
+#
+# REVIEWED 2026-12-06 (D5 backfill) against ci/specs/pr-31.yaml – merged PR, runs on every build.
+# Review checklist that was used:
+#   1. Every '-> rendered in ...' place is what expected_behavior says (positive / edge).
+#   2. Every 'left at chart default' test matches expected_behavior.negative.
+#   3. Spec lines no generated test covers -> write those tests by hand (see WARNINGs of the run).
+# Run:  docker run --rm -v "$PWD":/workspace bparekhuptycs/kspm:helm-ci-tools-1.0 helm unittest -f 'tests/pr31_cluster-name_test.yaml' charts/kubequery
+# =============================================================================
+suite: "kubequery | generated pr-31: kubequery installs without a cluster name; a name <tenant>-<unix time> is generated and shown after install"
+release: {name: kubequery}
+tests:
+  # Customer: sets deployment.spec.hostname (generated value "gen-marker-1") on top of profile default.
+  #   Expect:   the value reaches Deployment kubequery – as the spec says (review: matches expected_behavior.positive?).
+  # Repro:    helm template kubequery charts/kubequery -n kubequery -f charts/kubequery/values.yaml -f ci/values-profiles/kubequery/default.yaml  --set-json 'deployment.spec.hostname="gen-marker-1"'
+  - it: "[gen pr-31] deployment.spec.hostname set (profile default) -> rendered in Deployment kubequery"
+    templates: [templates/deployment.yaml]
+    release: {namespace: kubequery}
+    values: [../../../ci/values-profiles/kubequery/default.yaml]
+    set:
+      deployment.spec.hostname: "gen-marker-1"
+    asserts:
+      - equal: {path: "spec.template.spec.hostname", value: "gen-marker-1"}
+        template: templates/deployment.yaml
+        documentSelector: {path: metadata.name, value: "kubequery"}
+
+  # Customer: does not set deployment.spec.hostname (chart default "_UPTYCS_CLUSTER_NAME_") on top of profile default.
+  #   Expect:   nothing from the set-case appears – same output as before the PR (review: matches expected_behavior.negative?).
+  # Repro:    helm template kubequery charts/kubequery -n kubequery -f charts/kubequery/values.yaml -f ci/values-profiles/kubequery/default.yaml  --set-json 'deployment.spec.hostname="_UPTYCS_CLUSTER_NAME_"'
+  - it: "[gen pr-31] deployment.spec.hostname left at chart default \"_UPTYCS_CLUSTER_NAME_\" (profile default) -> generated value not rendered in Deployment kubequery"
+    templates: [templates/deployment.yaml]
+    release: {namespace: kubequery}
+    values: [../../../ci/values-profiles/kubequery/default.yaml]
+    set:
+      deployment.spec.hostname: "_UPTYCS_CLUSTER_NAME_"
+    asserts:
+      - notMatchRegex: {path: "spec.template.spec.hostname", pattern: gen-marker-1}  # default value is random (changes per render)
+        template: templates/deployment.yaml
+        documentSelector: {path: metadata.name, value: "kubequery"}
+

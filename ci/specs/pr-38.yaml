@@ -1,0 +1,18 @@
+# Backfill (D5) for merged PR #38 "disable kubernetes_crds table by default for openshift clusters in kubequery helm charts"
+# Intent from: commit message. Later PRs (#40/#41) made the table list configurable (disableTables); this PR adds
+# no values key.
+pr: 38
+jira: none                       # no Jira key in the commit
+type: feature
+title: "On OpenShift, kubequery skips the kubernetes_crds table by default"
+charts: [kubequery]
+feature: kubequery.disable-tables
+values_keys:
+  kubequery: []
+expected_behavior:
+  positive:
+    - "cloudProvider Openshift -> kubequery flags contain --disable_tables=kubernetes_crds"
+  negative:
+    - "cloudProvider EKS (not OpenShift) -> no --disable_tables flag"
+  edge:
+    - "OpenShift customer profile -> disable_tables flag present"

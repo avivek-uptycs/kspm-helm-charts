@@ -1,0 +1,18 @@
+# Backfill (D5) for merged PR #35 "added cloud_provider flag to kubequery flags"
+# Intent from: commit message + diff (flag only written when cloudProvider is set). cloudProvider is not declared
+# in kubequery values.yaml (observation in DECISIONS) – covered by hand-written [flags] tests.
+pr: 35
+jira: none                       # no Jira key in the commit
+type: feature
+title: "kubequery tells Uptycs which cloud the cluster runs on (cloudProvider -> --cloud_provider flag)"
+charts: [kubequery]
+feature: kubequery.cloud-provider
+values_keys:
+  kubequery: []
+expected_behavior:
+  positive:
+    - "cloudProvider Openshift -> kubequery flags contain --cloud_provider=Openshift"
+  negative:
+    - "cloudProvider not set -> no --cloud_provider flag at all"
+  edge:
+    - "cloudProvider EKS -> kubequery pod also gets label cloudprovider=EKS"

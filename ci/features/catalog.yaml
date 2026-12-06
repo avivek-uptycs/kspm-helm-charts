@@ -117,6 +117,7 @@ features:
     prs: [30]
     tests:
       - {file: config_secrets_test.yaml, match: "[serviceaccount]"}
+      - {file: pr30_image-pull-secret_test.yaml, match: "[gen pr-30]"}
     profiles: [default]
     gaps: []
 
@@ -349,6 +350,7 @@ features:
     tests:
       - {file: deployment_test.yaml, match: "[hostname]"}
       - {file: notes_test.yaml, match: "cluster name"}
+      - {file: pr31_cluster-name_test.yaml, match: "[gen pr-31]"}
     profiles: [chart-defaults]
     gaps: []
 
@@ -360,6 +362,7 @@ features:
     tests:
       - {file: deployment_test.yaml, match: "[version]"}
       - {file: known_bugs_test.yaml, match: "GOMEMLIMIT"}
+      - {file: pr37_go-memory_test.yaml, match: "[gen pr-37]"}
     profiles: [default]
     gaps: []
 
@@ -422,6 +425,7 @@ features:
     prs: [33]
     tests:
       - {file: config_irsa_secrets_test.yaml, match: "isAgentless"}
+      - {file: pr33_agentless_test.yaml, match: "[gen pr-33]"}
     profiles: [agentless]
     gaps: []
 
@@ -444,6 +448,7 @@ features:
     tests:
       - {file: config_irsa_secrets_test.yaml, match: "disable_tables"}
       - {file: config_irsa_secrets_test.yaml, match: "disableTables"}
+      - {file: config_irsa_secrets_test.yaml, match: "not OpenShift"}
     profiles: [openshift]
     gaps: []
 
@@ -475,6 +480,7 @@ features:
     prs: [30]
     tests:
       - {file: config_irsa_secrets_test.yaml, match: "[serviceaccount]"}
+      - {file: pr30_image-pull-secret_test.yaml, match: "[gen pr-30]"}
     profiles: [default]
     gaps: []
 

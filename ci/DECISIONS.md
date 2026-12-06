@@ -117,6 +117,9 @@ Test-writing rules (apply to all future and generated tests):
 - kubeconform schema download is slow/flaky – solved in B4 (cache + pinned schemas + time limit).
 - kubequery `deployment.spec.containers.livenessProbe` is not declared in kubequery values.yaml (only a comment points to the KB article), unlike k8sosquery `livenessProbe: {}`; the template also only supports an `exec` probe. Found in D5 (spec pr-6 cannot list the key).
 - `nameOverride` / `fullnameOverride` (from `helm create`) change no resource name in either chart; k8sosquery values.yaml still says "Override the release's name". Agreed 2026-12-04: fixed names are intended – suggest chart owners remove the two keys or reword the comment. Guarded by `name_override_test.yaml` in both charts (D2).
+- kubequery GOMEMLIMIT/GOGC (#37) are only set when the image tag starts with a plain `X.Y.Z` number: tags `latest`, `v5.2.6`, no tag, or a digest (`@sha256:...`) get NO Go memory settings and no warning. Intent ("version >= 5.0.6") does not say what to do then – question for chart owners. Found in D5 batch 3 (2026-12-06). (Registry with a port is Bug #3.)
+- kubequery on OpenShift with `disableTables: []` renders an empty `--disable_tables=` flag instead of leaving it out. Effect on kubequery unknown. Found in D5 batch 3.
+- kubequery `--disable_tables` needs `cloudProvider: Openshift` in exactly that case; `openshift` / `OpenShift` still get `--cloud_provider=...` but keep the kubernetes_crds table on (same exact-case pattern as IRSA/EKS). Found in D5 batch 3.
 
 ## Snapshots (Step 5)
 
@@ -263,3 +266,11 @@ Batch 2 (PRs #15 #16 #18 #19 #21 #23 #28 #29):
 - Already covered, no new test: #15 tolerations (both charts), #23 IRSA (`IRSA`/`cloudProvider` not declared in values.yaml -> spec has no keys).
 - PR #29's own version compare was wrong (component-wise AND, e.g. 5.13.0.0 counted as old); fixed by PR #32 – the spec checks today's behaviour, history is not a bug.
 - Generator bug fixed: a true/false key that only flips a word inside the long flags text produced a test with 0 asserts ("no asserts found" -> draft failed). Now such a test is dropped with a WARNING. New test in `generate-tests_test.sh` (18), fails on the old code.
+
+Batch 3 (PRs #30 #31 #33 #34 #35 #36 #37 #38), 2026-12-06:
+- All 8 specs checked against the chart code first – every spec line matches today's templates.
+- Generated + reviewed: pr30_image-pull-secret (2 per chart), pr31_cluster-name (2), pr33_agentless (2), pr37_go-memory (2 – image passthrough only; the version rule is covered by the 4 existing `[version]` tests, the port case is Bug #3).
+- Hand-written: private-registry image + pull secret together, both charts (workload uses the image, runs as the ServiceAccount that has the secret) (#30 edge); `cloudProvider=EKS` -> no `--disable_tables` (#38 negative). 9/9 mutations caught (pull secret dropped, other ServiceAccount name, disable_tables on every cloud, is_agentless hardcoded, hostname ignored, image hardcoded).
+- Already covered, no new test: #34 / #36 GKE Autopilot (`gke_test` `[gke-autopilot]`, Protect sidecar off in `protect_inspector_test`) – `isGKEAutopilot` lives only in gke-values.yaml, so the specs have no keys; #35 cloud provider flag + pod label; rest of #31 (generated name, placeholder, NOTES) and #37 (version boundaries).
+- Customer edge cases probed: Bug #3 re-confirmed (port in registry -> no GOMEMLIMIT); 3 new observations (tags without a plain version, empty `disableTables`, lower-case `openshift`) – see "Other observations", no tests until the intent is decided.
+- Totals: unit 173 (3 skip) + 130 (7 skip); Jenkins expected 407 tests / 14 skipped.

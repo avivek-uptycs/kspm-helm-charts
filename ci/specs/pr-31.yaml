@@ -1,0 +1,18 @@
+# Backfill (D5) for merged PR #31 "CON-5895: Kubequery Helm charts should deploy without specifying cluster name option"
+# Intent from: commit message + helper comment "If .Values.deployment.spec.hostname is not set, we use the following
+# format: {{UPTYCS_TENANT}}-{{EPOCH_TIMESTAMP}}" + NOTES "Cluster Name used: ...".
+pr: 31
+jira: CON-5895
+type: feature
+title: "kubequery installs without a cluster name; a name <tenant>-<unix time> is generated and shown after install"
+charts: [kubequery]
+feature: kubequery.cluster-name
+values_keys:
+  kubequery: [deployment.spec.hostname]
+expected_behavior:
+  positive:
+    - "deployment.spec.hostname prod-eu-1 -> kubequery pod hostname prod-eu-1 and NOTES show Cluster Name used: prod-eu-1"
+  negative:
+    - "hostname empty or left as placeholder _UPTYCS_CLUSTER_NAME_ -> generated name acme-uptycs-io-<unix time>, placeholder never used"
+  edge:
+    - "uptycsCloud acme.uptycs.io -> dots in the tenant become dashes in the generated name"

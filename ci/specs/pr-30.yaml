@@ -1,0 +1,20 @@
+# Backfill (D5) for merged PR #30 "CON-5957: Add support for service account based imagePullSecrets in KSPM Helm charts"
+# Intent from: commit message + values.yaml comments "OPTIONAL: ImagePullSecrets to add to the uptycs-osquery
+# (K8sosquery ServiceAccount) / kubequery-sa (Kubequery ServiceAccount) can be specified here".
+pr: 30
+jira: CON-5957
+type: feature
+title: "Customer can attach a registry pull secret to the osquery and kubequery ServiceAccounts"
+charts: [k8sosquery, kubequery]
+feature: k8sosquery.image-pull-secret
+values_keys:
+  k8sosquery: [daemonset.imagePullSecrets]
+  kubequery: [deployment.spec.imagePullSecrets]
+expected_behavior:
+  positive:
+    - "daemonset.imagePullSecrets acme-registry -> ServiceAccount uptycs-osquery has imagePullSecrets [acme-registry]"
+    - "deployment.spec.imagePullSecrets acme-registry -> ServiceAccount kubequery-sa has imagePullSecrets [acme-registry]"
+  negative:
+    - "imagePullSecrets not set (chart default) -> neither ServiceAccount has imagePullSecrets"
+  edge:
+    - "pull secret set together with a custom private registry image -> both rendered as given"

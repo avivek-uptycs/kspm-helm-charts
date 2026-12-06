@@ -1,0 +1,17 @@
+# Backfill (D5) for merged PR #33 "support for is_agentless field in kubequery helm charts"
+# Intent from: commit message + values.yaml comment "Agentless flag controls if agentless mode is enabled."
+pr: 33
+jira: none                       # no Jira key in the commit
+type: feature
+title: "Customer can switch kubequery to agentless mode (isAgentless -> --is_agentless flag)"
+charts: [kubequery]
+feature: kubequery.agentless
+values_keys:
+  kubequery: [isAgentless]
+expected_behavior:
+  positive:
+    - "isAgentless true -> kubequery flags contain --is_agentless=true"
+  negative:
+    - "isAgentless false -> kubequery flags contain --is_agentless=false"
+  edge:
+    - "agentless customer profile -> --is_agentless=true together with the normal enroll flags"
