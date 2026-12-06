@@ -364,17 +364,36 @@ test_e2e_regression() {
 t "[e2e] branch renames kubequery label app: kubequery -> kq -> unit stage FAILED (regression caught)" \
   "branch with the label change, run the script, then ci/scripts/pr-checks.sh unit" test_e2e_regression
 
-# Situation: branch makes an intended change (grace period 10 -> 30).
-# Expect:    unit, lint, schemas PASS; only snapshots differ (Jenkins shows UNSTABLE for review).
+# Situation: branch adds a NEW feature – a new resource (ConfigMap dev-new) no existing test knows about yet.
+# Expect:    unit, lint, schemas PASS; only snapshots differ (Jenkins shows UNSTABLE: reviewer approves the new
+#            output, QA adds tests for it from the PR's spec).
+test_e2e_new_feature() {
+  dev_branch newfeature main add_template
+  run_script "$(U)" newfeature; want_rc 0
+  for s in lint unit schemas; do pr_check $s; [ "$RC2" = 0 ] || fail_if "$s should PASS for a new feature, got exit $RC2"; done
+  pr_check snapshots
+  [ "$RC2" = 1 ] || fail_if "snapshots should differ (exit 1), got $RC2"
+  grep -qF "dev-new" <<<"$OUT2" || fail_if "snapshot diff should show the new ConfigMap dev-new"
+}
+t "[e2e] branch adds a new resource (new feature) -> lint/unit/schemas PASS, only snapshots differ (review in Jenkins)" \
+  "branch adding templates/dev-new.yaml, run the script, then ci/scripts/pr-checks.sh all" test_e2e_new_feature
+
+# Situation: branch makes an intended change to EXISTING behaviour (kubequery grace period 10 -> 30).
+# Expect:    unit FAILS naming the guarding test "[basics] pod stop -> terminationGracePeriodSeconds 10" (every
+#            rendered value has a unit test – 100% coverage goal), snapshots differ too. QA checks the PR's spec:
+#            intended -> update the test with the reason; not intended -> regression, PR goes back.
 test_e2e_intended_change() {
   dev_branch grace main grace_30
   run_script "$(U)" grace; want_rc 0
-  for s in lint unit schemas; do pr_check $s; [ "$RC2" = 0 ] || fail_if "$s should PASS for an intended change, got exit $RC2"; done
+  for s in lint schemas; do pr_check $s; [ "$RC2" = 0 ] || fail_if "$s should PASS, got exit $RC2"; done
+  pr_check unit
+  [ "$RC2" = 1 ] || fail_if "unit should FAIL (the grace period is guarded by a unit test), got $RC2"
+  grep -qF "terminationGracePeriodSeconds 10" <<<"$OUT2" || fail_if "unit output should name the test '[basics] pod stop -> terminationGracePeriodSeconds 10'"
   pr_check snapshots
   [ "$RC2" = 1 ] || fail_if "snapshots should differ (exit 1), got $RC2"
   grep -qF "terminationGracePeriodSeconds" <<<"$OUT2" || fail_if "snapshot diff should show terminationGracePeriodSeconds"
 }
-t "[e2e] branch intended change grace 10->30 -> lint/unit/schemas PASS, only snapshots differ (review in Jenkins)" \
+t "[e2e] branch changes existing value grace 10->30 -> unit FAILS naming the guarding test, snapshots differ, lint/schemas PASS" \
   "branch with the grace change, run the script, then ci/scripts/pr-checks.sh all" test_e2e_intended_change
 
 # Situation: branch has a template syntax error.

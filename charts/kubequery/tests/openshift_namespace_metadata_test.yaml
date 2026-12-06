@@ -146,9 +146,9 @@ tests:
 
   # ---------------------------------------------- common labels/annotations ---
   # Customer: company policy requires label cost-center=sec and annotation owner=secops on everything.
-  # Expect:   EVERY kubequery resource carries both.
+  # Expect:   these 7 resources carry both (the webhook Secret, both webhooks and the Gatekeeper CRD miss them: Bug #11, known_bugs_test.yaml).
   # Repro:    helm template kubequery charts/kubequery -n kubequery <common> --set commonLabels.cost-center=sec --set commonAnnotations.owner=secops
-  - it: "[metadata] commonLabels + commonAnnotations -> present on every kubequery resource"
+  - it: "[metadata] commonLabels + commonAnnotations -> present on Deployment, ConfigMap, ServiceAccount, enroll + nginx Secrets, ClusterRole, ClusterRoleBinding"
     templates:
       - templates/deployment.yaml
       - templates/configmap.yaml

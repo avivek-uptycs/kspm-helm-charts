@@ -219,6 +219,25 @@ tests:
       - lengthEqual: {path: spec.template.spec.containers, count: 2}
       - equal: {path: "spec.template.spec.containers[1].name", value: osquery-protect-inspector}
 
+  # Customer: Protect customer with the sidecar AND a custom osquery command/args (PR #61 edge), plus node groups.
+  # Expect:   osquery container in the default AND the group DaemonSet runs the custom command/args; the sidecar keeps
+  #           /usr/bin/protect-insp with no args – the shared container helper must not leak the override into it.
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs --set daemonset.containers.image_name=uptycs/k8sosquery:5.23.1.28-Uptycs-Protect --set daemonset.protectInspector.enabled=true --set daemonset.nodeGroups.enabled=true --set-json 'daemonset.nodeGroups.groups=[{"name":"large","nodeSelector":{"node-type":"large"}}]' --set-json 'daemonset.containers.command=["/opt/custom/osqueryd"]' --set-json 'daemonset.containers.args=["--verbose"]'
+  - it: "[protect] custom osquery command/args + sidecar + node groups -> osquery uses them everywhere, sidecar keeps /usr/bin/protect-insp"
+    templates: [templates/daemonset.yaml, templates/daemonset-nodegroups.yaml]
+    set:
+      daemonset.containers.image_name: uptycs/k8sosquery:5.23.1.28-Uptycs-Protect
+      daemonset.protectInspector.enabled: true
+      daemonset.nodeGroups.enabled: true
+      daemonset.nodeGroups.groups: [{name: large, nodeSelector: {node-type: large}}]
+      daemonset.containers.command: [/opt/custom/osqueryd]
+      daemonset.containers.args: [--verbose]
+    asserts:
+      - equal: {path: "spec.template.spec.containers[0].command", value: [/opt/custom/osqueryd]}
+      - equal: {path: "spec.template.spec.containers[0].args", value: [--verbose]}
+      - equal: {path: "spec.template.spec.containers[1].command", value: [/usr/bin/protect-insp]}
+      - notExists: {path: "spec.template.spec.containers[1].args"}
+
   # ------------------------------------------------- install message ---
   # Customer: reads the message printed after helm install.
   # Expect:   says Protect Enabled and sidecar Enabled.

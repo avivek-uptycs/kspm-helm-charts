@@ -1,0 +1,21 @@
+# Backfill (D5) for merged PR #55 "fix: pass the whole resources map through to the container in both charts"
+# Intent from: commit message + values.yaml comment "The whole map is passed through to the container, so any
+# resource the node exposes can be set here, not just cpu and memory -- for example ephemeral-storage".
+pr: 55
+jira: none                       # external contributor PR, no Jira key
+type: bugfix
+title: "osquery and kubequery container resources keep every field the customer sets (e.g. ephemeral-storage)"
+charts: [k8sosquery, kubequery]
+feature: k8sosquery.resources
+values_keys:
+  k8sosquery: [daemonset.containers.resources]
+  kubequery: [deployment.spec.containers.resources]
+expected_behavior:
+  positive:
+    - "resources limits ephemeral-storage 2Gi -> container resources.limits has ephemeral-storage 2Gi (both charts)"
+  negative:
+    - "resources with only cpu/memory (chart default) -> no extra resource keys added"
+    - "resources requests: null (customer removes requests) -> no requests block rendered, limits kept"
+    - "customer sets only limits.memory -> chart default cpu limit and requests are kept (values merge)"
+  edge:
+    - "node groups: a group's partial resources override falls back to daemonset.containers.resources for unset fields"

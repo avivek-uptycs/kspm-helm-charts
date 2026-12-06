@@ -1,0 +1,19 @@
+# Backfill (D5) for merged PR #50 "feat(k8sosquery): add configurable DaemonSet update strategy"
+# Intent from: commit message + values.yaml comment "When set, the updateStrategy block is attached to the DaemonSet
+# spec, controlling how pods are replaced when the DaemonSet template changes" + examples RollingUpdate / OnDelete.
+pr: 50
+jira: none                       # external contributor PR, no Jira key
+type: feature
+title: "Customer can choose how osquery pods are replaced on upgrade (updateStrategy RollingUpdate / OnDelete)"
+charts: [k8sosquery]
+feature: k8sosquery.update-strategy
+values_keys:
+  k8sosquery: [daemonset.updateStrategy]
+expected_behavior:
+  positive:
+    - "updateStrategy RollingUpdate maxUnavailable 1 -> DaemonSet spec.updateStrategy is exactly that"
+    - "updateStrategy type OnDelete -> DaemonSet spec.updateStrategy.type OnDelete"
+  negative:
+    - "updateStrategy {} (chart default) -> no updateStrategy field (Kubernetes default RollingUpdate applies)"
+  edge:
+    - "node groups enabled -> every node-group DaemonSet gets the same updateStrategy"

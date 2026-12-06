@@ -1,0 +1,19 @@
+# Backfill (D5) for merged PR #40 "Added support for disabling multiple tables for openshift clusters" (CON-6776)
+# Intent from: merge message + values.yaml comment "Disable kubernetes api calls for some tables potentially
+# consuming lots of resources." Default list [kubernetes_crds] keeps the #38 behaviour. Flag only on OpenShift.
+pr: 40
+jira: CON-6776
+type: feature
+title: "OpenShift customer can choose which kubequery tables to switch off (disableTables list)"
+charts: [kubequery]
+feature: kubequery.disable-tables
+values_keys:
+  kubequery:
+    - disableTables[]
+expected_behavior:
+  positive:
+    - "cloudProvider Openshift + disableTables [kubernetes_crds, kubernetes_events] -> --disable_tables=kubernetes_crds,kubernetes_events"
+  negative:
+    - "cloudProvider EKS + disableTables set -> no --disable_tables flag (OpenShift only)"
+  edge:
+    - "cloudProvider Openshift + chart default list -> --disable_tables=kubernetes_crds (same as before the PR)"

@@ -1,0 +1,21 @@
+# Backfill (D5) for merged PR #59 "support-multiple-configmaps" – commits: configure multiple config maps, avoid
+# ConfigMaps when no data is given. Intent from: values.yaml nodeGroups comment "Each group also gets its own
+# ConfigMap (named <configmap.name>-<group name>) ... Setting it creates a dedicated ConfigMap for this group (unset
+# fields still fall back ...); leaving it out entirely means this group's DaemonSet just mounts the shared default".
+pr: 59
+jira: none                       # no Jira key in the merge
+type: feature
+title: "A node group can have its own osquery tags / proxy (own ConfigMap); other groups share the default one"
+charts: [k8sosquery]
+feature: k8sosquery.node-groups
+values_keys:
+  k8sosquery:
+    - daemonset.nodeGroups.groups[].configmap
+expected_behavior:
+  positive:
+    - "group large with configmap.tags team/large -> ConfigMap <configmap.name>-large with that tag, mounted by DaemonSet uptycs-osquery-large"
+  negative:
+    - "group without configmap -> no extra ConfigMap, its DaemonSet mounts the shared default ConfigMap"
+  edge:
+    - "group configmap sets only tags -> local_proxy falls back to configmap.data.local_proxy"
+    - "osquery.flags in a group ConfigMap are identical to the default ConfigMap (cannot be overridden per group)"

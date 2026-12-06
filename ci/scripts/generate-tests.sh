@@ -138,7 +138,13 @@ for chart in $(yq '.values_keys | keys | .[]' "$SPEC"); do
         yq -n "$ypath = $dflt" > "$R/a.yaml"
         render "$chart" "$ns" "$base" "$pfile" "$hargs" "$R/a.yaml" "$R/A1" && sleep 1 \
           && render "$chart" "$ns" "$base" "$pfile" "$hargs" "$R/a.yaml" "$R/A2" \
-          || { ERRORS+=("$chart/$pname: chart does not render with $key at its chart default $dflt: $(head -1 "$R/A1.err")"); continue; }
+          || { if grep -q 'execution error at' "$R/A1.err"; then
+                 # the chart REFUSES this combination on purpose (a fail message) – a valid negative case, not a
+                 # generator problem: no test generated for this profile, QA covers it with a failedTemplate test
+                 WARNINGS+=("$chart/$pname: chart refuses $key at its chart default $dflt for this profile (on purpose: $(grep -o 'execution error at.*' "$R/A1.err" | head -1 | cut -c1-160)) – no test generated here; cover it by hand with a 'failedTemplate' test")
+               else
+                 ERRORS+=("$chart/$pname: chart does not render with $key at its chart default $dflt: $(head -1 "$R/A1.err")")
+               fi; continue; }
         flatten "$R/A1" "$chart" | sort > "$R/a1.tsv"; flatten "$R/A2" "$chart" | sort > "$R/a2.tsv"
         A1="$R/a1.tsv"; A2="$R/a2.tsv"
       fi
@@ -175,17 +181,25 @@ for chart in $(yq '.values_keys | keys | .[]' "$SPEC"); do
       where=$(awk -F'\t' '{ print $3 " " $5 }' "$R/changes.tsv" | sort -u | head -3 | paste -sd, - | sed 's/,/, /g')
       ndocs=$(awk -F'\t' '{ print $3 " " $5 }' "$R/changes.tsv" | sort -u | wc -l)
       [ "$ndocs" -gt 3 ] && where+=" (+$((ndocs - 3)) more)"
+      # objects the generated value REMOVES (DOC_DEL) are named as such – "rendered in" would be wrong
+      list3() { sort -u | awk 'NR<=3' | paste -sd, - | sed 's/,/, /g'; }
+      where_del=$(awk -F'\t' '$1=="DOC_DEL" { print $3 " " $5 }' "$R/changes.tsv" | list3)
+      where_add=$(awk -F'\t' '$1!="DOC_DEL" { print $3 " " $5 }' "$R/changes.tsv" | list3)
       repro="helm template $chart charts/$chart -n $ns -f charts/$chart/$base -f ci/values-profiles/$pfile $hargs"
       shown_d=$(jq -c '.' <<<"$dflt")
       for side in set default; do
         NT=$((NT + 1)); pos=$(wc -c < "$TESTS")
         if [ $side = set ]; then
-          name="[$TAG] $key set (profile $pname) -> rendered in $where"
+          if [ -z "$where_del" ]; then name="[$TAG] $key set (profile $pname) -> rendered in $where"
+          elif [ -z "$where_add" ]; then name="[$TAG] $key set (profile $pname) -> NOT created: $where"
+          else name="[$TAG] $key set (profile $pname) -> rendered in $where_add; NOT created: $where_del"; fi
           setv=$mval
           cmt="Customer: sets $key (generated value $mval) on top of profile $pname.
   #   Expect:   the value reaches $where – as the spec says (review: matches expected_behavior.positive?)."
         else
-          name="[$TAG] $key left at chart default $shown_d (profile $pname) -> generated value not rendered in $where"
+          if [ -z "$where_add" ]; then name="[$TAG] $key left at chart default $shown_d (profile $pname) -> still created: $where"
+          elif [ -n "$where_del" ]; then name="[$TAG] $key left at chart default $shown_d (profile $pname) -> not rendered: $where_add; still created: $where_del"
+          else name="[$TAG] $key left at chart default $shown_d (profile $pname) -> generated value not rendered in $where"; fi
           setv=$dflt
           cmt="Customer: does not set $key (chart default $shown_d) on top of profile $pname.
   #   Expect:   nothing from the set-case appears – same output as before the PR (review: matches expected_behavior.negative?)."
@@ -284,7 +298,12 @@ for chart in $(yq '.values_keys | keys | .[]' "$SPEC"); do
   cp -r "charts/$chart" "$C"; mkdir -p "$WORK/ci"; cp -r ci/values-profiles "$WORK/ci/"
   rm -f "$C"/tests/*_test.yaml; cp "$F" "$C/tests/pr${PR}_generated_test.yaml"
   if ! sc=$(cd "$WORK/selfcheck" && helm unittest "$chart" 2>&1); then
-    ERRORS+=("$chart: the generated tests FAIL on the charts they were generated from (generator bug – do not commit):"$'\n'"$(grep -E 'FAIL|Error|- \[' <<<"$sc" | head -10)")
+    if grep -qE 'unmarshal errors|already (defined|set in map)' <<<"$sc"; then
+      # helm template accepts duplicate YAML keys, helm-unittest does not: the CHART output is broken
+      ERRORS+=("$chart: some generated tests FAIL because the chart renders a duplicate YAML key for that profile (CHART bug, not a generator bug – see known_bugs_test.yaml). Remove those tests from the draft; the known-bug test covers the case:"$'\n'"$(grep -E -B1 'unmarshal errors|already (defined|set in map)' <<<"$sc" | grep -E -- '- \[' | head -10)")
+    else
+      ERRORS+=("$chart: the generated tests FAIL on the charts they were generated from (generator bug – do not commit):"$'\n'"$(grep -E 'FAIL|Error|- \[' <<<"$sc" | head -10)")
+    fi
   else
     echo "ok    $F passes on the current charts ($(grep -oE 'Tests: +[0-9]+ passed' <<<"$sc"))"
   fi

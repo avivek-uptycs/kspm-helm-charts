@@ -1,0 +1,21 @@
+# Backfill (D5) for merged PR #61 "feat(k8sosquery): allow overriding container command/args via values"
+# Intent from: commit message + values.yaml comments "Override the container's entrypoint/command. Leave unset to use
+# the image default." / "Override the container's args. Leave unset to use the image default." (values.yaml + gke).
+pr: 61
+jira: none                       # external contributor PR, no Jira key
+type: feature
+title: "Customer can override the osquery container command and args; unset keeps the image entrypoint"
+charts: [k8sosquery]
+feature: k8sosquery.command-args
+values_keys:
+  k8sosquery:
+    - daemonset.containers.command[]
+    - daemonset.containers.args[]
+expected_behavior:
+  positive:
+    - "command [/opt/custom/osqueryd] and args [--verbose] -> osquery container command and args exactly as given"
+  negative:
+    - "command [] and args [] (chart default) -> no command/args fields, image entrypoint used"
+  edge:
+    - "command override + Protect sidecar -> sidecar keeps its own /usr/bin/protect-insp command (override not leaked)"
+    - "command override + node groups -> every node-group DaemonSet osquery container gets the same command/args"

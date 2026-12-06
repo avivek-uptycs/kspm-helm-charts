@@ -1,0 +1,44 @@
+# =============================================================================
+# GENERATED DRAFT by ci/scripts/generate-tests.sh from ci/specs/pr-62.yaml (D4, rule-based) – feature: Node groups: list of label values per group, optional default DaemonSet with a catch-all group, customer affinity kept
+#
+# Each values key of the spec was set to a generated value (gen-marker-<n>, the opposite true/false,
+# +1, or {gen-marker-<n>: gen-marker-<n>}) and the chart output compared with the key at its chart
+# default, per values profile. Only profiles where the key shows up somewhere NEW get tests.
+#
+# REVIEWED 2026-12-06 (D5 backfill) against ci/specs/pr-62.yaml – merged PR, runs on every build.
+# Review checklist that was used:
+#   1. Every '-> rendered in ...' place is what expected_behavior says (positive / edge).
+#   2. Every 'left at chart default' test matches expected_behavior.negative.
+#   3. Spec lines no generated test covers -> write those tests by hand (see WARNINGs of the run).
+# Run:  docker run --rm -v "$PWD":/workspace bparekhuptycs/kspm:helm-ci-tools-1.0 helm unittest -f 'tests/pr62_node-groups-disable-default_test.yaml' charts/k8sosquery
+# =============================================================================
+suite: "k8sosquery | generated pr-62: Node groups: list of label values per group, optional default DaemonSet with a catch-all group, customer affinity kept"
+release: {name: k8sosquery}
+tests:
+  # Customer: sets daemonset.nodeGroups.disableDefault (generated value true) on top of profile nodegroups.
+  #   Expect:   the value reaches DaemonSet uptycs-osquery – as the spec says (review: matches expected_behavior.positive?).
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs -f charts/k8sosquery/values.yaml -f ci/values-profiles/k8sosquery/nodegroups.yaml  --set-json 'daemonset.nodeGroups.disableDefault=true'
+  - it: "[gen pr-62] daemonset.nodeGroups.disableDefault set (profile nodegroups) -> NOT created: DaemonSet uptycs-osquery"
+    templates: [templates/daemonset.yaml]
+    release: {namespace: uptycs}
+    values: [../../../ci/values-profiles/k8sosquery/nodegroups.yaml]
+    set:
+      daemonset.nodeGroups.disableDefault: true
+    asserts:
+      - containsDocument: {kind: DaemonSet, apiVersion: apps/v1, name: "uptycs-osquery", any: true}
+        not: true
+        template: templates/daemonset.yaml
+
+  # Customer: does not set daemonset.nodeGroups.disableDefault (chart default false) on top of profile nodegroups.
+  #   Expect:   nothing from the set-case appears – same output as before the PR (review: matches expected_behavior.negative?).
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs -f charts/k8sosquery/values.yaml -f ci/values-profiles/k8sosquery/nodegroups.yaml  --set-json 'daemonset.nodeGroups.disableDefault=false'
+  - it: "[gen pr-62] daemonset.nodeGroups.disableDefault left at chart default false (profile nodegroups) -> still created: DaemonSet uptycs-osquery"
+    templates: [templates/daemonset.yaml]
+    release: {namespace: uptycs}
+    values: [../../../ci/values-profiles/k8sosquery/nodegroups.yaml]
+    set:
+      daemonset.nodeGroups.disableDefault: false
+    asserts:
+      - containsDocument: {kind: DaemonSet, apiVersion: apps/v1, name: "uptycs-osquery", any: true}
+        template: templates/daemonset.yaml
+

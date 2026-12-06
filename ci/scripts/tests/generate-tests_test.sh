@@ -351,6 +351,52 @@ test_usage() {
 t "[gen][usage] no spec / two arguments / not in repo root -> exit 2" \
   "ci/scripts/generate-tests.sh" test_usage
 
+# Situation: a true/false key whose generated value REMOVES an object (createNginxSecret true -> false).
+# Expect:    test names say what happens: "-> NOT created: Secret nginx-secret" / "-> still created: ..." – the
+#            old names said "set -> rendered in Secret nginx-secret" while asserting the opposite (found D5 batch 4).
+test_names_for_removed_objects() {
+  spec 86 feature k8sosquery:secrets.createNginxSecret
+  gen ci/specs/pr-86.yaml
+  want_rc 0
+  want_file ci/generated/pr-86/k8sosquery_test.yaml "secrets.createNginxSecret set (profile default) -> NOT created: Secret nginx-secret"
+  want_file ci/generated/pr-86/k8sosquery_test.yaml "(profile default) -> still created: Secret nginx-secret"
+  want_not_file ci/generated/pr-86/k8sosquery_test.yaml "-> rendered in Secret nginx-secret"
+}
+t "[gen] value removes an object (createNginxSecret=false) -> names say 'NOT created' / 'still created', never 'rendered in'" \
+  "values_keys.k8sosquery: [secrets.createNginxSecret], generate, read the it: names" test_names_for_removed_objects
+
+# Situation: the chart renders a duplicate YAML key when the generated value is set (like kubequery Bugs #4/#5):
+#            helm template accepts it, helm-unittest does not, so the draft fails its self-check.
+# Expect:    exit 1 with "CHART bug, not a generator bug" naming the failing tests – not "generator bug – do not
+#            commit", which sent QA looking in the wrong place (found D5 batch 4).
+test_chart_duplicate_key() {
+  sed -i 's/^metadata:$/metadata:\n  {{- if .Values.commonLabels }}\n  labels: {dup: "1"}\n  {{- end }}/' charts/k8sosquery/templates/serviceaccount.yaml
+  spec 87 feature k8sosquery:commonLabels
+  gen ci/specs/pr-87.yaml
+  want_rc 1
+  want_text "duplicate YAML key for that profile (CHART bug, not a generator bug"
+  want_text "[gen pr-87] commonLabels set"
+  want_no_text "(generator bug – do not commit)"
+}
+t "[gen] chart renders a duplicate key for the value -> exit 1 'CHART bug, not a generator bug' with the test names" \
+  "add a second 'labels:' to serviceaccount.yaml when commonLabels is set, generate for commonLabels" test_chart_duplicate_key
+
+# Situation: in one profile the chart REFUSES the key at its default on purpose (nodegroups-no-default has a catch-all
+#            group; disableDefault=false makes daemonset-nodegroups.yaml fail with an overlap message).
+# Expect:    WARNING "chart refuses ... on purpose ... failedTemplate", exit 0, tests for the other profile written –
+#            before, this valid negative case was a hard ERROR and the whole run FAILED (found D5 batch 6).
+test_chart_refuses_on_purpose() {
+  spec 88 feature k8sosquery:daemonset.nodeGroups.disableDefault
+  gen ci/specs/pr-88.yaml
+  want_rc 0
+  want_text "WARNING: k8sosquery/nodegroups-no-default: chart refuses daemonset.nodeGroups.disableDefault at its chart default false"
+  want_text "failedTemplate"
+  want_no_text "ERROR:"
+  want_file ci/generated/pr-88/k8sosquery_test.yaml "daemonset.nodeGroups.disableDefault set (profile nodegroups) -> NOT created: DaemonSet uptycs-osquery"
+}
+t "[gen] chart refuses the default on purpose in one profile -> WARNING 'failedTemplate', other profiles still generated, exit 0" \
+  "values_keys.k8sosquery: [daemonset.nodeGroups.disableDefault], generate" test_chart_refuses_on_purpose
+
 # ---------------------------------------------------------------- summary ---
 echo
 echo "Generator tests: $PASS passed, $FAILN failed, $((PASS + FAILN)) total"

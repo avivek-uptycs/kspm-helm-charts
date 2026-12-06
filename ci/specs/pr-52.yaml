@@ -1,0 +1,19 @@
+# Backfill (D5) for merged PR #52 "feat(k8sosquery): Support Configurable Daemonset Pod Annotations"
+# Intent from: commit message + values.yaml comment "Annotations to add to the K8sosquery pods (attached to the
+# DaemonSet pod template). Useful for things like enabling a service mesh sidecar or triggering config-reload tooling."
+pr: 52
+jira: none                       # external contributor PR, no Jira key
+type: feature
+title: "Customer can put annotations on the osquery pods (e.g. sidecar.istio.io/inject: \"false\")"
+charts: [k8sosquery]
+feature: k8sosquery.pod-annotations
+values_keys:
+  k8sosquery: [daemonset.podAnnotations]
+expected_behavior:
+  positive:
+    - "podAnnotations sidecar.istio.io/inject \"false\" -> DaemonSet pod template annotations contain it"
+  negative:
+    - "podAnnotations {} (chart default) -> no annotations on the pod template"
+  edge:
+    - "podAnnotations + commonAnnotations -> pod template gets podAnnotations; DaemonSet object gets commonAnnotations"
+    - "node groups enabled -> every node-group DaemonSet pod template gets the podAnnotations"

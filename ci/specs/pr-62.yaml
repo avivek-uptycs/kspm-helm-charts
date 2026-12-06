@@ -1,0 +1,26 @@
+# Backfill (D5) for merged PR #62 "feat(k8sosquery): more flexible node groups"
+# Intent from: commit message + today's values.yaml nodeGroups comment: nodeSelector value may be a list, disableDefault
+# stops the default DaemonSet, one group may omit nodeSelector (catch-all), chart rules are ADDED to daemonset.affinity,
+# required podAntiAffinity between osquery pods on a node.
+pr: 62
+jira: none                       # external contributor PR, no Jira key
+type: feature
+title: "Node groups: list of label values per group, optional default DaemonSet with a catch-all group, customer affinity kept"
+charts: [k8sosquery]
+feature: k8sosquery.node-groups
+values_keys:
+  k8sosquery:
+    - daemonset.nodeGroups.disableDefault
+    - daemonset.nodeGroups.groups[]
+expected_behavior:
+  positive:
+    - "group nodeSelector node-type [large, xlarge] -> group DaemonSet uses nodeAffinity In [large, xlarge], no nodeSelector"
+    - "disableDefault true + catch-all group (no nodeSelector) -> no default DaemonSet; catch-all excludes every other group's nodes"
+    - "daemonset.affinity + groups -> customer rule kept and the group exclusion added"
+  negative:
+    - "disableDefault false (chart default) -> default DaemonSet uptycs-osquery still rendered"
+    - "two groups without nodeSelector -> rendering fails 'at most one group may omit nodeSelector'"
+    - "group without nodeSelector while the default DaemonSet is on -> rendering fails (overlap)"
+  edge:
+    - "nodeSelector value is an empty list -> rendering fails 'must have at least one value'"
+    - "every osquery pod (default, group, catch-all) has a required podAntiAffinity on kubernetes.io/hostname"

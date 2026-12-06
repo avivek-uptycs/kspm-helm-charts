@@ -145,3 +145,70 @@ tests:
       - hasDocuments: {count: 19}
       - equal: {path: "metadata.labels[\"cost-center\"]", value: sec}
       - equal: {path: "metadata.annotations.owner", value: secops}
+
+
+  # ---- Bug #11 (3 tests). values.yaml says commonLabels/commonAnnotations go on "all created Kubernetes resources",
+  # but PR #48 never changed validating-webhooks.yaml or the Gatekeeper CRD template: the Secret webhook-server-tls
+  # (every install), both ValidatingWebhookConfigurations and the ConstraintTemplate CRD get none. Policy tools
+  # (e.g. "every object needs owner") flag or block them; label-based cleanup misses them.
+  # Split in 3 because helm-unittest parses EVERY template: Gatekeeper on + commonLabels also hits Bug #5
+  # (gatekeeper Service with two 'labels:' keys), which would error any test using that combination.
+
+  # Customer: company labels/annotations, Protect with the image admission controller (Gatekeeper off).
+  # Expect:   Secret webhook-server-tls and ValidatingWebhookConfiguration kubequery-webhook carry both.
+  # Repro:    helm template kubequery charts/kubequery -n kubequery <common> --set uptycsProtectDisabled=false --set admissionControllerParameters.disable_image_admission_controller=false --set commonLabels.cost-center=sec --set commonAnnotations.owner=secops --show-only templates/validating-webhooks.yaml
+  - it: "[BUG] commonLabels + commonAnnotations -> must also be on Secret webhook-server-tls and image-admission webhook kubequery-webhook"
+    skip: {reason: "KNOWN BUG #11: validating-webhooks.yaml ignores commonLabels/commonAnnotations – remove skip when fixed"}
+    template: templates/validating-webhooks.yaml
+    set:
+      uptycsProtectDisabled: false
+      admissionControllerParameters.disable_image_admission_controller: false
+      commonLabels: {cost-center: sec}
+      commonAnnotations: {owner: secops}
+    asserts:
+      - hasDocuments: {count: 2}
+      - equal: {path: "metadata.labels[\"cost-center\"]", value: sec}
+      - equal: {path: metadata.annotations.owner, value: secops}
+
+  # Customer: company annotations (no labels), Protect with Gatekeeper.
+  # Expect:   ValidatingWebhookConfiguration kubequery-webhook-gatekeeper and the ConstraintTemplate CRD carry the
+  #           annotation; the CRD keeps its own controller-gen annotation.
+  # Repro:    helm template kubequery charts/kubequery -n kubequery <common> --set uptycsProtectDisabled=false --set admissionControllerParameters.disable_gatekeeper_controller=false --set commonAnnotations.owner=secops --show-only templates/validating-webhooks.yaml --show-only templates/templates.gatekeeper.sh_constrainttemplate.yaml
+  - it: "[BUG] commonAnnotations + Gatekeeper -> must also be on webhook kubequery-webhook-gatekeeper and the Gatekeeper CRD"
+    skip: {reason: "KNOWN BUG #11: validating-webhooks.yaml and the gatekeeper CRD template ignore commonAnnotations – remove skip when fixed"}
+    templates: [templates/validating-webhooks.yaml, templates/templates.gatekeeper.sh_constrainttemplate.yaml]
+    set:
+      uptycsProtectDisabled: false
+      admissionControllerParameters.disable_gatekeeper_controller: false
+      commonAnnotations: {owner: secops}
+    asserts:
+      - equal: {path: metadata.annotations.owner, value: secops}
+        template: templates/validating-webhooks.yaml
+        documentSelector: {path: metadata.name, value: kubequery-webhook-gatekeeper}
+      - equal: {path: metadata.annotations.owner, value: secops}
+        template: templates/templates.gatekeeper.sh_constrainttemplate.yaml
+      - equal: {path: "metadata.annotations[\"controller-gen.kubebuilder.io/version\"]", value: v0.5.0}
+        template: templates/templates.gatekeeper.sh_constrainttemplate.yaml
+
+  # Customer: company labels, Protect with Gatekeeper.
+  # Expect:   webhook kubequery-webhook-gatekeeper and the CRD carry cost-center=sec next to gatekeeper.sh/system=yes.
+  #           Needs Bug #11 AND Bug #5 fixed (Bug #5 breaks every render with Gatekeeper + commonLabels).
+  # Repro:    helm template kubequery charts/kubequery -n kubequery <common> --set uptycsProtectDisabled=false --set admissionControllerParameters.disable_gatekeeper_controller=false --set commonLabels.cost-center=sec --show-only templates/validating-webhooks.yaml --show-only templates/templates.gatekeeper.sh_constrainttemplate.yaml
+  - it: "[BUG] commonLabels + Gatekeeper -> must also be on webhook kubequery-webhook-gatekeeper and the Gatekeeper CRD (keeping gatekeeper.sh/system)"
+    skip: {reason: "KNOWN BUG #11 (+ #5): gatekeeper webhook and CRD ignore commonLabels; Bug #5 breaks the render – remove skip when both are fixed"}
+    templates: [templates/validating-webhooks.yaml, templates/templates.gatekeeper.sh_constrainttemplate.yaml]
+    set:
+      uptycsProtectDisabled: false
+      admissionControllerParameters.disable_gatekeeper_controller: false
+      commonLabels: {cost-center: sec}
+    asserts:
+      - equal: {path: "metadata.labels[\"cost-center\"]", value: sec}
+        template: templates/validating-webhooks.yaml
+        documentSelector: {path: metadata.name, value: kubequery-webhook-gatekeeper}
+      - equal: {path: "metadata.labels[\"gatekeeper.sh/system\"]", value: "yes"}
+        template: templates/validating-webhooks.yaml
+        documentSelector: {path: metadata.name, value: kubequery-webhook-gatekeeper}
+      - equal: {path: "metadata.labels[\"cost-center\"]", value: sec}
+        template: templates/templates.gatekeeper.sh_constrainttemplate.yaml
+      - equal: {path: "metadata.labels[\"gatekeeper.sh/system\"]", value: "yes"}
+        template: templates/templates.gatekeeper.sh_constrainttemplate.yaml

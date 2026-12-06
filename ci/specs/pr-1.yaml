@@ -1,0 +1,20 @@
+# Backfill (D5) for merged PR #1 "CON-4330: Added K8s Helm charts to Uptycs public repo" – the first version of both
+# charts (37 files). Intent from: commit message + the values.yaml comments of that time. Every later feature has
+# its own spec; this one guards the basic install of both charts.
+pr: 1
+jira: CON-4330
+type: feature
+title: "Customer can install k8sosquery (DaemonSet on every node) and kubequery (one Deployment) with the chart defaults"
+charts: [k8sosquery, kubequery]
+feature: k8sosquery.daemonset
+values_keys:
+  k8sosquery: []
+  kubequery: []
+expected_behavior:
+  positive:
+    - "default k8sosquery install -> DaemonSet uptycs-osquery, ServiceAccount, ConfigMap, enroll + nginx Secrets in the release namespace"
+    - "default kubequery install -> Deployment kubequery (1 replica, non-root uid 1000), ServiceAccount kubequery-sa, ClusterRole + binding, ConfigMap, Secrets"
+  negative:
+    - "kubequery ClusterRole never grants delete; write (create/update/patch) only on events, CRDs, Gatekeeper constraint templates/constraints, Uptycs rules and compliance rules"
+  edge:
+    - "every values profile of both charts renders, passes the Kubernetes 1.29/1.33 schema check and matches its snapshot"

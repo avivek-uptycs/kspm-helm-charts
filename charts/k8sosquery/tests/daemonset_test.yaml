@@ -131,6 +131,26 @@ tests:
           path: "spec.template.spec.containers[0].volumeMounts"
           content: {name: nginxsecret, mountPath: /etc/osquery/cert, readOnly: true}
 
+  # Customer: image 6.0.0.0 (new major, all later parts 0) (PR #32 – the old compare needed EVERY part >= 5.12.2.7 and got this wrong).
+  # Expect:   treated as newer than 5.12.2.7 -> new cert path /etc/osquery/cert (osquery finds the CA, TLS works).
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs --set daemonset.containers.image_name=uptycs/k8sosquery:6.0.0.0 --show-only templates/daemonset.yaml
+  - it: "[image] version 6.0.0.0 (higher major) -> nginx cert mounted at /etc/osquery/cert"
+    set: {daemonset.containers.image_name: uptycs/k8sosquery:6.0.0.0}
+    asserts:
+      - contains:
+          path: "spec.template.spec.containers[0].volumeMounts"
+          content: {name: nginxsecret, mountPath: /etc/osquery/cert, readOnly: true}
+
+  # Customer: image 5.12.10.0 (two-digit third part, 10 > 2 as a number) (PR #32 – the old compare needed EVERY part >= 5.12.2.7 and got this wrong).
+  # Expect:   treated as newer than 5.12.2.7 -> new cert path /etc/osquery/cert (osquery finds the CA, TLS works).
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs --set daemonset.containers.image_name=uptycs/k8sosquery:5.12.10.0 --show-only templates/daemonset.yaml
+  - it: "[image] version 5.12.10.0 (numbers compared, not text) -> nginx cert mounted at /etc/osquery/cert"
+    set: {daemonset.containers.image_name: uptycs/k8sosquery:5.12.10.0}
+    asserts:
+      - contains:
+          path: "spec.template.spec.containers[0].volumeMounts"
+          content: {name: nginxsecret, mountPath: /etc/osquery/cert, readOnly: true}
+
   # ------------------------------------------------------- command / args ---
   # Customer: does not override command/args (normal case).
   # Expect:   no command/args in the pod, so the image's own entrypoint runs.
@@ -233,6 +253,36 @@ tests:
       - equal: {path: "spec.template.spec.containers[0].resources.limits.memory", value: 2Gi}
       - equal: {path: "spec.template.spec.containers[0].resources.limits.ephemeral-storage", value: 1Gi}
       - equal: {path: "spec.template.spec.containers[0].resources.requests.cpu", value: 200m}
+
+  # Customer: wants no resource requests at all (e.g. BestEffort scheduling) and writes requests: null (PR #55 edge).
+  # Expect:   no requests block, limits kept – the whole map is passed through, so removing a part works too.
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs --set-json 'daemonset.containers.resources={"limits":{"memory":"1Gi"},"requests":null}' --show-only templates/daemonset.yaml
+  - it: "[resources] requests: null -> no requests block, limits kept (cpu 1000m default + memory 1Gi)"
+    set:
+      daemonset.containers.resources: {limits: {memory: 1Gi}, requests: null}
+    asserts:
+      - notExists: {path: "spec.template.spec.containers[0].resources.requests"}
+      - equal: {path: "spec.template.spec.containers[0].resources.limits", value: {cpu: 1000m, memory: 1Gi}}
+
+  # Customer: health check is a shell command with an operator: ["/bin/sh", "-c", "pgrep osqueryd || exit 1"] (PR #54 fix).
+  # Expect:   the command reaches the pod exactly as written – the old template re-quoted the items and broke them.
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs --set-json 'daemonset.containers.livenessProbe={"exec":{"command":["/bin/sh","-c","pgrep osqueryd || exit 1"]}}' --show-only templates/daemonset.yaml
+  - it: "[probes] liveness shell command with '||' -> command items rendered exactly, no extra quoting"
+    set:
+      daemonset.containers.livenessProbe: {exec: {command: ["/bin/sh", "-c", "pgrep osqueryd || exit 1"]}}
+    asserts:
+      - equal: {path: "spec.template.spec.containers[0].livenessProbe.exec.command", value: ["/bin/sh", "-c", "pgrep osqueryd || exit 1"]}
+
+  # Customer: uses an HTTP readiness probe and a TCP startup probe instead of exec (PR #54 negative).
+  # Expect:   both passed through unchanged – before the fix only exec.command was supported, anything else was lost.
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs --set-json 'daemonset.containers.readinessProbe={"httpGet":{"path":"/healthz","port":9000}}' --set-json 'daemonset.containers.startupProbe={"tcpSocket":{"port":9000}}' --show-only templates/daemonset.yaml
+  - it: "[probes] httpGet readiness + tcpSocket startup probe -> rendered as given (not only exec)"
+    set:
+      daemonset.containers.readinessProbe: {httpGet: {path: /healthz, port: 9000}}
+      daemonset.containers.startupProbe: {tcpSocket: {port: 9000}}
+    asserts:
+      - equal: {path: "spec.template.spec.containers[0].readinessProbe", value: {httpGet: {path: /healthz, port: 9000}}}
+      - equal: {path: "spec.template.spec.containers[0].startupProbe", value: {tcpSocket: {port: 9000}}}
 
   # -------------------------------------------------------------- volumes ---
   # Customer: default install.

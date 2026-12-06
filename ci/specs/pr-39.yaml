@@ -1,0 +1,19 @@
+# Backfill (D5) for merged PR #39 "explicitly specify GOMEMLIMIT units in MiB"
+# Intent from: commit message + diff ("800" -> "800MiB"). Follow-up to #37 (kubequery.go-memory). Go reads a plain
+# number as BYTES, so "800" meant 800 bytes – the unit makes it 800 MiB as intended.
+pr: 39
+jira: none                       # no Jira key in the commit
+type: bugfix
+title: "kubequery GOMEMLIMIT is 800MiB (with unit), not 800 bytes"
+charts: [kubequery]
+feature: kubequery.go-memory
+values_keys:
+  kubequery: [deployment.spec.containers.image_name]
+expected_behavior:
+  positive:
+    - "image uptycs/uptycs-kubequery:5.2.6 -> env GOMEMLIMIT is exactly \"800MiB\" and GOGC is \"50\""
+  negative:
+    - "GOMEMLIMIT never rendered as the bare number \"800\" (would mean 800 bytes)"
+    - "before the fix GOMEMLIMIT was \"800\"; a test asserting the exact value \"800MiB\" fails on the old template"
+  edge:
+    - "image 5.0.6 (first version that gets the setting) -> GOMEMLIMIT \"800MiB\""

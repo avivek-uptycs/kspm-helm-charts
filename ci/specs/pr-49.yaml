@@ -1,0 +1,19 @@
+# Backfill (D5) for merged PR #49 "feat(k8sosquery): add configurable affinity for DaemonSet"
+# Intent from: commit message + values.yaml comment "When set, the affinity block is attached to the DaemonSet pod
+# template" (values.yaml and gke-values.yaml). With node groups the chart adds its own rules to it (PR #58/#62).
+pr: 49
+jira: none                       # external contributor PR, no Jira key
+type: feature
+title: "Customer can set affinity rules for the osquery pods (e.g. Linux nodes only)"
+charts: [k8sosquery]
+feature: k8sosquery.affinity
+values_keys:
+  k8sosquery: [daemonset.affinity]
+expected_behavior:
+  positive:
+    - "daemonset.affinity with a Linux-only nodeAffinity -> DaemonSet pod spec affinity is exactly that block"
+  negative:
+    - "daemonset.affinity {} (chart default, no node groups) -> no affinity field in the pod spec"
+  edge:
+    - "daemonset.affinity + node groups -> customer rule kept and the chart's group exclusion added to it"
+    - "gke-values.yaml + daemonset.affinity -> affinity rendered the same way"

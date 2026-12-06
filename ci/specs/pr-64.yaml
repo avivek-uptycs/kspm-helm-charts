@@ -1,0 +1,28 @@
+# Backfill (D5) for merged PR #64 "Adding side car for osquery container to monitor resources"
+# Intent from: merge message + commits (min version check, disabled by default, not on GKE) + values.yaml comment
+# "Rendered only for Uptycs Protect installations (image tag contains "Uptycs-Protect") and not on GKE Autopilot.
+# Gets the same host-level access as uptycs-osquery." + NOTES line "osquery-protect-inspector sidecar: Enabled/Disabled".
+# (protectInspector.minImageVersion is read by the template, default 5.23.1.23, but NOT declared in values.yaml –
+# observation; covered by hand-written [protect] tests.)
+pr: 64
+jira: none                       # no Jira key in the merge
+type: feature
+title: "Protect customers can add the osquery-protect-inspector sidecar (Protect image >= minImageVersion, not on Autopilot)"
+charts: [k8sosquery]
+feature: k8sosquery.protect-inspector
+values_keys:
+  k8sosquery:
+    - daemonset.protectInspector.enabled
+expected_behavior:
+  positive:
+    - "Protect image 5.23.1.28 + protectInspector.enabled true -> second container osquery-protect-inspector running /usr/bin/protect-insp with 10m/10Mi limits"
+    - "version exactly minImageVersion 5.23.1.23 -> sidecar added (boundary included)"
+  negative:
+    - "protectInspector.enabled false (chart default) -> no sidecar"
+    - "non-Protect image + enabled true -> no sidecar"
+    - "Protect image 5.23.1.22 (below minimum) or without version -> no sidecar"
+    - "GKE Autopilot + Protect + enabled -> no sidecar"
+  edge:
+    - "sidecar command set to [] or [\"\"] -> still runs /usr/bin/protect-insp, never osqueryd"
+    - "Protect + node groups -> every node-group DaemonSet gets the sidecar"
+    - "install message shows 'osquery-protect-inspector sidecar: Enabled' only when the sidecar is rendered"

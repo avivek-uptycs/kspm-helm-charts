@@ -1,0 +1,20 @@
+# Backfill (D5) for merged PR #43 "Added check for nginx secret to validate if it is already installed" (CON-6891)
+# Intent from: merge message: do not create nginx-secret when the customer already has one. PR #44 replaced the
+# cluster lookup with the createNginxSecret switch (GitOps: no cluster access at render time). The spec describes
+# TODAY's behaviour of the same intent; the old lookup is history, not a bug.
+pr: 43
+jira: CON-6891
+type: feature
+title: "Customer who already has nginx-secret can stop the chart from creating it"
+charts: [k8sosquery, kubequery]
+feature: k8sosquery.secrets
+values_keys:
+  k8sosquery: [secrets.createNginxSecret]
+  kubequery: [secrets.createNginxSecret]
+expected_behavior:
+  positive:
+    - "secrets.createNginxSecret false -> no Secret nginx-secret rendered by either chart"
+  negative:
+    - "secrets.createNginxSecret true (chart default) -> Secret nginx-secret with ca.crt from secrets.nginx_secret"
+  edge:
+    - "createNginxSecret false -> osquery and kubequery pods still mount nginx-secret (the customer's own secret)"

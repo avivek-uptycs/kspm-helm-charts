@@ -179,3 +179,23 @@ tests:
       isAgentless: true
     asserts:
       - hasDocuments: {count: 19}
+
+  # Customer: cluster with the ComplianceRule CRD (PR #25 – the CRD field resnotpresentcheck is a boolean).
+  # Expect:   the 5 "resource must exist" rules carry resnotpresentcheck: true as a real boolean (the string "yes"
+  #           was rejected / misread before the fix); the other 14 rules have no such key.
+  # Repro:    (cluster with the CRD) helm template kubequery charts/kubequery -n kubequery <common> --dry-run=server --show-only templates/compliance_rule_default_config.yaml | grep -B20 resnotpresentcheck
+  - it: "[compliance] 5 'resource must exist' rules -> resnotpresentcheck is boolean true, never the string yes; other rules have none"
+    kubernetesProvider: *crd_present
+    asserts:
+      - equal: {path: resnotpresentcheck, value: true}
+        documentSelector: {path: metadata.name, value: compliance-rule-no-psp}
+      - equal: {path: resnotpresentcheck, value: true}
+        documentSelector: {path: metadata.name, value: compliance-rule-network-policy}
+      - equal: {path: resnotpresentcheck, value: true}
+        documentSelector: {path: metadata.name, value: compliance-rule-resource-quota}
+      - equal: {path: resnotpresentcheck, value: true}
+        documentSelector: {path: metadata.name, value: compliance-rule-limitrange}
+      - equal: {path: resnotpresentcheck, value: true}
+        documentSelector: {path: metadata.name, value: compliance-rule-rbac}
+      - notExists: {path: resnotpresentcheck}
+        documentSelector: {path: metadata.name, value: compliance-rule-non-root-user}

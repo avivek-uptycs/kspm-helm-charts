@@ -1,0 +1,23 @@
+# Backfill (D5) for merged PR #54 "fix(k8sosquery): quoting bug in livenessProbe, add support for readinessProbe and
+# startupProbe values". Intent from: commit message + diff: the three probes are passed through as given (toYaml);
+# before, livenessProbe only supported exec.command and re-quoted it wrongly.
+pr: 54
+jira: none                       # external contributor PR, no Jira key
+type: bugfix
+title: "osquery startup, liveness and readiness probes are rendered exactly as the customer writes them"
+charts: [k8sosquery]
+feature: k8sosquery.probes
+values_keys:
+  k8sosquery:
+    - daemonset.containers.startupProbe
+    - daemonset.containers.livenessProbe
+    - daemonset.containers.readinessProbe
+expected_behavior:
+  positive:
+    - "livenessProbe exec command [\"/bin/sh\", \"-c\", \"pgrep osqueryd\"] -> rendered with the same command items, no extra quoting"
+    - "readinessProbe and startupProbe set -> both appear on the osquery container as given"
+  negative:
+    - "probes {} (chart default) -> no startupProbe, livenessProbe or readinessProbe on the container"
+    - "a probe of another kind (httpGet / tcpSocket) is not dropped – the whole map is passed through"
+  edge:
+    - "node groups enabled -> every node-group DaemonSet container gets the same probes"

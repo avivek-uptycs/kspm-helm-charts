@@ -44,11 +44,13 @@ spec stage: passed, rejected with Repro, SPEC_FILE unset = SKIPPED in `all`, oth
 stage order Chart branch -> Spec -> Generate -> Lint; generate stage: draft + NEEDS_REVIEW, nothing to generate,
 committed tests run in unit and are removed after, committed tests catch a branch break; Jenkins UNSTABLE + archive).
 
-`tests/generate-tests_test.sh` – 16 tests for the generator: text key (incl. node groups, no duplicate profile
+`tests/generate-tests_test.sh` – 21 tests for the generator: text key (incl. node groups, no duplicate profile
 tests), non-empty default, true/false removing a resource, empty map on every resource + OpenShift api-versions,
 random certs and time-based hostname never asserted, new key only on the developer branch (passes there, fails on
 main), generated tests fail when the chart breaks, key rendering nowhere, list keys, value that breaks rendering,
-broken charts, incomplete spec, no overwrite without --force, self-check catches a bad draft, usage (~2 minutes).
+broken charts, incomplete spec, no overwrite without --force, self-check catches a bad draft, usage, backslash/newline
+values, 0-assert tests dropped, names for removed objects ('NOT created'), duplicate-key chart bug reported as a CHART
+bug, chart refusing a default on purpose = WARNING (~6 minutes).
 
 `tests/check-spec_test.sh` – 31 tests for the spec check: committed example, every type, new vs existing feature,
 both charts, list-item keys, key only on the developer branch, every way a field can be wrong (typos, duplicates

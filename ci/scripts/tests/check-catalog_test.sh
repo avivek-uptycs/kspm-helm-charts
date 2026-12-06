@@ -308,10 +308,15 @@ t "[catalog][edge] feature with no tests/profiles -> coverage NONE in report, ru
   "set tests: [] and profiles: [] for kubequery.compliance-rules, then ci/scripts/check-catalog.sh | grep NONE" test_none_is_report
 
 # Situation: counting – one match text used by several tests.
-# Expect:    every matching test counted (protect-inspector has 18 tests named [protect]).
+# Expect:    every matching test counted, summed over ALL tests: entries of the feature
+#            (protect-inspector: the [protect] tests + the generated [gen pr-64] tests).
 test_counts() {
   run_check
-  local want; want=$(grep -cE '^\s*- it: "\[protect\]' charts/k8sosquery/tests/protect_inspector_test.yaml)
+  local want=0 f m n
+  while IFS=$'\t' read -r f m; do
+    n=$(grep -E '^\s*- it: ' "charts/k8sosquery/tests/$f" | grep -cF -- "$m"); want=$((want + n))
+  done < <(yq -r '.features[] | select(.id == "k8sosquery.protect-inspector") | .tests[] | [.file, .match] | join("\t")' ci/features/catalog.yaml)
+  [ "$want" -gt 19 ] || fail_if "expected more than 19 matching tests (19 [protect] + 2 [gen pr-64]), counted $want"
   grep -qE "^  k8sosquery.protect-inspector +unit \($want tests\)" <<<"$OUT" || fail_if "protect-inspector should show unit ($want tests)"
 }
 t "[catalog][edge] match '[protect]' -> every matching test counted" \

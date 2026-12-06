@@ -1,0 +1,17 @@
+# Backfill (D5) for merged PR #14 "revert k8sosquery config refresh interval to 60s". Intent from: commit message + diff.
+pr: 14
+jira: none                       # no Jira key in the commit
+type: regression
+title: "osquery fetches its config from Uptycs every 60 s again (--config_refresh=60)"
+charts: [k8sosquery]
+feature: k8sosquery.osquery-flags
+values_keys:
+  k8sosquery: []
+expected_behavior:
+  positive:
+    - "values.yaml install -> ConfigMap osquery.flags contain --config_refresh=60"
+    - "gke-values.yaml install and every node-group ConfigMap -> --config_refresh=60"
+  negative:
+    - "--config_refresh=900 never rendered"
+  edge:
+    - "configmap.data.tags / local_proxy changed by the customer -> --config_refresh still 60 (flags are fixed)"

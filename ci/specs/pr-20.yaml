@@ -1,0 +1,18 @@
+# Backfill (D5) for merged PR #20 "CON-5552: Move Compliance CRDs from Uptycs cloud to Helm". Intent from: commit
+# message + files (ComplianceRule CRD + 19 default rules shipped with the kubequery chart). Today (#27) the CRD is
+# in crds/ and the rules in templates/, created only when the CRD exists.
+pr: 20
+jira: CON-5552
+type: feature
+title: "kubequery chart ships the ComplianceRule CRD and the 19 default NSA compliance rules"
+charts: [kubequery]
+feature: kubequery.compliance-rules
+values_keys:
+  kubequery: []
+expected_behavior:
+  positive:
+    - "CRD compliancerules.compliance.uptycs.io in the cluster -> 19 ComplianceRule objects, each with standards nsa, title, reason, resources and Rego 'package filter'"
+  negative:
+    - "CRD not in the cluster (plain helm template) -> no ComplianceRule rendered (no failure on unknown kind)"
+  edge:
+    - "crds/compliance_rule_crd.yaml is a valid CustomResourceDefinition installed by helm before the templates (needs a cluster: Phase E)"

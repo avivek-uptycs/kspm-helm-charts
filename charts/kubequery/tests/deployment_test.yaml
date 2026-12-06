@@ -42,6 +42,14 @@ tests:
       - equal: {path: spec.template.spec.nodeSelector, value: {kubernetes.io/os: linux}}
       - equal: {path: spec.template.spec.serviceAccountName, value: kubequery-sa}
 
+  # Customer: upgrades or drains a node (pod is stopped).
+  # Expect:   terminationGracePeriodSeconds is 10 (fixed in the template) – kubequery gets 10 s to stop cleanly
+  #           before it is killed; a change here alters upgrade timing for every customer.
+  # Repro:    helm template kubequery charts/kubequery -n kubequery <common> --show-only templates/deployment.yaml | grep terminationGracePeriodSeconds
+  - it: "[basics] pod stop -> terminationGracePeriodSeconds 10"
+    asserts:
+      - equal: {path: spec.template.spec.terminationGracePeriodSeconds, value: 10}
+
   # Customer: default install.
   # Expect:   container exposes webhook ports 8443 and 8444 (used by the admission controllers) and
   #           tells kubequery which Uptycs cloud to talk to (UPTYCS_CLOUD).
@@ -174,6 +182,24 @@ tests:
     asserts:
       - equal: {path: "spec.template.spec.containers[0].resources.limits.memory", value: 4Gi}
       - equal: {path: "spec.template.spec.containers[0].resources.requests.memory", value: 500Mi}
+
+  # Customer: large cluster, adds ephemeral-storage to the kubequery limits (PR #55 – whole map passed through).
+  # Expect:   ephemeral-storage reaches the container next to the default cpu/memory values.
+  # Repro:    helm template kubequery charts/kubequery -n kubequery <common> --set deployment.spec.containers.resources.limits.ephemeral-storage=2Gi --show-only templates/deployment.yaml
+  - it: "[resources] ephemeral-storage limit 2Gi -> rendered next to the default cpu/memory"
+    set: {deployment.spec.containers.resources.limits.ephemeral-storage: 2Gi}
+    asserts:
+      - equal: {path: "spec.template.spec.containers[0].resources.limits", value: {cpu: 1000m, memory: 1000Mi, ephemeral-storage: 2Gi}}
+
+  # Customer: removes the requests (requests: null) (PR #55 edge).
+  # Expect:   no requests block, limits kept.
+  # Repro:    helm template kubequery charts/kubequery -n kubequery <common> --set-json 'deployment.spec.containers.resources={"requests":null}' --show-only templates/deployment.yaml
+  - it: "[resources] requests: null -> no requests block, default limits kept"
+    set:
+      deployment.spec.containers.resources: {requests: null}
+    asserts:
+      - notExists: {path: "spec.template.spec.containers[0].resources.requests"}
+      - equal: {path: "spec.template.spec.containers[0].resources.limits", value: {cpu: 1000m, memory: 1000Mi}}
 
   # Customer: default install.
   # Expect:   no priorityClassName, hostNetwork false, no tolerations.

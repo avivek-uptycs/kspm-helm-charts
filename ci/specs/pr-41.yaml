@@ -1,0 +1,20 @@
+# Backfill (D5) for merged PR #41 "Corrected disable tables parameter name from disable-table to disable_table" (CON-6776-2)
+# Intent from: merge message + diff (--disable-tables -> --disable_tables). kubequery only knows the underscore
+# spelling, so #40 silently disabled nothing.
+pr: 41
+jira: CON-6776
+type: bugfix
+title: "kubequery flag is spelled --disable_tables (underscore), so OpenShift tables are really switched off"
+charts: [kubequery]
+feature: kubequery.disable-tables
+values_keys:
+  kubequery:
+    - disableTables[]
+expected_behavior:
+  positive:
+    - "cloudProvider Openshift -> flags contain --disable_tables=kubernetes_crds (underscore)"
+  negative:
+    - "flags never contain the wrong spelling --disable-tables (hyphen)"
+    - "before the fix the flag was --disable-tables; a test matching --disable_tables= fails on the old template"
+  edge:
+    - "OpenShift customer profile -> --disable_tables flag with underscore"

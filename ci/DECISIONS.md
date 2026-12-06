@@ -106,6 +106,7 @@ Test-writing rules (apply to all future and generated tests):
 | 8 | kubequery | NOTES.txt prints admission controllers "Enabled" when Protect is off (webhooks are not created) | Customer believes images are being checked when they are not | Medium |
 | 9 | both | OpenShift `SecurityContextConstraints` leaves out `priority`, `defaultAddCapabilities`, `requiredDropCapabilities` (required in OpenShift's own CRD, openshift/api). Found by schema check (B4) 2026-11-27; listed in `ci/schemas/known-failures.yaml` | Install on OpenShift 4 likely fails with "Required value" – needs confirming on a real OpenShift cluster | High (if confirmed) |
 | 10 | kubequery | The 19 default `ComplianceRule` objects get no `commonLabels`/`commonAnnotations` (values.yaml says they go on "all created resources"). Found in D2 2026-12-04; skipped test in `known_bugs_test.yaml` | Policy tools requiring labels flag/block the rules; label-based cleanup misses them | Low |
+| 11 | kubequery | Secret `webhook-server-tls` (every install), both `ValidatingWebhookConfiguration`s and the Gatekeeper `ConstraintTemplate` CRD get no `commonLabels`/`commonAnnotations` (values.yaml: "all created resources"; PR #48 never touched `validating-webhooks.yaml` or the CRD template). Found in D5 batch 4 2026-12-06; 3 skipped tests in `known_bugs_test.yaml` (one also needs Bug #5 fixed), each checked both ways (fail today, pass on a fixed copy) | Same as #10: policy tools flag/block them, label-based cleanup misses them | Low |
 
 ### Other observations (questions for chart owners, no test yet)
 - k8sosquery on OpenShift: if a customer sets `tolerations: []`, the OpenShift infra toleration is also dropped.
@@ -120,6 +121,9 @@ Test-writing rules (apply to all future and generated tests):
 - kubequery GOMEMLIMIT/GOGC (#37) are only set when the image tag starts with a plain `X.Y.Z` number: tags `latest`, `v5.2.6`, no tag, or a digest (`@sha256:...`) get NO Go memory settings and no warning. Intent ("version >= 5.0.6") does not say what to do then – question for chart owners. Found in D5 batch 3 (2026-12-06). (Registry with a port is Bug #3.)
 - kubequery on OpenShift with `disableTables: []` renders an empty `--disable_tables=` flag instead of leaving it out. Effect on kubequery unknown. Found in D5 batch 3.
 - kubequery `--disable_tables` needs `cloudProvider: Openshift` in exactly that case; `openshift` / `OpenShift` still get `--cloud_provider=...` but keep the kubernetes_crds table on (same exact-case pattern as IRSA/EKS). Found in D5 batch 3.
+- k8sosquery `daemonset.dnsPolicy` and `daemonset.protectInspector.minImageVersion` are used by the templates (and tested) but NOT declared in values.yaml / gke-values.yaml – customers cannot discover them. Found by the spec check in D5 batches 5/6 (2026-12-06).
+- kubequery ClusterRole: `get`/`list` on ALL resources cluster-wide (includes Secrets) and create/update/patch on CRDs, Gatekeeper constraint templates/constraints, Uptycs rules and compliance rules even when Protect is off; no `delete` anywhere. Question for chart owners (least privilege). The exact rule list is now guarded by a unit test – any RBAC change turns it red for review. Found in D5 final batch.
+- A Step-4 test claimed "commonLabels + commonAnnotations -> present on every kubequery resource" but listed only 7 templates; renamed to what it checks (Bug #11 covers the rest). A Step-4 comment called the ClusterRole "read-only inventory" – corrected.
 
 ## Snapshots (Step 5)
 
@@ -274,3 +278,37 @@ Batch 3 (PRs #30 #31 #33 #34 #35 #36 #37 #38), 2026-12-06:
 - Already covered, no new test: #34 / #36 GKE Autopilot (`gke_test` `[gke-autopilot]`, Protect sidecar off in `protect_inspector_test`) – `isGKEAutopilot` lives only in gke-values.yaml, so the specs have no keys; #35 cloud provider flag + pod label; rest of #31 (generated name, placeholder, NOTES) and #37 (version boundaries).
 - Customer edge cases probed: Bug #3 re-confirmed (port in registry -> no GOMEMLIMIT); 3 new observations (tags without a plain version, empty `disableTables`, lower-case `openshift`) – see "Other observations", no tests until the intent is decided.
 - Totals: unit 173 (3 skip) + 130 (7 skip); Jenkins expected 407 tests / 14 skipped.
+
+Batches 4–6 + final batch, 2026-12-06 (user: write all remaining batches in one go, then one Jenkins run). Every PR merged
+to main now has a spec (53 specs = 57 PRs minus #2 #3 #17 #51, which are not features).
+- Batch 4 (#39 #40 #41 #42 #43 #44 #46 #48): generated + reviewed pr44_create-nginx-secret (2+2), pr46_compliance-tag (2),
+  pr48_common-metadata (20 k8sosquery – every object in 5 profiles incl. AllowlistSynchronizer, node-group DaemonSets, SCC;
+  16 kubequery – 2 removed because they hit Bugs #4/#5). Hand: kubequery pod still mounts the customer's nginx-secret with
+  createNginxSecret=false; flag never spelled --disable-tables (#41). New Bug #11. #39/#40/#42 already covered.
+- Batch 5 (#49 #50 #52 #54 #55 #58 #59): generated pr49_affinity, pr50_update-strategy, pr52_pod-annotations (6 each, incl.
+  node-group profiles), pr54_probes (18), pr58_node-groups (4). Hand: gke-values + affinity; podAnnotations vs
+  commonAnnotations kept apart; probe shell command with '||' exact; httpGet/tcpSocket probes passed through;
+  requests: null removes requests (both charts); kubequery ephemeral-storage; group ConfigMap keeps the shared flags.
+  Spec corrected in review: leaving out `requests` keeps the chart defaults (values merge) – only `requests: null` removes them.
+- Batch 6 (#61 #62 #64): generated pr62_node-groups-disable-default (2), pr64_protect-inspector (2). Hand: custom osquery
+  command/args + sidecar + node groups -> sidecar keeps /usr/bin/protect-insp.
+- Final batch (#1 #13 #14 #20 #24 #25 #26 #27 #32, no values keys): exact osquery flag values (config_refresh=60,
+  try_audit_based_events_first=false, ignore_network_home_directories=true) for values.yaml, gke-values.yaml and group
+  ConfigMaps; resnotpresentcheck is boolean true on the 5 rules (no-psp, network-policy, resource-quota, limitrange, rbac);
+  versions 6.0.0.0 and 5.12.10.0 -> new cert path; exact kubequery ClusterRole rules. Spec claim corrected in review:
+  the ClusterRole is NOT read-only (see observation).
+- Catalog gaps closed (offline-testable): osquery flag values, ClusterRole rules, PR #60 hostPath `type` (default + group
+  DaemonSet), kubequery terminationGracePeriodSeconds, exact --gatekeeper_audit_interval value. Remaining gaps are
+  cluster-only (Phase E) or known bugs – listed by name in the catalog.
+- Generator fixes (each with a test in generate-tests_test.sh that fails on the old code – 21 tests now):
+  (1) a value that REMOVES an object is named "-> NOT created: ..." / "-> still created: ..." (was "rendered in");
+  (2) a self-check failure caused by a duplicate YAML key in the chart output says "CHART bug, not a generator bug";
+  (3) when the chart refuses the key's default in a profile on purpose (`fail` message) it is a WARNING
+      ("cover it with a failedTemplate test"), not an ERROR that failed the whole run.
+- 19/19 deliberate chart breaks caught by the new hand tests (flags, version compare, hostPath, probes, annotations,
+  sidecar command, group flags, RBAC delete, grace period, audit interval, resources, resnotpresentcheck, nginx mount,
+  disable_tables spelling/cloud).
+- Consequence for chart branches (C2): a change to an EXISTING value (e.g. grace 10->30) now fails a unit test that names
+  it, not only the snapshots – QA confirms it against the PR's spec and updates the test with the reason. Only brand-new
+  output (new feature) is snapshot-only (yellow). use-chart-branch_test.sh e2e split into these two cases.
+- Totals: unit 251 (3 skip) + 160 (10 skip); Jenkins expected 515 tests / 17 skipped.

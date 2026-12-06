@@ -63,6 +63,7 @@ features:
     prs: [1, 43, 44]
     tests:
       - {file: config_secrets_test.yaml, match: "[secrets]"}
+      - {file: pr44_create-nginx-secret_test.yaml, match: "[gen pr-44]"}
     profiles: [default, openshift]
     gaps: []
 
@@ -73,9 +74,10 @@ features:
     prs: [13, 14, 24, 26]
     tests:
       - {file: config_secrets_test.yaml, match: "has osquery.flags"}
+      - {file: config_secrets_test.yaml, match: "config_refresh=60"}
+      - {file: gke_test.yaml, match: "config_refresh=60"}
     profiles: [default]
-    gaps:
-      - "Unit test only checks that osquery.flags exists; the three flag values are only seen in snapshots"
+    gaps: []
 
   - id: k8sosquery.tags
     chart: k8sosquery
@@ -129,6 +131,7 @@ features:
     tests:
       - {file: daemonset_test.yaml, match: "[probes]"}
       - {file: pr6_probes_test.yaml, match: "[gen pr-6]"}
+      - {file: pr54_probes_test.yaml, match: "[gen pr-54]"}
     profiles: [default]
     gaps: []
 
@@ -139,6 +142,7 @@ features:
     prs: [61]
     tests:
       - {file: daemonset_test.yaml, match: "[command]"}
+      - {file: protect_inspector_test.yaml, match: "custom osquery command/args"}
     profiles: []
     gaps: []
 
@@ -170,9 +174,9 @@ features:
     prs: [12, 60]
     tests:
       - {file: daemonset_test.yaml, match: "[volumes]"}
+      - {file: nodegroups_test.yaml, match: "DirectoryOrCreate"}
     profiles: [default, gke]
-    gaps:
-      - "PR #60: extra hostPath fields (e.g. type: Directory) are not checked by a unit test"
+    gaps: []
 
   - id: k8sosquery.dns-policy
     chart: k8sosquery
@@ -212,6 +216,7 @@ features:
     prs: [49]
     tests:
       - {file: scheduling_test.yaml, match: "[affinity]"}
+      - {file: pr49_affinity_test.yaml, match: "[gen pr-49]"}
     profiles: []
     gaps: []
 
@@ -222,6 +227,7 @@ features:
     prs: [50]
     tests:
       - {file: scheduling_test.yaml, match: "[updateStrategy]"}
+      - {file: pr50_update-strategy_test.yaml, match: "[gen pr-50]"}
     profiles: [nodegroups]
     gaps: []
 
@@ -232,6 +238,7 @@ features:
     prs: [52]
     tests:
       - {file: scheduling_test.yaml, match: "[podAnnotations]"}
+      - {file: pr52_pod-annotations_test.yaml, match: "[gen pr-52]"}
     profiles: [nodegroups]
     gaps: []
 
@@ -243,6 +250,8 @@ features:
     tests:
       - {file: nodegroups_test.yaml, match: "[nodegroups]"}
       - {file: nodegroups_test.yaml, match: "[nodegroups-error]"}
+      - {file: pr58_node-groups_test.yaml, match: "[gen pr-58]"}
+      - {file: pr62_node-groups-disable-default_test.yaml, match: "[gen pr-62]"}
     profiles: [nodegroups, nodegroups-no-default]
     gaps: []
 
@@ -297,6 +306,7 @@ features:
     prs: [48]
     tests:
       - {file: openshift_namespace_metadata_test.yaml, match: "[metadata]"}
+      - {file: pr48_common-metadata_test.yaml, match: "[gen pr-48]"}
     profiles: [default]
     gaps: []
 
@@ -307,6 +317,7 @@ features:
     prs: [64]
     tests:
       - {file: protect_inspector_test.yaml, match: "[protect]"}
+      - {file: pr64_protect-inspector_test.yaml, match: "[gen pr-64]"}
     profiles: [protect]
     gaps: []
 
@@ -328,9 +339,9 @@ features:
     prs: [1, 8, 19, 42]
     tests:
       - {file: deployment_test.yaml, match: "[basics]"}
+      - {file: deployment_test.yaml, match: "terminationGracePeriodSeconds"}
     profiles: [default, chart-defaults]
-    gaps:
-      - "terminationGracePeriodSeconds (fixed 10) has no unit test"
+    gaps: []
 
   - id: kubequery.image
     chart: kubequery
@@ -404,9 +415,9 @@ features:
     prs: [1]
     tests:
       - {file: config_irsa_secrets_test.yaml, match: "[flags] default"}
+      - {file: config_irsa_secrets_test.yaml, match: "gatekeeper_audit_interval=120"}
     profiles: [default]
-    gaps:
-      - "--gatekeeper_audit_interval value (PR #21) only seen in snapshots; it is written twice (observation)"
+    gaps: []
 
   - id: kubequery.compliance-tag
     chart: kubequery
@@ -415,6 +426,7 @@ features:
     prs: [46]
     tests:
       - {file: config_irsa_secrets_test.yaml, match: "complianceTag"}
+      - {file: pr46_compliance-tag_test.yaml, match: "[gen pr-46]"}
     profiles: [default]
     gaps: []
 
@@ -470,6 +482,7 @@ features:
     prs: [1, 43, 44]
     tests:
       - {file: config_irsa_secrets_test.yaml, match: "[secrets]"}
+      - {file: pr44_create-nginx-secret_test.yaml, match: "[gen pr-44]"}
     profiles: [default, openshift]
     gaps: []
 
@@ -486,14 +499,14 @@ features:
 
   - id: kubequery.rbac
     chart: kubequery
-    title: ClusterRole + binding so kubequery can read the cluster
+    title: ClusterRole + binding (read every resource; write only events, CRDs, Gatekeeper and Uptycs rules; no delete)
     values: []
     prs: [1]
     tests:
       - {file: config_irsa_secrets_test.yaml, match: "[rbac]"}
+      - {file: config_irsa_secrets_test.yaml, match: "exactly the reviewed rules"}
     profiles: [default]
-    gaps:
-      - "Which resources the ClusterRole allows is only seen in snapshots"
+    gaps: []
 
   - id: kubequery.audit-logs
     chart: kubequery
@@ -527,6 +540,7 @@ features:
     prs: [20, 25, 27]
     tests:
       - {file: compliance_rules_test.yaml, match: "[compliance]"}
+      - {file: compliance_rules_test.yaml, match: "resnotpresentcheck"}
     profiles: []
     gaps:
       - "Unit tests fake the CRD with kubernetesProvider; a real install (helm installs crds/ first, then lookup finds it) needs a cluster (Phase E)"
@@ -563,8 +577,11 @@ features:
     prs: [48]
     tests:
       - {file: openshift_namespace_metadata_test.yaml, match: "[metadata]"}
+      - {file: pr48_common-metadata_test.yaml, match: "[gen pr-48]"}
+      - {file: known_bugs_test.yaml, match: "webhook-server-tls"}
     profiles: [default]
-    gaps: []
+    gaps:
+      - "Bug #11: webhook-server-tls Secret, both ValidatingWebhookConfigurations and the Gatekeeper CRD get no common labels/annotations (3 skipped tests in known_bugs_test.yaml)"
 
   - id: kubequery.notes
     chart: kubequery

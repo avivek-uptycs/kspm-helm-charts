@@ -55,6 +55,26 @@ tests:
       - hasDocuments: {count: 0}
         template: templates/gke-ap-allowlist-synchronizer-crd.yaml
 
+  # Customer: GKE Standard, installs with gke-values.yaml and keeps osquery off Windows nodes with an affinity (PR #49 edge).
+  # Expect:   the affinity reaches the DaemonSet pod spec exactly as with values.yaml (gke-values.yaml declares the key too).
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs -f charts/k8sosquery/gke-values.yaml <common> --set-json 'daemonset.affinity={"nodeAffinity":{"requiredDuringSchedulingIgnoredDuringExecution":{"nodeSelectorTerms":[{"matchExpressions":[{"key":"kubernetes.io/os","operator":"In","values":["linux"]}]}]}}}' --show-only templates/daemonset.yaml
+  - it: "[gke] gke-values.yaml + Linux-only affinity -> DaemonSet pod spec has that affinity"
+    template: templates/daemonset.yaml
+    set:
+      daemonset.affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions: [{key: kubernetes.io/os, operator: In, values: [linux]}]
+    asserts:
+      - equal:
+          path: spec.template.spec.affinity
+          value:
+            nodeAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                nodeSelectorTerms:
+                  - matchExpressions: [{key: kubernetes.io/os, operator: In, values: [linux]}]
+
   # Customer: GKE Autopilot cluster (isGKEAutopilot: true).
   # Expect:   AllowlistSynchronizer for the Uptycs runtime sensor, created as a pre-install/pre-upgrade
   #           hook so it exists BEFORE the DaemonSet (Autopilot rejects the DaemonSet otherwise).
@@ -100,3 +120,14 @@ tests:
     values: [../values.yaml]
     asserts:
       - hasDocuments: {count: 0}
+
+  # Customer: GKE install with gke-values.yaml (PRs #14, #24, #26 – flags are shared with values.yaml installs).
+  # Expect:   same fixed flag values as with values.yaml: config_refresh=60, try_audit_based_events_first=false,
+  #           ignore_network_home_directories=true.
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs -f charts/k8sosquery/gke-values.yaml <common> --show-only templates/configmap.yaml
+  - it: "[gke] gke-values.yaml -> osquery flags config_refresh=60, try_audit_based_events_first=false, ignore_network_home_directories=true"
+    template: templates/configmap.yaml
+    asserts:
+      - matchRegex: {path: "data[\"osquery.flags\"]", pattern: "(?m)^ *--config_refresh=60$"}
+      - matchRegex: {path: "data[\"osquery.flags\"]", pattern: "(?m)^ *--try_audit_based_events_first=false$"}
+      - matchRegex: {path: "data[\"osquery.flags\"]", pattern: "(?m)^ *--ignore_network_home_directories=true$"}

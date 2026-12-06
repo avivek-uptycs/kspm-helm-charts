@@ -1,0 +1,323 @@
+# =============================================================================
+# GENERATED DRAFT by ci/scripts/generate-tests.sh from ci/specs/pr-54.yaml (D4, rule-based) – bugfix: osquery startup, liveness and readiness probes are rendered exactly as the customer writes them
+#
+# Each values key of the spec was set to a generated value (gen-marker-<n>, the opposite true/false,
+# +1, or {gen-marker-<n>: gen-marker-<n>}) and the chart output compared with the key at its chart
+# default, per values profile. Only profiles where the key shows up somewhere NEW get tests.
+#
+# REVIEWED 2026-12-06 (D5 backfill) against ci/specs/pr-54.yaml – merged PR, runs on every build.
+# Review checklist that was used:
+#   1. Every '-> rendered in ...' place is what expected_behavior says (positive / edge).
+#   2. Every 'left at chart default' test matches expected_behavior.negative.
+#   3. Spec lines no generated test covers -> write those tests by hand (see WARNINGs of the run).
+# Run:  docker run --rm -v "$PWD":/workspace bparekhuptycs/kspm:helm-ci-tools-1.0 helm unittest -f 'tests/pr54_probes_test.yaml' charts/k8sosquery
+# =============================================================================
+suite: "k8sosquery | generated pr-54: osquery startup, liveness and readiness probes are rendered exactly as the customer writes them"
+release: {name: k8sosquery}
+tests:
+  # Customer: sets daemonset.containers.startupProbe (generated value {"gen-marker-1": "gen-marker-1"}) on top of profile default.
+  #   Expect:   the value reaches DaemonSet uptycs-osquery – as the spec says (review: matches expected_behavior.positive?).
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs -f charts/k8sosquery/values.yaml -f ci/values-profiles/k8sosquery/default.yaml  --set-json 'daemonset.containers.startupProbe={"gen-marker-1": "gen-marker-1"}'
+  - it: "[gen pr-54] daemonset.containers.startupProbe set (profile default) -> rendered in DaemonSet uptycs-osquery"
+    templates: [templates/daemonset.yaml]
+    release: {namespace: uptycs}
+    values: [../../../ci/values-profiles/k8sosquery/default.yaml]
+    set:
+      daemonset.containers.startupProbe: {"gen-marker-1": "gen-marker-1"}
+    asserts:
+      - equal: {path: "spec.template.spec.containers[0].startupProbe[\"gen-marker-1\"]", value: "gen-marker-1"}
+        template: templates/daemonset.yaml
+        documentSelector: {path: metadata.name, value: "uptycs-osquery"}
+
+  # Customer: does not set daemonset.containers.startupProbe (chart default {}) on top of profile default.
+  #   Expect:   nothing from the set-case appears – same output as before the PR (review: matches expected_behavior.negative?).
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs -f charts/k8sosquery/values.yaml -f ci/values-profiles/k8sosquery/default.yaml  --set-json 'daemonset.containers.startupProbe={}'
+  - it: "[gen pr-54] daemonset.containers.startupProbe left at chart default {} (profile default) -> generated value not rendered in DaemonSet uptycs-osquery"
+    templates: [templates/daemonset.yaml]
+    release: {namespace: uptycs}
+    values: [../../../ci/values-profiles/k8sosquery/default.yaml]
+    set:
+      daemonset.containers.startupProbe: {}
+    asserts:
+      - notExists: {path: "spec.template.spec.containers[0].startupProbe[\"gen-marker-1\"]"}
+        template: templates/daemonset.yaml
+        documentSelector: {path: metadata.name, value: "uptycs-osquery"}
+
+  # Customer: sets daemonset.containers.startupProbe (generated value {"gen-marker-1": "gen-marker-1"}) on top of profile nodegroups.
+  #   Expect:   the value reaches DaemonSet uptycs-osquery, DaemonSet uptycs-osquery-large, DaemonSet uptycs-osquery-medium – as the spec says (review: matches expected_behavior.positive?).
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs -f charts/k8sosquery/values.yaml -f ci/values-profiles/k8sosquery/nodegroups.yaml  --set-json 'daemonset.containers.startupProbe={"gen-marker-1": "gen-marker-1"}'
+  - it: "[gen pr-54] daemonset.containers.startupProbe set (profile nodegroups) -> rendered in DaemonSet uptycs-osquery, DaemonSet uptycs-osquery-large, DaemonSet uptycs-osquery-medium"
+    templates: [templates/daemonset-nodegroups.yaml, templates/daemonset.yaml]
+    release: {namespace: uptycs}
+    values: [../../../ci/values-profiles/k8sosquery/nodegroups.yaml]
+    set:
+      daemonset.containers.startupProbe: {"gen-marker-1": "gen-marker-1"}
+    asserts:
+      - equal: {path: "spec.template.spec.containers[0].startupProbe[\"gen-marker-1\"]", value: "gen-marker-1"}
+        template: templates/daemonset-nodegroups.yaml
+        documentSelector: {path: metadata.name, value: "uptycs-osquery-large"}
+      - equal: {path: "spec.template.spec.containers[0].startupProbe[\"gen-marker-1\"]", value: "gen-marker-1"}
+        template: templates/daemonset-nodegroups.yaml
+        documentSelector: {path: metadata.name, value: "uptycs-osquery-medium"}
+      - equal: {path: "spec.template.spec.containers[0].startupProbe[\"gen-marker-1\"]", value: "gen-marker-1"}
+        template: templates/daemonset.yaml
+        documentSelector: {path: metadata.name, value: "uptycs-osquery"}
+
+  # Customer: does not set daemonset.containers.startupProbe (chart default {}) on top of profile nodegroups.
+  #   Expect:   nothing from the set-case appears – same output as before the PR (review: matches expected_behavior.negative?).
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs -f charts/k8sosquery/values.yaml -f ci/values-profiles/k8sosquery/nodegroups.yaml  --set-json 'daemonset.containers.startupProbe={}'
+  - it: "[gen pr-54] daemonset.containers.startupProbe left at chart default {} (profile nodegroups) -> generated value not rendered in DaemonSet uptycs-osquery, DaemonSet uptycs-osquery-large, DaemonSet uptycs-osquery-medium"
+    templates: [templates/daemonset-nodegroups.yaml, templates/daemonset.yaml]
+    release: {namespace: uptycs}
+    values: [../../../ci/values-profiles/k8sosquery/nodegroups.yaml]
+    set:
+      daemonset.containers.startupProbe: {}
+    asserts:
+      - notExists: {path: "spec.template.spec.containers[0].startupProbe[\"gen-marker-1\"]"}
+        template: templates/daemonset-nodegroups.yaml
+        documentSelector: {path: metadata.name, value: "uptycs-osquery-large"}
+      - notExists: {path: "spec.template.spec.containers[0].startupProbe[\"gen-marker-1\"]"}
+        template: templates/daemonset-nodegroups.yaml
+        documentSelector: {path: metadata.name, value: "uptycs-osquery-medium"}
+      - notExists: {path: "spec.template.spec.containers[0].startupProbe[\"gen-marker-1\"]"}
+        template: templates/daemonset.yaml
+        documentSelector: {path: metadata.name, value: "uptycs-osquery"}
+
+  # Customer: sets daemonset.containers.startupProbe (generated value {"gen-marker-1": "gen-marker-1"}) on top of profile nodegroups-no-default.
+  #   Expect:   the value reaches DaemonSet uptycs-osquery-catchall, DaemonSet uptycs-osquery-large – as the spec says (review: matches expected_behavior.positive?).
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs -f charts/k8sosquery/values.yaml -f ci/values-profiles/k8sosquery/nodegroups-no-default.yaml  --set-json 'daemonset.containers.startupProbe={"gen-marker-1": "gen-marker-1"}'
+  - it: "[gen pr-54] daemonset.containers.startupProbe set (profile nodegroups-no-default) -> rendered in DaemonSet uptycs-osquery-catchall, DaemonSet uptycs-osquery-large"
+    templates: [templates/daemonset-nodegroups.yaml]
+    release: {namespace: uptycs}
+    values: [../../../ci/values-profiles/k8sosquery/nodegroups-no-default.yaml]
+    set:
+      daemonset.containers.startupProbe: {"gen-marker-1": "gen-marker-1"}
+    asserts:
+      - equal: {path: "spec.template.spec.containers[0].startupProbe[\"gen-marker-1\"]", value: "gen-marker-1"}
+        template: templates/daemonset-nodegroups.yaml
+        documentSelector: {path: metadata.name, value: "uptycs-osquery-catchall"}
+      - equal: {path: "spec.template.spec.containers[0].startupProbe[\"gen-marker-1\"]", value: "gen-marker-1"}
+        template: templates/daemonset-nodegroups.yaml
+        documentSelector: {path: metadata.name, value: "uptycs-osquery-large"}
+
+  # Customer: does not set daemonset.containers.startupProbe (chart default {}) on top of profile nodegroups-no-default.
+  #   Expect:   nothing from the set-case appears – same output as before the PR (review: matches expected_behavior.negative?).
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs -f charts/k8sosquery/values.yaml -f ci/values-profiles/k8sosquery/nodegroups-no-default.yaml  --set-json 'daemonset.containers.startupProbe={}'
+  - it: "[gen pr-54] daemonset.containers.startupProbe left at chart default {} (profile nodegroups-no-default) -> generated value not rendered in DaemonSet uptycs-osquery-catchall, DaemonSet uptycs-osquery-large"
+    templates: [templates/daemonset-nodegroups.yaml]
+    release: {namespace: uptycs}
+    values: [../../../ci/values-profiles/k8sosquery/nodegroups-no-default.yaml]
+    set:
+      daemonset.containers.startupProbe: {}
+    asserts:
+      - notExists: {path: "spec.template.spec.containers[0].startupProbe[\"gen-marker-1\"]"}
+        template: templates/daemonset-nodegroups.yaml
+        documentSelector: {path: metadata.name, value: "uptycs-osquery-catchall"}
+      - notExists: {path: "spec.template.spec.containers[0].startupProbe[\"gen-marker-1\"]"}
+        template: templates/daemonset-nodegroups.yaml
+        documentSelector: {path: metadata.name, value: "uptycs-osquery-large"}
+
+  # Customer: sets daemonset.containers.livenessProbe (generated value {"gen-marker-2": "gen-marker-2"}) on top of profile default.
+  #   Expect:   the value reaches DaemonSet uptycs-osquery – as the spec says (review: matches expected_behavior.positive?).
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs -f charts/k8sosquery/values.yaml -f ci/values-profiles/k8sosquery/default.yaml  --set-json 'daemonset.containers.livenessProbe={"gen-marker-2": "gen-marker-2"}'
+  - it: "[gen pr-54] daemonset.containers.livenessProbe set (profile default) -> rendered in DaemonSet uptycs-osquery"
+    templates: [templates/daemonset.yaml]
+    release: {namespace: uptycs}
+    values: [../../../ci/values-profiles/k8sosquery/default.yaml]
+    set:
+      daemonset.containers.livenessProbe: {"gen-marker-2": "gen-marker-2"}
+    asserts:
+      - equal: {path: "spec.template.spec.containers[0].livenessProbe[\"gen-marker-2\"]", value: "gen-marker-2"}
+        template: templates/daemonset.yaml
+        documentSelector: {path: metadata.name, value: "uptycs-osquery"}
+
+  # Customer: does not set daemonset.containers.livenessProbe (chart default {}) on top of profile default.
+  #   Expect:   nothing from the set-case appears – same output as before the PR (review: matches expected_behavior.negative?).
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs -f charts/k8sosquery/values.yaml -f ci/values-profiles/k8sosquery/default.yaml  --set-json 'daemonset.containers.livenessProbe={}'
+  - it: "[gen pr-54] daemonset.containers.livenessProbe left at chart default {} (profile default) -> generated value not rendered in DaemonSet uptycs-osquery"
+    templates: [templates/daemonset.yaml]
+    release: {namespace: uptycs}
+    values: [../../../ci/values-profiles/k8sosquery/default.yaml]
+    set:
+      daemonset.containers.livenessProbe: {}
+    asserts:
+      - notExists: {path: "spec.template.spec.containers[0].livenessProbe[\"gen-marker-2\"]"}
+        template: templates/daemonset.yaml
+        documentSelector: {path: metadata.name, value: "uptycs-osquery"}
+
+  # Customer: sets daemonset.containers.livenessProbe (generated value {"gen-marker-2": "gen-marker-2"}) on top of profile nodegroups.
+  #   Expect:   the value reaches DaemonSet uptycs-osquery, DaemonSet uptycs-osquery-large, DaemonSet uptycs-osquery-medium – as the spec says (review: matches expected_behavior.positive?).
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs -f charts/k8sosquery/values.yaml -f ci/values-profiles/k8sosquery/nodegroups.yaml  --set-json 'daemonset.containers.livenessProbe={"gen-marker-2": "gen-marker-2"}'
+  - it: "[gen pr-54] daemonset.containers.livenessProbe set (profile nodegroups) -> rendered in DaemonSet uptycs-osquery, DaemonSet uptycs-osquery-large, DaemonSet uptycs-osquery-medium"
+    templates: [templates/daemonset-nodegroups.yaml, templates/daemonset.yaml]
+    release: {namespace: uptycs}
+    values: [../../../ci/values-profiles/k8sosquery/nodegroups.yaml]
+    set:
+      daemonset.containers.livenessProbe: {"gen-marker-2": "gen-marker-2"}
+    asserts:
+      - equal: {path: "spec.template.spec.containers[0].livenessProbe[\"gen-marker-2\"]", value: "gen-marker-2"}
+        template: templates/daemonset-nodegroups.yaml
+        documentSelector: {path: metadata.name, value: "uptycs-osquery-large"}
+      - equal: {path: "spec.template.spec.containers[0].livenessProbe[\"gen-marker-2\"]", value: "gen-marker-2"}
+        template: templates/daemonset-nodegroups.yaml
+        documentSelector: {path: metadata.name, value: "uptycs-osquery-medium"}
+      - equal: {path: "spec.template.spec.containers[0].livenessProbe[\"gen-marker-2\"]", value: "gen-marker-2"}
+        template: templates/daemonset.yaml
+        documentSelector: {path: metadata.name, value: "uptycs-osquery"}
+
+  # Customer: does not set daemonset.containers.livenessProbe (chart default {}) on top of profile nodegroups.
+  #   Expect:   nothing from the set-case appears – same output as before the PR (review: matches expected_behavior.negative?).
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs -f charts/k8sosquery/values.yaml -f ci/values-profiles/k8sosquery/nodegroups.yaml  --set-json 'daemonset.containers.livenessProbe={}'
+  - it: "[gen pr-54] daemonset.containers.livenessProbe left at chart default {} (profile nodegroups) -> generated value not rendered in DaemonSet uptycs-osquery, DaemonSet uptycs-osquery-large, DaemonSet uptycs-osquery-medium"
+    templates: [templates/daemonset-nodegroups.yaml, templates/daemonset.yaml]
+    release: {namespace: uptycs}
+    values: [../../../ci/values-profiles/k8sosquery/nodegroups.yaml]
+    set:
+      daemonset.containers.livenessProbe: {}
+    asserts:
+      - notExists: {path: "spec.template.spec.containers[0].livenessProbe[\"gen-marker-2\"]"}
+        template: templates/daemonset-nodegroups.yaml
+        documentSelector: {path: metadata.name, value: "uptycs-osquery-large"}
+      - notExists: {path: "spec.template.spec.containers[0].livenessProbe[\"gen-marker-2\"]"}
+        template: templates/daemonset-nodegroups.yaml
+        documentSelector: {path: metadata.name, value: "uptycs-osquery-medium"}
+      - notExists: {path: "spec.template.spec.containers[0].livenessProbe[\"gen-marker-2\"]"}
+        template: templates/daemonset.yaml
+        documentSelector: {path: metadata.name, value: "uptycs-osquery"}
+
+  # Customer: sets daemonset.containers.livenessProbe (generated value {"gen-marker-2": "gen-marker-2"}) on top of profile nodegroups-no-default.
+  #   Expect:   the value reaches DaemonSet uptycs-osquery-catchall, DaemonSet uptycs-osquery-large – as the spec says (review: matches expected_behavior.positive?).
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs -f charts/k8sosquery/values.yaml -f ci/values-profiles/k8sosquery/nodegroups-no-default.yaml  --set-json 'daemonset.containers.livenessProbe={"gen-marker-2": "gen-marker-2"}'
+  - it: "[gen pr-54] daemonset.containers.livenessProbe set (profile nodegroups-no-default) -> rendered in DaemonSet uptycs-osquery-catchall, DaemonSet uptycs-osquery-large"
+    templates: [templates/daemonset-nodegroups.yaml]
+    release: {namespace: uptycs}
+    values: [../../../ci/values-profiles/k8sosquery/nodegroups-no-default.yaml]
+    set:
+      daemonset.containers.livenessProbe: {"gen-marker-2": "gen-marker-2"}
+    asserts:
+      - equal: {path: "spec.template.spec.containers[0].livenessProbe[\"gen-marker-2\"]", value: "gen-marker-2"}
+        template: templates/daemonset-nodegroups.yaml
+        documentSelector: {path: metadata.name, value: "uptycs-osquery-catchall"}
+      - equal: {path: "spec.template.spec.containers[0].livenessProbe[\"gen-marker-2\"]", value: "gen-marker-2"}
+        template: templates/daemonset-nodegroups.yaml
+        documentSelector: {path: metadata.name, value: "uptycs-osquery-large"}
+
+  # Customer: does not set daemonset.containers.livenessProbe (chart default {}) on top of profile nodegroups-no-default.
+  #   Expect:   nothing from the set-case appears – same output as before the PR (review: matches expected_behavior.negative?).
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs -f charts/k8sosquery/values.yaml -f ci/values-profiles/k8sosquery/nodegroups-no-default.yaml  --set-json 'daemonset.containers.livenessProbe={}'
+  - it: "[gen pr-54] daemonset.containers.livenessProbe left at chart default {} (profile nodegroups-no-default) -> generated value not rendered in DaemonSet uptycs-osquery-catchall, DaemonSet uptycs-osquery-large"
+    templates: [templates/daemonset-nodegroups.yaml]
+    release: {namespace: uptycs}
+    values: [../../../ci/values-profiles/k8sosquery/nodegroups-no-default.yaml]
+    set:
+      daemonset.containers.livenessProbe: {}
+    asserts:
+      - notExists: {path: "spec.template.spec.containers[0].livenessProbe[\"gen-marker-2\"]"}
+        template: templates/daemonset-nodegroups.yaml
+        documentSelector: {path: metadata.name, value: "uptycs-osquery-catchall"}
+      - notExists: {path: "spec.template.spec.containers[0].livenessProbe[\"gen-marker-2\"]"}
+        template: templates/daemonset-nodegroups.yaml
+        documentSelector: {path: metadata.name, value: "uptycs-osquery-large"}
+
+  # Customer: sets daemonset.containers.readinessProbe (generated value {"gen-marker-3": "gen-marker-3"}) on top of profile default.
+  #   Expect:   the value reaches DaemonSet uptycs-osquery – as the spec says (review: matches expected_behavior.positive?).
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs -f charts/k8sosquery/values.yaml -f ci/values-profiles/k8sosquery/default.yaml  --set-json 'daemonset.containers.readinessProbe={"gen-marker-3": "gen-marker-3"}'
+  - it: "[gen pr-54] daemonset.containers.readinessProbe set (profile default) -> rendered in DaemonSet uptycs-osquery"
+    templates: [templates/daemonset.yaml]
+    release: {namespace: uptycs}
+    values: [../../../ci/values-profiles/k8sosquery/default.yaml]
+    set:
+      daemonset.containers.readinessProbe: {"gen-marker-3": "gen-marker-3"}
+    asserts:
+      - equal: {path: "spec.template.spec.containers[0].readinessProbe[\"gen-marker-3\"]", value: "gen-marker-3"}
+        template: templates/daemonset.yaml
+        documentSelector: {path: metadata.name, value: "uptycs-osquery"}
+
+  # Customer: does not set daemonset.containers.readinessProbe (chart default {}) on top of profile default.
+  #   Expect:   nothing from the set-case appears – same output as before the PR (review: matches expected_behavior.negative?).
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs -f charts/k8sosquery/values.yaml -f ci/values-profiles/k8sosquery/default.yaml  --set-json 'daemonset.containers.readinessProbe={}'
+  - it: "[gen pr-54] daemonset.containers.readinessProbe left at chart default {} (profile default) -> generated value not rendered in DaemonSet uptycs-osquery"
+    templates: [templates/daemonset.yaml]
+    release: {namespace: uptycs}
+    values: [../../../ci/values-profiles/k8sosquery/default.yaml]
+    set:
+      daemonset.containers.readinessProbe: {}
+    asserts:
+      - notExists: {path: "spec.template.spec.containers[0].readinessProbe[\"gen-marker-3\"]"}
+        template: templates/daemonset.yaml
+        documentSelector: {path: metadata.name, value: "uptycs-osquery"}
+
+  # Customer: sets daemonset.containers.readinessProbe (generated value {"gen-marker-3": "gen-marker-3"}) on top of profile nodegroups.
+  #   Expect:   the value reaches DaemonSet uptycs-osquery, DaemonSet uptycs-osquery-large, DaemonSet uptycs-osquery-medium – as the spec says (review: matches expected_behavior.positive?).
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs -f charts/k8sosquery/values.yaml -f ci/values-profiles/k8sosquery/nodegroups.yaml  --set-json 'daemonset.containers.readinessProbe={"gen-marker-3": "gen-marker-3"}'
+  - it: "[gen pr-54] daemonset.containers.readinessProbe set (profile nodegroups) -> rendered in DaemonSet uptycs-osquery, DaemonSet uptycs-osquery-large, DaemonSet uptycs-osquery-medium"
+    templates: [templates/daemonset-nodegroups.yaml, templates/daemonset.yaml]
+    release: {namespace: uptycs}
+    values: [../../../ci/values-profiles/k8sosquery/nodegroups.yaml]
+    set:
+      daemonset.containers.readinessProbe: {"gen-marker-3": "gen-marker-3"}
+    asserts:
+      - equal: {path: "spec.template.spec.containers[0].readinessProbe[\"gen-marker-3\"]", value: "gen-marker-3"}
+        template: templates/daemonset-nodegroups.yaml
+        documentSelector: {path: metadata.name, value: "uptycs-osquery-large"}
+      - equal: {path: "spec.template.spec.containers[0].readinessProbe[\"gen-marker-3\"]", value: "gen-marker-3"}
+        template: templates/daemonset-nodegroups.yaml
+        documentSelector: {path: metadata.name, value: "uptycs-osquery-medium"}
+      - equal: {path: "spec.template.spec.containers[0].readinessProbe[\"gen-marker-3\"]", value: "gen-marker-3"}
+        template: templates/daemonset.yaml
+        documentSelector: {path: metadata.name, value: "uptycs-osquery"}
+
+  # Customer: does not set daemonset.containers.readinessProbe (chart default {}) on top of profile nodegroups.
+  #   Expect:   nothing from the set-case appears – same output as before the PR (review: matches expected_behavior.negative?).
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs -f charts/k8sosquery/values.yaml -f ci/values-profiles/k8sosquery/nodegroups.yaml  --set-json 'daemonset.containers.readinessProbe={}'
+  - it: "[gen pr-54] daemonset.containers.readinessProbe left at chart default {} (profile nodegroups) -> generated value not rendered in DaemonSet uptycs-osquery, DaemonSet uptycs-osquery-large, DaemonSet uptycs-osquery-medium"
+    templates: [templates/daemonset-nodegroups.yaml, templates/daemonset.yaml]
+    release: {namespace: uptycs}
+    values: [../../../ci/values-profiles/k8sosquery/nodegroups.yaml]
+    set:
+      daemonset.containers.readinessProbe: {}
+    asserts:
+      - notExists: {path: "spec.template.spec.containers[0].readinessProbe[\"gen-marker-3\"]"}
+        template: templates/daemonset-nodegroups.yaml
+        documentSelector: {path: metadata.name, value: "uptycs-osquery-large"}
+      - notExists: {path: "spec.template.spec.containers[0].readinessProbe[\"gen-marker-3\"]"}
+        template: templates/daemonset-nodegroups.yaml
+        documentSelector: {path: metadata.name, value: "uptycs-osquery-medium"}
+      - notExists: {path: "spec.template.spec.containers[0].readinessProbe[\"gen-marker-3\"]"}
+        template: templates/daemonset.yaml
+        documentSelector: {path: metadata.name, value: "uptycs-osquery"}
+
+  # Customer: sets daemonset.containers.readinessProbe (generated value {"gen-marker-3": "gen-marker-3"}) on top of profile nodegroups-no-default.
+  #   Expect:   the value reaches DaemonSet uptycs-osquery-catchall, DaemonSet uptycs-osquery-large – as the spec says (review: matches expected_behavior.positive?).
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs -f charts/k8sosquery/values.yaml -f ci/values-profiles/k8sosquery/nodegroups-no-default.yaml  --set-json 'daemonset.containers.readinessProbe={"gen-marker-3": "gen-marker-3"}'
+  - it: "[gen pr-54] daemonset.containers.readinessProbe set (profile nodegroups-no-default) -> rendered in DaemonSet uptycs-osquery-catchall, DaemonSet uptycs-osquery-large"
+    templates: [templates/daemonset-nodegroups.yaml]
+    release: {namespace: uptycs}
+    values: [../../../ci/values-profiles/k8sosquery/nodegroups-no-default.yaml]
+    set:
+      daemonset.containers.readinessProbe: {"gen-marker-3": "gen-marker-3"}
+    asserts:
+      - equal: {path: "spec.template.spec.containers[0].readinessProbe[\"gen-marker-3\"]", value: "gen-marker-3"}
+        template: templates/daemonset-nodegroups.yaml
+        documentSelector: {path: metadata.name, value: "uptycs-osquery-catchall"}
+      - equal: {path: "spec.template.spec.containers[0].readinessProbe[\"gen-marker-3\"]", value: "gen-marker-3"}
+        template: templates/daemonset-nodegroups.yaml
+        documentSelector: {path: metadata.name, value: "uptycs-osquery-large"}
+
+  # Customer: does not set daemonset.containers.readinessProbe (chart default {}) on top of profile nodegroups-no-default.
+  #   Expect:   nothing from the set-case appears – same output as before the PR (review: matches expected_behavior.negative?).
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs -f charts/k8sosquery/values.yaml -f ci/values-profiles/k8sosquery/nodegroups-no-default.yaml  --set-json 'daemonset.containers.readinessProbe={}'
+  - it: "[gen pr-54] daemonset.containers.readinessProbe left at chart default {} (profile nodegroups-no-default) -> generated value not rendered in DaemonSet uptycs-osquery-catchall, DaemonSet uptycs-osquery-large"
+    templates: [templates/daemonset-nodegroups.yaml]
+    release: {namespace: uptycs}
+    values: [../../../ci/values-profiles/k8sosquery/nodegroups-no-default.yaml]
+    set:
+      daemonset.containers.readinessProbe: {}
+    asserts:
+      - notExists: {path: "spec.template.spec.containers[0].readinessProbe[\"gen-marker-3\"]"}
+        template: templates/daemonset-nodegroups.yaml
+        documentSelector: {path: metadata.name, value: "uptycs-osquery-catchall"}
+      - notExists: {path: "spec.template.spec.containers[0].readinessProbe[\"gen-marker-3\"]"}
+        template: templates/daemonset-nodegroups.yaml
+        documentSelector: {path: metadata.name, value: "uptycs-osquery-large"}
+

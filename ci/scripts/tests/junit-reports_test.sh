@@ -64,7 +64,7 @@ t() {
 # ================================================================ POSITIVE ===
 
 # Situation: clean run of all stages.
-# Expect:    6 valid reports, every check is a test case (3 lint, 173+130 unit, 15 snapshots, 30 schemas,
+# Expect:    6 valid reports, every check is a test case (3 lint, 251+160 unit, 15 snapshots, 30 schemas,
 #            56 catalog = 4 checks + 52 features), no failures; known bugs are SKIPPED (10 unit, 4 schema); a
 #            feature nothing tests would be SKIPPED in catalog (0 since D2) – not hidden, not failed.
 test_clean_run() {
@@ -75,17 +75,17 @@ test_clean_run() {
     valid_xml "$R/$f.xml"; want_count "$R/$f.xml" failures "<failure" 0
   done
   want_count $R/junit-lint.xml test-cases "<testcase" 3
-  want_count $R/junit-unit-k8sosquery.xml test-cases "<testcase" 173
-  want_count $R/junit-unit-kubequery.xml test-cases "<testcase" 130
+  want_count $R/junit-unit-k8sosquery.xml test-cases "<testcase" 251
+  want_count $R/junit-unit-kubequery.xml test-cases "<testcase" 160
   want_count $R/junit-snapshots.xml test-cases "<testcase" 15
   want_count $R/junit-schemas.xml test-cases "<testcase" 30
   want_count $R/junit-unit-k8sosquery.xml skipped "<skipped" 3
-  want_count $R/junit-unit-kubequery.xml skipped "<skipped" 7
+  want_count $R/junit-unit-kubequery.xml skipped "<skipped" 10
   want_count $R/junit-schemas.xml skipped "<skipped" 4
   want_count $R/junit-catalog.xml test-cases "<testcase" 56
   want_count $R/junit-catalog.xml skipped "<skipped" 0
 }
-t "[junit] clean run -> 6 valid reports, 407 test cases (3 lint, 303 unit, 15 snapshots, 30 schemas, 56 catalog), 0 failures, 14 skipped (14 known bugs)" \
+t "[junit] clean run -> 6 valid reports, 515 test cases (3 lint, 411 unit, 15 snapshots, 30 schemas, 56 catalog), 0 failures, 17 skipped (17 known bugs)" \
   "ci/scripts/pr-checks.sh all; ls ci-results/junit-*.xml" test_clean_run
 
 # Situation: OpenShift profiles hit known chart Bug 9 in the schema check.
@@ -224,8 +224,8 @@ test_unit_grouping() {
     bad=$(grep -o 'classname="[^"]*"' "$f" | grep -v "^classname=\"unit\.$c\.[^.\"]*\"$" | sort -u)
     [ -z "$bad" ] || fail_if "$f: classnames not in group unit.$c (or with an extra dot): $bad"
   done
-  want_count $R/junit-unit-k8sosquery.xml test-cases "<testcase" 173
-  want_count $R/junit-unit-kubequery.xml test-cases "<testcase" 130
+  want_count $R/junit-unit-k8sosquery.xml test-cases "<testcase" 251
+  want_count $R/junit-unit-kubequery.xml test-cases "<testcase" 160
   want_in $R/junit-unit-kubequery.xml 'classname="unit.kubequery.NOTES-txt after install"'
   want_in $R/junit-unit-kubequery.xml 'classname="unit.kubequery.Deployment basics"'
   want_in $R/junit-unit-k8sosquery.xml 'classname="unit.k8sosquery.KNOWN BUGS (skipped until fixed)"'

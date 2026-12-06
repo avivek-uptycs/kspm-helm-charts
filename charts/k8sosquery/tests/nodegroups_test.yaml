@@ -228,6 +228,31 @@ tests:
       - matchRegex: {path: "data[\"osquery.tags\"]", pattern: "^team/large"}
       - matchRegex: {path: "data[\"osquery.local_proxy\"]", pattern: "^shared-proxy.svc"}
 
+  # Customer: tries to change osquery flags for one group (configmap.flags in the group – not supported) (PR #59 edge).
+  # Expect:   the group ConfigMap still has the shared osquery.flags block (same flags as the default ConfigMap) and
+  #           the unsupported value is ignored – values.yaml: "osquery.flags ... cannot be overridden per group".
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs --set daemonset.nodeGroups.enabled=true --set-json 'daemonset.nodeGroups.groups=[{"name":"large","nodeSelector":{"node-type":"large"},"configmap":{"tags":"team/large","flags":"--my_flag=1"}}]' --show-only templates/configmap.yaml
+  - it: "[nodegroups] group ConfigMap -> same shared osquery.flags as the default ConfigMap, per-group flags ignored"
+    template: templates/configmap.yaml
+    set:
+      daemonset.nodeGroups.enabled: true
+      daemonset.nodeGroups.groups:
+        - {name: large, nodeSelector: {node-type: large}, configmap: {tags: team/large, flags: "--my_flag=1"}}
+    asserts:
+      - hasDocuments: {count: 2}
+      - matchRegex: {path: "data[\"osquery.flags\"]", pattern: "--enable_dns_lookups=true"}
+        documentIndex: 1
+      - matchRegex: {path: "data[\"osquery.flags\"]", pattern: "--enable_dns_lookups=true"}
+        documentIndex: 0
+      - notMatchRegex: {path: "data[\"osquery.flags\"]", pattern: "my_flag"}
+        documentIndex: 1
+      - matchRegex: {path: "data[\"osquery.flags\"]", pattern: "(?m)^ *--config_refresh=60$"}
+        documentIndex: 1
+      - matchRegex: {path: "data[\"osquery.flags\"]", pattern: "(?m)^ *--try_audit_based_events_first=false$"}
+        documentIndex: 1
+      - matchRegex: {path: "data[\"osquery.flags\"]", pattern: "(?m)^ *--ignore_network_home_directories=true$"}
+        documentIndex: 1
+
   # Customer: group without its own configmap section.
   # Expect:   NO extra ConfigMap; the group DaemonSet mounts the shared uptycs-config.
   # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs --set daemonset.nodeGroups.enabled=true --set-json 'daemonset.nodeGroups.groups=[{"name":"large","nodeSelector":{"node-type":"large"}}]'
@@ -445,3 +470,19 @@ tests:
       daemonset.nodeGroups.groups: [{name: large, nodeSelector: {node-type: large}}]
     asserts:
       - failedTemplate: {errorPattern: "maxSurge must be 0 with node groups, got 1"}
+
+  # Customer: wants osquery's log directory created on the node if missing: hostPath type DirectoryOrCreate (PR #60).
+  # Expect:   the whole hostPath map is passed through – path AND type – in the default and every group DaemonSet;
+  #           before the fix only path was kept and the pod failed when the directory did not exist.
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs --set-json 'daemonset.volumes=[{"name":"host","hostPath":{"path":"/"}},{"name":"logs","hostPath":{"path":"/var/log/uptycs-osquery","type":"DirectoryOrCreate"}}]' --show-only templates/daemonset.yaml
+  - it: "[volumes] hostPath with type DirectoryOrCreate -> volume keeps path and type (default + group DaemonSet)"
+    templates: [templates/daemonset.yaml, templates/daemonset-nodegroups.yaml]
+    set:
+      daemonset.volumes:
+        - {name: host, hostPath: {path: /}}
+        - {name: logs, hostPath: {path: /var/log/uptycs-osquery, type: DirectoryOrCreate}}
+      daemonset.nodeGroups.enabled: true
+      daemonset.nodeGroups.groups: [{name: large, nodeSelector: {node-type: large}}]
+    asserts:
+      - contains: {path: spec.template.spec.volumes, content: {name: logs, hostPath: {path: /var/log/uptycs-osquery, type: DirectoryOrCreate}}}
+      - contains: {path: spec.template.spec.volumes, content: {name: host, hostPath: {path: /}}}

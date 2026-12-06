@@ -127,3 +127,15 @@ tests:
       daemonset.podAnnotations: {sidecar.istio.io/inject: "false"}
     asserts:
       - equal: {path: "spec.template.metadata.annotations[\"sidecar.istio.io/inject\"]", value: "false"}
+
+  # Customer: needs pod annotations (Istio off) AND company annotations on every object (PR #52 edge).
+  # Expect:   podAnnotations go on the pod template; commonAnnotations go on the DaemonSet object – they do not mix,
+  #           so mesh/reload tools only see the pod annotations they expect.
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs --set daemonset.podAnnotations.sidecar\.istio\.io/inject=false --set commonAnnotations.owner=secops --show-only templates/daemonset.yaml
+  - it: "[podAnnotations] podAnnotations + commonAnnotations -> pod template gets only podAnnotations, DaemonSet object only commonAnnotations"
+    set:
+      daemonset.podAnnotations: {sidecar.istio.io/inject: "false"}
+      commonAnnotations: {owner: secops}
+    asserts:
+      - equal: {path: spec.template.metadata.annotations, value: {sidecar.istio.io/inject: "false"}}
+      - equal: {path: metadata.annotations, value: {owner: secops}}
