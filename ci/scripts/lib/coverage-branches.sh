@@ -184,7 +184,7 @@ branches_main() {
       nbl=$((nbl + 1))
       [ "$seen" = - ] && seen=""; [ "$miss" = - ] && miss=""; [ "$by" = - ] && by=""; [ "$helper" = - ] && helper=""
       item="$file:$ln $cond"
-      exc=$(awk -F'|' -v c="$chart" -v f="$file" -v k="$cond" '$1=="branches" && $2==c && $3==(f ": " k) {r=$5; for (i=6;i<=NF;i++) r=r "|" $i; print $4 ": " r; exit}' "$EXC")
+      exc=$(awk -F"$US" -v c="$chart" -v f="$file" -v k="$cond" '$1=="branches" && $2==c && $3==(f ": " k) {print $4 ": " $5; exit}' "$EXC")
       local dead=0
       [ -n "$helper" ] && ! grep -qxF "$helper" "$W/live.txt" && dead=1
       if [ "$dead" = 1 ] && [ -z "$exc" ]; then

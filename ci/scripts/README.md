@@ -11,13 +11,14 @@ docker run --rm -u $(id -u):$(id -g) -v $PWD:/workspace bparekhuptycs/kspm:helm-
 | `render-profiles.sh <dir>` | Renders every profile in `ci/values-profiles/profiles.yaml` to `<dir>/<chart>/<profile>.yaml` (random webhook certs masked) | 5 |
 | `check-snapshots.sh` | Fails if any chart output differs from `charts/<chart>/tests/snapshots/<profile>.yaml`; shows the resource and field that changed | 5 |
 | `check-snapshots.sh --update` | Rewrites the snapshots after an **intended** change; commit them with the chart change | 5 |
-| `pr-checks.sh all\|spec\|lint\|unit\|snapshots\|schemas\|catalog\|coverage` | The PR checks. Jenkins runs one stage at a time; `all` runs every stage, keeps going after a failure and prints a summary. Logs in `ci-results/<stage>.log` | C1 |
+| `pr-checks.sh all\|spec\|lint\|unit\|snapshots\|schemas\|catalog\|coverage\|mutation` | The PR checks. Jenkins runs one stage at a time; `all` runs every stage, keeps going after a failure and prints a summary. Logs in `ci-results/<stage>.log` | C1 |
 | `use-chart-branch.sh <repo> <branch>` | Puts the charts of a developer branch, combined with the latest main of that repo, into the workspace (our tests stay). Fails if the branch conflicts with main (developer must pull main). Nothing is committed or pushed | C2 |
 | `check-spec.sh ci/specs/pr-<N>.yaml` | Checks a PR spec is complete: fields, catalog id, values keys exist in the charts under test, positive/negative/edge lines per type, no placeholders. Rejects, never fills in. Stage `spec` (only with `SPEC_FILE`) | D3 |
 | `generate-tests.sh [--force] ci/specs/pr-<N>.yaml` | D4 rule-based generator: per values key and profile, renders the chart with a generated value vs. the chart default, finds where it shows up and writes draft tests (set -> rendered, default -> not rendered) to `ci/generated/pr-<N>/` (or `OUT_DIR`). Random output (certs, time-based names) is never asserted; a key that changes nothing is an ERROR; list keys are WARNINGs (write by hand); the draft must pass on the charts it came from. Stage `generate` | D4 |
 | `check-catalog.sh` | Checks the feature catalog `ci/features/catalog.yaml`: every PR merged to `MAIN_REF` (default `origin/main`) is listed, every test/profile it names is real; prints coverage per feature (unit / snapshot only / none) and the known gaps | D1 |
 | `check-coverage.sh keys [chart ...]` | D5b values-key coverage: lists every key of values.yaml / gke-values.yaml plus every `.Values.x` a template reads without declaring it, and reports which keys no active test changes to a NON-default value (via `set:` or a `values:` file). Marks keys that have no effect (read by nothing, or only by a helper no template calls). Exceptions in `ci/coverage/exceptions.yaml`. Report only; `COVERAGE_GATE=1` makes gaps and stale exceptions fail. Stage `coverage` | D5b |
 | `check-coverage.sh branches [chart ...]` | D5b branch coverage: does an active test take every side of every `if` / `with` / `range` in the templates? Runs the unit tests on a marked copy of the chart (charts/ untouched) and SELF-CHECKS that the markers changed nothing (else exit 2, no numbers). Lists NOT COVERED (missing side in words + the test that took the other), NOT REACHED (dead helper), NOT MEASURED (helper used as a value). Exceptions keyed `"<file>: <action>"`. Report only; `COVERAGE_GATE=1` makes gaps fail. Stage `coverage` | D5b |
+| `check-coverage.sh mutations [chart ...]` | D5b mutation testing: breaks the chart on purpose, one small break at a time (lib/mutate.awk), in temp copies, and checks a unit test fails (KILLED). Survivors labelled snapshot-only / same-yaml / unseen; INVALID (chart no longer renders) and TIMEOUT not scored. Baseline in every copy and a second run of each survivor, else exit 2 and no score. `MUTATION_JOBS`, `MUTATION_TIMEOUT`, `MUTATION_ONLY="<file>:<line> ..."`, `MUTATION_BASE=<git ref>` (only lines changed vs that ref – a chart branch: ~1 min). Full run: ~10 min k8sosquery, ~27 min kubequery on 20 cores. JUnit: one case per template file. Stage `mutation` with `MUTATION=changed` (default: lines CHART_BRANCH changed vs main; no CHART_BRANCH = nothing to measure) \| `full` \| `off` | D5b |
 | `validate-schemas.sh` | Checks every profile against the Kubernetes schemas of each version in `K8S_VERSIONS` (default `1.29.0 1.33.0`); cache in `.cache/kubeconform`; known chart bugs in `ci/schemas/known-failures.yaml` | B4 |
 
 ## Tests for these scripts (`tests/`)
@@ -39,14 +40,16 @@ on the laptop:
 docker run --rm --network=host -u $(id -u):$(id -g) -v $PWD:/workspace bparekhuptycs/kspm:helm-ci-tools-1.0 ci/scripts/tests/validate-schemas_test.sh
 ```
 
-`tests/pr-checks_test.sh` – 34 tests for the PR check script and the Jenkinsfile (each stage passing/failing,
+`tests/pr-checks_test.sh` – 38 tests for the PR check script and the Jenkinsfile (each stage passing/failing,
 later stages still run after a failure, logs, usage errors, Jenkinsfile runs exactly the script's stages; catalog
 stage: up to date, uncatalogued PR, wording for developer branches, fetch of main, fetch failure, bad MAIN_REPO;
 spec stage: passed, rejected with Repro, SPEC_FILE unset = SKIPPED in `all`, other stages keep going, Jenkins
 stage order Chart branch -> Spec -> Generate -> Lint; generate stage: draft + NEEDS_REVIEW, nothing to generate,
 committed tests run in unit and are removed after, committed tests catch a branch break; Jenkins UNSTABLE + archive;
 coverage stage: keys + branches report only, committed generated tests of the PR counted like in unit, a failed
-branch self-check turns the stage red).
+branch self-check turns the stage red; mutation stage: nothing to measure without CHART_BRANCH, off, one changed line
+measured vs refs/chart-under-test/main, survivor stays green, missing main ref / MUTATION typo red; Jenkinsfile MUTATION
+parameter, per-step timeouts, 4 h for full).
 
 `tests/generate-tests_test.sh` – 21 tests for the generator: text key (incl. node groups, no duplicate profile
 tests), non-empty default, true/false removing a resource, empty map on every resource + OpenShift api-versions,
@@ -82,6 +85,14 @@ else, with, range with an inner if, {{ fail }} on its own line and on the if lin
 skipped tests, dead and value helpers, text glued by {{- -}}, exceptions (line shift, stale, gate), JUnit; the
 self-check catching changed output, unexpected / missing failures, unknown helm errors and parser format drift; the
 noise cleanup (lib/branch-norm.awk) on sample lines; both real charts pinned. 27/27 deliberate script breaks caught.
+
+`tests/check-coverage-mutations_test.sh` – 26 tests for mutation testing (4 for MUTATION_BASE changed lines: changed +
+removed line, change inside a per-object document, untracked new file, nothing changed, bad input): a probe chart with 17 breaks whose result was
+worked out by hand (10 killed; survivors labelled snapshot-only / same-yaml / unseen), invalid breaks not scored,
+timeout and flaky via a fake helm, baseline guards (failing test, chart not rendering, no suites), exceptions / stale /
+gate, 1 vs 5 workers identical, MUTATION_ONLY, charts/ untouched, two known lines of each real chart, every break of both
+charts applies at its offset, each break put back before the next (two files, one worker), and unit tests of
+lib/mutate.awk (kinds, refusals, per-object blob mode), JUnit one case per template file. ~4 min. 24/24 deliberate script breaks caught.
 
 `lib/junit.sh` – helper that writes JUnit XML (used by pr-checks.sh, check-snapshots.sh, validate-schemas.sh;
 `JUNIT_FILE=<file>` enables it in the two check scripts; `junit_group` puts helm-unittest cases into `unit.<chart>`).

@@ -11,6 +11,9 @@
 //                        D4: no committed ci/generated/pr-<N>/ yet -> Generate writes DRAFT tests to the build
 //                        artifacts and the build turns UNSTABLE (yellow) until QA reviews and commits them;
 //                        committed -> they run in Unit tests together with ours.
+// MUTATION            -> D5b mutation testing (Mutation stage, report only): changed (default) = only the template lines
+//                        CHART_BRANCH changed vs main (no CHART_BRANCH: nothing to measure, seconds); full = every
+//                        template line of both charts (~1-2 h, own 4 h limit); off = nothing.
 //
 // Every stage runs ci/scripts/pr-checks.sh <stage> inside the CI tool image, so the result is the
 // same as on a laptop. A failing stage is marked red but the next stages still run, so one build
@@ -35,10 +38,14 @@ pipeline {
            description: 'CI tool image with helm, helm-unittest, kubeconform, dyff, yq (see ci/tool-image/)')
     string(name: 'DOCKER_RUN_ARGS', defaultValue: '',
            description: 'Extra "docker run" options, e.g. --network=host if containers on this agent cannot resolve DNS')
+    choice(name: 'MUTATION', choices: ['changed', 'full', 'off'],
+           description: 'Mutation testing (report only): changed = only template lines CHART_BRANCH changed vs main (no CHART_BRANCH: nothing to measure); full = every template line of both charts (~1-2 h); off = skip')
   }
 
   options {
-    timeout(time: 30, unit: 'MINUTES')               // a hung download must not block the agent
+    // backstop only: every step has its own limit (30 min; Mutation full 4 h), so a hung download cannot block the
+    // agent for long. Not one 30-min limit for the build: a full mutation run alone takes 1-2 h.
+    timeout(time: 5, unit: 'HOURS')
     buildDiscarder(logRotator(numToKeepStr: '50'))
   }
 
@@ -50,12 +57,13 @@ pipeline {
     K8S_VERSIONS    = "${params.K8S_VERSIONS ?: '1.29.0 1.33.0'}"
     TOOL_IMAGE      = "${params.TOOL_IMAGE ?: 'bparekhuptycs/kspm:helm-ci-tools-1.0'}"
     DOCKER_RUN_ARGS = "${params.DOCKER_RUN_ARGS ?: ''}"
+    MUTATION        = "${params.MUTATION ?: 'changed'}"
   }
 
   stages {
     stage('Tool image') {
       steps {
-        sh 'docker pull "$TOOL_IMAGE"'
+        timeout(time: 30, unit: 'MINUTES') { sh 'docker pull "$TOOL_IMAGE"' }
         // Undo everything an earlier build left in this reused workspace (replaced charts, logs),
         // keep only the schema cache. Tracked files were already reset by the checkout.
         sh 'git clean -ffdxq -e .cache/'
@@ -69,11 +77,13 @@ pipeline {
       when { expression { return (env.CHART_BRANCH ?: '') != '' } }
       steps {
         // No catchError: if the branch cannot be fetched or conflicts with main, testing it makes no sense.
-        sh """
-          docker run --rm \$DOCKER_RUN_ARGS -u "\$(id -u):\$(id -g)" \\
-            -v "\$WORKSPACE":/workspace -w /workspace \\
-            "\$TOOL_IMAGE" ci/scripts/use-chart-branch.sh "\$CHART_REPO" "\$CHART_BRANCH"
-        """
+        timeout(time: 30, unit: 'MINUTES') {
+          sh """
+            docker run --rm \$DOCKER_RUN_ARGS -u "\$(id -u):\$(id -g)" \\
+              -v "\$WORKSPACE":/workspace -w /workspace \\
+              "\$TOOL_IMAGE" ci/scripts/use-chart-branch.sh "\$CHART_REPO" "\$CHART_BRANCH"
+          """
+        }
       }
     }
     // D3: after Chart branch, so values keys the developer added are found. Red when rejected.
@@ -103,6 +113,10 @@ pipeline {
     // Test Result page (coverage.keys.<chart>, coverage.branches.<chart>), the stage stays green. A failed branch
     // self-check (numbers not trustworthy) is red. Later: COVERAGE_GATE=1 makes gaps a gate.
     stage('Coverage')  { steps { prCheck('coverage') } }
+    // D5b: mutation testing – breaks the templates on purpose, one small break at a time; does a unit test fail?
+    // REPORT ONLY: survivors show as skipped tests (coverage.mutations.<chart>, one per template file), the stage
+    // stays green; red only when the measurement itself fails. Runs on every CPU of the agent (count in the log).
+    stage('Mutation')  { steps { prCheck('mutation', 'FAILURE', env.MUTATION == 'full' ? 240 : 60) } }
   }
 
   post {
@@ -128,14 +142,17 @@ pipeline {
 }
 
 // Run one stage of ci/scripts/pr-checks.sh in the tool image. On failure: stage and build get
-// onFail (FAILURE = red, UNSTABLE = yellow), pipeline continues with the next stage. The schema cache (.cache/kubeconform) stays in the workspace,
+// onFail (FAILURE = red, UNSTABLE = yellow), pipeline continues with the next stage. Over `minutes` the stage is
+// stopped and counts as failed (catchError catches the timeout too), the next stages still run. The schema cache (.cache/kubeconform) stays in the workspace,
 // so later builds on the same agent need no schema downloads.
-def prCheck(String stage, String onFail = 'FAILURE') {
+def prCheck(String stage, String onFail = 'FAILURE', int minutes = 30) {
   catchError(buildResult: onFail, stageResult: onFail) {
-    sh """
-      docker run --rm \$DOCKER_RUN_ARGS -u "\$(id -u):\$(id -g)" \\
-        -v "\$WORKSPACE":/workspace -w /workspace -e K8S_VERSIONS -e CHART_BRANCH -e SPEC_FILE \\
-        "\$TOOL_IMAGE" ci/scripts/pr-checks.sh ${stage}
-    """
+    timeout(time: minutes, unit: 'MINUTES') {
+      sh """
+        docker run --rm \$DOCKER_RUN_ARGS -u "\$(id -u):\$(id -g)" \\
+          -v "\$WORKSPACE":/workspace -w /workspace -e K8S_VERSIONS -e CHART_BRANCH -e SPEC_FILE -e MUTATION \\
+          "\$TOOL_IMAGE" ci/scripts/pr-checks.sh ${stage}
+      """
+    }
   }
 }

@@ -5,7 +5,7 @@
 #
 # Usage (from the repo root, inside the CI tool image):
 #   ci/scripts/pr-checks.sh all         # every stage; keeps going after a failure, summary at the end
-#   ci/scripts/pr-checks.sh <stage>     # one stage: spec | lint | unit | snapshots | schemas | catalog | coverage
+#   ci/scripts/pr-checks.sh <stage>     # one stage: spec | lint | unit | snapshots | schemas | catalog | coverage | mutation
 #
 #   spec       ci/scripts/check-spec.sh $SPEC_FILE – D3: the PR spec (ci/specs/pr-<N>.yaml) is complete.
 #              SPEC_FILE empty -> nothing to check: "spec" alone passes, "all" lists it as SKIPPED
@@ -26,6 +26,10 @@
 #              take every side of every if / with / range in the templates? REPORT ONLY for now (gaps are
 #              skipped test cases, never a failure); COVERAGE_GATE=1 turns gaps into failures. A failed
 #              branch self-check (measurement not trustworthy) is always red (exit 2).
+#   mutation   ci/scripts/check-coverage.sh mutations – D5b: break the templates on purpose, one small break at a
+#              time; does a unit test fail? MUTATION=changed (default: only lines CHART_BRANCH changed vs main;
+#              no CHART_BRANCH = nothing to measure) | full (every line, ~1-2 h) | off. REPORT ONLY (survivors =
+#              skipped test cases, one per template file); a failed baseline/measurement is red (exit 2).
 #
 # Each stage also writes its output to $RESULTS_DIR/<stage>.log (default ci-results/) and a JUnit report
 # $RESULTS_DIR/junit-<stage>*.xml (C4) – Jenkins archives the logs and shows the reports as "Test Result".
@@ -35,7 +39,7 @@
 # =============================================================================
 set -uo pipefail
 
-STAGES="spec generate lint unit snapshots schemas catalog coverage"
+STAGES="spec generate lint unit snapshots schemas catalog coverage mutation"
 PROFILES=ci/values-profiles/profiles.yaml
 RESULTS_DIR=${RESULTS_DIR:-ci-results}
 # shellcheck source=lib/junit.sh
@@ -161,11 +165,42 @@ stage_coverage()  {
   return "$rc"
 }
 
+# MUTATION=changed (default): only the template lines the chart branch changed vs main (left by use-chart-branch.sh
+# in refs/chart-under-test/main); no CHART_BRANCH = no developer change = nothing to measure (passes in seconds).
+# MUTATION=full: every template line of both charts (~1-2 h on Jenkins). MUTATION=off: nothing.
+stage_mutation() {
+  local mode=${MUTATION:-changed} rc=0
+  echo "MUTATION=$mode; this machine has $(nproc) CPUs (mutation runs one break per CPU at a time)"
+  case $mode in
+    off) echo "mutation testing is off (MUTATION=off) – nothing measured"
+         junit_open "$RESULTS_DIR/junit-mutation.xml" "coverage.mutations"; junit_skip "coverage.mutations" "mutation testing" "off (MUTATION=off)"; junit_close
+         return 0 ;;
+    changed)
+      if [ -z "${CHART_BRANCH:-}" ]; then
+        echo "nothing to measure: no CHART_BRANCH, so no developer change (MUTATION=full measures every template line)"
+        junit_open "$RESULTS_DIR/junit-mutation.xml" "coverage.mutations"; junit_pass "coverage.mutations" "nothing to measure (no CHART_BRANCH)"; junit_close
+        return 0
+      fi
+      if ! git -c safe.directory="$PWD" rev-parse -q --verify refs/chart-under-test/main >/dev/null; then
+        echo "ERROR: refs/chart-under-test/main is missing – run ci/scripts/use-chart-branch.sh first (Jenkins stage 'Chart branch')"; return 2
+      fi
+      add_generated_tests
+      MUTATION_BASE=refs/chart-under-test/main JUNIT_FILE="$RESULTS_DIR/junit-mutation.xml" ci/scripts/check-coverage.sh mutations || rc=$? ;;
+    full)
+      add_generated_tests
+      MUTATION_BASE="" JUNIT_FILE="$RESULTS_DIR/junit-mutation.xml" ci/scripts/check-coverage.sh mutations || rc=$? ;;
+    *) echo "ERROR: MUTATION must be changed, full or off (got '$mode')"; return 2 ;;
+  esac
+  remove_generated_tests
+  return "$rc"
+}
+
 repro() {   # how to run the same stage by hand
   local env=""   # spec/generate always need SPEC_FILE; unit only when generated tests were included
   case "$1" in
     spec|generate) env="-e SPEC_FILE=${SPEC_FILE:-ci/specs/pr-<N>.yaml} " ;;
     unit)          [ -z "${SPEC_FILE:-}" ] || env="-e SPEC_FILE=$SPEC_FILE " ;;
+    mutation)      env="-e MUTATION=${MUTATION:-changed} "; [ -z "${CHART_BRANCH:-}" ] || env+="-e CHART_BRANCH=$CHART_BRANCH " ;;
   esac
   echo "docker run --rm --network=host -u \$(id -u):\$(id -g) -v \$PWD:/workspace $env""bparekhuptycs/kspm:helm-ci-tools-1.0 ci/scripts/pr-checks.sh $1"
 }

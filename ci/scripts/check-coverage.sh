@@ -5,6 +5,18 @@
 # Usage (from the repo root, inside the CI tool image):
 #   ci/scripts/check-coverage.sh keys [chart ...]       # default: k8sosquery kubequery
 #   ci/scripts/check-coverage.sh branches [chart ...]   # branch coverage – see lib/coverage-branches.sh
+#   ci/scripts/check-coverage.sh mutations [chart ...]  # mutation testing – see lib/coverage-mutations.sh
+#
+# Measure "mutations" – when the chart is broken on purpose (one small break at a time: condition forced
+#   true/false, eq<->ne, default/quote/trim removed, loop emptied, line deleted, value changed ...), does a unit
+#   test fail? KILLED = yes; SURVIVED = every test still passes (labelled snapshot-only / same-yaml / unseen);
+#   INVALID = the chart no longer renders with default values (not scored); TIMEOUT (not scored).
+#   Score = killed / (killed + survived). Baseline must pass in every work copy, a survivor must pass a second
+#   run done the other way; otherwise exit 2 and no score (also in report-only mode).
+#   Exceptions: {measure: mutations, chart: .., item: "<file>: <line or action text> [<kind> <orig> -> <new>]"}
+#   Env: MUTATION_JOBS (workers, default CPU count), MUTATION_TIMEOUT (s per suite, default 120),
+#        MUTATION_ONLY="<file>:<line> ..." (only those lines – reproduce a survivor in seconds),
+#        MUTATION_BASE=<git ref> (only breaks on template lines changed vs that ref; not with MUTATION_ONLY)
 #
 # Measure "branches" – does an active test take EVERY side of every {{ if }} / {{ with }} / {{ range }}?
 #   Runs the unit tests on a marked copy of the chart (charts/ is never changed) and reports per block:
@@ -25,7 +37,7 @@
 #   Setting the default again proves nothing, so it does not count. Setting a key deeper inside a list
 #   or empty map key (podAnnotations.foo) covers that key.
 #   Limit: a covered key is set by a test – whether the test also CHECKS its effect is measured by
-#   mutation testing (mutation-test.sh), not here.
+#   mutation testing (check-coverage.sh mutations), not here.
 #
 # Exceptions – ci/coverage/exceptions.yaml, the only allowed gaps:
 #   exceptions:
@@ -48,13 +60,14 @@ EXCEPTIONS=${EXCEPTIONS:-ci/coverage/exceptions.yaml}
 GATE=${COVERAGE_GATE:-0}
 VERBOSE=${COVERAGE_VERBOSE:-0}
 CATEGORIES="cluster-only known-bug equivalent intent-question"
+US=$(printf '\037'); export US   # field separator of the exceptions list (see below)
 # shellcheck source=lib/junit.sh
 . "$(dirname "$0")/lib/junit.sh"
 
-usage() { echo "Usage: $0 keys|branches [k8sosquery|kubequery ...]   (env COVERAGE_GATE, COVERAGE_VERBOSE, EXCEPTIONS, JUNIT_FILE)" >&2; exit 2; }
+usage() { echo "Usage: $0 keys|branches|mutations [k8sosquery|kubequery ...]   (env COVERAGE_GATE, COVERAGE_VERBOSE, EXCEPTIONS, JUNIT_FILE)" >&2; exit 2; }
 [ $# -ge 1 ] || usage
 MEASURE=$1; shift
-case $MEASURE in keys|branches) ;; *) echo "ERROR: unknown measure '$MEASURE' (known: keys, branches)" >&2; usage ;; esac
+case $MEASURE in keys|branches|mutations) ;; *) echo "ERROR: unknown measure '$MEASURE' (known: keys, branches, mutations)" >&2; usage ;; esac
 CHARTS=${*:-k8sosquery kubequery}
 [ -d charts ] && [ -d ci/scripts ] || { echo "ERROR: run from the repo root" >&2; exit 2; }
 for c in $CHARTS; do
@@ -78,24 +91,40 @@ if [ -f "$EXCEPTIONS" ]; then
     echo "FAIL  $EXCEPTIONS is not valid YAML or has no 'exceptions:' list"
     echo "      fix: exceptions: [] when there are none"; exit 1
   fi
-  # "|"-separated, reason last: bash read keeps empty fields (tab would merge them) and puts the rest,
-  # "|" included, into the last field
-  yq -r '.exceptions[] | (.measure // "") + "|" + (.chart // "") + "|" + (.item // "") + "|" + (.category // "") + "|" + (.reason // "")' \
-    "$EXCEPTIONS" > "$EXC"
+  # fields separated by $US (ASCII unit separator): it never occurs in YAML text, while "|" does (an item
+  # like "{{ .x | trim }}" or "with include .. | fromYaml" was cut apart); bash read keeps empty fields with it
+  # (a tab would merge them). Line breaks inside a field become spaces: one exception = one line. An empty
+  # list makes yq print one empty line: dropped (a real exception always has the separators in its line).
+  yq -r '.exceptions[] | [.measure, .chart, .item, .category, .reason] | map((. // "") | tostring | sub("\n"; " ")) | join(strenv(US))' \
+    "$EXCEPTIONS" | sed '/^$/d' > "$EXC"
   bad_exc=0; n=0
-  while IFS='|' read -r m c item cat reason; do
+  while IFS="$US" read -r m c item cat reason; do
     n=$((n + 1))
     what="exception #$n ($m $c ${item:-?})"
     if [ -z "$m" ] || [ -z "$c" ] || [ -z "$item" ] || [ -z "$cat" ] || [ -z "${reason// }" ]; then
       echo "FAIL  $what: every exception needs measure, chart, item, category and a reason"; bad_exc=1; continue
     fi
-    case " keys branches " in *" $m "*) ;; *) echo "FAIL  $what: unknown measure '$m' (known: keys, branches)"; bad_exc=1 ;; esac
+    case " keys branches mutations " in *" $m "*) ;; *) echo "FAIL  $what: unknown measure '$m' (known: keys, branches, mutations)"; bad_exc=1 ;; esac
     case $c in k8sosquery|kubequery) ;; *) echo "FAIL  $what: unknown chart '$c'"; bad_exc=1 ;; esac
     case " $CATEGORIES " in *" $cat "*) ;; *) echo "FAIL  $what: unknown category '$cat' (known: $CATEGORIES)"; bad_exc=1 ;; esac
   done < "$EXC"
-  dup=$(cut -d'|' -f1-3 "$EXC" | sort | uniq -d | tr '|' ' ')
+  dup=$(cut -d"$US" -f1-3 "$EXC" | sort | uniq -d | tr "$US" " ")
   [ -z "$dup" ] || { echo "FAIL  duplicate exceptions: $dup"; bad_exc=1; }
   [ "$bad_exc" = 0 ] || { echo "FAILED: fix $EXCEPTIONS"; exit 1; }
+fi
+
+# ------------------------------------------------------------ mutations measure ---
+if [ "$MEASURE" = mutations ]; then
+  # shellcheck source=lib/coverage-mutations.sh
+  . "$(dirname "$0")/lib/coverage-mutations.sh"
+  mutations_main; RC=$?
+  echo "Summary:"; printf '  %s\n' "${TOTAL_LINE[@]}"
+  if [ "$RC" = 2 ]; then echo "FAILED: the baseline or the measurement itself failed – mutation score is not reported (see above)."
+  elif [ "$RC" = 1 ]; then echo "FAILED: add a test that fails for each SURVIVED mutant, or list it in $EXCEPTIONS with a reason (equivalent = the break changes nothing)."
+  elif [ "$GATE" = 1 ]; then echo "PASSED: every mutant is killed or a listed exception."
+  else echo "REPORT ONLY: survivors above do not fail the run (set COVERAGE_GATE=1 to make them fail)."; fi
+  junit_close
+  exit "$RC"
 fi
 
 # ------------------------------------------------------------- branches measure ---
@@ -210,7 +239,7 @@ for chart in $CHARTS; do
   while IFS=$'\t' read -r key def kind eff by; do
     [ "$eff" = - ] && eff=""; [ "$by" = - ] && by=""
     nk=$((nk + 1))
-    exc=$(awk -F'|' -v c="$chart" -v k="$key" '$1=="keys" && $2==c && $3==k {r=$5; for (i=6; i<=NF; i++) r=r "|" $i; print $4 ": " r; exit}' "$EXC")
+    exc=$(awk -F"$US" -v c="$chart" -v k="$key" '$1=="keys" && $2==c && $3==k {print $4 ": " $5; exit}' "$EXC")
     note=""; [ "$kind" = declared ] || note="  [$kind]"
     [ -z "$eff" ] || note="$note  [$eff]"
     if [ -n "$by" ]; then
@@ -245,7 +274,7 @@ for chart in $CHARTS; do
     fi
   done < "$TMP/result.tsv"
   # exceptions naming keys that do not exist
-  while IFS='|' read -r m c item cat reason; do
+  while IFS="$US" read -r m c item cat reason; do
     [ "$m" = keys ] && [ "$c" = "$chart" ] || continue
     if ! awk -F'\t' -v k="$item" '$1 == k {f=1} END {exit !f}' "$TMP/result.tsv"; then   # not grep -q in a pipe: SIGPIPE + pipefail
       nstale=$((nstale + 1))

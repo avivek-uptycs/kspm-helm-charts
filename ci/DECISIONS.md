@@ -384,3 +384,74 @@ equivalent, intent-question). Report only until all gaps are closed, then a gate
 - Tests: check-coverage-branches_test.sh 27 tests (probe template with known blocks, both real charts pinned);
   27/27 deliberate script breaks caught. Jenkins: +161 test cases (coverage.branches.<chart>), 48 skipped (gaps,
   dead, not measured), stage green (report only). Runtime ~25 s for both charts.
+
+### Step 3 – mutation testing (`check-coverage.sh mutations`)
+Question: when the chart is broken on purpose, does a unit test notice? Steps 1–2 prove the tests REACH the code;
+step 3 proves they CHECK its result.
+- Design agreed 2026-12-07 (decisions A–C):
+  - A: a break counts as KILLED only when a unit test fails. Snapshots would see almost any text change, so counting
+    them would give ~100% and prove nothing; survivors are labelled instead: snapshot-only (the YAML of a profile
+    changes), same-yaml (only formatting – probably equivalent), unseen (no profile output changes).
+  - B: the 19 compliance rules (490 lines of Rego) and the Gatekeeper CRD (315 lines of schema) are broken per object
+    (delete the document, change its kind, rename it), not line by line. Named gap: a change inside one rule.
+  - C: Jenkins parameter MUTATION = changed (default: only lines the branch changed) | full (by hand, nightly later)
+    | off. Report only for now.
+- Kinds of break (lib/mutate.awk): if / else if forced true and false; with -> empty; range -> empty list;
+  eq<->ne, gt<->ge, lt<->le, and<->or; `not` removed; `| default / quote / trim / required ...` removed; prefix
+  `default D V` / `required "m" V` -> V; string "x" -> "x-mut"; number +1 (nindent/indent +2); true<->false; a plain
+  line deleted; a plain `key: value` changed. Never inside comments, include/define names, `$x :=` lines, or helpers no
+  template calls (that code never runs – step 2 reports it as NOT REACHED).
+- Each break: applied in a worker copy (refused when the file does not hold the listed text at that offset), all
+  tests run, file put back. Test fails -> chart still renders with default values? KILLED : INVALID (not scored – every
+  test fails, proves nothing). All pass -> run again the other way (whole chart in one call): still passing =
+  SURVIVED, else FLAKY (exit 2). Suite over MUTATION_TIMEOUT -> TIMEOUT (not scored).
+- Trust: the baseline runs in EVERY worker copy with the exact command the breaks use (exit 2 if any test fails or the
+  chart does not render with defaults).
+- **helm-unittest v1.2.1 bug found:** `-q` / `--failfast` reports a failure in `name_override_test.yaml` on the
+  UNCHANGED k8sosquery chart. The first prototype used it and showed 100% killed – false. Now the tool runs suites one
+  by one itself and stops at the first failing suite (suite that killed the previous break first, then suites naming the
+  template). Old (full run per break) and new runner gave identical results on all 1039 k8sosquery breaks.
+- Exceptions file: fields are now separated by the ASCII unit separator, not "|". An item with "|" in it (`| trim`,
+  `with include .. | fromYaml` – also possible for branches) was cut apart before. Empty list (`exceptions: []`) is
+  read as no exceptions (yq prints an empty line for it).
+- First report (2026-12-07, laptop 20 cores):
+  - k8sosquery 603/1000 killed (60.3%) – 1039 breaks, 397 survived (319 snapshot-only, 29 same-yaml, 49 unseen),
+    39 invalid; 195 survivors are single lines of the osquery flags list (configmapData) no test checks. 9.5 min.
+  - kubequery 620/863 killed (71.8%) – 905 breaks, 243 survived (180 snapshot-only, 4 same-yaml, 59 unseen),
+    42 invalid; most in validating-webhooks.yaml (73), SCC (34), configmap.yaml (31), deployment.yaml (25). 27 min.
+  - Most survivors are deleted lines / changed fixed values: the logic is tested well, many fixed YAML values are not.
+- Changed lines only (`MUTATION_BASE=<ref>`, Jenkins MUTATION=changed with the main the chart branch was merged with):
+  breaks on template lines added/changed vs that ref; a break counts when ANY line it spans changed (a whole
+  compliance rule, a multi-line condition); new template files git does not track yet (use-chart-branch.sh copies
+  them in) count fully – `git diff` alone would miss them; removed lines are counted, not broken. Survivor labels
+  compare with the CHANGED chart's own render, not the saved snapshots (the branch itself already differs from
+  them, so every break would look snapshot-only). Nothing changed -> "nothing to measure", exit 0.
+  Real check 2026-12-07, branch CON-7487: k8sosquery nothing to measure; kubequery 7 new lines -> 7 breaks, 3 killed,
+  4 survived (NetworkPolicy resources/verbs lines and the --disable_uptycs_protect flag are checked by no unit test).
+  43 s instead of ~37 min.
+- Tests: check-coverage-mutations_test.sh 25 tests (probe chart with 17 breaks whose result is worked out by hand,
+  invalid, timeout and flaky via a fake helm, baseline guards, exceptions/stale/gate, worker split, two real lines per
+  chart, every break of both charts applies at its offset, breaks put back before the next, mutate.awk units).
+  22/22 deliberate script breaks caught. Two first survived and got a stronger test: a break not put back (every test
+  changed one file only -> two-file, one-worker test) and labels compared with the saved snapshots (every changed
+  line's breaks changed the output anyway -> a changed line whose breaks change nothing must be "unseen").
+- Jenkins (stage **Mutation**, after Coverage; `pr-checks.sh mutation`): parameter `MUTATION` = `changed` (default) |
+  `full` | `off`. changed without CHART_BRANCH = no developer change = "nothing to measure" in seconds; changed with
+  CHART_BRANCH = `MUTATION_BASE=refs/chart-under-test/main` (left by use-chart-branch.sh; missing -> red, never a
+  silent "nothing to measure"); full = every template line (~1-2 h). REPORT ONLY like Coverage: red only when the
+  measurement itself fails (exit 2) or MUTATION is not one of the three. The stage prints the CPU count (one break per
+  CPU at a time) so the run time on the agent can be explained.
+- JUnit `junit-mutation.xml`: ONE test case per template file (`coverage.mutations.<chart>` / `<file>`): passed when
+  every break is killed or a listed exception; otherwise skipped (report only) or failed (COVERAGE_GATE=1) with the
+  counts and the first 5 problems in words (rest: "... N more in the stage log"). Per break would be ~1900 cases a run;
+  per file keeps the page readable. Nothing to measure = one passed case saying so; off = one skipped case; NOT MEASURED
+  = one failed case "measurement" – the report is never empty or green when no score exists.
+- Timeouts: the old 30-min BUILD timeout would stop every full run. Now each step has its own limit (docker pull,
+  Chart branch and every stage 30 min; Mutation 60 min changed / 240 min full) and the build has a 5 h backstop. Not
+  `options { timeout(time: params...) }`: unsure a declarative option accepts a parameter value – a wrong guess would
+  stop the pipeline from starting. `catchError` catches a step timeout, so a timed-out stage is red and the next
+  stages still run.
+- Tests: mutations 26 (+ JUnit per file / gate / nothing to measure / NOT MEASURED), pr-checks 38 (+ Mutation stage:
+  nothing to measure / off / one changed line vs the main ref / survivor = still green / missing ref and MUTATION typo
+  red; Jenkinsfile parameter, timeouts, stage order), junit-reports clean run 9 reports / 782 cases. 4/4 deliberate
+  breaks of the new code caught.

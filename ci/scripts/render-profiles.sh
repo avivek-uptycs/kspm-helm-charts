@@ -9,6 +9,7 @@
 # that are random on every render (webhook TLS cert/key, caBundle), which are replaced by a
 # fixed marker so two renders of the same chart are always identical.
 # Run from the repo root. Needs helm and yq (both are in the CI tool image).
+# Env: RENDER_CHARTS = space-separated charts to render (default: every chart in profiles.yaml).
 # =============================================================================
 set -euo pipefail
 
@@ -20,7 +21,7 @@ PROFILES=ci/values-profiles/profiles.yaml
 # templates/validating-webhooks.yaml). Mask it, otherwise every snapshot check would fail.
 MASK='s/^([[:space:]]*(tls\.crt|tls\.key|caBundle):).*/\1 "<MASKED: random cert generated on every render>"/'
 
-for chart in $(yq 'keys | .[]' "$PROFILES"); do
+for chart in ${RENDER_CHARTS:-$(yq 'keys | .[]' "$PROFILES")}; do   # RENDER_CHARTS: only these charts (mutation testing)
   default_ns=$(yq ".\"$chart\".namespace" "$PROFILES")
   count=$(yq ".\"$chart\".profiles | length" "$PROFILES")
   mkdir -p "$OUT/$chart"

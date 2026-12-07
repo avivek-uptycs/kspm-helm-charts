@@ -71,14 +71,14 @@ t() {
 test_all_pass() {
   run_check all
   want_rc 0; want_text "ALL PR CHECKS PASSED"
-  for s in lint unit snapshots schemas catalog; do
+  for s in lint unit snapshots schemas catalog coverage mutation; do
     want_summary "$s" PASSED
     [ -s "ci-results/$s.log" ] || fail_if "ci-results/$s.log missing or empty"
   done
   want_summary spec "SKIPPED \\(SPEC_FILE not set\\)"; want_summary generate "SKIPPED \\(SPEC_FILE not set\\)"
   [ ! -e ci-results/junit-spec.xml ] || fail_if "junit-spec.xml written although no spec was checked"
 }
-t "[pr] clean PR -> all 5 stages PASSED, spec + generate SKIPPED (no SPEC_FILE), summary shown, ci-results/<stage>.log written" \
+t "[pr] clean PR -> all 7 stages PASSED, spec + generate SKIPPED (no SPEC_FILE), summary shown, ci-results/<stage>.log written" \
   "ci/scripts/pr-checks.sh all" test_all_pass
 
 # Situation: Jenkins runs one stage (what the Jenkinsfile does).
@@ -419,6 +419,68 @@ test_coverage_selfcheck_red() {
 t "[pr][coverage] branch self-check fails -> coverage FAILED (red even in report-only mode), keys still reported" \
   "in a copy: coverage-branches.sh passes exclude=\"\", then ci/scripts/pr-checks.sh coverage" test_coverage_selfcheck_red
 
+# ================================================================ MUTATION ===
+# The copy as the Chart branch stage leaves it: charts committed as "main" in refs/chart-under-test/main, then the
+# developer's change on top (not committed – use-chart-branch.sh does not commit either).
+chart_main_ref() {
+  "${G[@]}" add -A charts && "${G[@]}" commit -qm "main charts" && "${G[@]}" update-ref refs/chart-under-test/main HEAD \
+    || fail_if "test setup: could not create refs/chart-under-test/main"
+}
+
+# Situation: no CHART_BRANCH (Jenkins default) with MUTATION unset/changed; MUTATION=off.
+# Expect:    PASSED in seconds with "nothing to measure" (no developer change); the CPU count is printed; the
+#            report says so in ONE case (passed for nothing to measure, skipped for off) – never an empty report.
+test_mutation_nothing_or_off() {
+  run_check mutation
+  want_rc 0; want_text "STAGE mutation: PASSED"; want_text "MUTATION=changed; this machine has $(nproc) CPUs"
+  want_text "nothing to measure: no CHART_BRANCH"; want_no_text "baseline ok"
+  grep -q 'name="nothing to measure (no CHART_BRANCH)"></testcase>' ci-results/junit-mutation.xml 2>/dev/null || fail_if "junit-mutation.xml: no passing 'nothing to measure' case"
+  ENVV+=(MUTATION=off); run_check mutation
+  want_rc 0; want_text "mutation testing is off (MUTATION=off)"
+  grep -q '<skipped message="off (MUTATION=off)"/>' ci-results/junit-mutation.xml 2>/dev/null || fail_if "junit-mutation.xml: off must be one skipped case"
+}
+t "[pr][mutation] no CHART_BRANCH -> nothing to measure (PASSED, seconds); MUTATION=off -> skipped; CPU count printed" \
+  "ci/scripts/pr-checks.sh mutation; MUTATION=off ci/scripts/pr-checks.sh mutation" test_mutation_nothing_or_off
+
+# Situation: CHART_BRANCH set and the branch changed one line of daemonset.yaml (hostNetwork: true + a trailing space:
+#            same output, so every other check stays green); nothing in kubequery.
+# Expect:    only that line is broken (MUTATION_BASE=refs/chart-under-test/main), both breaks killed, kubequery
+#            "nothing to measure"; report only -> PASSED; junit-mutation.xml has the daemonset.yaml case.
+test_mutation_changed_branch() {
+  chart_main_ref
+  sed -i '63s/hostNetwork: true$/hostNetwork: true /' charts/k8sosquery/templates/daemonset.yaml
+  ENVV+=(CHART_BRANCH=dev-x); run_check mutation
+  want_rc 0; want_text "STAGE mutation: PASSED"
+  want_text "changed vs refs/chart-under-test/main: 1 template lines added/changed in 1 files (0 removed – nothing to break there); 2 breaks on them"
+  want_text "k8sosquery mutations: 2/2 killed (100.0%) – 2 mutants, 0 survived"
+  want_text "kubequery mutations: nothing to measure – no break on a line changed vs refs/chart-under-test/main"
+  grep -q 'classname="coverage.mutations.k8sosquery" name="daemonset.yaml"></testcase>' ci-results/junit-mutation.xml 2>/dev/null \
+    || fail_if "junit-mutation.xml: daemonset.yaml must be one passing case"
+}
+t "[pr][mutation] CHART_BRANCH changed one line -> only its breaks run (vs refs/chart-under-test/main), report in junit-mutation.xml" \
+  "commit charts, git update-ref refs/chart-under-test/main HEAD, change daemonset.yaml:63, CHART_BRANCH=dev-x ci/scripts/pr-checks.sh mutation" \
+  test_mutation_changed_branch
+
+# Situation: a survivor on the branch's changed line (unchecked line added, no test for it); then the main ref is missing
+#            (Chart branch stage did not run); then a typo in MUTATION.
+# Expect:    survivor = stage still PASSED (report only) with a skipped case; missing ref or bad MUTATION = red (exit 2)
+#            with the reason – never "nothing to measure" when the measurement could not run.
+test_mutation_survivor_and_errors() {
+  chart_main_ref
+  sed -i '63s/hostNetwork: true$/hostNetwork: true\n      # dev note: {{ "x" }}/' charts/k8sosquery/templates/daemonset.yaml
+  ENVV+=(CHART_BRANCH=dev-x); run_check mutation
+  want_rc 0; want_text "STAGE mutation: PASSED"; want_text "SURVIVED     daemonset.yaml:64"
+  grep -q 'name="daemonset.yaml"><skipped message="0 killed, 1 to fix' ci-results/junit-mutation.xml 2>/dev/null || fail_if "survivor must be a skipped daemonset.yaml case"
+  "${G[@]}" update-ref -d refs/chart-under-test/main
+  run_check mutation
+  want_rc 2; want_text "ERROR: refs/chart-under-test/main is missing"; want_text "STAGE mutation: FAILED"
+  ENVV+=(MUTATION=fulll); run_check mutation
+  want_rc 2; want_text "ERROR: MUTATION must be changed, full or off (got 'fulll')"
+}
+t "[pr][mutation] survivor -> PASSED (report only, skipped case); no main ref or MUTATION typo -> red, exit 2" \
+  "as above with an unchecked line added; then git update-ref -d refs/chart-under-test/main; then MUTATION=fulll" \
+  test_mutation_survivor_and_errors
+
 # ================================================================ JENKINSFILE ===
 
 # Situation: someone adds a stage to pr-checks.sh but forgets the Jenkinsfile (or the other way round).
@@ -428,14 +490,17 @@ test_jenkinsfile_stages_match() {
   jenkins_stages=$(grep -o "prCheck('[a-z]*'" Jenkinsfile | sed "s/prCheck('\(.*\)'/\1/" | sort)
   [ "$script_stages" = "$jenkins_stages" ] || fail_if "script stages [$(echo $script_stages)] != Jenkinsfile stages [$(echo $jenkins_stages)]"
 }
-t "[pr][jenkinsfile] Jenkinsfile runs exactly the stages pr-checks.sh defines (spec generate lint unit snapshots schemas catalog coverage)" \
+t "[pr][jenkinsfile] Jenkinsfile runs exactly the stages pr-checks.sh defines (spec generate lint unit snapshots schemas catalog coverage mutation)" \
   "compare STAGES= in ci/scripts/pr-checks.sh with prCheck('...') in Jenkinsfile" test_jenkinsfile_stages_match
 
 # Situation: a failing stage must not stop the build before the other checks ran.
 # Expect:    every prCheck runs inside catchError, and logs are archived even on failure (post always).
 test_jenkinsfile_keeps_going() {
-  grep -q "def prCheck(String stage, String onFail = 'FAILURE')" Jenkinsfile || fail_if "prCheck does not default to FAILURE"
-  grep -q "catchError(buildResult: onFail, stageResult: onFail)" Jenkinsfile || fail_if "prCheck is not wrapped in catchError"
+  grep -q "def prCheck(String stage, String onFail = 'FAILURE', int minutes = 30)" Jenkinsfile || fail_if "prCheck does not default to FAILURE and 30 minutes"
+  grep -A1 "catchError(buildResult: onFail, stageResult: onFail)" Jenkinsfile | grep -q "timeout(time: minutes, unit: 'MINUTES')" \
+    || fail_if "prCheck must be: catchError, then its own timeout inside (a timed-out stage is red, the next stages still run)"
+  grep -q "timeout(time: 30, unit: 'MINUTES') { sh 'docker pull" Jenkinsfile || fail_if "docker pull has no 30-min limit (a hung download blocks the agent)"
+  grep -A4 "timeout(time: 30, unit: 'MINUTES') {$" Jenkinsfile | grep -q "use-chart-branch.sh" || fail_if "Chart branch step has no 30-min limit"
   grep -A2 "always {" Jenkinsfile | grep -q "archiveArtifacts artifacts: 'ci-results/\*.log" || fail_if "logs not archived in post { always }"
   grep -q -- '-e K8S_VERSIONS' Jenkinsfile || fail_if "K8S_VERSIONS parameter not passed into the tool container"
   grep -q "timeout(time:" Jenkinsfile || fail_if "no build timeout – a hung download could block the agent"
@@ -453,7 +518,7 @@ test_jenkinsfile_spec() {
   grep -q "steps { prCheck('spec') }" Jenkinsfile || fail_if "Spec stage must use prCheck('spec') with the default FAILURE (red)"
   grep -A1 "stage('Spec')" Jenkinsfile | grep -q "env.SPEC_FILE" || fail_if "Spec stage must run only when SPEC_FILE is set"
   local order; order=$(grep -o "stage('[A-Za-z ]*')" Jenkinsfile | tr '\n' ' ')
-  local want="stage('Tool image') stage('Chart branch') stage('Spec') stage('Generate') stage('Lint') stage('Unit tests') stage('Snapshots') stage('Schemas') stage('Catalog') stage('Coverage') "
+  local want="stage('Tool image') stage('Chart branch') stage('Spec') stage('Generate') stage('Lint') stage('Unit tests') stage('Snapshots') stage('Schemas') stage('Catalog') stage('Coverage') stage('Mutation') "
   [ "$order" = "$want" ] || fail_if "stages must be exactly (each once, in this order): $want – got: $order"
 }
 t "[pr][jenkinsfile] Spec stage: only with SPEC_FILE, after Chart branch, before Lint, red on reject" \
@@ -470,6 +535,22 @@ test_jenkinsfile_generate() {
 }
 t "[pr][jenkinsfile] Generate stage: only with SPEC_FILE, NEEDS_REVIEW -> UNSTABLE, drafts archived" \
   "grep -n 'Generate\\|NEEDS_REVIEW\\|generated' Jenkinsfile" test_jenkinsfile_generate
+
+# Situation: QA picks MUTATION in Jenkins (changed / full / off).
+# Expect:    a choice parameter with changed FIRST (the default of a choice), env fallback 'changed' for the first build
+#            of a new job, MUTATION reaches the container, Mutation stage red only on FAILURE (measurement failed),
+#            4 h for full (a full run takes 1-2 h), 1 h for changed; the build backstop is longer than the 4 h.
+test_jenkinsfile_mutation() {
+  grep -q "choice(name: 'MUTATION', choices: \['changed', 'full', 'off'\]" Jenkinsfile || fail_if "no MUTATION choice parameter with changed first"
+  grep -q "MUTATION        = \"\${params.MUTATION ?: 'changed'}\"" Jenkinsfile || fail_if "no env fallback MUTATION=changed (first build of a new job has no params)"
+  grep -q -- '-e MUTATION' Jenkinsfile || fail_if "MUTATION not passed into the tool container"
+  grep -q "stage('Mutation')  { steps { prCheck('mutation', 'FAILURE', env.MUTATION == 'full' ? 240 : 60) } }" Jenkinsfile \
+    || fail_if "Mutation stage must be prCheck('mutation', 'FAILURE', full ? 240 : 60)"
+  grep -q "timeout(time: 5, unit: 'HOURS')" Jenkinsfile || fail_if "build backstop must be 5 h (longer than a 4 h full mutation run)"
+  ! grep -q "timeout(time: 30, unit: 'MINUTES')               //" Jenkinsfile || fail_if "old 30-min build timeout still there: it would stop every full mutation run"
+}
+t "[pr][jenkinsfile] Mutation stage: MUTATION choice (changed default), passed to the container, 4 h for full, 5 h backstop" \
+  "grep -n 'MUTATION\\|timeout' Jenkinsfile" test_jenkinsfile_mutation
 
 # ================================================================= SUMMARY ===
 echo
