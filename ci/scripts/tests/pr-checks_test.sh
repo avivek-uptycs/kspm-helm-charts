@@ -429,15 +429,20 @@ chart_main_ref() {
 
 # Situation: no CHART_BRANCH (Jenkins default) with MUTATION unset/changed; MUTATION=off.
 # Expect:    PASSED in seconds with "nothing to measure" (no developer change); the CPU count is printed; the
-#            report says so in ONE case (passed for nothing to measure, skipped for off) – never an empty report.
+#            report says so in one case per chart, classname coverage.mutations.<chart> (passed for nothing to measure,
+#            skipped for off) – never an empty report, and always the same Jenkins package as real results.
 test_mutation_nothing_or_off() {
   run_check mutation
   want_rc 0; want_text "STAGE mutation: PASSED"; want_text "MUTATION=changed; this machine has $(nproc) CPUs"
   want_text "nothing to measure: no CHART_BRANCH"; want_no_text "baseline ok"
-  grep -q 'name="nothing to measure (no CHART_BRANCH)"></testcase>' ci-results/junit-mutation.xml 2>/dev/null || fail_if "junit-mutation.xml: no passing 'nothing to measure' case"
+  for c in k8sosquery kubequery; do
+    grep -q "classname=\"coverage.mutations.$c\" name=\"nothing to measure (no CHART_BRANCH)\"></testcase>" ci-results/junit-mutation.xml 2>/dev/null \
+      || fail_if "junit-mutation.xml: no passing 'nothing to measure' case for $c (classname coverage.mutations.$c – Jenkins groups by it)"
+  done
   ENVV+=(MUTATION=off); run_check mutation
   want_rc 0; want_text "mutation testing is off (MUTATION=off)"
-  grep -q '<skipped message="off (MUTATION=off)"/>' ci-results/junit-mutation.xml 2>/dev/null || fail_if "junit-mutation.xml: off must be one skipped case"
+  [ "$(grep -c 'classname="coverage.mutations.[a-z0-9]*" name="mutation testing"><skipped message="off (MUTATION=off)"/>' ci-results/junit-mutation.xml 2>/dev/null)" = 2 ] \
+    || fail_if "junit-mutation.xml: off must be one skipped case per chart"
 }
 t "[pr][mutation] no CHART_BRANCH -> nothing to measure (PASSED, seconds); MUTATION=off -> skipped; CPU count printed" \
   "ci/scripts/pr-checks.sh mutation; MUTATION=off ci/scripts/pr-checks.sh mutation" test_mutation_nothing_or_off
@@ -539,7 +544,7 @@ t "[pr][jenkinsfile] Generate stage: only with SPEC_FILE, NEEDS_REVIEW -> UNSTAB
 # Situation: QA picks MUTATION in Jenkins (changed / full / off).
 # Expect:    a choice parameter with changed FIRST (the default of a choice), env fallback 'changed' for the first build
 #            of a new job, MUTATION reaches the container, Mutation stage red only on FAILURE (measurement failed),
-#            4 h for full (a full run takes 1-2 h), 1 h for changed; the build backstop is longer than the 4 h.
+#            4 h for full (the most we allow; ~40 min on a laptop), 1 h for changed; the build backstop is longer than 4 h.
 test_jenkinsfile_mutation() {
   grep -q "choice(name: 'MUTATION', choices: \['changed', 'full', 'off'\]" Jenkinsfile || fail_if "no MUTATION choice parameter with changed first"
   grep -q "MUTATION        = \"\${params.MUTATION ?: 'changed'}\"" Jenkinsfile || fail_if "no env fallback MUTATION=changed (first build of a new job has no params)"

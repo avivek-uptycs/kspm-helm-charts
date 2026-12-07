@@ -438,7 +438,7 @@ step 3 proves they CHECK its result.
 - Jenkins (stage **Mutation**, after Coverage; `pr-checks.sh mutation`): parameter `MUTATION` = `changed` (default) |
   `full` | `off`. changed without CHART_BRANCH = no developer change = "nothing to measure" in seconds; changed with
   CHART_BRANCH = `MUTATION_BASE=refs/chart-under-test/main` (left by use-chart-branch.sh; missing -> red, never a
-  silent "nothing to measure"); full = every template line (~1-2 h). REPORT ONLY like Coverage: red only when the
+  silent "nothing to measure"); full = every template line (see the Jenkins numbers below). REPORT ONLY like Coverage: red only when the
   measurement itself fails (exit 2) or MUTATION is not one of the three. The stage prints the CPU count (one break per
   CPU at a time) so the run time on the agent can be explained.
 - JUnit `junit-mutation.xml`: ONE test case per template file (`coverage.mutations.<chart>` / `<file>`): passed when
@@ -455,3 +455,12 @@ step 3 proves they CHECK its result.
   nothing to measure / off / one changed line vs the main ref / survivor = still green / missing ref and MUTATION typo
   red; Jenkinsfile parameter, timeouts, stage order), junit-reports clean run 9 reports / 782 cases. 4/4 deliberate
   breaks of the new code caught.
+- Jenkins confirmed 2026-12-07 (commit 6d7dded): CHART_BRANCH empty -> SUCCESS, 782 tests, 82 skipped, Mutation
+  "nothing to measure"; CHART_BRANCH=CON-7487 -> UNSTABLE (only the intended snapshot change), Mutation 3/7 killed
+  (same 4 survivors as on the laptop), 785 tests / 84 skipped. Found: (1) the single "nothing to measure" case had
+  classname `coverage.mutations` -> Jenkins showed it under package `coverage`, real results under
+  `coverage.mutations` -> now one case per chart, classname `coverage.mutations.<chart>` (783 tests on a clean run).
+  (2) The agent has 5 CPUs and runs unit tests ~5.5x slower than the laptop (kubequery 46 s vs 8.3 s, k8sosquery 5.6 s
+  vs 1.0 s); CON-7487 changed mode 184 s vs 27 s. Estimate for MUTATION=full there: ~3.5 h k8sosquery + ~10 h kubequery
+  = ~14 h – over the 4 h limit. So: `full` stays an option but its description says not on this agent; full runs (step
+  4, closing gaps) are done on a laptop (~40 min on 20 CPUs) or later on a bigger agent / nightly.

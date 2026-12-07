@@ -13,7 +13,8 @@
 //                        committed -> they run in Unit tests together with ours.
 // MUTATION            -> D5b mutation testing (Mutation stage, report only): changed (default) = only the template lines
 //                        CHART_BRANCH changed vs main (no CHART_BRANCH: nothing to measure, seconds); full = every
-//                        template line of both charts (~1-2 h, own 4 h limit); off = nothing.
+//                        template line of both charts (~14 h on a 5-CPU agent, stopped at 4 h – run it on a laptop,
+//                        ~40 min on 20 CPUs); off = nothing.
 //
 // Every stage runs ci/scripts/pr-checks.sh <stage> inside the CI tool image, so the result is the
 // same as on a laptop. A failing stage is marked red but the next stages still run, so one build
@@ -39,12 +40,12 @@ pipeline {
     string(name: 'DOCKER_RUN_ARGS', defaultValue: '',
            description: 'Extra "docker run" options, e.g. --network=host if containers on this agent cannot resolve DNS')
     choice(name: 'MUTATION', choices: ['changed', 'full', 'off'],
-           description: 'Mutation testing (report only): changed = only template lines CHART_BRANCH changed vs main (no CHART_BRANCH: nothing to measure); full = every template line of both charts (~1-2 h); off = skip')
+           description: 'Mutation testing (report only): changed = only template lines CHART_BRANCH changed vs main (no CHART_BRANCH: nothing to measure; a branch like CON-7487 ~3 min); full = every template line of both charts – NOT on this 5-CPU agent (~14 h, stopped after 4 h): run full on a laptop (~40 min, 20 CPUs) or a bigger agent; off = skip')
   }
 
   options {
     // backstop only: every step has its own limit (30 min; Mutation full 4 h), so a hung download cannot block the
-    // agent for long. Not one 30-min limit for the build: a full mutation run alone takes 1-2 h.
+    // agent for long. Not one 30-min limit for the build: a full mutation run takes hours.
     timeout(time: 5, unit: 'HOURS')
     buildDiscarder(logRotator(numToKeepStr: '50'))
   }

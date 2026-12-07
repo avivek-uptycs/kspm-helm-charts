@@ -28,7 +28,7 @@
 #              branch self-check (measurement not trustworthy) is always red (exit 2).
 #   mutation   ci/scripts/check-coverage.sh mutations – D5b: break the templates on purpose, one small break at a
 #              time; does a unit test fail? MUTATION=changed (default: only lines CHART_BRANCH changed vs main;
-#              no CHART_BRANCH = nothing to measure) | full (every line, ~1-2 h) | off. REPORT ONLY (survivors =
+#              no CHART_BRANCH = nothing to measure) | full (every line: ~40 min laptop, ~14 h on the 5-CPU Jenkins agent) | off. REPORT ONLY (survivors =
 #              skipped test cases, one per template file); a failed baseline/measurement is red (exit 2).
 #
 # Each stage also writes its output to $RESULTS_DIR/<stage>.log (default ci-results/) and a JUnit report
@@ -167,18 +167,23 @@ stage_coverage()  {
 
 # MUTATION=changed (default): only the template lines the chart branch changed vs main (left by use-chart-branch.sh
 # in refs/chart-under-test/main); no CHART_BRANCH = no developer change = nothing to measure (passes in seconds).
-# MUTATION=full: every template line of both charts (~1-2 h on Jenkins). MUTATION=off: nothing.
+# MUTATION=full: every template line of both charts (~40 min on a 20-CPU laptop, ~14 h on the 5-CPU Jenkins agent).
+# MUTATION=off: nothing.
 stage_mutation() {
   local mode=${MUTATION:-changed} rc=0
   echo "MUTATION=$mode; this machine has $(nproc) CPUs (mutation runs one break per CPU at a time)"
   case $mode in
     off) echo "mutation testing is off (MUTATION=off) – nothing measured"
-         junit_open "$RESULTS_DIR/junit-mutation.xml" "coverage.mutations"; junit_skip "coverage.mutations" "mutation testing" "off (MUTATION=off)"; junit_close
+         local c; junit_open "$RESULTS_DIR/junit-mutation.xml" "coverage.mutations"
+         for c in $CHARTS; do junit_skip "coverage.mutations.$c" "mutation testing" "off (MUTATION=off)"; done; junit_close
          return 0 ;;
     changed)
       if [ -z "${CHART_BRANCH:-}" ]; then
         echo "nothing to measure: no CHART_BRANCH, so no developer change (MUTATION=full measures every template line)"
-        junit_open "$RESULTS_DIR/junit-mutation.xml" "coverage.mutations"; junit_pass "coverage.mutations" "nothing to measure (no CHART_BRANCH)"; junit_close
+        # one case per chart, classname coverage.mutations.<chart> like every other mutation case (Jenkins makes the
+        # package from the classname: "coverage.mutations" alone would show as package "coverage")
+        local c; junit_open "$RESULTS_DIR/junit-mutation.xml" "coverage.mutations"
+        for c in $CHARTS; do junit_pass "coverage.mutations.$c" "nothing to measure (no CHART_BRANCH)"; done; junit_close
         return 0
       fi
       if ! git -c safe.directory="$PWD" rev-parse -q --verify refs/chart-under-test/main >/dev/null; then
