@@ -4,6 +4,14 @@
 #
 # Usage (from the repo root, inside the CI tool image):
 #   ci/scripts/check-coverage.sh keys [chart ...]       # default: k8sosquery kubequery
+#   ci/scripts/check-coverage.sh branches [chart ...]   # branch coverage – see lib/coverage-branches.sh
+#
+# Measure "branches" – does an active test take EVERY side of every {{ if }} / {{ with }} / {{ range }}?
+#   Runs the unit tests on a marked copy of the chart (charts/ is never changed) and reports per block:
+#   covered | NOT COVERED (missing side) | NOT REACHED (dead helper / never rendered) | NOT MEASURED (inside
+#   a helper whose output is used as a value) | EXCEPTION | STALE. A self-check proves the markers changed
+#   nothing; if it fails, no numbers are reported and the exit code is 2 (also in report-only mode).
+#   Exceptions: {measure: branches, chart: .., item: "<file>: <action text>", category: .., reason: ..}
 #
 # Measure "keys" – values-key coverage:
 #   Question: does at least one unit test CHANGE every setting a customer can set?
@@ -43,10 +51,10 @@ CATEGORIES="cluster-only known-bug equivalent intent-question"
 # shellcheck source=lib/junit.sh
 . "$(dirname "$0")/lib/junit.sh"
 
-usage() { echo "Usage: $0 keys [k8sosquery|kubequery ...]   (env COVERAGE_GATE, COVERAGE_VERBOSE, EXCEPTIONS, JUNIT_FILE)" >&2; exit 2; }
+usage() { echo "Usage: $0 keys|branches [k8sosquery|kubequery ...]   (env COVERAGE_GATE, COVERAGE_VERBOSE, EXCEPTIONS, JUNIT_FILE)" >&2; exit 2; }
 [ $# -ge 1 ] || usage
 MEASURE=$1; shift
-[ "$MEASURE" = keys ] || { echo "ERROR: unknown measure '$MEASURE' (known: keys)" >&2; usage; }
+case $MEASURE in keys|branches) ;; *) echo "ERROR: unknown measure '$MEASURE' (known: keys, branches)" >&2; usage ;; esac
 CHARTS=${*:-k8sosquery kubequery}
 [ -d charts ] && [ -d ci/scripts ] || { echo "ERROR: run from the repo root" >&2; exit 2; }
 for c in $CHARTS; do
@@ -54,7 +62,7 @@ for c in $CHARTS; do
   [ -f "charts/$c/values.yaml" ] || { echo "ERROR: charts/$c/values.yaml not found" >&2; exit 2; }
 done
 
-TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
+TMP=$(mktemp -d); KEEP_TMP=0; trap '[ "$KEEP_TMP" = 1 ] && echo "work dir kept for debugging: $TMP (inside Docker it is gone when the container ends – to keep it, add -e TMPDIR=/workspace/.cov-debug and mkdir .cov-debug first)" >&2 || rm -rf "$TMP"' EXIT
 RC=0
 junit_open "${JUNIT_FILE:-}" "coverage.$MEASURE"
 
@@ -81,13 +89,27 @@ if [ -f "$EXCEPTIONS" ]; then
     if [ -z "$m" ] || [ -z "$c" ] || [ -z "$item" ] || [ -z "$cat" ] || [ -z "${reason// }" ]; then
       echo "FAIL  $what: every exception needs measure, chart, item, category and a reason"; bad_exc=1; continue
     fi
-    case " keys " in *" $m "*) ;; *) echo "FAIL  $what: unknown measure '$m' (known: keys)"; bad_exc=1 ;; esac
+    case " keys branches " in *" $m "*) ;; *) echo "FAIL  $what: unknown measure '$m' (known: keys, branches)"; bad_exc=1 ;; esac
     case $c in k8sosquery|kubequery) ;; *) echo "FAIL  $what: unknown chart '$c'"; bad_exc=1 ;; esac
     case " $CATEGORIES " in *" $cat "*) ;; *) echo "FAIL  $what: unknown category '$cat' (known: $CATEGORIES)"; bad_exc=1 ;; esac
   done < "$EXC"
   dup=$(cut -d'|' -f1-3 "$EXC" | sort | uniq -d | tr '|' ' ')
   [ -z "$dup" ] || { echo "FAIL  duplicate exceptions: $dup"; bad_exc=1; }
   [ "$bad_exc" = 0 ] || { echo "FAILED: fix $EXCEPTIONS"; exit 1; }
+fi
+
+# ------------------------------------------------------------- branches measure ---
+if [ "$MEASURE" = branches ]; then
+  # shellcheck source=lib/coverage-branches.sh
+  . "$(dirname "$0")/lib/coverage-branches.sh"
+  branches_main; RC=$?
+  echo "Summary:"; printf '  %s\n' "${TOTAL_LINE[@]}"
+  if [ "$RC" = 2 ]; then echo "FAILED: the self-check failed – branch coverage is not reported (see above)."
+  elif [ "$RC" = 1 ]; then echo "FAILED: cover the blocks marked NOT COVERED / NOT REACHED with a test, or list them in $EXCEPTIONS with a reason."
+  elif [ "$GATE" = 1 ]; then echo "PASSED: every side of every measured block is covered or a listed exception."
+  else echo "REPORT ONLY: gaps above do not fail the run (set COVERAGE_GATE=1 to make them fail)."; fi
+  junit_close
+  exit "$RC"
 fi
 
 # ------------------------------------------------------------------ per chart ---

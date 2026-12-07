@@ -17,6 +17,7 @@ docker run --rm -u $(id -u):$(id -g) -v $PWD:/workspace bparekhuptycs/kspm:helm-
 | `generate-tests.sh [--force] ci/specs/pr-<N>.yaml` | D4 rule-based generator: per values key and profile, renders the chart with a generated value vs. the chart default, finds where it shows up and writes draft tests (set -> rendered, default -> not rendered) to `ci/generated/pr-<N>/` (or `OUT_DIR`). Random output (certs, time-based names) is never asserted; a key that changes nothing is an ERROR; list keys are WARNINGs (write by hand); the draft must pass on the charts it came from. Stage `generate` | D4 |
 | `check-catalog.sh` | Checks the feature catalog `ci/features/catalog.yaml`: every PR merged to `MAIN_REF` (default `origin/main`) is listed, every test/profile it names is real; prints coverage per feature (unit / snapshot only / none) and the known gaps | D1 |
 | `check-coverage.sh keys [chart ...]` | D5b values-key coverage: lists every key of values.yaml / gke-values.yaml plus every `.Values.x` a template reads without declaring it, and reports which keys no active test changes to a NON-default value (via `set:` or a `values:` file). Marks keys that have no effect (read by nothing, or only by a helper no template calls). Exceptions in `ci/coverage/exceptions.yaml`. Report only; `COVERAGE_GATE=1` makes gaps and stale exceptions fail. Stage `coverage` | D5b |
+| `check-coverage.sh branches [chart ...]` | D5b branch coverage: does an active test take every side of every `if` / `with` / `range` in the templates? Runs the unit tests on a marked copy of the chart (charts/ untouched) and SELF-CHECKS that the markers changed nothing (else exit 2, no numbers). Lists NOT COVERED (missing side in words + the test that took the other), NOT REACHED (dead helper), NOT MEASURED (helper used as a value). Exceptions keyed `"<file>: <action>"`. Report only; `COVERAGE_GATE=1` makes gaps fail. Stage `coverage` | D5b |
 | `validate-schemas.sh` | Checks every profile against the Kubernetes schemas of each version in `K8S_VERSIONS` (default `1.29.0 1.33.0`); cache in `.cache/kubeconform`; known chart bugs in `ci/schemas/known-failures.yaml` | B4 |
 
 ## Tests for these scripts (`tests/`)
@@ -38,12 +39,14 @@ on the laptop:
 docker run --rm --network=host -u $(id -u):$(id -g) -v $PWD:/workspace bparekhuptycs/kspm:helm-ci-tools-1.0 ci/scripts/tests/validate-schemas_test.sh
 ```
 
-`tests/pr-checks_test.sh` – 31 tests for the PR check script and the Jenkinsfile (each stage passing/failing,
+`tests/pr-checks_test.sh` – 34 tests for the PR check script and the Jenkinsfile (each stage passing/failing,
 later stages still run after a failure, logs, usage errors, Jenkinsfile runs exactly the script's stages; catalog
 stage: up to date, uncatalogued PR, wording for developer branches, fetch of main, fetch failure, bad MAIN_REPO;
 spec stage: passed, rejected with Repro, SPEC_FILE unset = SKIPPED in `all`, other stages keep going, Jenkins
 stage order Chart branch -> Spec -> Generate -> Lint; generate stage: draft + NEEDS_REVIEW, nothing to generate,
-committed tests run in unit and are removed after, committed tests catch a branch break; Jenkins UNSTABLE + archive).
+committed tests run in unit and are removed after, committed tests catch a branch break; Jenkins UNSTABLE + archive;
+coverage stage: keys + branches report only, committed generated tests of the PR counted like in unit, a failed
+branch self-check turns the stage red).
 
 `tests/generate-tests_test.sh` – 21 tests for the generator: text key (incl. node groups, no duplicate profile
 tests), non-empty default, true/false removing a resource, empty map on every resource + OpenShift api-versions,
@@ -73,6 +76,12 @@ real commit subjects of `origin/main` – your git history is never touched.
 or a `values:` file -> covered; default value, skipped test or parent set to null -> NOT covered; new / undeclared
 keys; keys with no effect (unread, uncalled helper) and helper chains; lists and empty maps; exceptions (100% gate,
 stale, unknown key, bad file); gate; JUnit; broken test file; usage. 13/13 deliberate script breaks caught.
+
+`tests/check-coverage-branches_test.sh` – 27 tests for branch coverage: probe template with known blocks (if / else if /
+else, with, range with an inner if, {{ fail }} on its own line and on the if line), suite set: and values: files,
+skipped tests, dead and value helpers, text glued by {{- -}}, exceptions (line shift, stale, gate), JUnit; the
+self-check catching changed output, unexpected / missing failures, unknown helm errors and parser format drift; the
+noise cleanup (lib/branch-norm.awk) on sample lines; both real charts pinned. 27/27 deliberate script breaks caught.
 
 `lib/junit.sh` – helper that writes JUnit XML (used by pr-checks.sh, check-snapshots.sh, validate-schemas.sh;
 `JUNIT_FILE=<file>` enables it in the two check scripts; `junit_group` puts helm-unittest cases into `unit.<chart>`).

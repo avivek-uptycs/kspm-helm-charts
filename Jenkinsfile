@@ -99,8 +99,9 @@ pipeline {
     stage('Schemas')   { steps { prCheck('schemas') } }
     // D1: catalog is ours (helm-automation) – when testing a developer branch a stale catalog is not their fault -> yellow.
     stage('Catalog')   { steps { prCheck('catalog', env.CHART_BRANCH ? 'UNSTABLE' : 'FAILURE') } }
-    // D5b: values-key coverage. REPORT ONLY until every gap is closed: gaps show as skipped tests on the
-    // Test Result page (coverage.keys.<chart>), the stage stays green. Later: COVERAGE_GATE=1 makes it a gate.
+    // D5b: values-key + branch coverage. REPORT ONLY until every gap is closed: gaps show as skipped tests on the
+    // Test Result page (coverage.keys.<chart>, coverage.branches.<chart>), the stage stays green. A failed branch
+    // self-check (numbers not trustworthy) is red. Later: COVERAGE_GATE=1 makes gaps a gate.
     stage('Coverage')  { steps { prCheck('coverage') } }
   }
 

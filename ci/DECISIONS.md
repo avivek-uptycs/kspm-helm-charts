@@ -340,3 +340,47 @@ equivalent, intent-question). Report only until all gaps are closed, then a gate
   tab fields; `grep -q` in a pipe + pipefail gives random results.
 - Tests: check-coverage_test.sh 22 tests; 13/13 deliberate script breaks caught. Jenkins: +105 test cases
   (coverage.keys.<chart>), 17 skipped (the gaps), stage green (report only).
+
+### Step 2 – branch coverage (`check-coverage.sh branches`, same stage `coverage`)
+- A block = one `{{ if }}` / `{{ with }}` / `{{ range }}` with its `else if` / `else`. COVERED only when ACTIVE tests
+  take EVERY side: if true / every else if / else (or "condition false" when there is no else); with set / empty;
+  range with items / empty. Skipped known-bug tests do not count (same rule as step 1).
+- How (agreed 2026-12-07, no change to charts/): copy the chart twice, rename templates `.yaml` -> `.txt` (helm-unittest
+  then shows the RAW text via matchRegexRaw), put text markers into every block of one copy, rewrite every active test
+  (inputs unchanged, checks replaced by a never-matching matchRegexRaw per template, so every test prints its renders),
+  run both copies, read which markers each test printed. A `{{ fail }}` stop counts for the blocks around it, placed by
+  line AND column (a fail on the same line as its if).
+- Accuracy guard – SELF-CHECK; the numbers are only reported when all hold, else exit 2 and the stage is RED even in
+  report-only mode:
+  - every rewritten test ran in both copies; no helm-unittest output the parser does not understand (an error inside an
+    assert once silently dropped a whole template – now caught)
+  - with markers removed, the marked copy renders exactly what the plain copy renders. Only noise is cleaned, the same
+    way for both (`lib/branch-norm.awk`, unit-tested): whitespace-only lines and trailing spaces (`| trim` /
+    `| indent` cannot reach whitespace next to a marker; helm-unittest hides trailing spaces), random webhook certs
+    (`tls.crt`, `tls.key`, `caBundle` values, like the snapshots), a generated `<tenant>-<unix time>` name.
+  - `{{ fail }}` stops only in tests that expect one (failedTemplate), at the same file:line in both copies.
+- Not measured here, listed in the report (step 3 mutation testing covers them): blocks inside helpers whose output is
+  used as a VALUE (`eq (include ..)`, `$x := include ..`, `with include ..`, `| fromYaml`, ...) and helpers they call –
+  a marker would change the value. Found automatically (only plain printing, optionally `| nindent/indent/trim`, is safe).
+- Dead code: blocks in helpers no template calls are NOT REACHED (same family as step 1 "no effect").
+- PR runs with SPEC_FILE: the committed generated tests of that PR (ci/generated/pr-<N>/) are counted by the
+  coverage stage exactly like the unit stage runs them (shared helper in pr-checks.sh; found by the end-to-end check
+  2026-12-07 – before, a PR's own new tests would not have counted).
+- Exceptions: `measure: branches`, `item: "<file>: <action text>"` (e.g. `"namespace.yaml: if ne .Release.Namespace \"default\""`)
+  – file + condition, not line, so they survive edits above the block.
+- Not supported (exit 2 naming file): `{{ block }}`, `{{ break }}`, `{{ continue }}`, an action containing `{{`.
+- First report (2026-12-07):
+  - k8sosquery 63/82 blocks (76.8%), sides 143/158 – 15 not covered, 4 not reached (fullname, labels,
+    serviceAccountName helpers), 12 not measured (namespace, version, nodeGroupExpressions, affinity,
+    protectInspectorEnabled, imageVersionAtLeast helpers).
+  - kubequery 50/63 (79.4%), sides 110/120 – 8 not covered, 5 not reached, 4 not measured.
+  - Notable: `namespace.yaml:1` (both charts) misses "install into default, namespace exists" = Bug #7 (skipped test);
+    kubequery Gatekeeper webhook with release namespace `default` is never tested (`_helpers.tpl:98/101`); several
+    "list empty" sides are impossible (inside `if len > 0`) -> candidates for `equivalent` exceptions, to be checked one
+    by one in step 4.
+- Script bugs found while building it (each now guarded by a test or the self-check): values files in tests/ lost in
+  the copy; fail on the same line as its if not placed; template file `templates.gatekeeper...yaml` must be named
+  `templates/<file>`; awk `exp` is a function name.
+- Tests: check-coverage-branches_test.sh 27 tests (probe template with known blocks, both real charts pinned);
+  27/27 deliberate script breaks caught. Jenkins: +161 test cases (coverage.branches.<chart>), 48 skipped (gaps,
+  dead, not measured), stage green (report only). Runtime ~25 s for both charts.

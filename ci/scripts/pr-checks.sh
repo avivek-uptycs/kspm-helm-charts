@@ -22,8 +22,10 @@
 #              and every test the catalog names still exists. Needs main of the upstream repo:
 #                MAIN_REF set   -> use that branch as it is (e.g. MAIN_REF=origin/main on a laptop)
 #                MAIN_REF empty -> fetch main from MAIN_REPO (default uptycslabs) into refs/catalog/main
-#   coverage   ci/scripts/check-coverage.sh keys – D5b: does a test change every values key? REPORT ONLY for now
-#              (gaps are skipped test cases, never a failure); COVERAGE_GATE=1 turns gaps into failures
+#   coverage   ci/scripts/check-coverage.sh keys + branches – D5b: does a test change every values key, and
+#              take every side of every if / with / range in the templates? REPORT ONLY for now (gaps are
+#              skipped test cases, never a failure); COVERAGE_GATE=1 turns gaps into failures. A failed
+#              branch self-check (measurement not trustworthy) is always red (exit 2).
 #
 # Each stage also writes its output to $RESULTS_DIR/<stage>.log (default ci-results/) and a JUnit report
 # $RESULTS_DIR/junit-<stage>*.xml (C4) – Jenkins archives the logs and shows the reports as "Test Result".
@@ -81,18 +83,27 @@ stage_generate() {
   fi
   return "$rc"
 }
-stage_unit() {
-  local chart rc=0 n="" added=()
-  # D4: committed generated tests of the PR under test run together with ours (this run only)
+# D4: committed generated tests of the PR under test run together with ours (this run only). Used by the
+# unit AND the coverage stage, so coverage counts exactly the tests the unit stage ran.
+GEN_ADDED=()
+add_generated_tests() {
+  local chart n
+  GEN_ADDED=()
   if [ -n "${SPEC_FILE:-}" ] && n=$(spec_pr) && [ -d "ci/generated/pr-$n" ]; then
     for chart in $CHARTS; do
       if [ -f "ci/generated/pr-$n/${chart}_test.yaml" ]; then
         cp "ci/generated/pr-$n/${chart}_test.yaml" "charts/$chart/tests/pr${n}_generated_test.yaml"
-        added+=("charts/$chart/tests/pr${n}_generated_test.yaml")
+        GEN_ADDED+=("charts/$chart/tests/pr${n}_generated_test.yaml")
         echo "--- + generated tests of PR #$n: ci/generated/pr-$n/${chart}_test.yaml"
       fi
     done
   fi
+}
+remove_generated_tests() { [ ${#GEN_ADDED[@]} -eq 0 ] || rm -f "${GEN_ADDED[@]}"; GEN_ADDED=(); }
+
+stage_unit() {
+  local chart rc=0
+  add_generated_tests
   for chart in $CHARTS; do
     echo "--- helm unittest charts/$chart"
     local report="$RESULTS_DIR/junit-unit-$chart.xml" out crc=0
@@ -112,7 +123,7 @@ stage_unit() {
       fi
     fi
   done
-  rm -f "${added[@]}"
+  remove_generated_tests
   return $rc
 }
 stage_spec() {
@@ -138,7 +149,17 @@ stage_catalog() {
   JUNIT_FILE="$RESULTS_DIR/junit-catalog.xml" MAIN_REF="$ref" ci/scripts/check-catalog.sh
 }
 
-stage_coverage()  { JUNIT_FILE="$RESULTS_DIR/junit-coverage.xml" ci/scripts/check-coverage.sh keys; }
+# both measures always run (one failing must not hide the other); the stage result is the worse exit code
+stage_coverage()  {
+  local rc=0 rc2=0
+  add_generated_tests
+  JUNIT_FILE="$RESULTS_DIR/junit-coverage.xml" ci/scripts/check-coverage.sh keys || rc=$?
+  echo
+  JUNIT_FILE="$RESULTS_DIR/junit-coverage-branches.xml" ci/scripts/check-coverage.sh branches || rc2=$?
+  [ "$rc2" -gt "$rc" ] && rc=$rc2
+  remove_generated_tests
+  return "$rc"
+}
 
 repro() {   # how to run the same stage by hand
   local env=""   # spec/generate always need SPEC_FILE; unit only when generated tests were included

@@ -369,9 +369,55 @@ test_coverage_report_only() {
   grep -q 'classname="coverage.keys.kubequery"' ci-results/junit-coverage.xml 2>/dev/null || fail_if "junit-coverage.xml has no coverage.keys.kubequery cases"
   grep -q '<skipped message="NOT COVERED' ci-results/junit-coverage.xml 2>/dev/null || fail_if "gaps not reported as skipped"
   ! grep -q '<failure' ci-results/junit-coverage.xml 2>/dev/null || fail_if "report only must not write failures"
+  # branch coverage runs in the same stage, its own report
+  want_text "k8sosquery branches: "; want_text "kubequery branches: "; want_text "self-check ok"
+  [ -s ci-results/junit-coverage-branches.xml ] || fail_if "ci-results/junit-coverage-branches.xml missing"
+  grep -q 'classname="coverage.branches.kubequery"' ci-results/junit-coverage-branches.xml 2>/dev/null || fail_if "junit-coverage-branches.xml has no coverage.branches.kubequery cases"
+  ! grep -q '<failure' ci-results/junit-coverage-branches.xml 2>/dev/null || fail_if "report only must not write branch failures"
 }
-t "[pr][coverage] keys not covered (report only) -> coverage PASSED, gaps skipped in junit-coverage.xml" \
+t "[pr][coverage] keys + branches not covered (report only) -> coverage PASSED, gaps skipped in junit-coverage(-branches).xml" \
   "ci/scripts/pr-checks.sh coverage" test_coverage_report_only
+
+# Situation: PR under test has committed generated tests (ci/generated/pr-70/) and one of them takes a side
+#            no other test takes: node groups with tolerations: [] (daemonset-nodegroups.yaml:100, "value empty").
+# Expect:    the coverage stage counts the PR's generated tests exactly like the unit stage does: that block is
+#            covered (k8sosquery 64/82), and the temporary copy in charts/*/tests is removed afterwards.
+test_coverage_counts_generated_tests() {
+  pr70_spec; ENVV+=(SPEC_FILE=ci/specs/pr-70.yaml)
+  mkdir -p ci/generated/pr-70
+  cat > ci/generated/pr-70/k8sosquery_test.yaml <<'EOF'
+suite: "generated pr-70 probe"
+templates: [templates/daemonset-nodegroups.yaml]
+release: {name: k8sosquery, namespace: uptycs}
+tests:
+  - it: "node groups without tolerations"
+    values: [../../../ci/values-profiles/k8sosquery/nodegroups.yaml]
+    set: {daemonset.tolerations: []}
+    asserts: [{notExists: {path: spec.template.spec.tolerations}}]
+EOF
+  run_check coverage
+  want_rc 0; want_text "--- + generated tests of PR #70"
+  want_text "k8sosquery branches: 64/82 blocks fully covered"
+  want_no_text "NOT COVERED  daemonset-nodegroups.yaml:100 "
+  ! ls charts/*/tests/pr70_generated_test.yaml >/dev/null 2>&1 || fail_if "generated test copy left in charts/*/tests after the coverage stage"
+  run_check unit
+  want_rc 0; want_text "Tests:       249 passed, 3 skipped, 252 total"
+}
+t "[pr][coverage] committed generated tests of the PR -> counted by coverage like by unit (64/82), copy removed after" \
+  "write ci/generated/pr-70/k8sosquery_test.yaml, SPEC_FILE=ci/specs/pr-70.yaml ci/scripts/pr-checks.sh coverage" \
+  test_coverage_counts_generated_tests
+
+# Situation: the branch self-check fails (simulated: the copy's marker inserter puts markers into value
+#            helpers, which changes the chart output) – the branch numbers cannot be trusted.
+# Expect:    stage FAILED, exit 2 (red, even in report-only mode): a wrong measurement must never look green.
+#            The keys measure still runs and reports.
+test_coverage_selfcheck_red() {
+  sed -i 's/-v exclude="\$exclude"/-v exclude=""/' ci/scripts/lib/coverage-branches.sh
+  run_check coverage
+  want_rc 2; want_text "STAGE coverage: FAILED"; want_text "SELF-CHECK FAIL"; want_text "k8sosquery keys: "
+}
+t "[pr][coverage] branch self-check fails -> coverage FAILED (red even in report-only mode), keys still reported" \
+  "in a copy: coverage-branches.sh passes exclude=\"\", then ci/scripts/pr-checks.sh coverage" test_coverage_selfcheck_red
 
 # ================================================================ JENKINSFILE ===
 
