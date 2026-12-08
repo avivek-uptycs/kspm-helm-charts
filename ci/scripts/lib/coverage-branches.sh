@@ -196,6 +196,12 @@ branches_main() {
         else junit_skip "coverage.branches.$chart" "$item" "$msg (report only)"; fi
         continue
       fi
+      # a listed exception wins over NOT MEASURED: a dead value helper is listed on purpose (intent question) and
+      # must be counted as the exception it is, not hidden among the value helpers
+      if [ "$excl" = 1 ] && [ -n "$exc" ] && [ "$dead" = 1 ]; then
+        nexc=$((nexc + 1)); echo "  EXCEPTION    $file:$ln {{ $cond }} – $exc"
+        junit_skip "coverage.branches.$chart" "$item" "EXCEPTION $exc"; continue
+      fi
       if [ "$excl" = 1 ]; then
         nexl=$((nexl + 1))
         echo "  NOT MEASURED $file:$ln {{ $cond }}  (in helper $helper, whose output is used as a value – checked by mutation testing, step 3)"

@@ -52,4 +52,6 @@ daemonset:
 configmap:
   data:
     tags: env/ci,team/qa
-    local_proxy: ci-proxy.proxy.svc.cluster.local
+    # written as a | block (ends with a newline) like many customers do – the chart trims it (D5b: guards that trim)
+    local_proxy: |
+      ci-proxy.proxy.svc.cluster.local

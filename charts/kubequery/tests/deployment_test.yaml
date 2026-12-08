@@ -116,6 +116,16 @@ tests:
     asserts:
       - contains: {path: "spec.template.spec.containers[0].env", content: {name: GOMEMLIMIT, value: "800MiB"}}
 
+  # Customer: boundary version WITH the architecture suffix: 5.0.6-x86_64 (D5b).
+  # Expect:   the suffix is cut off before the patch number is read -> 6 >= 6 -> GOMEMLIMIT/GOGC set.
+  #           (If the "-" split broke, "6-x86_64" would read as 0 and the customer would lose the OOM protection.)
+  # Repro:    helm template kubequery charts/kubequery -n kubequery <common --set> --set deployment.spec.containers.image_name=uptycs/uptycs-kubequery:5.0.6-x86_64 --show-only templates/deployment.yaml
+  - it: "[version] image 5.0.6-x86_64 (boundary WITH suffix) -> GOMEMLIMIT=800MiB and GOGC=50 set"
+    set: {deployment.spec.containers.image_name: uptycs/uptycs-kubequery:5.0.6-x86_64}
+    asserts:
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: GOMEMLIMIT, value: "800MiB"}}
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: GOGC, value: "50"}}
+
   # Customer: version 5.1.0 (higher minor, lower patch than 5.0.6).
   # Expect:   still newer -> GOMEMLIMIT set.
   # Repro:    helm template kubequery charts/kubequery -n kubequery <common --set> --set deployment.spec.containers.image_name=uptycs/uptycs-kubequery:5.1.0 --show-only templates/deployment.yaml
@@ -200,6 +210,43 @@ tests:
     asserts:
       - notExists: {path: "spec.template.spec.containers[0].resources.requests"}
       - equal: {path: "spec.template.spec.containers[0].resources.limits", value: {cpu: 1000m, memory: 1000Mi}}
+
+  # Customer: sizes kubequery for a big cluster and changes every cpu/memory value (D5b keys: limits.cpu, requests.cpu
+  #           and requests.memory were never changed by any test).
+  # Expect:   all four values rendered exactly as given – none falls back to a default, none is swapped.
+  # Repro:    helm template kubequery charts/kubequery -n kubequery <common> --set deployment.spec.containers.resources.limits.cpu=3 --set deployment.spec.containers.resources.limits.memory=6Gi --set deployment.spec.containers.resources.requests.cpu=1500m --set deployment.spec.containers.resources.requests.memory=2Gi --show-only templates/deployment.yaml
+  - it: "[resources] every cpu/memory value changed (limits 3/6Gi, requests 1500m/2Gi) -> all four rendered as given"
+    set:
+      deployment.spec.containers.resources.limits.cpu: "3"
+      deployment.spec.containers.resources.limits.memory: 6Gi
+      deployment.spec.containers.resources.requests.cpu: 1500m
+      deployment.spec.containers.resources.requests.memory: 2Gi
+    asserts:
+      - equal:
+          path: "spec.template.spec.containers[0].resources"
+          value: {limits: {cpu: "3", memory: 6Gi}, requests: {cpu: 1500m, memory: 2Gi}}
+
+  # Customer: removes the resources completely (deployment.spec.containers.resources: null) (D5b branches: the
+  #           "no resources" side of {{ with ...resources }} was never taken).
+  # Expect:   no resources key at all on the container (no empty map, no defaults left over).
+  # Repro:    helm template kubequery charts/kubequery -n kubequery <common> --set deployment.spec.containers.resources=null --show-only templates/deployment.yaml
+  - it: "[resources] resources: null -> container has no resources key"
+    set:
+      deployment.spec.containers.resources: null
+    asserts:
+      - notExists: {path: "spec.template.spec.containers[0].resources"}
+
+  # Customer: sets serviceAccount.create=false and serviceAccount.name (common Helm switches; the chart reads them only
+  #           in helper kubequery.serviceAccountName, which nothing calls – they are not even in values.yaml).
+  # Expect:   TODAY no effect: the Deployment still runs as kubequery-sa. Pins the current behaviour; INTENT QUESTION
+  #           for the chart owners: remove the dead helper, or support these keys.
+  # Repro:    helm template kubequery charts/kubequery -n kubequery <common> --set serviceAccount.create=false --set serviceAccount.name=acme-sa --show-only templates/deployment.yaml
+  - it: "[serviceaccount][intent-question] serviceAccount.create=false / name=acme-sa -> no effect today: Deployment still uses kubequery-sa"
+    set:
+      serviceAccount.create: false
+      serviceAccount.name: acme-sa
+    asserts:
+      - equal: {path: spec.template.spec.serviceAccountName, value: kubequery-sa}
 
   # Customer: default install.
   # Expect:   no priorityClassName, hostNetwork false, no tolerations.

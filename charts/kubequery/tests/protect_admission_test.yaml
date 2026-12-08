@@ -204,10 +204,10 @@ tests:
         template: templates/service-webhook-gatekeeper.yaml
 
   # Customer: installs into their own namespace "security" with both controllers on.
-  # Expect:   webhooks point to the Services in "security" – a wrong namespace means the API server
-  #           can't reach the webhook.
+  # Expect:   webhooks point to the Services in "security" and are named *.security.svc – a wrong namespace
+  #           means the API server can't reach the webhook.
   # Repro:    helm template kubequery charts/kubequery -n security -f ci/values-profiles/kubequery/protect-admission.yaml --show-only templates/validating-webhooks.yaml
-  - it: "[both] helm install -n security -> webhooks call Services in namespace security"
+  - it: "[both] helm install -n security -> webhooks call Services in namespace security, names *.security.svc"
     template: templates/validating-webhooks.yaml
     release: {namespace: security}
     set:
@@ -220,6 +220,9 @@ tests:
       - equal: {path: "webhooks[0].name", value: kubequery-webhook.security.svc}
         documentSelector: {path: metadata.name, value: kubequery-webhook}
       - equal: {path: "webhooks[0].clientConfig.service.namespace", value: security}
+        documentSelector: {path: metadata.name, value: kubequery-webhook-gatekeeper}
+      # D5b: the gatekeeper webhook NAME must follow the install namespace too (_helpers.tpl kubequery.gk.svc.name)
+      - equal: {path: "webhooks[0].name", value: kubequery-webhook-gatekeeper.security.svc}
         documentSelector: {path: metadata.name, value: kubequery-webhook-gatekeeper}
 
   # ------------------------------------------------------- config flags ---

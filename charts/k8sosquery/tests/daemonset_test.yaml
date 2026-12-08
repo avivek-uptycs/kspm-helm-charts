@@ -111,6 +111,17 @@ tests:
           path: "spec.template.spec.containers[0].volumeMounts"
           content: {name: nginxsecret, mountPath: /etc/osquery/cert, readOnly: true}
 
+  # Customer: the exact boundary version WITH a build suffix: 5.12.2.7-Uptycs-Protect (D5b mutations: only versions far
+  #           above the boundary had a suffix, so a broken "-" split still read them as new enough).
+  # Expect:   the suffix is cut before the 4th part is read (7, not "7-Uptycs...") -> new cert path /etc/osquery/cert.
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs --set daemonset.containers.image_name=uptycs/k8sosquery:5.12.2.7-Uptycs-Protect --show-only templates/daemonset.yaml
+  - it: "[image] boundary 5.12.2.7 WITH build suffix -> nginx cert mounted at /etc/osquery/cert"
+    set: {daemonset.containers.image_name: uptycs/k8sosquery:5.12.2.7-Uptycs-Protect}
+    asserts:
+      - contains:
+          path: "spec.template.spec.containers[0].volumeMounts"
+          content: {name: nginxsecret, mountPath: /etc/osquery/cert, readOnly: true}
+
   # Customer: still on an old image, 5.12.2.6 (one below the boundary).
   # Expect:   nginx cert mounted at the OLD path /etc/osquery, which old images expect.
   # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs --set daemonset.containers.image_name=uptycs/k8sosquery:5.12.2.6 --show-only templates/daemonset.yaml
@@ -233,6 +244,21 @@ tests:
       - contains: {path: "spec.template.spec.containers[0].env", content: {name: CHROOT_DIR, value: /host}}
       - contains: {path: "spec.template.spec.containers[0].env", content: {name: SOFTWARE_DIR, value: /opt/uptycs/osquery}}
 
+  # Customer: removes every env entry and every osquery mount (env: [], volumeMounts: []) – the lists are passed
+  #           through as written (D5b branches: the "empty list" sides of the env and mount loops were never taken).
+  # Expect:   the osquery container has no env entries, and of the mounts only the one the CHART adds itself is left
+  #           (nginx CA cert at /etc/osquery/cert – not a customer setting); no leftover default from values.yaml.
+  #           Volumes are untouched.
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs --set-json 'daemonset.containers.env=[]' --set-json 'daemonset.containers.volumeMounts=[]' --show-only templates/daemonset.yaml
+  - it: "[env][mounts] env: [] and volumeMounts: [] -> no env, only the chart's own nginx cert mount, volumes untouched"
+    set:
+      daemonset.containers.env: []
+      daemonset.containers.volumeMounts: []
+    asserts:
+      - isNullOrEmpty: {path: "spec.template.spec.containers[0].env"}
+      - equal: {path: "spec.template.spec.containers[0].volumeMounts", value: [{name: nginxsecret, mountPath: /etc/osquery/cert, readOnly: true}]}
+      - contains: {path: spec.template.spec.volumes, content: {name: host, hostPath: {path: /}}}
+
   # Customer: default install.
   # Expect:   default CPU/memory limits and requests from values.yaml.
   # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs --show-only templates/daemonset.yaml
@@ -263,6 +289,22 @@ tests:
     asserts:
       - notExists: {path: "spec.template.spec.containers[0].resources.requests"}
       - equal: {path: "spec.template.spec.containers[0].resources.limits", value: {cpu: 1000m, memory: 1Gi}}
+
+  # Customer: sizes osquery for big nodes and changes every cpu/memory value (D5b keys: limits.cpu, requests.cpu and
+  #           requests.memory were never changed by any test).
+  # Expect:   all four values rendered exactly as given – none falls back to a default, none is swapped
+  #           (e.g. requests taken from limits).
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs --set daemonset.containers.resources.limits.cpu=2 --set daemonset.containers.resources.limits.memory=3Gi --set daemonset.containers.resources.requests.cpu=750m --set daemonset.containers.resources.requests.memory=1500Mi --show-only templates/daemonset.yaml
+  - it: "[resources] every cpu/memory value changed (limits 2/3Gi, requests 750m/1500Mi) -> all four rendered as given"
+    set:
+      daemonset.containers.resources.limits.cpu: "2"
+      daemonset.containers.resources.limits.memory: 3Gi
+      daemonset.containers.resources.requests.cpu: 750m
+      daemonset.containers.resources.requests.memory: 1500Mi
+    asserts:
+      - equal:
+          path: "spec.template.spec.containers[0].resources"
+          value: {limits: {cpu: "2", memory: 3Gi}, requests: {cpu: 750m, memory: 1500Mi}}
 
   # Customer: health check is a shell command with an operator: ["/bin/sh", "-c", "pgrep osqueryd || exit 1"] (PR #54 fix).
   # Expect:   the command reaches the pod exactly as written – the old template re-quoted the items and broke them.

@@ -464,3 +464,54 @@ step 3 proves they CHECK its result.
   vs 1.0 s); CON-7487 changed mode 184 s vs 27 s. Estimate for MUTATION=full there: ~3.5 h k8sosquery + ~10 h kubequery
   = ~14 h – over the 4 h limit. So: `full` stays an option but its description says not on this agent; full runs (step
   4, closing gaps) are done on a laptop (~40 min on 20 CPUs) or later on a bigger agent / nightly.
+
+### Step 4 – closing every gap (2026-12-07/08)
+Goal: every values key, every branch side and every break is either checked by a test or a listed exception with a
+reason a reviewer can check (`ci/coverage/exceptions.yaml`). Done in batches, one commit, one Jenkins run.
+- **Keys** (batch 1): new tests for every key no test set. Result: k8sosquery 51/51, kubequery 54/54 (0 exceptions).
+  "Covered with no effect" (a test sets it, the output does not change): k8sosquery 5, kubequery 6 – asked in
+  `ci/coverage/QUESTIONS.md` Q7.
+- **Branches** (batch 2): tests for every side reachable with customer values; the rest are exceptions:
+  dead helpers (fullname, labels, serviceAccountName – intent-question Q1–Q3), loops inside a "list is not empty"
+  guard (unreachable), empty volumes / empty liveness command / volumeMount without mountPath (intent-question Q4–Q6),
+  namespace lookup (known bug #7). Result: k8sosquery 67/67 blocks (15 exceptions), kubequery 53/53 (10 exceptions).
+  Tool fix: a dead helper's condition used in `eq` was shown as NOT MEASURED instead of its exception (+1 test).
+- **Mutations – decision A revised (2026-12-07, agreed with the user):** a break that only the snapshot check shows now
+  counts as KILLED "by the snapshot check" (report: "N by a unit test, M by the snapshot check only (x YAML, y
+  formatting)"). Why: ~500 survivors were fixed content (apiVersion/kind lines, flag lines, mounts) that every profile
+  renders. The alternative was generated "golden" unit tests – a copy of the snapshots, regenerated and accepted the
+  same way, so the same protection with two copies to update on every template change. The snapshot check compares
+  text, so a formatting-only change ("same-yaml") is also caught. The comparison is with the UNCHANGED chart's own
+  render (not the saved snapshots), as before. Only "unseen" breaks (no test, no profile output changes) remain
+  survivors. Old decision A's worry ("counting snapshots gives ~100% and proves nothing") is answered by the split in the
+  report: the unit-test number is still shown on its own.
+- Mutations (batch 3): new tests for real logic gaps (resources, affinity merge, catch-all node group, version boundary
+  with a suffix, NOTES first line, gatekeeper webhook name in another namespace, ...). Profile `nodegroups` now writes
+  `local_proxy` as a `|` block (ends with a newline, like many customers) – the output is unchanged (the chart trims it)
+  and a removed `trim` is now caught (helm-unittest itself cannot see it: its YAML reader drops leading empty lines and
+  trailing spaces).
+- Mutation exceptions (batch 5), each checked by hand: equivalent (deeper indent of a block under its key, "0" padding
+  read as 0, extra empty document, range over nil), cluster-only (webhook certificate CN/SAN/validity – generated at
+  random on every render; lookups of cluster-scoped CRDs), known bug #5 / #7, intent-question Q4.
+- Tool fix: an exception item names a line by its TEXT, so one item can name several lines (`{{- toYaml . | nindent 4 }}`
+  is on 10 lines). It was STALE as soon as one of them was killed; now only when EVERY break it names is killed (+1 test:
+  same text on two lines). Accepted risk: a future survivor with exactly the same line text and break is covered by the
+  same exception.
+- New category `tool-limit` (a real difference helm-unittest cannot see – say which other check catches it); not used
+  at the moment (the local_proxy case is now caught by the snapshot check).
+- Final numbers (laptop, 2026-12-08, full runs with COVERAGE_GATE=1, both PASSED):
+  - keys: k8sosquery 51/51, kubequery 54/54 (0 exceptions; 5 + 6 "covered with no effect" -> QUESTIONS.md Q7).
+  - branches: k8sosquery 67/67 blocks (15 exceptions, 12 not measured), kubequery 53/53 (10 exceptions, 4 not measured).
+  - mutations: k8sosquery 974/974 (630 by a unit test, 344 by the snapshot check), 26 exceptions, 39 invalid;
+    kubequery 817/817 (633 + 184), 46 exceptions, 42 invalid; 0 survived, 0 stale (from 397 / 243 survivors in step 3).
+  - Tool tests rewritten where they relied on "the real repo has gaps": each now makes its own gap (a new values key
+    no test sets; a real test removed in the copy). All 11 script suites green; pr-checks 40 tests.
+- **Gate switched on (batch 6):** Jenkins boolean parameter `COVERAGE_GATE` (default true) -> `-e COVERAGE_GATE=1`
+  into the container; only an explicit false turns it off (the first build of a new job has no params -> gate on). With
+  the gate, a gap / survivor / STALE exception is a failed test and Coverage or Mutation is red. On a developer branch
+  (CHART_BRANCH, MUTATION=changed) a changed template line nothing checks turns Mutation red – the intended gate.
+  Expected clean run: 810 test cases (3 lint, 271+167 unit, 15 snapshots, 30 schemas, 56 catalog, 105 + 161 coverage,
+  2 mutation), 58 skipped (13 unit + 4 schema known bugs, 41 branch exceptions/not measured), 0 failures.
+- Laptop note 2026-12-08: Docker containers on the laptop could not resolve DNS (`bad address
+  raw.githubusercontent.com`) – the one schema test that downloads a new schema needs `docker run --network=host`
+  there (Jenkins parameter DOCKER_RUN_ARGS does the same on an agent).

@@ -19,6 +19,15 @@ set:
   deployment.spec.hostname: ci-cluster
   deployment.spec.containers.image_name: uptycs/uptycs-kubequery:9.9.9
 tests:
+  # ---------------------------------------------------------------- first line ---
+  # Customer: any install.
+  # Expect:   the summary starts with "Chart kubequery has been installed successfully ..." – the line that
+  #           tells the customer the install worked (D5b: the chart-name line was not checked before).
+  # Repro:    helm install kubequery charts/kubequery -n kubequery --dry-run <common>
+  - it: "[notes] install message starts with 'Chart kubequery has been installed successfully ...'"
+    asserts:
+      - matchRegexRaw: {pattern: "^Chart kubequery has been installed successfully with the following configuration:\n"}
+
   # ------------------------------------------------------------- cluster name ---
   # Customer: sets the cluster name ci-cluster.
   # Expect:   NOTES confirm the name – this is the name they will search for in the Uptycs UI.

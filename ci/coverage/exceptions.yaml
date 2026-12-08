@@ -1,12 +1,189 @@
 # D5b – the ONLY allowed coverage gaps. Read by ci/scripts/check-coverage.sh.
 # Each entry names one item a measure reports as a gap, and why it cannot (yet) be covered offline:
-#   measure:  keys                          (later also: branches, mutations)
+#   measure:  keys | branches | mutations
 #   chart:    k8sosquery | kubequery
 #   item:     the key / branch / mutant exactly as the report prints it
+#             keys:      the key path, e.g. daemonset.foo
+#             branches:  "<file>: <action text>", e.g. "namespace.yaml: if ne .Release.Namespace \"default\""
+#             mutations: "<file>: <context> [<kind> <original> -> <replacement>]" or "<file>: <line text> [line-delete]"
 #   category: cluster-only     needs a real cluster (Phase E)
 #             known-bug        a chart bug blocks the test (name the bug: "KNOWN BUG #N ...")
 #             equivalent       the change makes no real difference (e.g. whitespace)
-#             intent-question  we must ask the chart owners what is intended
+#             intent-question  we must ask the chart owners what is intended (list in ci/coverage/QUESTIONS.md)
+#             unreachable      no values a customer can give reach it (say which guard makes it impossible)
+#             tool-limit       a real difference helm-unittest cannot see (say which other check catches it)
 #   reason:   one line a reviewer understands – never empty
 # An exception for an item that is covered now, or does not exist, is reported STALE: remove it.
-exceptions: []
+exceptions:
+  # ===================================================================== branches: k8sosquery ===
+  - {measure: branches, chart: k8sosquery, item: "_helpers.tpl: if .Values.fullnameOverride", category: intent-question,
+     reason: "dead helper k8sosquery.fullname: no template calls it (names are fixed) – Q1: remove it, or use it for names?"}
+  - {measure: branches, chart: k8sosquery, item: "_helpers.tpl: if contains $name .Release.Name", category: intent-question,
+     reason: "dead helper k8sosquery.fullname (see Q1)"}
+  - {measure: branches, chart: k8sosquery, item: "_helpers.tpl: if .Chart.AppVersion", category: intent-question,
+     reason: "dead helper k8sosquery.labels: no template calls it – Q2: remove it, or use the standard labels?"}
+  - {measure: branches, chart: k8sosquery, item: "_helpers.tpl: if .Values.serviceAccount.create", category: intent-question,
+     reason: "dead helper k8sosquery.serviceAccountName: ServiceAccount is always uptycs-osquery – Q3: support serviceAccount.* or remove them"}
+  - {measure: branches, chart: k8sosquery, item: "_helpers.tpl: if hasKey $v \"mountPath\"", category: intent-question,
+     reason: "mountList treats mountPath as optional, but Kubernetes rejects a volumeMount without it – Q4: fail with a clear message instead?"}
+  - {measure: branches, chart: k8sosquery, item: "configmap.yaml: range .Values.daemonset.nodeGroups.groups", category: unreachable,
+     reason: "inside {{ if and nodeGroups.enabled (gt (len groups) 0) }} – the list is never empty here"}
+  - {measure: branches, chart: k8sosquery, item: "daemonset-nodegroups.yaml: range $groups", category: unreachable,
+     reason: "inside {{ if and enabled (gt (len groups) 0) }} (line 5) – the list is never empty here"}
+  - {measure: branches, chart: k8sosquery, item: "daemonset-nodegroups.yaml: range $i, $group := $groups", category: unreachable,
+     reason: "lines 14 and 45, both inside the len > 0 guard of line 5 – the list is never empty here"}
+  - {measure: branches, chart: k8sosquery, item: "daemonset-nodegroups.yaml: range $values", category: unreachable,
+     reason: "an empty value list fails just before (line 26-27: 'must have at least one value')"}
+  - {measure: branches, chart: k8sosquery, item: "daemonset-nodegroups.yaml: range $j, $other := $groups", category: unreachable,
+     reason: "loops over the same non-empty group list (len > 0 guard of line 5)"}
+  - {measure: branches, chart: k8sosquery, item: "daemonset-nodegroups.yaml: with include \"k8sosquery.affinity\" (dict \"affinity\" $.Values.daemonset.affinity \"expressions\" $expressions \"onePodPerNode\" true)", category: unreachable,
+     reason: "onePodPerNode is always true here, so the helper always renders the podAntiAffinity – never empty"}
+  - {measure: branches, chart: k8sosquery, item: "daemonset-nodegroups.yaml: range $k, $v := $.Values.daemonset.volumes", category: intent-question,
+     reason: "volumes: [] renders a pod whose containers still mount host/osquery/... -> invalid pod – Q5: fail with a clear message?"}
+  - {measure: branches, chart: k8sosquery, item: "daemonset.yaml: range $k, $v := .Values.daemonset.volumes", category: intent-question,
+     reason: "volumes: [] renders a pod whose containers still mount host/osquery/... -> invalid pod (see Q5)"}
+  - {measure: branches, chart: k8sosquery, item: "namespace.yaml: if ne .Release.Namespace \"default\"", category: known-bug,
+     reason: "KNOWN BUG #7: lookup checks the literal name '.Values.namespace', so 'namespace already exists' is never seen (skipped test in known_bugs_test.yaml)"}
+
+  # ====================================================================== branches: kubequery ===
+  - {measure: branches, chart: kubequery, item: "_helpers.tpl: if .Values.fullnameOverride", category: intent-question,
+     reason: "dead helper kubequery.fullname: no template calls it – Q1"}
+  - {measure: branches, chart: kubequery, item: "_helpers.tpl: if contains $name .Release.Name", category: intent-question,
+     reason: "dead helper kubequery.fullname (see Q1)"}
+  - {measure: branches, chart: kubequery, item: "_helpers.tpl: if .Chart.AppVersion", category: intent-question,
+     reason: "dead helper kubequery.labels: no template calls it – Q2"}
+  - {measure: branches, chart: kubequery, item: "_helpers.tpl: if .Values.serviceAccount.create", category: intent-question,
+     reason: "dead helper kubequery.serviceAccountName: Deployment always uses kubequery-sa – Q3"}
+  - {measure: branches, chart: kubequery, item: "configmap.yaml: range $key, $value := .Values.admissionControllerParameters", category: unreachable,
+     reason: "null fails to render (configmap.yaml:57 reads .gatekeeper_audit_interval), {} is merged with the defaults – never empty"}
+  - {measure: branches, chart: kubequery, item: "configmap.yaml: range $key, $value := .Values.auditLogDetections.aks", category: unreachable,
+     reason: "only in the else of 'if aks.disable_audit', so the map holds disable_audit; aks: null fails to render (deployment.yaml:94), {} is merged with defaults"}
+  - {measure: branches, chart: kubequery, item: "configmap.yaml: range $key, $value := .Values.auditLogDetections.eks", category: unreachable,
+     reason: "only in the else of 'if eks.disable_audit', so the map holds disable_audit; null fails to render, {} is merged with defaults"}
+  - {measure: branches, chart: kubequery, item: "configmap.yaml: range $key, $value := .Values.auditLogDetections.gke", category: unreachable,
+     reason: "only in the else of 'if gke.disable_audit', so the map holds disable_audit; null fails to render, {} is merged with defaults"}
+  - {measure: branches, chart: kubequery, item: "deployment.yaml: range $k, $v := .Values.deployment.spec.containers.livenessProbe.exec.command", category: intent-question,
+     reason: "livenessProbe with exec.command: [] renders an exec probe with no command – Q6: fail with a clear message (k8sosquery falls back instead)?"}
+  - {measure: branches, chart: kubequery, item: "namespace.yaml: if ne .Release.Namespace \"default\"", category: known-bug,
+     reason: "KNOWN BUG #7: lookup checks the literal name '.Values.namespace' (skipped test in known_bugs_test.yaml)"}
+
+  # ==================================================================== mutations: k8sosquery ===
+  - {measure: mutations, chart: k8sosquery, item: "_helpers.tpl: {{- range $key, $value := (.nodeSelector | default dict) }} [pipe-drop | default dict -> ]", category: equivalent,
+     reason: "range over a missing nodeSelector (nil) runs zero times, same as over an empty dict"}
+  - {measure: mutations, chart: k8sosquery, item: "_helpers.tpl: {{- toYaml . | nindent 4 }} [number 4 -> 6]", category: equivalent,
+     reason: "same text on 10 lines (command/args/probes, commonLabels/Annotations, sidecar args): a block indented deeper under its key parses to the same YAML; where a profile sets the value the snapshot check sees the text change and kills it"}
+  - {measure: mutations, chart: k8sosquery, item: "_helpers.tpl: {{- $tag := last (splitList \":\" (last (splitList \"/\" .image))) }} [string \"/\" -> \"/-mut\"]", category: equivalent,
+     reason: "the tag is taken after the last \":\" anyway; the \"/\" split only matters for a registry port, which the \":\" split already handles"}
+  - {measure: mutations, chart: k8sosquery, item: "_helpers.tpl: {{- $have := concat (splitList \".\" (first (splitList \"-\" $tag))) (list \"0\" \"0\" \"0\" \"0\") }} [string \"0\" -> \"0-mut\"]", category: equivalent,
+     reason: "padding value: atoi(\"0-mut\") is 0, same as \"0\""}
+  - {measure: mutations, chart: k8sosquery, item: "_helpers.tpl: {{- $want := concat (splitList \".\" (toString .min)) (list \"0\" \"0\" \"0\" \"0\") }} [string \"0\" -> \"0-mut\"]", category: equivalent,
+     reason: "padding value: atoi(\"0-mut\") is 0, same as \"0\""}
+  - {measure: mutations, chart: k8sosquery, item: "_helpers.tpl: {{- $pi := .Values.daemonset.protectInspector | default dict }} [pipe-drop | default dict -> ]", category: equivalent,
+     reason: "protectInspector: null – hasKey/get on nil behave like on an empty dict (test \"[sidecar] protectInspector null -> 1 container\" passes both ways)"}
+  - {measure: mutations, chart: k8sosquery, item: "_helpers.tpl: {{- if hasKey $v \"mountPath\" }} [cond-true hasKey $v \"mountPath\" -> true]", category: intent-question,
+     reason: "Q4: a volumeMount without mountPath – should the chart fail with a clear message?"}
+  - {measure: mutations, chart: k8sosquery, item: "_helpers.tpl: false [line-delete]", category: equivalent,
+     reason: "the helper result is only compared with \"true\"; empty output and \"false\" are both not-true"}
+  - {measure: mutations, chart: k8sosquery, item: "configmap.yaml: {{- if and .Values.daemonset.nodeGroups.enabled (gt (len .Values.daemonset.nodeGroups.groups) 0) }} [op gt -> ge]", category: equivalent,
+     reason: "gt -> ge 0: with an empty group list the range below renders nothing, same output"}
+  - {measure: mutations, chart: k8sosquery, item: "daemonset-nodegroups.yaml: {{- if $i }} [cond-true $i -> true]", category: equivalent,
+     reason: "an extra \"---\" before the first group DaemonSet only adds an empty document, which Helm drops"}
+  - {measure: mutations, chart: k8sosquery, item: "daemonset-nodegroups.yaml: {{- $selectorIsList := false }} [bool false -> true]", category: equivalent,
+     reason: "only differs for a group with no nodeSelector: then both branches render the same (no nodeSelector, no extra In term) – test \"[nodegroups] catch-all rest\" passes both ways"}
+  - {measure: mutations, chart: k8sosquery, item: "namespace.yaml: {{- else if not (lookup \"v1\" \"Namespace\" \"\" \".Values.namespace\" ) }} [cond-true not (lookup \"v1\" \"Namespace\" \"\" \".Values.namespace\" ) -> true]", category: known-bug,
+     reason: "KNOWN BUG #7: lookup checks the literal name \".Values.namespace\" – offline lookup is always empty, so this line cannot change the output (skipped test in known_bugs_test.yaml)"}
+  - {measure: mutations, chart: k8sosquery, item: "namespace.yaml: {{- else if not (lookup \"v1\" \"Namespace\" \"\" \".Values.namespace\" ) }} [string \"v1\" -> \"v1-mut\"]", category: known-bug,
+     reason: "KNOWN BUG #7: lookup checks the literal name \".Values.namespace\" – offline lookup is always empty, so this line cannot change the output (skipped test in known_bugs_test.yaml)"}
+  - {measure: mutations, chart: k8sosquery, item: "namespace.yaml: {{- else if not (lookup \"v1\" \"Namespace\" \"\" \".Values.namespace\" ) }} [string \"Namespace\" -> \"Namespace-mut\"]", category: known-bug,
+     reason: "KNOWN BUG #7: lookup checks the literal name \".Values.namespace\" – offline lookup is always empty, so this line cannot change the output (skipped test in known_bugs_test.yaml)"}
+  - {measure: mutations, chart: k8sosquery, item: "namespace.yaml: {{- else if not (lookup \"v1\" \"Namespace\" \"\" \".Values.namespace\" ) }} [string \"\" -> \"mut\"]", category: known-bug,
+     reason: "KNOWN BUG #7: lookup checks the literal name \".Values.namespace\" – offline lookup is always empty, so this line cannot change the output (skipped test in known_bugs_test.yaml)"}
+  - {measure: mutations, chart: k8sosquery, item: "namespace.yaml: {{- else if not (lookup \"v1\" \"Namespace\" \"\" \".Values.namespace\" ) }} [string \".Values.namespace\" -> \".Values.namespace-mut\"]", category: known-bug,
+     reason: "KNOWN BUG #7: lookup checks the literal name \".Values.namespace\" – offline lookup is always empty, so this line cannot change the output (skipped test in known_bugs_test.yaml)"}
+  # ==================================================================== mutations: kubequery ===
+  - {measure: mutations, chart: kubequery, item: "_helpers.tpl: {{- default .Chart.Name .Values.nameOverride | trunc 63 | trimSuffix \"-\" }} [pipe-drop | trunc 63 -> ]", category: cluster-only,
+     reason: "kubequery.name is only used as the CN of the webhook certificate, generated at random on every render – checking it needs the decoded cert of a real install (Phase E)"}
+  - {measure: mutations, chart: kubequery, item: "_helpers.tpl: {{- default .Chart.Name .Values.nameOverride | trunc 63 | trimSuffix \"-\" }} [number 63 -> 64]", category: cluster-only,
+     reason: "kubequery.name is only used as the CN of the webhook certificate, generated at random on every render – checking it needs the decoded cert of a real install (Phase E)"}
+  - {measure: mutations, chart: kubequery, item: "_helpers.tpl: {{- default .Chart.Name .Values.nameOverride | trunc 63 | trimSuffix \"-\" }} [pipe-drop | trimSuffix \"-\" -> ]", category: cluster-only,
+     reason: "kubequery.name is only used as the CN of the webhook certificate, generated at random on every render – checking it needs the decoded cert of a real install (Phase E)"}
+  - {measure: mutations, chart: kubequery, item: "_helpers.tpl: {{- default .Chart.Name .Values.nameOverride | trunc 63 | trimSuffix \"-\" }} [string \"-\" -> \"--mut\"]", category: cluster-only,
+     reason: "kubequery.name is only used as the CN of the webhook certificate, generated at random on every render – checking it needs the decoded cert of a real install (Phase E)"}
+  - {measure: mutations, chart: kubequery, item: "_helpers.tpl: {{- default .Chart.Name .Values.nameOverride | trunc 63 | trimSuffix \"-\" }} [line-delete]", category: cluster-only,
+     reason: "kubequery.name is only used as the CN of the webhook certificate, generated at random on every render – checking it needs the decoded cert of a real install (Phase E)"}
+  - {measure: mutations, chart: kubequery, item: "compliance_rule_default_config.yaml: {{- $is_compliance_crd_present := (lookup \"apiextensions.k8s.io/v1\" \"CustomResourceDefinition\" \"\" \"compliancerules.compliance.uptycs.io\") }} [string \"\" -> \"mut\"]", category: cluster-only,
+     reason: "lookup of the cluster-scoped ComplianceRule CRD: offline lookup is always empty, needs a real cluster (Phase E)"}
+  - {measure: mutations, chart: kubequery, item: "namespace.yaml: {{- else if not (lookup \"v1\" \"Namespace\" \"\" \".Values.namespace\" ) }} [cond-true not (lookup \"v1\" \"Namespace\" \"\" \".Values.namespace\" ) -> true]", category: known-bug,
+     reason: "KNOWN BUG #7: lookup checks the literal name \".Values.namespace\" (skipped test in known_bugs_test.yaml)"}
+  - {measure: mutations, chart: kubequery, item: "namespace.yaml: {{- else if not (lookup \"v1\" \"Namespace\" \"\" \".Values.namespace\" ) }} [string \"v1\" -> \"v1-mut\"]", category: known-bug,
+     reason: "KNOWN BUG #7: lookup checks the literal name \".Values.namespace\" (skipped test in known_bugs_test.yaml)"}
+  - {measure: mutations, chart: kubequery, item: "namespace.yaml: {{- else if not (lookup \"v1\" \"Namespace\" \"\" \".Values.namespace\" ) }} [string \"Namespace\" -> \"Namespace-mut\"]", category: known-bug,
+     reason: "KNOWN BUG #7: lookup checks the literal name \".Values.namespace\" (skipped test in known_bugs_test.yaml)"}
+  - {measure: mutations, chart: kubequery, item: "namespace.yaml: {{- else if not (lookup \"v1\" \"Namespace\" \"\" \".Values.namespace\" ) }} [string \"\" -> \"mut\"]", category: known-bug,
+     reason: "KNOWN BUG #7: lookup checks the literal name \".Values.namespace\" (skipped test in known_bugs_test.yaml)"}
+  - {measure: mutations, chart: kubequery, item: "namespace.yaml: {{- else if not (lookup \"v1\" \"Namespace\" \"\" \".Values.namespace\" ) }} [string \".Values.namespace\" -> \".Values.namespace-mut\"]", category: known-bug,
+     reason: "KNOWN BUG #7: lookup checks the literal name \".Values.namespace\" (skipped test in known_bugs_test.yaml)"}
+  - {measure: mutations, chart: kubequery, item: "service-webhook-gatekeeper.yaml: {{- include \"kubequery.commonLabels\" . }} [line-delete]", category: known-bug,
+     reason: "KNOWN BUG #5: with commonLabels the Service gets two labels: blocks; the test for commonLabels here is skipped until it is fixed"}
+  - {measure: mutations, chart: kubequery, item: "templates.gatekeeper.sh_constrainttemplate.yaml: {{- $is_gatekeeper_crd := (lookup \"apiextensions.k8s.io/v1\" \"CustomResourceDefinition\" \"\" \"constrainttemplates.templates.gatekeeper.sh\") -}} [string \"\" -> \"mut\"]", category: cluster-only,
+     reason: "lookup of the cluster-scoped Gatekeeper CRD: offline lookup is always empty, needs a real cluster (Phase E)"}
+  - {measure: mutations, chart: kubequery, item: "validating-webhooks.yaml: {{ $cn := \"\" }} [string \"\" -> \"mut\"]", category: cluster-only,
+     reason: "CN/SAN names inside the webhook certificate, generated at random on every render – only a real install shows whether the API server trusts it (Phase E)"}
+  - {measure: mutations, chart: kubequery, item: "validating-webhooks.yaml: {{ $extnames := \"\" }} [string \"\" -> \"mut\"]", category: cluster-only,
+     reason: "CN/SAN names inside the webhook certificate, generated at random on every render – only a real install shows whether the API server trusts it (Phase E)"}
+  - {measure: mutations, chart: kubequery, item: "validating-webhooks.yaml: {{ if (ne .Release.Namespace  \"default\") }} [cond-true (ne .Release.Namespace  \"default\") -> true]", category: cluster-only,
+     reason: "CN/SAN names inside the webhook certificate, generated at random on every render – only a real install shows whether the API server trusts it (Phase E)"}
+  - {measure: mutations, chart: kubequery, item: "validating-webhooks.yaml: {{ if (ne .Release.Namespace  \"default\") }} [cond-false (ne .Release.Namespace  \"default\") -> false]", category: cluster-only,
+     reason: "CN/SAN names inside the webhook certificate, generated at random on every render – only a real install shows whether the API server trusts it (Phase E)"}
+  - {measure: mutations, chart: kubequery, item: "validating-webhooks.yaml: {{ if (ne .Release.Namespace  \"default\") }} [op ne -> eq]", category: cluster-only,
+     reason: "CN/SAN names inside the webhook certificate, generated at random on every render – only a real install shows whether the API server trusts it (Phase E)"}
+  - {measure: mutations, chart: kubequery, item: "validating-webhooks.yaml: {{ if (ne .Release.Namespace  \"default\") }} [string \"default\" -> \"default-mut\"]", category: cluster-only,
+     reason: "CN/SAN names inside the webhook certificate, generated at random on every render – only a real install shows whether the API server trusts it (Phase E)"}
+  - {measure: mutations, chart: kubequery, item: "validating-webhooks.yaml: {{ $cn = print \"*.kubequery-webhook.\" .Release.Namespace \".svc\" }} [string \"*.kubequery-webhook.\" -> \"*.kubequery-webhook.-mut\"]", category: cluster-only,
+     reason: "CN/SAN names inside the webhook certificate, generated at random on every render – only a real install shows whether the API server trusts it (Phase E)"}
+  - {measure: mutations, chart: kubequery, item: "validating-webhooks.yaml: {{ $cn = print \"*.kubequery-webhook.\" .Release.Namespace \".svc\" }} [string \".svc\" -> \".svc-mut\"]", category: cluster-only,
+     reason: "CN/SAN names inside the webhook certificate, generated at random on every render – only a real install shows whether the API server trusts it (Phase E)"}
+  - {measure: mutations, chart: kubequery, item: "validating-webhooks.yaml: {{ $extnames = (list  (print \"kubequery-webhook.\"  (toString  .Release.Namespace) \".svc\")  (print \"kubequery-webhook-gatekeeper.\"  (toString  .Release.Namespace) \".svc\") \"www.uptycs.com\" ) }} [string \"kubequery-webhook.\" -> \"kubequery-webhook.-mut\"]", category: cluster-only,
+     reason: "CN/SAN names inside the webhook certificate, generated at random on every render – only a real install shows whether the API server trusts it (Phase E)"}
+  - {measure: mutations, chart: kubequery, item: "validating-webhooks.yaml: {{ $extnames = (list  (print \"kubequery-webhook.\"  (toString  .Release.Namespace) \".svc\")  (print \"kubequery-webhook-gatekeeper.\"  (toString  .Release.Namespace) \".svc\") \"www.uptycs.com\" ) }} [string \".svc\" -> \".svc-mut\"]", category: cluster-only,
+     reason: "CN/SAN names inside the webhook certificate, generated at random on every render – only a real install shows whether the API server trusts it (Phase E)"}
+  - {measure: mutations, chart: kubequery, item: "validating-webhooks.yaml: {{ $extnames = (list  (print \"kubequery-webhook.\"  (toString  .Release.Namespace) \".svc\")  (print \"kubequery-webhook-gatekeeper.\"  (toString  .Release.Namespace) \".svc\") \"www.uptycs.com\" ) }} [string \"kubequery-webhook-gatekeeper.\" -> \"kubequery-webhook-gatekeeper.-mut\"]", category: cluster-only,
+     reason: "CN/SAN names inside the webhook certificate, generated at random on every render – only a real install shows whether the API server trusts it (Phase E)"}
+  - {measure: mutations, chart: kubequery, item: "validating-webhooks.yaml: {{ $extnames = (list  (print \"kubequery-webhook.\"  (toString  .Release.Namespace) \".svc\")  (print \"kubequery-webhook-gatekeeper.\"  (toString  .Release.Namespace) \".svc\") \"www.uptycs.com\" ) }} [string \"www.uptycs.com\" -> \"www.uptycs.com-mut\"]", category: cluster-only,
+     reason: "CN/SAN names inside the webhook certificate, generated at random on every render – only a real install shows whether the API server trusts it (Phase E)"}
+  - {measure: mutations, chart: kubequery, item: "validating-webhooks.yaml: {{ if .Capabilities.APIVersions.Has \"config.openshift.io/v1\" }} [cond-true .Capabilities.APIVersions.Has \"config.openshift.io/v1\" -> true]", category: cluster-only,
+     reason: "CN/SAN names inside the webhook certificate, generated at random on every render – only a real install shows whether the API server trusts it (Phase E)"}
+  - {measure: mutations, chart: kubequery, item: "validating-webhooks.yaml: {{ if .Capabilities.APIVersions.Has \"config.openshift.io/v1\" }} [cond-false .Capabilities.APIVersions.Has \"config.openshift.io/v1\" -> false]", category: cluster-only,
+     reason: "CN/SAN names inside the webhook certificate, generated at random on every render – only a real install shows whether the API server trusts it (Phase E)"}
+  - {measure: mutations, chart: kubequery, item: "validating-webhooks.yaml: {{ if .Capabilities.APIVersions.Has \"config.openshift.io/v1\" }} [string \"config.openshift.io/v1\" -> \"config.openshift.io/v1-mut\"]", category: cluster-only,
+     reason: "CN/SAN names inside the webhook certificate, generated at random on every render – only a real install shows whether the API server trusts it (Phase E)"}
+  - {measure: mutations, chart: kubequery, item: "validating-webhooks.yaml: {{ $cn = print \"*.kubequery-webhook.\" .Values.openshift.namespace.name \".svc\" }} [string \"*.kubequery-webhook.\" -> \"*.kubequery-webhook.-mut\"]", category: cluster-only,
+     reason: "CN/SAN names inside the webhook certificate, generated at random on every render – only a real install shows whether the API server trusts it (Phase E)"}
+  - {measure: mutations, chart: kubequery, item: "validating-webhooks.yaml: {{ $cn = print \"*.kubequery-webhook.\" .Values.openshift.namespace.name \".svc\" }} [string \".svc\" -> \".svc-mut\"]", category: cluster-only,
+     reason: "CN/SAN names inside the webhook certificate, generated at random on every render – only a real install shows whether the API server trusts it (Phase E)"}
+  - {measure: mutations, chart: kubequery, item: "validating-webhooks.yaml: {{ $extnames = (list  (print \"kubequery-webhook.\"  (toString  .Values.openshift.namespace.name) \".svc\")  (print \"kubequery-webhook-gatekeeper.\"  (toString  .Values.openshift.namespace.name) \".svc\") \"www.uptycs.com\" ) }} [string \"kubequery-webhook.\" -> \"kubequery-webhook.-mut\"]", category: cluster-only,
+     reason: "CN/SAN names inside the webhook certificate, generated at random on every render – only a real install shows whether the API server trusts it (Phase E)"}
+  - {measure: mutations, chart: kubequery, item: "validating-webhooks.yaml: {{ $extnames = (list  (print \"kubequery-webhook.\"  (toString  .Values.openshift.namespace.name) \".svc\")  (print \"kubequery-webhook-gatekeeper.\"  (toString  .Values.openshift.namespace.name) \".svc\") \"www.uptycs.com\" ) }} [string \".svc\" -> \".svc-mut\"]", category: cluster-only,
+     reason: "CN/SAN names inside the webhook certificate, generated at random on every render – only a real install shows whether the API server trusts it (Phase E)"}
+  - {measure: mutations, chart: kubequery, item: "validating-webhooks.yaml: {{ $extnames = (list  (print \"kubequery-webhook.\"  (toString  .Values.openshift.namespace.name) \".svc\")  (print \"kubequery-webhook-gatekeeper.\"  (toString  .Values.openshift.namespace.name) \".svc\") \"www.uptycs.com\" ) }} [string \"kubequery-webhook-gatekeeper.\" -> \"kubequery-webhook-gatekeeper.-mut\"]", category: cluster-only,
+     reason: "CN/SAN names inside the webhook certificate, generated at random on every render – only a real install shows whether the API server trusts it (Phase E)"}
+  - {measure: mutations, chart: kubequery, item: "validating-webhooks.yaml: {{ $extnames = (list  (print \"kubequery-webhook.\"  (toString  .Values.openshift.namespace.name) \".svc\")  (print \"kubequery-webhook-gatekeeper.\"  (toString  .Values.openshift.namespace.name) \".svc\") \"www.uptycs.com\" ) }} [string \"www.uptycs.com\" -> \"www.uptycs.com-mut\"]", category: cluster-only,
+     reason: "CN/SAN names inside the webhook certificate, generated at random on every render – only a real install shows whether the API server trusts it (Phase E)"}
+  - {measure: mutations, chart: kubequery, item: "validating-webhooks.yaml: {{ $cn = print \"*.kubequery-webhook.\" .Values.namespace \".svc\" }} [string \"*.kubequery-webhook.\" -> \"*.kubequery-webhook.-mut\"]", category: cluster-only,
+     reason: "CN/SAN names inside the webhook certificate, generated at random on every render – only a real install shows whether the API server trusts it (Phase E)"}
+  - {measure: mutations, chart: kubequery, item: "validating-webhooks.yaml: {{ $cn = print \"*.kubequery-webhook.\" .Values.namespace \".svc\" }} [string \".svc\" -> \".svc-mut\"]", category: cluster-only,
+     reason: "CN/SAN names inside the webhook certificate, generated at random on every render – only a real install shows whether the API server trusts it (Phase E)"}
+  - {measure: mutations, chart: kubequery, item: "validating-webhooks.yaml: {{ $extnames = (list  (print \"kubequery-webhook.\"  (toString  .Values.namespace) \".svc\")  (print \"kubequery-webhook-gatekeeper.\"  (toString  .Values.namespace) \".svc\") \"www.uptycs.com\" ) }} [string \"kubequery-webhook.\" -> \"kubequery-webhook.-mut\"]", category: cluster-only,
+     reason: "CN/SAN names inside the webhook certificate, generated at random on every render – only a real install shows whether the API server trusts it (Phase E)"}
+  - {measure: mutations, chart: kubequery, item: "validating-webhooks.yaml: {{ $extnames = (list  (print \"kubequery-webhook.\"  (toString  .Values.namespace) \".svc\")  (print \"kubequery-webhook-gatekeeper.\"  (toString  .Values.namespace) \".svc\") \"www.uptycs.com\" ) }} [string \".svc\" -> \".svc-mut\"]", category: cluster-only,
+     reason: "CN/SAN names inside the webhook certificate, generated at random on every render – only a real install shows whether the API server trusts it (Phase E)"}
+  - {measure: mutations, chart: kubequery, item: "validating-webhooks.yaml: {{ $extnames = (list  (print \"kubequery-webhook.\"  (toString  .Values.namespace) \".svc\")  (print \"kubequery-webhook-gatekeeper.\"  (toString  .Values.namespace) \".svc\") \"www.uptycs.com\" ) }} [string \"kubequery-webhook-gatekeeper.\" -> \"kubequery-webhook-gatekeeper.-mut\"]", category: cluster-only,
+     reason: "CN/SAN names inside the webhook certificate, generated at random on every render – only a real install shows whether the API server trusts it (Phase E)"}
+  - {measure: mutations, chart: kubequery, item: "validating-webhooks.yaml: {{ $extnames = (list  (print \"kubequery-webhook.\"  (toString  .Values.namespace) \".svc\")  (print \"kubequery-webhook-gatekeeper.\"  (toString  .Values.namespace) \".svc\") \"www.uptycs.com\" ) }} [string \"www.uptycs.com\" -> \"www.uptycs.com-mut\"]", category: cluster-only,
+     reason: "CN/SAN names inside the webhook certificate, generated at random on every render – only a real install shows whether the API server trusts it (Phase E)"}
+  - {measure: mutations, chart: kubequery, item: "validating-webhooks.yaml: {{ $ca := genCA $cn 365 }} [number 365 -> 366]", category: cluster-only,
+     reason: "validity days of the CA, generated at random on every render – needs the decoded cert of a real install (Phase E)"}
+  - {measure: mutations, chart: kubequery, item: "validating-webhooks.yaml: {{ $cert := genSignedCert (include \"kubequery.name\" .)  nil $extnames 365 $ca }} [number 365 -> 366]", category: cluster-only,
+     reason: "validity days of the webhook cert, generated at random on every render – needs the decoded cert (Phase E)"}
+  - {measure: mutations, chart: kubequery, item: "validating-webhooks.yaml: --- [line-delete]", category: equivalent,
+     reason: "a leading \"---\" only removes an empty document, which Helm drops"}

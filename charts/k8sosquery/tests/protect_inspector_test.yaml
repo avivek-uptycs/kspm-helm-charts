@@ -45,6 +45,28 @@ tests:
           path: "spec.template.spec.containers[1].resources"
           value: {limits: {cpu: 10m, memory: 10Mi}, requests: {cpu: 5m, memory: 5Mi}}
 
+  # Customer: Protect customer gives the sidecar more room (D5b keys: none of the 4 sidecar resource values was ever
+  #           changed by a test).
+  # Expect:   the sidecar gets exactly these 4 values; the osquery container keeps its own resources (the two maps
+  #           must never be mixed up).
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs --set daemonset.containers.image_name=uptycs/k8sosquery:5.23.1.28-Uptycs-Protect-202611190800 --set daemonset.protectInspector.enabled=true --set daemonset.protectInspector.resources.limits.cpu=50m --set daemonset.protectInspector.resources.limits.memory=64Mi --set daemonset.protectInspector.resources.requests.cpu=20m --set daemonset.protectInspector.resources.requests.memory=32Mi --show-only templates/daemonset.yaml
+  - it: "[protect] sidecar resources changed (limits 50m/64Mi, requests 20m/32Mi) -> sidecar uses them, osquery keeps its own"
+    template: templates/daemonset.yaml
+    set:
+      daemonset.containers.image_name: uptycs/k8sosquery:5.23.1.28-Uptycs-Protect-202611190800
+      daemonset.protectInspector.enabled: true
+      daemonset.protectInspector.resources.limits.cpu: 50m
+      daemonset.protectInspector.resources.limits.memory: 64Mi
+      daemonset.protectInspector.resources.requests.cpu: 20m
+      daemonset.protectInspector.resources.requests.memory: 32Mi
+    asserts:
+      - equal:
+          path: "spec.template.spec.containers[1].resources"
+          value: {limits: {cpu: 50m, memory: 64Mi}, requests: {cpu: 20m, memory: 32Mi}}
+      - equal:
+          path: "spec.template.spec.containers[0].resources"
+          value: {limits: {cpu: 1000m, memory: 500Mi}, requests: {cpu: 200m, memory: 100Mi}}
+
   # Customer: same as above.
   # Expect:   sidecar gets the same host access (privileged) and env as osquery, and only its own
   #           read-only /host mount (it must NOT inherit osquery's read-write mounts).
@@ -109,6 +131,21 @@ tests:
       - equal: {path: "spec.template.spec.containers[1].name", value: acme-inspector}
       - equal: {path: "spec.template.spec.containers[1].args", value: ["--verbose"]}
       - equal: {path: "spec.template.spec.containers[1].volumeMounts", value: [{name: osquery, mountPath: /host/opt/uptycs/osquery, readOnly: true}]}
+
+  # Customer: Protect customer removes the sidecar's mounts (protectInspector.volumeMounts: []) (D5b branches: the
+  #           "no mounts" side of {{ with $pi.volumeMounts }} was never taken).
+  # Expect:   sidecar has NO volumeMounts key at all (not an empty or null list); osquery keeps its own mounts – the
+  #           sidecar never inherits them.
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs --set daemonset.containers.image_name=uptycs/k8sosquery:5.23.1.28-Uptycs-Protect --set daemonset.protectInspector.enabled=true --set-json 'daemonset.protectInspector.volumeMounts=[]' --show-only templates/daemonset.yaml
+  - it: "[protect] sidecar volumeMounts: [] -> sidecar has no volumeMounts key, osquery keeps its mounts"
+    template: templates/daemonset.yaml
+    set:
+      daemonset.containers.image_name: uptycs/k8sosquery:5.23.1.28-Uptycs-Protect
+      daemonset.protectInspector.enabled: true
+      daemonset.protectInspector.volumeMounts: []
+    asserts:
+      - notExists: {path: "spec.template.spec.containers[1].volumeMounts"}
+      - contains: {path: "spec.template.spec.containers[0].volumeMounts", content: {name: host, mountPath: /host, readOnly: true}}
 
   # ---------------------------------------------------------- negative ---
   # Customer: Protect image, but leaves the sidecar at its default (enabled: false).
@@ -237,6 +274,54 @@ tests:
       - equal: {path: "spec.template.spec.containers[0].args", value: [--verbose]}
       - equal: {path: "spec.template.spec.containers[1].command", value: [/usr/bin/protect-insp]}
       - notExists: {path: "spec.template.spec.containers[1].args"}
+
+  # Customer: values file with an empty sidecar name and no command (name: "", command: null).
+  # Expect:   the sidecar falls back to the name osquery-protect-inspector and to /usr/bin/protect-insp – never an
+  #           unnamed container (invalid pod) or the image entrypoint osqueryd.
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs --set daemonset.containers.image_name=uptycs/k8sosquery:5.23.1.28-Uptycs-Protect --set daemonset.protectInspector.enabled=true --set daemonset.protectInspector.name= --set daemonset.protectInspector.command=null --show-only templates/daemonset.yaml
+  - it: "[protect] sidecar name \"\" and command null -> name osquery-protect-inspector, command /usr/bin/protect-insp"
+    template: templates/daemonset.yaml
+    set:
+      daemonset.containers.image_name: uptycs/k8sosquery:5.23.1.28-Uptycs-Protect
+      daemonset.protectInspector.enabled: true
+      daemonset.protectInspector.name: ""
+      daemonset.protectInspector.command: null
+    asserts:
+      - equal: {path: "spec.template.spec.containers[1].name", value: osquery-protect-inspector}
+      - equal: {path: "spec.template.spec.containers[1].command", value: [/usr/bin/protect-insp]}
+
+  # Customer: Protect image, values file with protectInspector: null (whole block removed).
+  # Expect:   renders, NO sidecar (enabled is not true) – null must not break the install.
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs --set daemonset.containers.image_name=uptycs/k8sosquery:5.23.1.28-Uptycs-Protect --set daemonset.protectInspector=null --show-only templates/daemonset.yaml
+  - it: "[protect] protectInspector: null -> renders, no sidecar"
+    template: templates/daemonset.yaml
+    set:
+      daemonset.containers.image_name: uptycs/k8sosquery:5.23.1.28-Uptycs-Protect
+      daemonset.protectInspector: null
+    asserts:
+      - lengthEqual: {path: spec.template.spec.containers, count: 1}
+
+  # Customer: old Protect image 5.23.1.10, sidecar on, minImageVersion: null (not "", which skips the check).
+  # Expect:   null means "not set" -> the built-in minimum 5.23.1.23 applies -> NO sidecar (it would crash-loop on
+  #           this old image). Only "" switches the check off.
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs --set daemonset.containers.image_name=uptycs/k8sosquery:5.23.1.10-Uptycs-Protect --set daemonset.protectInspector.enabled=true --set daemonset.protectInspector.minImageVersion=null --show-only templates/daemonset.yaml
+  - it: "[protect] minImageVersion: null + old image 5.23.1.10 -> built-in minimum applies, NO sidecar"
+    template: templates/daemonset.yaml
+    set:
+      daemonset.containers.image_name: uptycs/k8sosquery:5.23.1.10-Uptycs-Protect
+      daemonset.protectInspector.enabled: true
+      daemonset.protectInspector.minImageVersion: null
+    asserts:
+      - lengthEqual: {path: spec.template.spec.containers, count: 1}
+
+  # Customer: any install reads the first line of the install message.
+  # Expect:   "Chart k8sosquery has been installed successfully with the following configuration:" (D5b mutations:
+  #           deleting this line went unnoticed).
+  # Repro:    helm install --dry-run k8sosquery charts/k8sosquery -n uptycs
+  - it: "[notes] install message starts with 'Chart k8sosquery has been installed successfully ...'"
+    template: templates/NOTES.txt
+    asserts:
+      - matchRegexRaw: {pattern: "^Chart k8sosquery has been installed successfully with the following configuration:\n"}
 
   # ------------------------------------------------- install message ---
   # Customer: reads the message printed after helm install.

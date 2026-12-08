@@ -7,6 +7,8 @@
 #   - a break no unit test notices must never show as killed (false score – this happened once: helm-unittest
 #     -q reported failures on an UNCHANGED chart, so every break looked killed)
 #   - a break a test does notice must never show as survived (noise nobody trusts)
+#   - a break only the snapshot check shows counts as KILLED "by the snapshot check" (D5b step 4, agreed
+#     2026-12-07: that check fails the run on any output change) – compared with the UNCHANGED chart's render
 #   - when the measurement itself could be wrong (baseline fails, a break could not be applied, a survivor
 #     fails when run again), it must STOP with exit 2 and report no score at all
 #
@@ -55,17 +57,19 @@ exceptions()   { mkdir -p ci/coverage; printf '%s\n' "$1" > "$EXC"; }
 #                           cond-false (a never appears)               KILLED ("pa on" checks a)
 #   3 a: A1                 line-delete, value                         KILLED ("pa on")
 #   5 checked: C1           line-delete, value                         KILLED ("default")
-#   6 unchecked: U1         line-delete, value                         SURVIVED snapshot-only (no test, every profile shows it)
+#   6 unchecked: U1         line-delete, value                         KILLED by the snapshot check (no test; every profile's YAML shows it)
 #   7 spaced: {{ " v" | trim }}  line-delete, string " v" -> " v-mut"   KILLED ("default" checks spaced = v)
-#                           pipe-drop | trim -> "spaced:  v"           SURVIVED same-yaml (YAML value is still v)
-#   8 {{- if .Values.rare }} cond-true (rare appears everywhere)       SURVIVED snapshot-only
+#                           pipe-drop | trim -> "spaced:  v"           KILLED by the snapshot check (formatting: YAML value is still v,
+#                                                                      but the text changes and the check compares text)
+#   8 {{- if .Values.rare }} cond-true (rare appears everywhere)       KILLED by the snapshot check (YAML)
 #                           cond-false (rare never appears)            SURVIVED unseen (no profile sets rare)
 #   9 rare: R1              line-delete, value                         SURVIVED unseen (test "rare" checks nothing about it)
 #  11 comment with {{ }}    no breaks; helper probe.dead (never called): no breaks
-# Score: 10 killed / 17 = 58.8%; survived 7 = 3 snapshot-only + 1 same-yaml + 3 unseen.
-PROBE_LINE="k8sosquery mutations: 10/17 killed (58.8%) – 17 mutants, 7 survived (3 snapshot-only, 1 same-yaml, 3 unseen), 0 exceptions, 0 stale, 0 invalid (not scored), 0 timeout"
+# Score: 14 killed / 17 = 82.4% (10 by a unit test + 4 by the snapshot check: 3 YAML, 1 formatting); 3 survived.
+PROBE_LINE="k8sosquery mutations: 14/17 killed (82.4%) – 17 mutants, 10 by a unit test, 4 by the snapshot check only (3 YAML, 1 formatting), 3 survived, 0 exceptions, 0 stale, 0 invalid (not scored), 0 timeout"
 probe_chart() {
   rm -f "$CH"/templates/* "$CH"/tests/*_test.yaml
+  exceptions "exceptions: []"   # the real charts' exceptions name lines the probe does not have (would be STALE)
   cat > "$CH/templates/zz-probe.yaml" <<'EOF'
 probe: start
 {{- if .Values.pa }}
@@ -135,34 +139,34 @@ t() {
 
 # ============================================================ PROBE: EXACT ===
 # Situation: the probe chart – every break's result is known in advance (see PROBE).
-# Expect:    exactly that score, every survivor listed with its file:line and the right label, killed
-#            breaks never listed as survivors. A wrong label or count = the report cannot be trusted.
+# Expect:    exactly that score, every survivor listed with its file:line, every killed break with what killed it
+#            (the test, or the snapshot check and why), killed breaks never listed as survivors. A wrong count or
+#            label = the report cannot be trusted.
 test_probe_exact() {
   probe_chart
   run_check COVERAGE_VERBOSE=1
   want_rc 0
   want_text "baseline ok: every test passes and the chart renders on the unchanged copy; 17 mutants"
   want_text "$PROBE_LINE"
-  want_line "SURVIVED     zz-probe\.yaml:6  line-delete: line deleted"
-  want_line "SURVIVED     zz-probe\.yaml:6  value: U1 -> U1-mut"
-  want_after "SURVIVED     zz-probe\.yaml:6  value" "only the snapshot check would notice"
-  want_line "SURVIVED     zz-probe\.yaml:7  pipe-drop: \| trim -> \(removed\)"
-  want_after "SURVIVED     zz-probe\.yaml:7  pipe-drop" "the YAML is the same in every profile"
-  want_line "SURVIVED     zz-probe\.yaml:8  cond-true: \.Values\.rare -> true"
-  want_after "SURVIVED     zz-probe\.yaml:8  cond-true" "only the snapshot check would notice"
+  want_line "killed       zz-probe\.yaml:6 line-delete: line deleted  <- snapshot check \(profile YAML changes\)$"
+  want_line "killed       zz-probe\.yaml:6 value: U1 -> U1-mut  <- snapshot check \(profile YAML changes\)$"
+  want_line "killed       zz-probe\.yaml:7 pipe-drop: \| trim -> \(removed\)  <- snapshot check \(only text/formatting changes\)$"
+  want_line "killed       zz-probe\.yaml:8 cond-true: \.Values\.rare -> true  <- snapshot check \(profile YAML changes\)$"
   want_line "SURVIVED     zz-probe\.yaml:8  cond-false: \.Values\.rare -> false"
-  want_after "SURVIVED     zz-probe\.yaml:8  cond-false" "no profile output changes"
+  want_after "SURVIVED     zz-probe\.yaml:8  cond-false" "no profile output changes – nothing notices this break"
+  want_line "SURVIVED     zz-probe\.yaml:9  line-delete: line deleted"
   want_line "SURVIVED     zz-probe\.yaml:9  value: R1 -> R1-mut"
   want_after "SURVIVED     zz-probe\.yaml:9  value" "Repro: MUTATION_ONLY=zz-probe.yaml:9 ci/scripts/check-coverage.sh mutations k8sosquery"
   want_line "killed       zz-probe\.yaml:2 cond-true: \.Values\.pa -> true  <- mutation probe: default$"
   want_line "killed       zz-probe\.yaml:2 cond-false: \.Values\.pa -> false  <- mutation probe: pa on$"
   want_line "killed       zz-probe\.yaml:7 string: \" v\" -> \" v-mut\""
-  want_no_line "SURVIVED     zz-probe\.yaml:(1|2|3|5) "
+  want_no_line "SURVIVED     zz-probe\.yaml:(1|2|3|5|6|7) "
+  want_no_line "zz-probe\.yaml:8 cond-false.*<-"   # unseen break never shown as killed
   want_no_line "_helpers\.tpl"           # dead helper: no breaks
   want_no_line "zz-probe\.yaml:11"       # comment: no breaks
   want_text "REPORT ONLY"
 }
-t "[mutations][probe] 17 known breaks -> exactly 10 killed, 7 survived with the right label (snapshot-only / same-yaml / unseen)" \
+t "[mutations][probe] 17 known breaks -> 10 killed by a test + 4 by the snapshot check (3 YAML, 1 formatting), 3 survived (unseen)" \
   "replace k8sosquery templates+tests by the probe in a copy, COVERAGE_VERBOSE=1 ci/scripts/check-coverage.sh mutations k8sosquery" test_probe_exact
 
 # Situation: the same probe run with 1 worker and with 5 workers.
@@ -179,23 +183,23 @@ t "[mutations][probe] 1 worker vs 5 workers -> identical results" \
   "MUTATION_JOBS=1 vs MUTATION_JOBS=5 ci/scripts/check-coverage.sh mutations k8sosquery (probe)" test_workers_same_result
 
 # Situation: one worker runs breaks of TWO files one after the other: first zz-a.yaml (keep: K1, checked by a
-#            test, so its breaks are killed), then zz-probe.yaml:6 (no test checks it, its breaks survive).
-# Expect:    zz-probe.yaml:6 still SURVIVES – every break is put back before the next one; a break left in
+#            test, so its breaks are killed), then zz-probe.yaml:9 (no test and no profile shows it, its breaks survive).
+# Expect:    zz-probe.yaml:9 still SURVIVES – every break is put back before the next one; a break left in
 #            zz-a.yaml would make the next file's breaks look killed.
 test_break_put_back() {
   probe_chart
   printf 'keep: K1\n' > "$CH/templates/zz-a.yaml"
   printf 'suite: keep\ntemplates: [templates/zz-a.yaml]\ntests:\n  - it: "keep"\n    asserts: [{equal: {path: keep, value: K1}}]\n' > "$CH/tests/zz_a_test.yaml"
   probe_snapshots
-  run_check MUTATION_JOBS=1 MUTATION_ONLY="zz-a.yaml:1 zz-probe.yaml:6" COVERAGE_VERBOSE=1
+  run_check MUTATION_JOBS=1 MUTATION_ONLY="zz-a.yaml:1 zz-probe.yaml:9" COVERAGE_VERBOSE=1
   want_rc 0
-  want_line "killed       zz-a\.yaml:1 value: K1 -> K1-mut"
-  want_line "SURVIVED     zz-probe\.yaml:6  line-delete"
-  want_line "SURVIVED     zz-probe\.yaml:6  value: U1 -> U1-mut"
-  want_text "2/4 killed (50.0%) – 4 mutants, 2 survived"
+  want_line "killed       zz-a\.yaml:1 value: K1 -> K1-mut  <- keep: keep$"
+  want_line "SURVIVED     zz-probe\.yaml:9  line-delete"
+  want_line "SURVIVED     zz-probe\.yaml:9  value: R1 -> R1-mut"
+  want_text "2/4 killed (50.0%) – 4 mutants, 2 by a unit test, 0 by the snapshot check only (0 YAML, 0 formatting), 2 survived"
 }
 t "[mutations][safety] one worker, breaks in two files -> each break put back before the next (no carry-over)" \
-  "add zz-a.yaml 'keep: K1' + a test, MUTATION_JOBS=1 MUTATION_ONLY='zz-a.yaml:1 zz-probe.yaml:6' ... mutations k8sosquery" test_break_put_back
+  "add zz-a.yaml 'keep: K1' + a test, MUTATION_JOBS=1 MUTATION_ONLY='zz-a.yaml:1 zz-probe.yaml:9' ... mutations k8sosquery" test_break_put_back
 
 # ========================================================= CHANGED LINES ===
 # the copy as a git repo with the probe committed: the "main" a chart branch is compared with
@@ -205,17 +209,19 @@ git_base() {
 
 # Situation: MUTATION_BASE=HEAD; the "branch" changed probe lines 6 (U1 -> U2) and 9 (R1 -> R2) and removed the
 #            comment line 11.
-# Expect:    only the 4 breaks of lines 6 and 9 run; the removed line is counted, not broken. Labels compare with
-#            the CHANGED chart's own render: line 9's breaks change no profile output -> unseen (comparing with the
-#            old snapshots would call them snapshot-only, because the branch change itself already differs).
+# Expect:    only the 4 breaks of lines 6 and 9 run; the removed line is counted, not broken. The snapshot
+#            comparison uses the CHANGED chart's own render: line 6's breaks change the YAML -> killed by the snapshot
+#            check; line 9's change no profile output -> SURVIVED (comparing with the old saved snapshots would call
+#            them killed, because the branch change itself already differs – a false kill).
 test_changed_lines() {
   probe_chart; git_base
   sed -i 's/^unchecked: U1$/unchecked: U2/; s/^rare: R1$/rare: R2/; /a comment/d' "$CH/templates/zz-probe.yaml"
   run_check MUTATION_BASE=HEAD COVERAGE_VERBOSE=1
   want_rc 0
   want_text "changed vs HEAD: 2 template lines added/changed in 1 files (1 removed – nothing to break there); 4 breaks on them"
-  want_text "k8sosquery mutations: 0/4 killed (0.0%) – 4 mutants, 4 survived (2 snapshot-only, 0 same-yaml, 2 unseen)"
-  want_line "SURVIVED     zz-probe\\.yaml:6  value: U2 -> U2-mut"
+  want_text "k8sosquery mutations: 2/4 killed (50.0%) – 4 mutants, 0 by a unit test, 2 by the snapshot check only (2 YAML, 0 formatting), 2 survived"
+  want_line "killed       zz-probe\\.yaml:6 value: U2 -> U2-mut  <- snapshot check \\(profile YAML changes\\)$"
+  want_line "SURVIVED     zz-probe\\.yaml:9  line-delete"
   want_line "SURVIVED     zz-probe\\.yaml:9  value: R2 -> R2-mut"
   want_no_line "zz-probe\\.yaml:(1|2|3|5|7|8) "
 }
@@ -237,10 +243,10 @@ test_changed_span_and_new_file() {
   run_check MUTATION_BASE=HEAD COVERAGE_VERBOSE=1
   want_rc 0
   want_text "changed vs HEAD: 2 template lines added/changed in 2 files (0 removed – nothing to break there); 3 breaks on them"
-  want_line "compliance_rule_default_config\.yaml:6  doc-delete"
+  want_line "compliance_rule_default_config\.yaml:6 +doc-delete"
   want_no_line "compliance_rule_default_config\.yaml:(1|3|6|8)  value"
-  want_line "zz-new\.yaml:1  line-delete"
-  want_line "zz-new\.yaml:1  value: N1 -> N1-mut"
+  want_line "zz-new\.yaml:1 +line-delete"
+  want_line "zz-new\.yaml:1 +value: N1 -> N1-mut"
 }
 t "[mutations][changed] change inside a document -> its doc-delete runs; new file -> all its breaks run" \
   "per-object file with 2 documents + new file, MUTATION_BASE=HEAD ... mutations k8sosquery" test_changed_span_and_new_file
@@ -278,7 +284,7 @@ test_only_lines() {
   probe_chart
   run_check MUTATION_ONLY="zz-probe.yaml:6 zz-probe.yaml:2" COVERAGE_VERBOSE=1
   want_rc 0
-  want_text "k8sosquery mutations: 2/4 killed (50.0%) – 4 mutants, 2 survived (2 snapshot-only, 0 same-yaml, 0 unseen)"
+  want_text "k8sosquery mutations: 4/4 killed (100.0%) – 4 mutants, 2 by a unit test, 2 by the snapshot check only (2 YAML, 0 formatting), 0 survived"
   want_no_line "zz-probe\.yaml:(1|3|5|7|8|9) "
 }
 t "[mutations][only] MUTATION_ONLY='zz-probe.yaml:6 zz-probe.yaml:2' -> only those 4 breaks" \
@@ -295,7 +301,7 @@ test_invalid_not_scored() {
   run_check MUTATION_ONLY="zz-invalid.yaml:2" COVERAGE_VERBOSE=1
   want_rc 0
   want_line "invalid      zz-invalid\.yaml:2 line-delete: line deleted \(chart does not render with default values\)"
-  want_text "0/0 killed (100.0%) – 1 mutants, 0 survived"
+  want_text "0/0 killed (100.0%) – 1 mutants, 0 by a unit test, 0 by the snapshot check only (0 YAML, 0 formatting), 0 survived"
   want_text "1 invalid (not scored)"
 }
 t "[mutations][invalid] break that stops the default render -> INVALID, not counted as killed" \
@@ -329,19 +335,20 @@ test_baseline_template_fails() {
 t "[mutations][baseline] chart does not render with default values -> exit 2" \
   "add a template with required .Values.need, ci/scripts/check-coverage.sh mutations k8sosquery" test_baseline_template_fails
 
-# Situation: a break makes a test suite hang (fake helm sleeps when the break U1-mut is in the chart).
-# Expect:    TIMEOUT listed, not killed, not survived – a hang proves nothing either way.
+# Situation: a break makes a test suite hang (fake helm sleeps when the break R1-mut is in the chart).
+# Expect:    TIMEOUT listed, not killed, not survived – a hang proves nothing either way (the line-delete of the
+#            same line is an ordinary survivor).
 test_timeout() {
   probe_chart
-  fake_helm 'grep -rqs "U1-mut" k8sosquery/templates && sleep 6'
-  run_check MUTATION_ONLY="zz-probe.yaml:6" MUTATION_TIMEOUT=2
+  fake_helm 'grep -rqs "R1-mut" k8sosquery/templates && sleep 6'
+  run_check MUTATION_ONLY="zz-probe.yaml:9" MUTATION_TIMEOUT=2
   want_rc 0
-  want_line "TIMEOUT      zz-probe\.yaml:6 value: U1 -> U1-mut \(a test suite ran over 2s\)"
-  want_text "0/1 killed (0.0%) – 2 mutants, 1 survived"
+  want_line "TIMEOUT      zz-probe\.yaml:9 value: R1 -> R1-mut \(a test suite ran over 2s\)"
+  want_text "0/1 killed (0.0%) – 2 mutants, 0 by a unit test, 0 by the snapshot check only (0 YAML, 0 formatting), 1 survived"
   want_text "1 timeout"
 }
 t "[mutations][timeout] a break makes the tests hang -> TIMEOUT, not scored" \
-  "fake helm that sleeps on U1-mut, MUTATION_TIMEOUT=2 MUTATION_ONLY=zz-probe.yaml:6 ... mutations k8sosquery" test_timeout
+  "fake helm that sleeps on R1-mut, MUTATION_TIMEOUT=2 MUTATION_ONLY=zz-probe.yaml:9 ... mutations k8sosquery" test_timeout
 
 # Situation: a survivor passes per suite, but fails when the whole chart is run in one call (fake helm).
 # Expect:    FLAKY -> exit 2, no score: a result that changes between runs cannot be reported.
@@ -381,42 +388,77 @@ t "[mutations][safety] after a run charts/ is unchanged (all breaks happen in te
   "md5sum charts/k8sosquery before and after ... mutations k8sosquery" test_chart_untouched
 
 # ============================================================== EXCEPTIONS ===
-# Situation: a survivor is listed as exception (equivalent); a killed break is listed too; a third names
-#            no break at all (typo).
-# Expect:    EXCEPTION (not in the score), STALE for the killed one and for the one that names nothing.
+# Situation: a survivor is listed as exception; a break a unit test kills is listed too; so is one the snapshot
+#            check kills (the trim removal – an exception written before step 4 counted it); a fourth names no
+#            break at all (typo).
+# Expect:    EXCEPTION (not in the score), STALE for both killed ones and for the one that names nothing.
 test_exceptions() {
   probe_chart
   exceptions "exceptions:
+  - {measure: mutations, chart: k8sosquery, item: 'zz-probe.yaml: rare: R1 [value R1 -> R1-mut]', category: intent-question, reason: \"is rare used?\"}
   - {measure: mutations, chart: k8sosquery, item: 'zz-probe.yaml: {{ \" v\" | trim }} [pipe-drop | trim -> ]', category: equivalent, reason: \"only whitespace\"}
   - {measure: mutations, chart: k8sosquery, item: 'zz-probe.yaml: checked: C1 [value C1 -> C1-mut]', category: equivalent, reason: \"wrong\"}
   - {measure: mutations, chart: k8sosquery, item: 'zz-probe.yaml: nothing here [value x -> y]', category: equivalent, reason: \"typo\"}"
   run_check
   want_rc 0
-  want_line "EXCEPTION    zz-probe\.yaml:7 .*– equivalent: only whitespace"
+  want_line "EXCEPTION    zz-probe\.yaml:9 .*– intent-question: is rare used\?"
+  want_line "STALE        zz-probe\.yaml: \{\{ \" v\" \| trim \}\} \[pipe-drop \| trim -> \] – listed as exception \(equivalent: only whitespace\) but killed now"
   want_line "STALE        zz-probe\.yaml: checked: C1 \[value C1 -> C1-mut\] – listed as exception .* but killed now"
   want_line "STALE        zz-probe\.yaml: nothing here \[value x -> y\] – listed as exception but there is no such mutant"
-  want_text "10/16 killed (62.5%) – 17 mutants, 6 survived (3 snapshot-only, 0 same-yaml, 3 unseen), 1 exceptions, 2 stale"
+  want_text "14/16 killed (87.5%) – 17 mutants, 10 by a unit test, 4 by the snapshot check only (3 YAML, 1 formatting), 2 survived, 1 exceptions, 3 stale"
 }
-t "[mutations][exceptions] equivalent survivor -> EXCEPTION; killed or unknown item -> STALE" \
+t "[mutations][exceptions] listed survivor -> EXCEPTION; killed (by a test or the snapshot check) or unknown item -> STALE" \
   "add the 3 exceptions to ci/coverage/exceptions.yaml, ... mutations k8sosquery (probe)" test_exceptions
+
+# Situation: the same line text "twin: T1" on two lines of one file: in the pa block (test "pa on" checks it ->
+#            killed) and in the rare block (nothing checks it, no profile sets rare -> survives). One exception
+#            names both (an item names a line by its text). Then a test checks the rare one too.
+# Expect:    EXCEPTION for the survivor and NOT stale while one break it names still survives; once both are
+#            killed: STALE, reported once (not once per line).
+test_exception_same_text_two_lines() {
+  probe_chart
+  sed -i 's/^a: A1$/a: A1\ntwin: T1/; s/^rare: R1$/rare: R1\ntwin: T1/' "$CH/templates/zz-probe.yaml"
+  sed -i 's/^      - equal: {path: a, value: A1}$/      - equal: {path: a, value: A1}\n      - equal: {path: twin, value: T1}/' "$CH/tests/zz_probe_test.yaml"
+  grep -c '^twin: T1$' "$CH/templates/zz-probe.yaml" | grep -qx 2 || fail_if "probe setup: twin line not added twice"
+  probe_snapshots
+  exceptions "exceptions:
+  - {measure: mutations, chart: k8sosquery, item: 'zz-probe.yaml: twin: T1 [value T1 -> T1-mut]', category: intent-question, reason: \"twin\"}"
+  run_check MUTATION_ONLY="zz-probe.yaml:4 zz-probe.yaml:11" COVERAGE_VERBOSE=1
+  want_rc 0
+  want_line "killed       zz-probe\.yaml:4 value: T1 -> T1-mut  <- mutation probe: pa on$"
+  want_line "EXCEPTION    zz-probe\.yaml:11 zz-probe\.yaml: twin: T1 \[value T1 -> T1-mut\] – intent-question: twin"
+  want_no_text "STALE"
+  sed -i '/^    set: {rare: true}$/{n;s/$/\n      - equal: {path: twin, value: T1}/}' "$CH/tests/zz_probe_test.yaml"   # test "rare" only
+  run_check MUTATION_ONLY="zz-probe.yaml:4 zz-probe.yaml:11"
+  want_rc 0
+  [ "$(grep -c "STALE        zz-probe.yaml: twin: T1 \[value T1 -> T1-mut\] – listed as exception (intent-question: twin) but killed now" <<<"$OUT")" = 1 ] \
+    || fail_if "both killed: expected exactly one STALE line for the item"
+  want_text "0 exceptions, 1 stale"
+}
+t "[mutations][exceptions] same line text on two lines: one survives -> EXCEPTION, not stale; both killed -> STALE once" \
+  "probe with 'twin: T1' in the pa and rare blocks + one exception, MUTATION_ONLY='zz-probe.yaml:4 zz-probe.yaml:11' ... mutations k8sosquery" test_exception_same_text_two_lines
 
 # Situation: COVERAGE_GATE=1 with survivors; then with every survivor listed as exception.
 # Expect:    exit 1 "FAILED" while a survivor is not explained; exit 0 "PASSED" when all are.
 test_gate() {
   probe_chart
-  run_check COVERAGE_GATE=1 MUTATION_ONLY="zz-probe.yaml:6 zz-probe.yaml:5"
+  run_check COVERAGE_GATE=1 MUTATION_ONLY="zz-probe.yaml:9 zz-probe.yaml:5"
   want_rc 1; want_text "FAILED: add a test that fails for each SURVIVED mutant"
   exceptions "exceptions:
-  - {measure: mutations, chart: k8sosquery, item: 'zz-probe.yaml: unchecked: U1 [line-delete]', category: intent-question, reason: \"r\"}
-  - {measure: mutations, chart: k8sosquery, item: 'zz-probe.yaml: unchecked: U1 [value U1 -> U1-mut]', category: intent-question, reason: \"r\"}"
-  run_check COVERAGE_GATE=1 MUTATION_ONLY="zz-probe.yaml:6 zz-probe.yaml:5"
+  - {measure: mutations, chart: k8sosquery, item: 'zz-probe.yaml: rare: R1 [line-delete]', category: intent-question, reason: \"r\"}
+  - {measure: mutations, chart: k8sosquery, item: 'zz-probe.yaml: rare: R1 [value R1 -> R1-mut]', category: intent-question, reason: \"r\"}"
+  run_check COVERAGE_GATE=1 MUTATION_ONLY="zz-probe.yaml:9 zz-probe.yaml:5"
   want_rc 0; want_text "PASSED: every mutant is killed or a listed exception."
+  # a break only the snapshot check shows passes the gate (line 6: no unit test, every profile shows it)
+  rm -f "$EXC"; run_check COVERAGE_GATE=1 MUTATION_ONLY="zz-probe.yaml:6"
+  want_rc 0; want_text "2/2 killed (100.0%)"
 }
-t "[mutations][gate] COVERAGE_GATE=1: survivor -> exit 1; all survivors explained -> exit 0" \
-  "COVERAGE_GATE=1 MUTATION_ONLY='zz-probe.yaml:6 zz-probe.yaml:5' ... mutations k8sosquery (probe)" test_gate
+t "[mutations][gate] COVERAGE_GATE=1: survivor -> exit 1; all survivors explained -> exit 0; snapshot-killed only -> exit 0" \
+  "COVERAGE_GATE=1 MUTATION_ONLY='zz-probe.yaml:9 zz-probe.yaml:5' (then :6) ... mutations k8sosquery (probe)" test_gate
 
 # ================================================================== JUNIT ===
-# Situation: probe chart + zz-ok.yaml whose 2 breaks are both killed; JUNIT_FILE set. Then the same with
+# Situation: probe chart with 2 more lines in the rare block (rare2, rare3: 4 more unseen breaks -> 7 survivors) +
+#            zz-ok.yaml whose 2 breaks are both killed; JUNIT_FILE set. Then the same with
 #            COVERAGE_GATE=1; then nothing changed vs MUTATION_BASE; then a baseline that fails.
 # Expect:    ONE test case per template file (Jenkins "Test Result": classname coverage.mutations.<chart>):
 #            zz-ok.yaml passes; zz-probe.yaml is skipped (report only) / a failure (gate) with its counts and the
@@ -426,6 +468,7 @@ t "[mutations][gate] COVERAGE_GATE=1: survivor -> exit 1; all survivors explaine
 test_junit() {
   local j="$WORK/junit.xml"
   probe_chart
+  sed -i 's/^rare: R1$/rare: R1\nrare2: R2\nrare3: R3/' "$CH/templates/zz-probe.yaml"
   printf 'ok: K\n' > "$CH/templates/zz-ok.yaml"
   printf 'suite: ok\ntemplates: [templates/zz-ok.yaml]\ntests:\n  - it: "ok"\n    asserts: [{equal: {path: ok, value: K}}]\n' > "$CH/tests/zz_ok_test.yaml"
   probe_snapshots
@@ -435,7 +478,7 @@ test_junit() {
   local x; x=$(cat "$j")
   grep -q 'tests="2" failures="0" errors="0" skipped="1"' <<<"$x" || fail_if "suite counts: expected tests=2 failures=0 skipped=1, got: $(grep '<testsuite ' <<<"$x")"
   grep -qF '<testcase classname="coverage.mutations.k8sosquery" name="zz-ok.yaml"></testcase>' <<<"$x" || fail_if "zz-ok.yaml must be a passing case"
-  grep -qF '<testcase classname="coverage.mutations.k8sosquery" name="zz-probe.yaml"><skipped message="10 killed, 7 to fix (survived/timeout/stale), 0 exceptions, 0 invalid – line 7 pipe-drop: | trim -&gt; (removed) [{{ &quot; v&quot; | trim }}] (same-yaml); line 8 cond-true' <<<"$x" \
+  grep -qF '<testcase classname="coverage.mutations.k8sosquery" name="zz-probe.yaml"><skipped message="14 killed, 7 to fix (survived/timeout/stale), 0 exceptions, 0 invalid – line 8 cond-false: .Values.rare -&gt; false [{{- if .Values.rare }}] (unseen); line 9 line-delete: line deleted [rare: R1] (unseen); line 9 value' <<<"$x" \
     || fail_if "zz-probe.yaml must be skipped with its counts and the first problem"
   grep -qF '; ... 2 more in the stage log (report only)"/>' <<<"$x" || fail_if "the 2 problems over 5 must be counted, not listed"
   grep -qF '_helpers.tpl' <<<"$x" && fail_if "a file with no breaks must have no test case"
@@ -457,16 +500,17 @@ t "[mutations][junit] one case per template file: pass / skipped (report only) /
 # ============================================================= REAL CHARTS ===
 # Situation: two lines of the real k8sosquery chart with known results: daemonset.yaml:54
 #            {{- . | trim | nindent 6 }} (affinity) and :63 hostNetwork: true.
-# Expect:    the trim removal survives as same-yaml (only an empty line appears), the other 4 are killed.
-#            Guards against a false 100% on the real chart (the helm-unittest -q case).
+# Expect:    the other 4 are killed by unit tests; the trim removal by the snapshot check only (an empty line
+#            appears, the YAML is the same). Guards against a false 100% on the real chart (the helm-unittest -q case):
+#            the unit-test count must stay 4, not 5.
 test_real_k8sosquery_lines() {
   run_check MUTATION_ONLY="daemonset.yaml:54 daemonset.yaml:63" COVERAGE_VERBOSE=1
   want_rc 0
-  want_text "k8sosquery mutations: 4/5 killed (80.0%) – 5 mutants, 1 survived (0 snapshot-only, 1 same-yaml, 0 unseen)"
-  want_line "SURVIVED     daemonset\.yaml:54  pipe-drop: \| trim -> \(removed\)"
+  want_text "k8sosquery mutations: 5/5 killed (100.0%) – 5 mutants, 4 by a unit test, 1 by the snapshot check only (0 YAML, 1 formatting), 0 survived"
+  want_line "killed       daemonset\.yaml:54 pipe-drop: \| trim -> \(removed\)  <- snapshot check \(only text/formatting changes\)$"
   want_line "killed       daemonset\.yaml:63 value: true -> false  <- k8sosquery \| DaemonSet basics"
 }
-t "[mutations][real] k8sosquery daemonset.yaml:54 + :63 -> 4/5 killed, trim removal = same-yaml survivor" \
+t "[mutations][real] k8sosquery daemonset.yaml:54 + :63 -> 4 killed by unit tests, trim removal by the snapshot check only" \
   "MUTATION_ONLY='daemonset.yaml:54 daemonset.yaml:63' COVERAGE_VERBOSE=1 ci/scripts/check-coverage.sh mutations k8sosquery" test_real_k8sosquery_lines
 
 # Situation: the compliance rules file of kubequery (490 lines) is broken per object (design B).

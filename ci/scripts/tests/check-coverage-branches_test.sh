@@ -28,9 +28,10 @@ PASS=0; FAILN=0; FAILED=()
 CHECK="ci/scripts/check-coverage.sh"
 EXC=ci/coverage/exceptions.yaml
 CH=charts/k8sosquery
-# Today's numbers for the real chart (update when tests or templates change – D5b closes these gaps):
-K8S_LINE="k8sosquery branches: 63/82 blocks fully covered (76.8%), sides 143/158 – 94 blocks, 15 not covered, 4 not reached, 0 exceptions, 0 stale, 12 not measured (value helpers)"
-KQ_LINE="kubequery branches: 50/63 blocks fully covered (79.4%), sides 110/120 – 67 blocks, 8 not covered, 5 not reached, 0 exceptions, 0 stale, 4 not measured (value helpers)"
+# Today's numbers for the real chart (update when tests or templates change). Since D5b step 4: no gaps, every
+# block not fully covered is a listed exception.
+K8S_LINE="k8sosquery branches: 67/67 blocks fully covered (100.0%), sides 147/162 – 94 blocks, 0 not covered, 0 not reached, 15 exceptions, 0 stale, 12 not measured (value helpers)"
+KQ_LINE="kubequery branches: 53/53 blocks fully covered (100.0%), sides 114/124 – 67 blocks, 0 not covered, 0 not reached, 10 exceptions, 0 stale, 4 not measured (value helpers)"
 
 # ---------------------------------------------------------------- helpers ---
 fresh_copy() {
@@ -127,19 +128,27 @@ t() {
 # Situation: repo as committed (report only, the default). Includes the hard real cases: a suite whose
 #            tests are all skipped (known_bugs_test.yaml), helpers printed with | trim | nindent (env,
 #            securityContext), value helpers (protectInspectorEnabled), 8 tests that expect {{ fail }}.
-# Expect:    self-check ok, today's numbers, known gaps listed, exit 0, "REPORT ONLY".
+# Expect:    self-check ok, today's numbers (100%, gaps are listed exceptions), exit 0, "REPORT ONLY".
+#            Then WITHOUT the exceptions file: the real gaps those exceptions explain are found again (the
+#            namespace lookup of known bug #7, the dead serviceAccountName helper) – proves the 100% comes from
+#            the listed exceptions, not from a check that stopped seeing gaps.
 #            Pinned numbers catch a check that silently stops reading tests or markers.
 test_real_repo() {
   run_check
   want_rc 0
-  want_text "self-check ok: 248 active tests in both copies, output identical with markers removed, 8 expected failures at the same lines"
+  want_text "self-check ok: 268 active tests in both copies, output identical with markers removed, 8 expected failures at the same lines"
   want_text "$K8S_LINE"
+  want_line "EXCEPTION    namespace\.yaml:1 \{\{ if ne \.Release\.Namespace \"default\" \}\} – known-bug: KNOWN BUG #7"
+  want_line "NOT MEASURED _helpers\.tpl:513 .*k8sosquery\.protectInspectorEnabled"
+  want_text "REPORT ONLY"; want_no_text "FAILED"; want_no_text "NOT COVERED  "
+  exceptions "exceptions: []"
+  run_check
+  want_rc 0
+  want_text "k8sosquery branches: 67/82 blocks fully covered"
   want_line "NOT COVERED  namespace\.yaml:1 \{\{ if ne \.Release\.Namespace \"default\" \}\}"
   want_line "NOT REACHED  _helpers\.tpl:57 .*helper k8sosquery\.serviceAccountName – no template calls it"
-  want_line "NOT MEASURED _helpers\.tpl:513 .*k8sosquery\.protectInspectorEnabled"
-  want_text "REPORT ONLY"; want_no_text "FAILED"
 }
-t "[branches] real k8sosquery as committed -> self-check ok, pinned numbers, exit 0, REPORT ONLY" \
+t "[branches] real k8sosquery as committed -> self-check ok, pinned numbers (100% with exceptions), gaps found again without them" \
   "ci/scripts/check-coverage.sh branches k8sosquery" test_real_repo
 
 # Situation: real kubequery as committed: random webhook certificates and a generated cluster name
@@ -148,9 +157,10 @@ t "[branches] real k8sosquery as committed -> self-check ok, pinned numbers, exi
 test_real_kubequery() {
   OUT=$("$WORK/$CHECK" branches kubequery 2>&1); RC=$?
   want_rc 0
-  want_text "self-check ok: 150 active tests in both copies, output identical with markers removed, 0 expected failures at the same lines"
+  want_text "self-check ok: 157 active tests in both copies, output identical with markers removed, 0 expected failures at the same lines"
   want_text "$KQ_LINE"
-  want_line "NOT REACHED  _helpers\.tpl:101 .*helper kubequery\.gk\.svc\.name"
+  want_line "EXCEPTION    _helpers\.tpl:57 \{\{ if \.Values\.serviceAccount\.create \}\} – intent-question: dead helper kubequery\.serviceAccountName"
+  want_no_text "NOT COVERED  "; want_no_text "NOT REACHED  "
 }
 t "[branches] real kubequery as committed -> self-check ok (certs/time masked), pinned numbers, exit 0" \
   "ci/scripts/check-coverage.sh branches kubequery" test_real_kubequery
@@ -350,6 +360,27 @@ test_dead_helper() {
 }
 t "[branches] helper no template calls -> NOT REACHED, dead code" \
   "add templates/_probe.tpl with an unused define containing an if" test_dead_helper
+
+# Situation: two dead helpers (no template calls either); probe.dead's output is used as a VALUE by probe.user
+#            (like k8sosquery.fullname inside serviceAccountName). Both ifs are listed as exceptions (intent question).
+# Expect:    both reported as EXCEPTION and counted in "2 exceptions" – the value use must not hide the listed
+#            exception among NOT MEASURED (that happened on the real charts: 2 dead-helper exceptions vanished).
+test_dead_value_helper_exception() {
+  probe_tpl; probe_tests "$ALL_SIDES"
+  printf '%s\n' '{{- define "probe.dead" -}}{{- if .Values.x }}x{{- end }}{{- end }}' \
+                '{{- define "probe.user" -}}{{- if eq (include "probe.dead" .) "x" }}y{{- end }}{{- end }}' > "$CH/templates/_probe.tpl"
+  exceptions 'exceptions:
+  - {measure: branches, chart: k8sosquery, item: "_probe.tpl: if .Values.x", category: intent-question, reason: "dead"}
+  - {measure: branches, chart: k8sosquery, item: "_probe.tpl: if eq (include \"probe.dead\" .) \"x\"", category: intent-question, reason: "dead"}'
+  run_check
+  want_rc 0
+  want_line "EXCEPTION    _probe\.tpl:1 \{\{ if \.Values\.x \}\} – intent-question: dead"
+  want_line "EXCEPTION    _probe\.tpl:2 \{\{ if eq \(include \"probe\.dead\" \.\) \"x\" \}\} – intent-question: dead"
+  want_text "2 exceptions"
+  want_no_line "NOT MEASURED _probe"
+}
+t "[branches][exceptions] dead helper used as a value by another dead helper, both listed -> 2 EXCEPTION, not NOT MEASURED" \
+  "add _probe.tpl (probe.dead used in eq by probe.user, both uncalled) + 2 exceptions" test_dead_value_helper_exception
 
 # Situation: a helper whose output is compared (eq (include ..) "on") and one that is only printed
 #            ({{ include .. | nindent 2 }}).

@@ -24,9 +24,10 @@ PASS=0; FAILN=0; FAILED=()
 CHECK="ci/scripts/check-coverage.sh"
 EXC=ci/coverage/exceptions.yaml
 K8S_TESTS=charts/k8sosquery/tests
-# Today's numbers (update when tests or values.yaml change – step 4 of D5b closes these gaps):
-K8S_LINE="k8sosquery keys: 40/51 covered"
-KQ_LINE="kubequery keys: 48/54 covered"
+# Today's numbers (update when tests or values.yaml change). Since D5b step 4 the real charts have NO gaps, so a
+# test that needs a gap makes its own: new_key adds a key no test sets (51 k8sosquery keys -> 52).
+K8S_LINE="k8sosquery keys: 51/51 covered (100.0%) – 51 keys, 0 exceptions, 0 not covered, 0 stale, 5 covered with no effect"
+KQ_LINE="kubequery keys: 54/54 covered (100.0%) – 54 keys, 0 exceptions, 0 not covered, 0 stale, 6 covered with no effect"
 
 # ---------------------------------------------------------------- helpers ---
 fresh_copy() {
@@ -48,6 +49,11 @@ add_test() {
     > "$K8S_TESTS/$1"
 }
 exceptions() { mkdir -p ci/coverage; printf '%s\n' "$1" > "$EXC"; }
+# new_key <key> <yq value>: a k8sosquery key no test sets (in values.yaml, read by daemonset.yaml) = a gap
+new_key() {
+  yq -i ".$1 = $2" charts/k8sosquery/values.yaml
+  echo "# {{ .Values.$1 }}" >> charts/k8sosquery/templates/daemonset.yaml
+}
 
 t() {
   local name=$1 repro=$2 fn=$3
@@ -66,135 +72,147 @@ t() {
 # ================================================================ POSITIVE ===
 
 # Situation: repo as committed (report only, the default).
-# Expect:    exit 0, today's numbers for both charts, known gaps listed, "REPORT ONLY" said clearly.
+# Expect:    exit 0, today's numbers for both charts (100%, no gaps), keys with no effect listed, "REPORT ONLY".
 #            Pinned numbers catch a check that silently stops reading tests (it once showed 0% because
 #            yq paths were counted from the top of the file – every key looked uncovered).
 test_real_repo() {
   run_check
   want_rc 0; want_text "$K8S_LINE"; want_text "$KQ_LINE"
-  want_line "NOT COVERED  daemonset\.containers\.name "
-  want_line "NOT COVERED  serviceAccount\.create .*no effect"
+  want_line "NO EFFECT    serviceAccount\.create – set by .*no effect: read only by helper k8sosquery\.serviceAccountName"
+  want_no_text "NOT COVERED  "
   want_text "REPORT ONLY"; want_no_text "FAILED"
 }
 t "[keys] repo as committed -> exit 0, today's numbers ($K8S_LINE, $KQ_LINE), REPORT ONLY" \
   "ci/scripts/check-coverage.sh keys" test_real_repo
 
-# Situation: a new test sets daemonset.containers.name (a gap today) via set:.
-# Expect:    the key turns covered, count goes 40 -> 41, the covering test is named in verbose mode.
+# Situation: new key probeKnob (a gap: 51/52); then a new test sets it via set:.
+# Expect:    the key turns covered, count goes 51/52 -> 52/52, the covering test is named in verbose mode.
 test_set_covers() {
-  add_test zz_probe_test.yaml '  - it: "probe container name"
-    set: {daemonset.containers.name: probe}
+  new_key probeKnob '"x"'
+  run_check
+  want_text "k8sosquery keys: 51/52 covered"; want_line "NOT COVERED  probeKnob "
+  add_test zz_probe_test.yaml '  - it: "probe knob"
+    set: {probeKnob: y}
     asserts: [{isKind: {of: DaemonSet}}]'
   run_check COVERAGE_VERBOSE=1
-  want_rc 0; want_text "k8sosquery keys: 41/51 covered"
-  want_text 'covered      daemonset.containers.name  <- zz_probe_test.yaml: "probe container name"'
-  want_no_line "NOT COVERED  daemonset\.containers\.name "
+  want_rc 0; want_text "k8sosquery keys: 52/52 covered"
+  want_text 'covered      probeKnob  <- zz_probe_test.yaml: "probe knob"'
+  want_no_line "NOT COVERED  probeKnob "
 }
-t "[keys] test sets daemonset.containers.name=probe -> key covered (41/51), covering test named" \
-  "add a test with set: {daemonset.containers.name: probe}, then COVERAGE_VERBOSE=1 ci/scripts/check-coverage.sh keys" test_set_covers
+t "[keys] new key probeKnob (51/52), test sets it -> covered (52/52), covering test named" \
+  "add probeKnob to values.yaml + a test with set: {probeKnob: y}, then COVERAGE_VERBOSE=1 ci/scripts/check-coverage.sh keys" test_set_covers
 
 # Situation: the value comes from a values: file (like the profile files), not from set:.
 # Expect:    covered too, and the report says which file ("via ...").
 test_values_file_covers() {
-  printf 'daemonset:\n  containers:\n    resources:\n      limits:\n        cpu: 1500m\n' > ci/values-profiles/k8sosquery/zz-cpu.yaml
+  new_key probeCpu '"1000m"'
+  printf 'probeCpu: 1500m\n' > ci/values-profiles/k8sosquery/zz-cpu.yaml
   add_test zz_probe_test.yaml '  - it: "probe cpu from file"
     values: [../../../ci/values-profiles/k8sosquery/zz-cpu.yaml]
     asserts: [{isKind: {of: DaemonSet}}]'
   run_check COVERAGE_VERBOSE=1
   want_rc 0
-  want_text 'covered      daemonset.containers.resources.limits.cpu  <- zz_probe_test.yaml: "probe cpu from file" (via zz-cpu.yaml)'
+  want_text 'covered      probeCpu  <- zz_probe_test.yaml: "probe cpu from file" (via zz-cpu.yaml)'
 }
-t "[keys] values: file sets limits.cpu=1500m -> covered, report names the file" \
-  "add a test with values: [<file with limits.cpu: 1500m>]" test_values_file_covers
+t "[keys] values: file sets new key probeCpu=1500m -> covered, report names the file" \
+  "add probeCpu: 1000m to values.yaml, a test with values: [<file with probeCpu: 1500m>]" test_values_file_covers
 
 # Situation: suite-level set: (applies to every test of the file).
 # Expect:    counts for the key like a test-level set:.
 test_suite_set_covers() {
+  new_key probeKnob '"x"'
   { echo "suite: coverage probe"; echo "templates: [templates/daemonset.yaml]"
-    echo "set: {daemonset.containers.name: probe}"
+    echo "set: {probeKnob: y}"
     echo "tests:"; echo '  - it: "probe"'; echo '    asserts: [{isKind: {of: DaemonSet}}]'; } > "$K8S_TESTS/zz_probe_test.yaml"
   run_check
-  want_no_line "NOT COVERED  daemonset\.containers\.name "
+  want_no_line "NOT COVERED  probeKnob "; want_text "k8sosquery keys: 52/52 covered"
 }
-t "[keys] suite-level set: daemonset.containers.name -> covered" \
-  "add a suite with top-level set: {daemonset.containers.name: probe}" test_suite_set_covers
+t "[keys] suite-level set: new key probeKnob -> covered" \
+  "add probeKnob to values.yaml, a suite with top-level set: {probeKnob: y}" test_suite_set_covers
 
-# Situation: Jenkins asks for a JUnit report (report only).
-# Expect:    valid XML, one case per key (51 + 54 = 105), gaps SKIPPED with "NOT COVERED", no failures
+# Situation: Jenkins asks for a JUnit report (report only), one gap (new key probeKnob).
+# Expect:    valid XML, one case per key (52 + 54 = 106), the gap SKIPPED with "NOT COVERED", no failures
 #            (report only must never turn the build red).
 test_junit_report_only() {
+  new_key probeKnob '"x"'
   run_check JUNIT_FILE=out/junit-coverage.xml
   want_rc 0
   [ -f out/junit-coverage.xml ] || { fail_if "out/junit-coverage.xml not written"; return; }
   valid_xml out/junit-coverage.xml
   local n s f
   n=$(grep -c '<testcase' out/junit-coverage.xml); s=$(grep -c '<skipped' out/junit-coverage.xml); f=$(grep -c '<failure' out/junit-coverage.xml)
-  [ "$n" = 105 ] || fail_if "expected 105 test cases (51 k8sosquery + 54 kubequery keys), got $n"
-  [ "$s" = "$(grep -c 'NOT COVERED  ' <<<"$OUT")" ] || fail_if "skipped cases ($s) differ from NOT COVERED lines"
+  [ "$n" = 106 ] || fail_if "expected 106 test cases (52 k8sosquery + 54 kubequery keys), got $n"
+  [ "$s" = 1 ] && [ "$(grep -c 'NOT COVERED  ' <<<"$OUT")" = 1 ] || fail_if "expected 1 skipped case and 1 NOT COVERED line, got $s skipped"
   [ "$f" = 0 ] || fail_if "report only must have 0 failures, got $f"
-  grep -q 'classname="coverage.keys.k8sosquery" name="daemonset.containers.name"><skipped message="NOT COVERED' out/junit-coverage.xml \
-    || fail_if "daemonset.containers.name not reported as skipped NOT COVERED"
+  grep -q 'classname="coverage.keys.k8sosquery" name="probeKnob"><skipped message="NOT COVERED' out/junit-coverage.xml \
+    || fail_if "probeKnob not reported as skipped NOT COVERED"
 }
-t "[keys][junit] JUNIT_FILE set, report only -> valid XML, 105 cases, gaps skipped, 0 failures" \
+t "[keys][junit] JUNIT_FILE set, report only, 1 gap -> valid XML, 106 cases, gap skipped, 0 failures" \
   "JUNIT_FILE=out/junit-coverage.xml ci/scripts/check-coverage.sh keys" test_junit_report_only
 
-# Situation: every gap of k8sosquery is listed as an exception with a reason; gate switched on.
-# Expect:    exceptions shown as EXCEPTION, percentage counts without them (40/40 = 100%), gate PASSES.
+# Situation: 2 gaps (new keys probeA, probeB), both listed as exceptions with a reason; gate switched on.
+# Expect:    exceptions shown as EXCEPTION, percentage counts without them (51/51 = 100%), gate PASSES.
 test_all_excepted_gate_passes() {
+  new_key probeA '"a"'; new_key probeB '"b"'
   local body="exceptions:"
   for k in $(OUT=$("$REPO/$CHECK" keys k8sosquery 2>&1); sed -nE 's/^  NOT COVERED  ([^ ]+).*/\1/p' <<<"$OUT"); do
     body+=$'\n'"  - {measure: keys, chart: k8sosquery, item: $k, category: intent-question, reason: \"test\"}"
   done
   exceptions "$body"
   OUT=$(COVERAGE_GATE=1 "$REPO/$CHECK" keys k8sosquery 2>&1); RC=$?
-  want_rc 0; want_text "k8sosquery keys: 40/40 covered (100.0%) – 51 keys, 11 exceptions, 0 not covered"
-  want_line "EXCEPTION    daemonset\.containers\.name – intent-question: test"
+  want_rc 0; want_text "k8sosquery keys: 51/51 covered (100.0%) – 53 keys, 2 exceptions, 0 not covered"
+  want_line "EXCEPTION    probeA – intent-question: test"
   want_text "PASSED: every key is covered or a listed exception."
 }
-t "[keys][gate] all 11 k8sosquery gaps listed as exceptions + COVERAGE_GATE=1 -> 100%, exit 0" \
+t "[keys][gate] both gaps (probeA, probeB) listed as exceptions + COVERAGE_GATE=1 -> 100%, exit 0" \
   "list the gaps in ci/coverage/exceptions.yaml, COVERAGE_GATE=1 ci/scripts/check-coverage.sh keys k8sosquery" test_all_excepted_gate_passes
 
 # ================================================================ NEGATIVE ===
 
-# Situation: a test sets limits.cpu to its DEFAULT value 1000m.
+# Situation: new key probeCpu (default 1000m); the only test sets it to its DEFAULT value 1000m.
 # Expect:    still NOT COVERED – setting the default proves nothing about the key.
 test_default_value_not_counted() {
+  new_key probeCpu '"1000m"'
   add_test zz_probe_test.yaml '  - it: "probe cpu default"
-    set: {daemonset.containers.resources.limits.cpu: 1000m}
+    set: {probeCpu: 1000m}
     asserts: [{isKind: {of: DaemonSet}}]'
   run_check
-  want_line "NOT COVERED  daemonset\.containers\.resources\.limits\.cpu "
-  want_text "$K8S_LINE"
+  want_line "NOT COVERED  probeCpu "
+  want_text "k8sosquery keys: 51/52 covered"
 }
-t "[keys] test sets limits.cpu=1000m (the default value) -> still NOT COVERED" \
-  "add a test with set: {daemonset.containers.resources.limits.cpu: 1000m}" test_default_value_not_counted
+t "[keys] test sets new key probeCpu=1000m (its default value) -> still NOT COVERED" \
+  "add probeCpu: 1000m to values.yaml, a test with set: {probeCpu: 1000m}" test_default_value_not_counted
 
 # Situation: the only test that sets the key is skipped (a known-bug test), at test or suite level.
 # Expect:    NOT COVERED – a skipped test checks nothing.
 test_skipped_not_counted() {
+  new_key probeKnob '"x"'
   add_test zz_probe_test.yaml '  - it: "probe skipped"
     skip: {reason: "KNOWN BUG test"}
-    set: {daemonset.containers.name: probe}
+    set: {probeKnob: probe}
     asserts: [{isKind: {of: DaemonSet}}]'
   { echo "suite: coverage probe 2"; echo "templates: [templates/daemonset.yaml]"; echo "skip: {reason: whole suite}"; echo "tests:"
-    echo '  - it: "probe in skipped suite"'; echo '    set: {daemonset.containers.name: probe2}'; echo '    asserts: [{isKind: {of: DaemonSet}}]'; } \
+    echo '  - it: "probe in skipped suite"'; echo '    set: {probeKnob: probe2}'; echo '    asserts: [{isKind: {of: DaemonSet}}]'; } \
     > "$K8S_TESTS/zz_probe2_test.yaml"
   run_check
-  want_line "NOT COVERED  daemonset\.containers\.name "
+  want_line "NOT COVERED  probeKnob "
 }
 t "[keys] only a skipped test (test-level or suite-level skip) sets the key -> NOT COVERED" \
-  "add a test with skip: + set: {daemonset.containers.name: probe}" test_skipped_not_counted
+  "add probeKnob to values.yaml, a test with skip: + set: {probeKnob: probe}" test_skipped_not_counted
 
-# Situation: gate on, gaps exist (the real repo today).
-# Expect:    exit 1, FAILED with the fix, gaps reported as JUnit failures (red in Jenkins).
+# Situation: gate on, 2 gaps (new keys probeA, probeB); then gate on with the real repo (no gaps).
+# Expect:    exit 1, FAILED with the fix, the 2 gaps reported as JUnit failures (red in Jenkins); no gaps -> exit 0.
 test_gate_fails() {
+  run_check COVERAGE_GATE=1
+  want_rc 0; want_text "PASSED: every key is covered or a listed exception."
+  new_key probeA '"a"'; new_key probeB '"b"'
   run_check COVERAGE_GATE=1 JUNIT_FILE=out/j.xml
   want_rc 1; want_text "FAILED: cover the keys marked NOT COVERED"
   local f; f=$(grep -c '<failure' out/j.xml 2>/dev/null)
-  [ "$f" = 17 ] || fail_if "expected 17 JUnit failures (11 + 6 gaps), got $f"
+  [ "$f" = 2 ] || fail_if "expected 2 JUnit failures (probeA, probeB), got $f"
 }
-t "[keys][gate] COVERAGE_GATE=1 with 17 gaps -> exit 1, FAILED, 17 JUnit failures" \
-  "COVERAGE_GATE=1 ci/scripts/check-coverage.sh keys" test_gate_fails
+t "[keys][gate] COVERAGE_GATE=1: real repo -> exit 0; 2 gaps -> exit 1, FAILED, 2 JUnit failures" \
+  "COVERAGE_GATE=1 ci/scripts/check-coverage.sh keys (then add probeA/probeB to values.yaml)" test_gate_fails
 
 # Situation: an exception is listed for a key a test now covers (someone added the test, forgot the list).
 # Expect:    STALE with the fix; report only -> exit 0, gate -> exit 1. Keeps the exception list honest.
@@ -250,7 +268,7 @@ test_new_key_without_test() {
   echo '# {{ .Values.daemonset.newSetting }}' >> charts/k8sosquery/templates/daemonset.yaml
   run_check
   want_line 'NOT COVERED  daemonset\.newSetting \(default: "x"\)$'
-  want_text "k8sosquery keys: 40/52 covered"
+  want_text "k8sosquery keys: 51/52 covered"
 }
 t "[keys] new values.yaml key daemonset.newSetting, no test -> NOT COVERED, 52 keys" \
   "add daemonset.newSetting to values.yaml" test_new_key_without_test
@@ -280,17 +298,20 @@ t "[keys] key read only by an uncalled helper / by nothing -> 'no effect' with t
 
 # ==================================================================== EDGE ===
 
-# Situation: a test sets resources.requests: null (removes the whole parent map).
-# Expect:    requests.cpu / requests.memory stay NOT COVERED – removing the parent does not test the
-#            child's own value. (The real repo has such a test: "[resources] requests: null ...".)
+# Situation: new map key probeRes {cpu, memory}; the only test sets probeRes: null (removes the whole map).
+# Expect:    probeRes.cpu / probeRes.memory stay NOT COVERED – removing the parent does not test the
+#            child's own value. (The real repo has such a test too: "[resources] requests: null ...".)
 test_parent_null_not_child() {
+  new_key probeRes '{"cpu": "1", "memory": "2"}'
+  add_test zz_probe_test.yaml '  - it: "probe parent null"
+    set: {probeRes: null}
+    asserts: [{isKind: {of: DaemonSet}}]'
   run_check
-  grep -q 'requests: null' "$K8S_TESTS/daemonset_test.yaml" || fail_if "setup: daemonset_test.yaml no longer has the requests: null test"
-  want_line "NOT COVERED  daemonset\.containers\.resources\.requests\.cpu "
-  want_line "NOT COVERED  daemonset\.containers\.resources\.requests\.memory "
+  want_line "NOT COVERED  probeRes\.cpu "
+  want_line "NOT COVERED  probeRes\.memory "
 }
-t "[keys][edge] a test sets resources.requests: null -> requests.cpu/memory still NOT COVERED" \
-  "grep -n 'requests: null' charts/k8sosquery/tests/daemonset_test.yaml" test_parent_null_not_child
+t "[keys][edge] a test sets probeRes: null -> probeRes.cpu/memory still NOT COVERED" \
+  "add probeRes: {cpu: 1, memory: 2} to values.yaml, a test with set: {probeRes: null}" test_parent_null_not_child
 
 # Situation: a test sets a sub-key of an empty-map key (extra: {} in values.yaml, test sets extra.a).
 # Expect:    the empty-map key counts as covered.
@@ -302,7 +323,7 @@ test_empty_map_subkey() {
     asserts: [{isKind: {of: DaemonSet}}]'
   run_check
   want_no_line "NOT COVERED  extraProbe "
-  want_text "k8sosquery keys: 41/52 covered"
+  want_text "k8sosquery keys: 52/52 covered"
 }
 t "[keys][edge] empty-map key extraProbe: {} and a test sets extraProbe.a -> covered" \
   "add extraProbe: {} to values.yaml, a test with set: {extraProbe.a: b}" test_empty_map_subkey

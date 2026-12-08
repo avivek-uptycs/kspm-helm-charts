@@ -376,6 +376,8 @@ tests:
       - equal: {path: metadata.annotations.owner, value: secops}
 
   # ------------------------------------------- negative: clear error messages ---
+  # The patterns match the WHOLE message up to its end ($): a customer reads it to fix their values, so a changed
+  # or garbled message must fail a test (D5b mutations: partial patterns let an altered message pass).
   # Customer: disableDefault=true but no groups at all.
   # Expect:   install FAILS with a clear message – otherwise NO node would be monitored.
   # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs --set daemonset.nodeGroups.enabled=true --set daemonset.nodeGroups.disableDefault=true
@@ -385,7 +387,7 @@ tests:
       daemonset.nodeGroups.enabled: true
       daemonset.nodeGroups.disableDefault: true
     asserts:
-      - failedTemplate: {errorPattern: "disableDefault requires at least one group"}
+      - failedTemplate: {errorPattern: "daemonset\\.nodeGroups\\.disableDefault requires at least one group, or no DaemonSet would be rendered$"}
 
   # Customer: copy-pastes a group and forgets to rename it.
   # Expect:   FAILS with a clear message listing the names (two DaemonSets can't share a name).
@@ -398,7 +400,7 @@ tests:
         - {name: large, nodeSelector: {node-type: a}}
         - {name: large, nodeSelector: {node-type: b}}
     asserts:
-      - failedTemplate: {errorPattern: "names must be unique, got \\[large, large\\]"}
+      - failedTemplate: {errorPattern: "daemonset\\.nodeGroups\\.groups: names must be unique, got \\[large, large\\]$"}
 
   # Customer: group without nodeSelector while the default DaemonSet is still on.
   # Expect:   FAILS – that group would overlap every node of the default DaemonSet (2 pods per node).
@@ -409,7 +411,7 @@ tests:
       daemonset.nodeGroups.enabled: true
       daemonset.nodeGroups.groups: [{name: rest}]
     asserts:
-      - failedTemplate: {errorPattern: "nodeSelector may only be omitted with daemonset.nodeGroups.disableDefault"}
+      - failedTemplate: {errorPattern: "daemonset\\.nodeGroups\\.groups\\[0\\] \\(rest\\): nodeSelector may only be omitted with daemonset\\.nodeGroups\\.disableDefault, or the group would overlap the default DaemonSet$"}
 
   # Customer: nodeSelector with TWO labels (e.g. node-type and zone).
   # Expect:   FAILS – the automatic exclusion rules are only correct with exactly one label.
@@ -420,7 +422,7 @@ tests:
       daemonset.nodeGroups.enabled: true
       daemonset.nodeGroups.groups: [{name: large, nodeSelector: {node-type: large, zone: a}}]
     asserts:
-      - failedTemplate: {errorPattern: "nodeSelector must have exactly one key"}
+      - failedTemplate: {errorPattern: "daemonset\\.nodeGroups\\.groups\\[0\\] \\(large\\): nodeSelector must have exactly one key for auto-generated anti-affinity to be correct$"}
 
   # Customer: nodeSelector value is an empty list.
   # Expect:   FAILS with a clear message (the group would match nothing / exclude nothing).
@@ -431,7 +433,7 @@ tests:
       daemonset.nodeGroups.enabled: true
       daemonset.nodeGroups.groups: [{name: large, nodeSelector: {node-type: []}}]
     asserts:
-      - failedTemplate: {errorPattern: "must have at least one value"}
+      - failedTemplate: {errorPattern: "daemonset\\.nodeGroups\\.groups\\[0\\] \\(large\\): nodeSelector node-type must have at least one value$"}
 
   # Customer: two groups both select node-type=large (overlap).
   # Expect:   FAILS – those nodes would get two osquery pods.
@@ -444,7 +446,7 @@ tests:
         - {name: a, nodeSelector: {node-type: large}}
         - {name: b, nodeSelector: {node-type: [xlarge, large]}}
     asserts:
-      - failedTemplate: {errorPattern: "node-type=large is selected more than once"}
+      - failedTemplate: {errorPattern: "daemonset\\.nodeGroups\\.groups\\[1\\] \\(b\\): nodeSelector node-type=large is selected more than once across groups$"}
 
   # Customer: disableDefault with TWO catch-all groups.
   # Expect:   FAILS – both would cover the same nodes.
@@ -456,7 +458,7 @@ tests:
       daemonset.nodeGroups.disableDefault: true
       daemonset.nodeGroups.groups: [{name: a}, {name: b}]
     asserts:
-      - failedTemplate: {errorPattern: "at most one group may omit nodeSelector, got \\[a, b\\]"}
+      - failedTemplate: {errorPattern: "daemonset\\.nodeGroups\\.groups: at most one group may omit nodeSelector, got \\[a, b\\]$"}
 
   # Customer: node groups + RollingUpdate maxSurge 1.
   # Expect:   FAILS – with the one-pod-per-node rule, a surge pod could never start and the rollout
@@ -469,7 +471,7 @@ tests:
       daemonset.nodeGroups.enabled: true
       daemonset.nodeGroups.groups: [{name: large, nodeSelector: {node-type: large}}]
     asserts:
-      - failedTemplate: {errorPattern: "maxSurge must be 0 with node groups, got 1"}
+      - failedTemplate: {errorPattern: "daemonset\\.updateStrategy\\.rollingUpdate\\.maxSurge must be 0 with node groups, got 1: the one-pod-per-node podAntiAffinity would keep a surge pod from ever scheduling$"}
 
   # Customer: wants osquery's log directory created on the node if missing: hostPath type DirectoryOrCreate (PR #60).
   # Expect:   the whole hostPath map is passed through – path AND type – in the default and every group DaemonSet;
@@ -486,3 +488,156 @@ tests:
     asserts:
       - contains: {path: spec.template.spec.volumes, content: {name: logs, hostPath: {path: /var/log/uptycs-osquery, type: DirectoryOrCreate}}}
       - contains: {path: spec.template.spec.volumes, content: {name: host, hostPath: {path: /}}}
+
+  # Customer: renames the osquery container (D5b keys: daemonset.containers.name was never changed by any test).
+  # Expect:   the osquery container has the new name in the default DaemonSet AND in every node-group DaemonSet
+  #           (both use the same container helper) – a half-renamed chart would confuse kubectl logs -c / exec -c.
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs -f ci/values-profiles/k8sosquery/nodegroups.yaml --set daemonset.containers.name=acme-osquery --show-only templates/daemonset.yaml --show-only templates/daemonset-nodegroups.yaml
+  - it: "[container] daemonset.containers.name=acme-osquery -> osquery container renamed in default and node-group DaemonSets"
+    templates: [templates/daemonset.yaml, templates/daemonset-nodegroups.yaml]
+    values: [../../../ci/values-profiles/k8sosquery/nodegroups.yaml]
+    set:
+      daemonset.containers.name: acme-osquery
+    asserts:
+      - equal: {path: "spec.template.spec.containers[0].name", value: acme-osquery}
+        template: templates/daemonset.yaml
+      - equal: {path: "spec.template.spec.containers[0].name", value: acme-osquery}
+        template: templates/daemonset-nodegroups.yaml
+
+  # Customer: node groups on, and no tolerations at all (daemonset.tolerations: []) (D5b branches: the "no
+  #           tolerations" side in the node-group DaemonSet was never taken).
+  # Expect:   neither the node-group DaemonSet nor the default one has a tolerations key (no empty list, no
+  #           control-plane toleration left over from values.yaml).
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs -f ci/values-profiles/k8sosquery/nodegroups.yaml --set-json 'daemonset.tolerations=[]' --show-only templates/daemonset-nodegroups.yaml --show-only templates/daemonset.yaml
+  - it: "[nodegroups] tolerations: [] -> no tolerations key in the node-group and default DaemonSets"
+    templates: [templates/daemonset.yaml, templates/daemonset-nodegroups.yaml]
+    values: [../../../ci/values-profiles/k8sosquery/nodegroups.yaml]
+    set:
+      daemonset.tolerations: []
+    asserts:
+      - notExists: {path: spec.template.spec.tolerations}
+        template: templates/daemonset-nodegroups.yaml
+      - notExists: {path: spec.template.spec.tolerations}
+        template: templates/daemonset.yaml
+
+  # ----------------------------------------------------- D5b mutation gaps (logic) ---
+  # Customer: node groups with their own podAntiAffinity already set (a required rule against their batch pods and a
+  #           preferred one), e.g. copied from another chart.
+  # Expect:   the group DaemonSet KEEPS both customer rules and ADDS the chart's one-pod-per-node rule to the
+  #           required list (append, never replace) – otherwise either the customer's rule or the 2-pods-per-node
+  #           protection is silently lost.
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs -f ci/values-profiles/k8sosquery/nodegroups.yaml --set-json 'daemonset.affinity={"podAntiAffinity":{"requiredDuringSchedulingIgnoredDuringExecution":[{"labelSelector":{"matchLabels":{"app":"batch"}},"topologyKey":"kubernetes.io/hostname"}],"preferredDuringSchedulingIgnoredDuringExecution":[{"weight":50,"podAffinityTerm":{"labelSelector":{"matchLabels":{"app":"web"}},"topologyKey":"kubernetes.io/hostname"}}]}}' --show-only templates/daemonset-nodegroups.yaml
+  - it: "[nodegroups][affinity] customer podAntiAffinity (required + preferred) -> kept, chart's one-pod-per-node rule appended"
+    template: templates/daemonset-nodegroups.yaml
+    documentIndex: 0
+    values: [../../../ci/values-profiles/k8sosquery/nodegroups.yaml]
+    set:
+      daemonset.affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - {labelSelector: {matchLabels: {app: batch}}, topologyKey: kubernetes.io/hostname}
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - {weight: 50, podAffinityTerm: {labelSelector: {matchLabels: {app: web}}, topologyKey: kubernetes.io/hostname}}
+    asserts:
+      - equal:
+          path: spec.template.spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution
+          value:
+            - {labelSelector: {matchLabels: {app: batch}}, topologyKey: kubernetes.io/hostname}
+            - {labelSelector: {matchLabels: {app.kubernetes.io/part-of: Uptycs, app.kubernetes.io/component: endpoint}}, topologyKey: kubernetes.io/hostname}
+      - equal:
+          path: spec.template.spec.affinity.podAntiAffinity.preferredDuringSchedulingIgnoredDuringExecution
+          value: [{weight: 50, podAffinityTerm: {labelSelector: {matchLabels: {app: web}}, topologyKey: kubernetes.io/hostname}}]
+
+  # Customer: node groups with affinity: null in their values (instead of {}).
+  # Expect:   renders like {} – the group DaemonSet still gets the one-pod-per-node rule (null must not break the
+  #           chart or drop the rule).
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs -f ci/values-profiles/k8sosquery/nodegroups.yaml --set daemonset.affinity=null --show-only templates/daemonset-nodegroups.yaml
+  - it: "[nodegroups][affinity] affinity: null -> renders, one-pod-per-node rule still added"
+    template: templates/daemonset-nodegroups.yaml
+    documentIndex: 0
+    values: [../../../ci/values-profiles/k8sosquery/nodegroups.yaml]
+    set:
+      daemonset.affinity: null
+    asserts:
+      - lengthEqual: {path: spec.template.spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution, count: 1}
+
+  # Customer: disableDefault with one labelled group (large) and one catch-all group (rest, no nodeSelector).
+  # Expect:   'rest' has NO nodeSelector and its node affinity only EXCLUDES large (NotIn) – no In rule (a catch-all
+  #           must not be pinned to any label); 'large' gets its nodeSelector.
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs --set daemonset.nodeGroups.enabled=true --set daemonset.nodeGroups.disableDefault=true --set-json 'daemonset.nodeGroups.groups=[{"name":"large","nodeSelector":{"node-type":"large"}},{"name":"rest"}]' --show-only templates/daemonset-nodegroups.yaml
+  - it: "[nodegroups] catch-all group 'rest' -> no nodeSelector, only NotIn large (no In rule); 'large' keeps its nodeSelector"
+    template: templates/daemonset-nodegroups.yaml
+    set:
+      daemonset.nodeGroups.enabled: true
+      daemonset.nodeGroups.disableDefault: true
+      daemonset.nodeGroups.groups: [{name: large, nodeSelector: {node-type: large}}, {name: rest}]
+    asserts:
+      - equal: {path: spec.template.spec.nodeSelector, value: {node-type: large}}
+        documentIndex: 0
+      - notExists: {path: spec.template.spec.nodeSelector}
+        documentIndex: 1
+      - equal:
+          path: spec.template.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms
+          value: [{matchExpressions: [{key: node-type, operator: NotIn, values: [large]}]}]
+        documentIndex: 1
+
+  # Customer: node groups switched on, but the group list is still empty, and maxSurge 1 for the default DaemonSet.
+  # Expect:   renders: no group DaemonSet, and the "maxSurge must be 0 with node groups" rule does NOT apply (there
+  #           is no group, so no one-pod-per-node rule) – the install must not fail.
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs --set daemonset.nodeGroups.enabled=true --set-json 'daemonset.nodeGroups.groups=[]' --set daemonset.updateStrategy.type=RollingUpdate --set daemonset.updateStrategy.rollingUpdate.maxSurge=1 --set daemonset.updateStrategy.rollingUpdate.maxUnavailable=0
+  - it: "[nodegroups] enabled with an empty group list + maxSurge 1 -> no group DaemonSet, no failure"
+    template: templates/daemonset-nodegroups.yaml
+    set:
+      daemonset.nodeGroups.enabled: true
+      daemonset.nodeGroups.groups: []
+      daemonset.updateStrategy: {type: RollingUpdate, rollingUpdate: {maxSurge: 1, maxUnavailable: 0}}
+    asserts:
+      - hasDocuments: {count: 0}
+
+  # Customer: node groups with updateStrategy: null in their values.
+  # Expect:   renders (no maxSurge -> treated as 0), one DaemonSet per group – null must not break the check.
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs -f ci/values-profiles/k8sosquery/nodegroups.yaml --set daemonset.updateStrategy=null --show-only templates/daemonset-nodegroups.yaml
+  - it: "[nodegroups] updateStrategy: null -> renders, maxSurge check passes"
+    template: templates/daemonset-nodegroups.yaml
+    values: [../../../ci/values-profiles/k8sosquery/nodegroups.yaml]
+    set:
+      daemonset.updateStrategy: null
+    asserts:
+      - isKind: {of: DaemonSet}
+
+  # Customer: global osquery tags acme/prod; group 'large' only overrides the proxy (configmap with ONE key).
+  # Expect:   a dedicated ConfigMap uptycs-config-large is created even for a single key, it keeps the GLOBAL tags
+  #           (fallback) with the group's proxy, and the group DaemonSet mounts that ConfigMap.
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs --set configmap.data.tags=acme/prod --set daemonset.nodeGroups.enabled=true --set-json 'daemonset.nodeGroups.groups=[{"name":"large","nodeSelector":{"node-type":"large"},"configmap":{"local_proxy":"proxy.large:3128"}}]' --show-only templates/configmap.yaml --show-only templates/daemonset-nodegroups.yaml
+  - it: "[nodegroups][configmap] group overrides only local_proxy -> own ConfigMap with the global tags, group DaemonSet mounts it"
+    templates: [templates/configmap.yaml, templates/daemonset-nodegroups.yaml]
+    set:
+      configmap.data.tags: acme/prod
+      daemonset.nodeGroups.enabled: true
+      daemonset.nodeGroups.groups: [{name: large, nodeSelector: {node-type: large}, configmap: {local_proxy: "proxy.large:3128"}}]
+    asserts:
+      - equal: {path: metadata.name, value: uptycs-config-large}
+        template: templates/configmap.yaml
+        documentIndex: 1
+      - equal: {path: "data[\"osquery.tags\"]", value: "acme/prod\n"}
+        template: templates/configmap.yaml
+        documentIndex: 1
+      - equal: {path: "data[\"osquery.local_proxy\"]", value: "proxy.large:3128\n"}
+        template: templates/configmap.yaml
+        documentIndex: 1
+      - contains: {path: spec.template.spec.volumes, content: {name: config, configMap: {name: uptycs-config-large}}}
+        template: templates/daemonset-nodegroups.yaml
+
+  # Customer: node groups with the default volumes (secret without 'optional', nginxsecret with optional: false) and no
+  #           dnsPolicy.
+  # Expect:   the group DaemonSet copies the volumes exactly – optional only where given (false kept as false) – and
+  #           has no dnsPolicy key.
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs -f ci/values-profiles/k8sosquery/nodegroups.yaml --show-only templates/daemonset-nodegroups.yaml
+  - it: "[nodegroups] group DaemonSet: secret volumes copied exactly (optional: false kept, absent stays absent), no dnsPolicy"
+    template: templates/daemonset-nodegroups.yaml
+    documentIndex: 0
+    values: [../../../ci/values-profiles/k8sosquery/nodegroups.yaml]
+    asserts:
+      - contains: {path: spec.template.spec.volumes, content: {name: nginxsecret, secret: {secretName: nginx-secret, optional: false}}}
+      - contains: {path: spec.template.spec.volumes, content: {name: secret, secret: {secretName: uptycs-secret}}}
+      - notExists: {path: spec.template.spec.dnsPolicy}

@@ -9,7 +9,7 @@
 #
 # Measure "mutations" – when the chart is broken on purpose (one small break at a time: condition forced
 #   true/false, eq<->ne, default/quote/trim removed, loop emptied, line deleted, value changed ...), does a unit
-#   test fail? KILLED = yes; SURVIVED = every test still passes (labelled snapshot-only / same-yaml / unseen);
+#   test fail? KILLED = yes; also KILLED when the snapshot check shows it (a profile's output changes); SURVIVED = nothing notices it;
 #   INVALID = the chart no longer renders with default values (not scored); TIMEOUT (not scored).
 #   Score = killed / (killed + survived). Baseline must pass in every work copy, a survivor must pass a second
 #   run done the other way; otherwise exit 2 and no score (also in report-only mode).
@@ -42,7 +42,7 @@
 # Exceptions – ci/coverage/exceptions.yaml, the only allowed gaps:
 #   exceptions:
 #     - {measure: keys, chart: k8sosquery, item: daemonset.foo, category: cluster-only, reason: "..."}
-#   category: cluster-only | known-bug | equivalent | intent-question;  reason must not be empty.
+#   category: cluster-only | known-bug | equivalent | intent-question | unreachable | tool-limit;  reason must not be empty.
 #   An exception for a key that is covered now, or that does not exist, is STALE (remove it).
 #
 # Result per key: covered | EXCEPTION | NOT COVERED.  Summary: covered/(keys - exceptions) in %.
@@ -59,7 +59,7 @@ set -uo pipefail
 EXCEPTIONS=${EXCEPTIONS:-ci/coverage/exceptions.yaml}
 GATE=${COVERAGE_GATE:-0}
 VERBOSE=${COVERAGE_VERBOSE:-0}
-CATEGORIES="cluster-only known-bug equivalent intent-question"
+CATEGORIES="cluster-only known-bug equivalent intent-question unreachable tool-limit"
 US=$(printf '\037'); export US   # field separator of the exceptions list (see below)
 # shellcheck source=lib/junit.sh
 . "$(dirname "$0")/lib/junit.sh"

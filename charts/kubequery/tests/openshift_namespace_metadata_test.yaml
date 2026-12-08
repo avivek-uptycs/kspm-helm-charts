@@ -75,7 +75,59 @@ tests:
       - equal: {path: metadata.namespace, value: kubequery}
         template: templates/deployment.yaml
 
+  # Customer: helm install into "default" on plain Kubernetes, with their own namespace name (namespace: acme-sec),
+  #           Protect + both admission controllers on (D5b keys: the values key "namespace" was never changed).
+  # Expect:   the chart creates Namespace acme-sec and puts everything there; both webhooks are named after the
+  #           Services in acme-sec (kubequery-webhook.acme-sec.svc, kubequery-webhook-gatekeeper.acme-sec.svc) – a
+  #           half-moved chart would leave the API server calling a Service that does not exist.
+  # Repro:    helm template kubequery charts/kubequery -n default <common> --set namespace=acme-sec --set uptycsProtectDisabled=false --set admissionControllerParameters.disable_image_admission_controller=false --set admissionControllerParameters.disable_gatekeeper_controller=false
+  - it: "[namespace] install into 'default' + namespace=acme-sec -> Namespace acme-sec created, everything and both webhook names use it"
+    templates: [templates/namespace.yaml, templates/deployment.yaml, templates/configmap.yaml, templates/serviceaccount.yaml, templates/validating-webhooks.yaml, templates/clusterrolebinding.yaml]
+    release: {namespace: default}
+    set:
+      namespace: acme-sec
+      uptycsProtectDisabled: false
+      admissionControllerParameters.disable_image_admission_controller: false
+      admissionControllerParameters.disable_gatekeeper_controller: false
+    asserts:
+      - equal: {path: metadata.name, value: acme-sec}
+        template: templates/namespace.yaml
+      - equal: {path: metadata.namespace, value: acme-sec}
+        template: templates/deployment.yaml
+      - equal: {path: metadata.namespace, value: acme-sec}
+        template: templates/configmap.yaml
+      - equal: {path: metadata.namespace, value: acme-sec}
+        template: templates/serviceaccount.yaml
+      - equal: {path: "subjects[0].namespace", value: acme-sec}
+        template: templates/clusterrolebinding.yaml
+      - equal: {path: "webhooks[0].name", value: kubequery-webhook.acme-sec.svc}
+        template: templates/validating-webhooks.yaml
+        documentSelector: {path: metadata.name, value: kubequery-webhook}
+      - equal: {path: "webhooks[0].name", value: kubequery-webhook-gatekeeper.acme-sec.svc}
+        template: templates/validating-webhooks.yaml
+        documentSelector: {path: metadata.name, value: kubequery-webhook-gatekeeper}
+
   # -------------------------------------------------------------- OpenShift ---
+  # Customer: OpenShift, helm install into "default", Protect + both admission controllers on (D5b branches: the
+  #           OpenShift side of the webhook-name helpers was never taken).
+  # Expect:   both webhooks are named after the Services in uptycs-kubequery (openshift.namespace.name), not
+  #           "kubequery" or "default" – the API server must reach the webhook Services where they really are.
+  # Repro:    helm template kubequery charts/kubequery -n default <common> --set uptycsProtectDisabled=false --set admissionControllerParameters.disable_image_admission_controller=false --set admissionControllerParameters.disable_gatekeeper_controller=false --api-versions security.openshift.io/v1 --api-versions config.openshift.io/v1 --show-only templates/validating-webhooks.yaml
+  - it: "[openshift] OpenShift + install into 'default' + Protect webhooks -> webhook names use uptycs-kubequery"
+    template: templates/validating-webhooks.yaml
+    release: {namespace: default}
+    capabilities:
+      apiVersions: [security.openshift.io/v1, config.openshift.io/v1]
+    set:
+      uptycsProtectDisabled: false
+      admissionControllerParameters.disable_image_admission_controller: false
+      admissionControllerParameters.disable_gatekeeper_controller: false
+    asserts:
+      - equal: {path: "webhooks[0].name", value: kubequery-webhook.uptycs-kubequery.svc}
+        documentSelector: {path: metadata.name, value: kubequery-webhook}
+      - equal: {path: "webhooks[0].name", value: kubequery-webhook-gatekeeper.uptycs-kubequery.svc}
+        documentSelector: {path: metadata.name, value: kubequery-webhook-gatekeeper}
+
   # Customer: plain Kubernetes.
   # Expect:   NO SecurityContextConstraints.
   # Repro:    helm template kubequery charts/kubequery -n kubequery <common> --show-only templates/security-context-constraints.yaml

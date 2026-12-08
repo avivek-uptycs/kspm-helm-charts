@@ -40,7 +40,9 @@ pipeline {
     string(name: 'DOCKER_RUN_ARGS', defaultValue: '',
            description: 'Extra "docker run" options, e.g. --network=host if containers on this agent cannot resolve DNS')
     choice(name: 'MUTATION', choices: ['changed', 'full', 'off'],
-           description: 'Mutation testing (report only): changed = only template lines CHART_BRANCH changed vs main (no CHART_BRANCH: nothing to measure; a branch like CON-7487 ~3 min); full = every template line of both charts – NOT on this 5-CPU agent (~14 h, stopped after 4 h): run full on a laptop (~40 min, 20 CPUs) or a bigger agent; off = skip')
+           description: 'Mutation testing: changed = only template lines CHART_BRANCH changed vs main (no CHART_BRANCH: nothing to measure; a branch like CON-7487 ~3 min); full = every template line of both charts – NOT on this 5-CPU agent (~14 h, stopped after 4 h): run full on a laptop (~40 min, 20 CPUs) or a bigger agent; off = skip')
+    booleanParam(name: 'COVERAGE_GATE', defaultValue: true,
+           description: 'D5b gate (on since step 4, every measure at 100%): a values key no test sets, a template branch side no test takes, a template break nothing notices, or a STALE exception turns Coverage / Mutation red. Off = report only (gaps are skipped tests)')
   }
 
   options {
@@ -110,13 +112,15 @@ pipeline {
     stage('Schemas')   { steps { prCheck('schemas') } }
     // D1: catalog is ours (helm-automation) – when testing a developer branch a stale catalog is not their fault -> yellow.
     stage('Catalog')   { steps { prCheck('catalog', env.CHART_BRANCH ? 'UNSTABLE' : 'FAILURE') } }
-    // D5b: values-key + branch coverage. REPORT ONLY until every gap is closed: gaps show as skipped tests on the
-    // Test Result page (coverage.keys.<chart>, coverage.branches.<chart>), the stage stays green. A failed branch
-    // self-check (numbers not trustworthy) is red. Later: COVERAGE_GATE=1 makes gaps a gate.
+    // D5b: values-key + branch coverage. GATE (parameter COVERAGE_GATE, default on since step 4 closed every gap): a gap
+    // or a STALE exception is a failed test (coverage.keys.<chart>, coverage.branches.<chart>) and the stage is red;
+    // listed exceptions are skipped tests. Gate off = report only (gaps skipped, stage green). A failed branch
+    // self-check (numbers not trustworthy) is always red.
     stage('Coverage')  { steps { prCheck('coverage') } }
     // D5b: mutation testing – breaks the templates on purpose, one small break at a time; does a unit test fail?
-    // REPORT ONLY: survivors show as skipped tests (coverage.mutations.<chart>, one per template file), the stage
-    // stays green; red only when the measurement itself fails. Runs on every CPU of the agent (count in the log).
+    // GATE (COVERAGE_GATE, default on): a survivor or STALE exception fails its template file's test case
+    // (coverage.mutations.<chart>) and the stage is red; gate off = report only (skipped). A failed measurement is
+    // always red. Runs on every CPU of the agent (count in the log).
     stage('Mutation')  { steps { prCheck('mutation', 'FAILURE', env.MUTATION == 'full' ? 240 : 60) } }
   }
 
@@ -151,7 +155,7 @@ def prCheck(String stage, String onFail = 'FAILURE', int minutes = 30) {
     timeout(time: minutes, unit: 'MINUTES') {
       sh """
         docker run --rm \$DOCKER_RUN_ARGS -u "\$(id -u):\$(id -g)" \\
-          -v "\$WORKSPACE":/workspace -w /workspace -e K8S_VERSIONS -e CHART_BRANCH -e SPEC_FILE -e MUTATION \\
+          -v "\$WORKSPACE":/workspace -w /workspace -e K8S_VERSIONS -e CHART_BRANCH -e SPEC_FILE -e MUTATION -e COVERAGE_GATE=${params.COVERAGE_GATE == false ? '0' : '1'} \\
           "\$TOOL_IMAGE" ci/scripts/pr-checks.sh ${stage}
       """
     }

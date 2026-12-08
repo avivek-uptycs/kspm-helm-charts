@@ -21,11 +21,16 @@
 #        all tests pass -> run them once more, whole chart in one call: still passing = SURVIVED, else FLAKY
 #                          (error, no numbers)
 #        too slow       -> TIMEOUT (MUTATION_TIMEOUT seconds, default 120; not scored, listed)
-#   4. Survivors only: render every values profile with the mutant and compare with the snapshots –
-#      "snapshot-only" = the snapshot check would see the change, no unit test does (still SURVIVED:
-#      a snapshot diff is a review, not a regression test).
-# Score = KILLED / (KILLED + SURVIVED), exceptions (equivalent mutants etc.) not counted.
-# Exception item: "<file>: <line text> [<kind> <original> -> <replacement>]" (survives line shifts).
+#   4. Mutants every unit test misses: render every values profile with the mutant and compare with the
+#      unchanged chart's render (what the snapshot check does on every run):
+#        the YAML of a profile changes ("snapshot-only")      -> KILLED by the snapshot check
+#        only the text/formatting changes ("same-yaml")       -> KILLED by the snapshot check (it compares text)
+#        no profile output changes ("unseen")                 -> SURVIVED: nothing in the pipeline notices it
+#      (D5b step 4, agreed 2026-12-07: the snapshot check fails the run on any output change, so a break it
+#      shows IS caught; copying the snapshots into "golden" unit tests would only add a second copy to update.)
+# Score = KILLED (unit tests + snapshot check) / (KILLED + SURVIVED), exceptions (equivalent mutants etc.) not counted.
+# Exception item: "<file>: <line text> [<kind> <original> -> <replacement>]" (survives line shifts). The same line
+# text on several lines = one item for all of them: STALE only when every one of those breaks is killed.
 # Env: MUTATION_JOBS, MUTATION_TIMEOUT, MUTATION_ONLY="<file>:<line> ..." (only mutants on those lines –
 #      to reproduce one survivor quickly).
 #      MUTATION_BASE=<git ref>: only breaks on template lines changed vs that ref (Jenkins MUTATION=changed);
@@ -235,10 +240,13 @@ mutations_main() {
       RC_M=2; line="$chart mutations: NOT MEASURED (see the error above)"; echo "$line"; lines+=("$line")
       junit_fail "coverage.mutations.$chart" "measurement" "NOT MEASURED: the baseline or the measurement itself failed – no score (see the stage log)"; continue
     fi
-    local W="$TMP/mu.$chart" nk=0 ns=0 nso=0 nsy=0 nun=0 ni=0 nt=0 nexc=0 nstale=0
+    local W="$TMP/mu.$chart" nk=0 ns=0 nks=0 nso=0 nsy=0 ni=0 nt=0 nexc=0 nstale=0
     local id file ln col off len kind helper repl orig ctx status detail item exc change
     # JUnit: one test case per template file. Per file: counts and the first problems in words.
     local -A fseen=() fk=() fbad=() fexc=() finv=() fmsg=(); local files=() f
+    # an exception item names a line by its TEXT, so it can name several breaks (the same line text on several
+    # lines): it is STALE only when every break it names is killed – kexc = item -> first killed file:line
+    local -A kexc=() sexc=()
     _mut_seen() { [ -n "${fseen[$1]:-}" ] || { fseen[$1]=1; files+=("$1"); }; }
     _mut_bad() {   # _mut_bad <file> <problem text>: one more problem in this file (survivor, timeout, stale)
       _mut_seen "$1"; fbad[$1]=$(( ${fbad[$1]:-0} + 1 ))
@@ -252,26 +260,33 @@ mutations_main() {
       else change="$orig -> ${repl:-(removed)}"; item="$file: $ctx [$kind $orig -> $repl]"; fi
       exc=$(awk -F"$US" -v c="$chart" -v k="$item" '$1=="mutations" && $2==c && $3==k {print $4 ": " $5; exit}' "$EXC")
       _mut_seen "$file"
+      # a break the snapshot check shows (profile YAML or text changes) is caught: KILLED by the snapshot check
+      if [ "$status" = SURVIVED ] && { [ "$detail" = snapshot-only ] || [ "$detail" = same-yaml ]; }; then
+        status=KILLED; nks=$((nks + 1)); [ "$detail" = snapshot-only ] && nso=$((nso + 1)) || nsy=$((nsy + 1))
+        detail="snapshot check ($([ "$detail" = snapshot-only ] && echo "profile YAML changes" || echo "only text/formatting changes"))"
+      fi
       case $status in
         KILLED)
           nk=$((nk + 1)); fk[$file]=$(( ${fk[$file]:-0} + 1 )); [ "$VERBOSE" = 1 ] && echo "  killed       $file:$ln $kind: $change  <- $detail"
-          if [ -n "$exc" ]; then nstale=$((nstale + 1)); echo "  STALE        $item – listed as exception ($exc) but killed now"; _mut_bad "$file" "line $ln stale exception (killed now)"; fi ;;
+          if [ -n "$exc" ] && [ -z "${kexc[$item]:-}" ]; then kexc[$item]="$file:$ln:$exc"; fi ;;
         SURVIVED)
-          if [ -n "$exc" ]; then nexc=$((nexc + 1)); fexc[$file]=$(( ${fexc[$file]:-0} + 1 )); echo "  EXCEPTION    $file:$ln $item – $exc"; continue; fi
+          if [ -n "$exc" ]; then sexc[$item]=1; nexc=$((nexc + 1)); fexc[$file]=$(( ${fexc[$file]:-0} + 1 )); echo "  EXCEPTION    $file:$ln $item – $exc"; continue; fi
           _mut_bad "$file" "line $ln $kind: $change${ctx:+ [$ctx]} ($detail)"
-          ns=$((ns + 1)); case $detail in snapshot-only) nso=$((nso + 1)) ;; same-yaml) nsy=$((nsy + 1)) ;; *) nun=$((nun + 1)) ;; esac
+          ns=$((ns + 1))
           echo "  SURVIVED     $file:$ln${helper:+ (helper $helper)}  $kind: $change"
           echo "               in: $ctx"
-          case $detail in
-            snapshot-only) echo "               every unit test still passes – only the snapshot check would notice (the YAML of a profile changes)" ;;
-            same-yaml)     echo "               every unit test still passes – the YAML is the same in every profile, only text/formatting changes (probably equivalent: review, then list as exception)" ;;
-            *)             echo "               every unit test still passes and no profile output changes – nothing notices this break" ;;
-          esac
+          echo "               every unit test still passes and no profile output changes – nothing notices this break"
           echo "               Repro: MUTATION_ONLY=$file:$ln ci/scripts/check-coverage.sh mutations $chart" ;;
         INVALID) ni=$((ni + 1)); finv[$file]=$(( ${finv[$file]:-0} + 1 )); [ "$VERBOSE" = 1 ] && echo "  invalid      $file:$ln $kind: $change (chart does not render with default values)" ;;
         TIMEOUT) nt=$((nt + 1)); _mut_bad "$file" "line $ln $kind: $change (TIMEOUT)"; echo "  TIMEOUT      $file:$ln $kind: $change (a test suite ran over ${TIMEOUT}s)" ;;
       esac
     done < "$W/result.tsv"
+    local it2 kf kl ke
+    for it2 in "${!kexc[@]}"; do
+      [ -n "${sexc[$it2]:-}" ] && continue
+      kf=${kexc[$it2]%%:*}; kl=${kexc[$it2]#*:}; ke=${kl#*:}; kl=${kl%%:*}
+      nstale=$((nstale + 1)); echo "  STALE        $it2 – listed as exception ($ke) but killed now"; _mut_bad "$kf" "line $kl stale exception (killed now)"
+    done
     # exceptions naming no mutant at all (typo, or the line is gone) – only when every mutant was run
     if [ -z "${MUTATION_ONLY:-}" ] && [ -z "${MUTATION_BASE:-}" ]; then
       local m c it cat reason
@@ -285,7 +300,7 @@ mutations_main() {
     fi
     local need=$((nk + ns)) pct
     pct=$(awk -v a="$nk" -v b="$need" 'BEGIN { printf "%.1f", (b > 0 ? 100 * a / b : 100) }')
-    line="$chart mutations: $nk/$need killed ($pct%) – $(wc -l < "$W/result.tsv") mutants, $ns survived ($nso snapshot-only, $nsy same-yaml, $nun unseen), $nexc exceptions, $nstale stale, $ni invalid (not scored), $nt timeout"
+    line="$chart mutations: $nk/$need killed ($pct%) – $(wc -l < "$W/result.tsv") mutants, $((nk - nks)) by a unit test, $nks by the snapshot check only ($nso YAML, $nsy formatting), $ns survived, $nexc exceptions, $nstale stale, $ni invalid (not scored), $nt timeout"
     echo "$line"; echo; lines+=("$line")
     for f in "${files[@]}"; do
       local counts="${fk[$f]:-0} killed, ${fbad[$f]:-0} to fix (survived/timeout/stale), ${fexc[$f]:-0} exceptions, ${finv[$f]:-0} invalid"

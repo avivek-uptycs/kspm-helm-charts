@@ -339,7 +339,7 @@ test_generated_tests_in_unit() {
   [ ! -e ci-results/generated/NEEDS_REVIEW ] || fail_if "NEEDS_REVIEW although the tests are committed"
   run_check unit
   want_rc 0; want_text "--- + generated tests of PR #70"; want_text "generated pr-70: Customer can set a priority class"
-  want_text "Tests:       254 passed, 3 skipped, 257 total"
+  want_text "Tests:       274 passed, 3 skipped, 277 total"
   ! ls charts/*/tests/pr70_generated_test.yaml >/dev/null 2>&1 || fail_if "generated test copy left in charts/*/tests after the run"
 }
 t "[pr][generate] committed ci/generated/pr-70 -> generate idle, unit runs +6 generated tests, copy removed after" \
@@ -359,31 +359,40 @@ t "[pr][generate] committed generated tests + branch drops the field in node gro
 
 # ================================================================ COVERAGE (D5b) ===
 
-# Situation: coverage stage on the repo as committed – values keys exist that no test changes.
+# Situation: coverage stage; the repo as committed has no gaps (D5b step 4), so the copy gets one: a new values key
+#            probeKnob that a template reads and no test sets.
 # Expect:    stage PASSED (report only: gaps must not turn Jenkins red yet), junit-coverage.xml written
-#            with the gaps as SKIPPED cases in group coverage.keys.<chart>, numbers in the log.
+#            with the gap as a SKIPPED case in group coverage.keys.<chart>, branch exceptions SKIPPED too, numbers in the log.
 test_coverage_report_only() {
+  yq -i '.probeKnob = "x"' charts/k8sosquery/values.yaml
+  echo '# {{ .Values.probeKnob }}' >> charts/k8sosquery/templates/daemonset.yaml
   run_check coverage
   want_rc 0; want_text "STAGE coverage: PASSED"; want_text "REPORT ONLY"; want_text "k8sosquery keys: "
   [ -s ci-results/junit-coverage.xml ] || fail_if "ci-results/junit-coverage.xml missing"
   grep -q 'classname="coverage.keys.kubequery"' ci-results/junit-coverage.xml 2>/dev/null || fail_if "junit-coverage.xml has no coverage.keys.kubequery cases"
-  grep -q '<skipped message="NOT COVERED' ci-results/junit-coverage.xml 2>/dev/null || fail_if "gaps not reported as skipped"
+  grep -q 'name="probeKnob"><skipped message="NOT COVERED' ci-results/junit-coverage.xml 2>/dev/null || fail_if "gap probeKnob not reported as skipped"
   ! grep -q '<failure' ci-results/junit-coverage.xml 2>/dev/null || fail_if "report only must not write failures"
   # branch coverage runs in the same stage, its own report
   want_text "k8sosquery branches: "; want_text "kubequery branches: "; want_text "self-check ok"
   [ -s ci-results/junit-coverage-branches.xml ] || fail_if "ci-results/junit-coverage-branches.xml missing"
   grep -q 'classname="coverage.branches.kubequery"' ci-results/junit-coverage-branches.xml 2>/dev/null || fail_if "junit-coverage-branches.xml has no coverage.branches.kubequery cases"
+  grep -q '<skipped message="EXCEPTION' ci-results/junit-coverage-branches.xml 2>/dev/null || fail_if "branch exceptions not reported as skipped"
   ! grep -q '<failure' ci-results/junit-coverage-branches.xml 2>/dev/null || fail_if "report only must not write branch failures"
 }
-t "[pr][coverage] keys + branches not covered (report only) -> coverage PASSED, gaps skipped in junit-coverage(-branches).xml" \
+t "[pr][coverage] key gap + branch exceptions (report only) -> coverage PASSED, skipped in junit-coverage(-branches).xml" \
   "ci/scripts/pr-checks.sh coverage" test_coverage_report_only
 
 # Situation: PR under test has committed generated tests (ci/generated/pr-70/) and one of them takes a side
 #            no other test takes: node groups with tolerations: [] (daemonset-nodegroups.yaml:100, "value empty").
+#            (Since D5b step 4 a real test takes that side too – the copy removes it, so the block is a gap again.)
 # Expect:    the coverage stage counts the PR's generated tests exactly like the unit stage does: that block is
-#            covered (k8sosquery 64/82), and the temporary copy in charts/*/tests is removed afterwards.
+#            covered (k8sosquery 67/67), and the temporary copy in charts/*/tests is removed afterwards.
 test_coverage_counts_generated_tests() {
   pr70_spec; ENVV+=(SPEC_FILE=ci/specs/pr-70.yaml)
+  yq -i 'del(.tests[] | select(.it == "[nodegroups] tolerations: [] -> no tolerations key in the node-group and default DaemonSets"))' \
+    charts/k8sosquery/tests/nodegroups_test.yaml
+  run_check coverage
+  want_text "k8sosquery branches: 66/67 blocks fully covered"; want_text "NOT COVERED  daemonset-nodegroups.yaml:100 "
   mkdir -p ci/generated/pr-70
   cat > ci/generated/pr-70/k8sosquery_test.yaml <<'EOF'
 suite: "generated pr-70 probe"
@@ -397,13 +406,13 @@ tests:
 EOF
   run_check coverage
   want_rc 0; want_text "--- + generated tests of PR #70"
-  want_text "k8sosquery branches: 64/82 blocks fully covered"
+  want_text "k8sosquery branches: 67/67 blocks fully covered"
   want_no_text "NOT COVERED  daemonset-nodegroups.yaml:100 "
   ! ls charts/*/tests/pr70_generated_test.yaml >/dev/null 2>&1 || fail_if "generated test copy left in charts/*/tests after the coverage stage"
   run_check unit
-  want_rc 0; want_text "Tests:       249 passed, 3 skipped, 252 total"
+  want_rc 0; want_text "Tests:       268 passed, 3 skipped, 271 total"
 }
-t "[pr][coverage] committed generated tests of the PR -> counted by coverage like by unit (64/82), copy removed after" \
+t "[pr][coverage] committed generated tests of the PR -> counted by coverage like by unit (66/67 -> 67/67), copy removed after" \
   "write ci/generated/pr-70/k8sosquery_test.yaml, SPEC_FILE=ci/specs/pr-70.yaml ci/scripts/pr-checks.sh coverage" \
   test_coverage_counts_generated_tests
 
@@ -457,7 +466,7 @@ test_mutation_changed_branch() {
   ENVV+=(CHART_BRANCH=dev-x); run_check mutation
   want_rc 0; want_text "STAGE mutation: PASSED"
   want_text "changed vs refs/chart-under-test/main: 1 template lines added/changed in 1 files (0 removed – nothing to break there); 2 breaks on them"
-  want_text "k8sosquery mutations: 2/2 killed (100.0%) – 2 mutants, 0 survived"
+  want_text "k8sosquery mutations: 2/2 killed (100.0%) – 2 mutants, 2 by a unit test, 0 by the snapshot check only (0 YAML, 0 formatting), 0 survived"
   want_text "kubequery mutations: nothing to measure – no break on a line changed vs refs/chart-under-test/main"
   grep -q 'classname="coverage.mutations.k8sosquery" name="daemonset.yaml"></testcase>' ci-results/junit-mutation.xml 2>/dev/null \
     || fail_if "junit-mutation.xml: daemonset.yaml must be one passing case"
@@ -466,16 +475,18 @@ t "[pr][mutation] CHART_BRANCH changed one line -> only its breaks run (vs refs/
   "commit charts, git update-ref refs/chart-under-test/main HEAD, change daemonset.yaml:63, CHART_BRANCH=dev-x ci/scripts/pr-checks.sh mutation" \
   test_mutation_changed_branch
 
-# Situation: a survivor on the branch's changed line (unchecked line added, no test for it); then the main ref is missing
+# Situation: survivors on the branch's changed lines (a comment inside an if no profile and no test turns on: its
+#            breaks change no output – the cond-true break shows the comment, so the snapshot check kills it); then the main ref is missing
 #            (Chart branch stage did not run); then a typo in MUTATION.
 # Expect:    survivor = stage still PASSED (report only) with a skipped case; missing ref or bad MUTATION = red (exit 2)
 #            with the reason – never "nothing to measure" when the measurement could not run.
 test_mutation_survivor_and_errors() {
   chart_main_ref
-  sed -i '63s/hostNetwork: true$/hostNetwork: true\n      # dev note: {{ "x" }}/' charts/k8sosquery/templates/daemonset.yaml
+  sed -i '63s/hostNetwork: true$/hostNetwork: true\n      {{- if .Values.devNeverSet }}\n      # dev note: {{ "x" }}\n      {{- end }}/' charts/k8sosquery/templates/daemonset.yaml
   ENVV+=(CHART_BRANCH=dev-x); run_check mutation
-  want_rc 0; want_text "STAGE mutation: PASSED"; want_text "SURVIVED     daemonset.yaml:64"
-  grep -q 'name="daemonset.yaml"><skipped message="0 killed, 1 to fix' ci-results/junit-mutation.xml 2>/dev/null || fail_if "survivor must be a skipped daemonset.yaml case"
+  want_rc 0; want_text "STAGE mutation: PASSED"; want_text "SURVIVED     daemonset.yaml:65"
+  want_text "k8sosquery mutations: 1/3 killed (33.3%) – 3 mutants, 0 by a unit test, 1 by the snapshot check only (0 YAML, 1 formatting), 2 survived"
+  grep -q 'name="daemonset.yaml"><skipped message="1 killed, 2 to fix' ci-results/junit-mutation.xml 2>/dev/null || fail_if "survivors must be a skipped daemonset.yaml case"
   "${G[@]}" update-ref -d refs/chart-under-test/main
   run_check mutation
   want_rc 2; want_text "ERROR: refs/chart-under-test/main is missing"; want_text "STAGE mutation: FAILED"
@@ -556,6 +567,33 @@ test_jenkinsfile_mutation() {
 }
 t "[pr][jenkinsfile] Mutation stage: MUTATION choice (changed default), passed to the container, 4 h for full, 5 h backstop" \
   "grep -n 'MUTATION\\|timeout' Jenkinsfile" test_jenkinsfile_mutation
+
+# Situation: D5b step 4 closed every gap, so Jenkins runs the coverage measures as a GATE.
+# Expect:    boolean parameter COVERAGE_GATE, default true; passed into the tool container as 1 unless it is explicitly
+#            false (the first build of a new job has no params -> gate ON, never silently report only).
+test_jenkinsfile_gate() {
+  grep -q "booleanParam(name: 'COVERAGE_GATE', defaultValue: true," Jenkinsfile || fail_if "no COVERAGE_GATE boolean parameter with default true"
+  grep -qF -- "-e COVERAGE_GATE=\${params.COVERAGE_GATE == false ? '0' : '1'}" Jenkinsfile \
+    || fail_if "COVERAGE_GATE must reach the container as 1 unless the parameter is explicitly false"
+}
+t "[pr][jenkinsfile] COVERAGE_GATE parameter (default on) passed to the container; missing param = gate on" \
+  "grep -n COVERAGE_GATE Jenkinsfile" test_jenkinsfile_gate
+
+# Situation: coverage stage with the gate on (as in Jenkins): first the repo as committed (no gaps), then a new values
+#            key probeKnob that a template reads and no test sets.
+# Expect:    no gaps -> PASSED, exit 0; the gap -> stage FAILED (exit 1) with the key as a JUnit failure – a developer
+#            who adds a setting without a test gets a red build.
+test_coverage_gate() {
+  ENVV+=(COVERAGE_GATE=1); run_check coverage
+  want_rc 0; want_text "STAGE coverage: PASSED"; want_text "PASSED: every key is covered or a listed exception."
+  yq -i '.probeKnob = "x"' charts/k8sosquery/values.yaml
+  echo '# {{ .Values.probeKnob }}' >> charts/k8sosquery/templates/daemonset.yaml
+  run_check coverage
+  want_rc 1; want_text "STAGE coverage: FAILED"
+  grep -q 'name="probeKnob"><failure message="NOT COVERED' ci-results/junit-coverage.xml 2>/dev/null || fail_if "gap probeKnob must be a JUnit failure with the gate on"
+}
+t "[pr][coverage] COVERAGE_GATE=1: repo as committed -> PASSED; new key without a test -> FAILED, JUnit failure" \
+  "COVERAGE_GATE=1 ci/scripts/pr-checks.sh coverage (then add probeKnob to values.yaml + a template)" test_coverage_gate
 
 # ================================================================= SUMMARY ===
 echo
