@@ -23,8 +23,12 @@ the same result as running the script on a laptop.
 - `CHART_REPO`   = where that branch lives (default `https://github.com/uptycslabs/kspm-helm-charts.git`;
   a developer fork URL also works)
 
-- `SPEC_FILE`    = optional, the PR spec on helm-automation, e.g. `ci/specs/pr-70.yaml` (D3, see `ci/specs/README.md`).
-  Commit + push the spec to helm-automation first. Empty = no spec check (stages **Spec** and **Generate** are skipped)
+- `SPEC_FILE`    = the PR spec on helm-automation, e.g. `ci/specs/pr-70.yaml` (D3, see `ci/specs/README.md`).
+  Commit + push the spec to helm-automation first. **Required when the branch changes chart files** (D6): with
+  `CHART_BRANCH` set and `SPEC_FILE` empty the **Spec** stage is red unless the branch changes only docs (`*.md`).
+  Its `charts:` list must be exactly the charts the branch changes. Empty without `CHART_BRANCH` = no spec check.
+- `COVERAGE_GATE` = ticked (default): a values key, template branch side or template line no test checks turns
+  **Coverage** / **Mutation** red. Untick only to see a report without failing (D5b).
 
 Jenkins combines the branch with the latest `main` of that repo inside the workspace only and runs our tests.
 
@@ -32,6 +36,9 @@ Jenkins combines the branch with the latest `main` of that repo inside the works
 |---|---|---|
 | Red at stage **Chart branch**: `has NOT pulled the latest changes from main` | Branch conflicts with main, nothing was tested | Developer: `git pull origin main`, resolve, push, re-run |
 | Red at stage **Chart branch**: `could not fetch branch` / `not a valid branch name` | Typo in the branch name or repo URL | Whoever started the build |
+| Red at stage **Spec**: `the branch changes charts/ (...) but SPEC_FILE is empty` | A chart change without a spec (D6) | Us: write `ci/specs/pr-<N>.yaml` from the PR (TEMPLATE.yaml), push, re-run with `SPEC_FILE` |
+| Red at stage **Spec**: `charts: match the charts the branch changes` | The spec names a chart the branch does not change, or misses one it does | Us: fix `charts:` in the spec; if the PR should change that chart too, ask the developer (branch incomplete?) |
+| Red at stage **Coverage** / **Mutation** (gate) | The branch adds a setting, a branch side or a template line no test checks (the log names file:line and a Repro) | Us: add the test (generated drafts from the spec cover most); a real "can't be tested offline" case goes to `ci/coverage/exceptions.yaml` with a reason |
 | Red at stage **Spec**: lines marked `-` | The spec is incomplete/wrong (typo, missing list, placeholder, values key not in the branch's values.yaml) | Us: fix `ci/specs/pr-<N>.yaml`, push, re-run. A key "not in values.yaml" may also mean the developer forgot to add it there – ask |
 | **Yellow** at stage **Generate**: `ACTION (QA): draft tests written` | First run for this spec: draft tests from the spec are in Build Artifacts `ci-results/generated/pr-<N>/` | Us: review, commit as `ci/generated/pr-<N>/` (see `ci/generated/README.md`), re-run |
 | Red at stage **Generate** | A spec key renders nowhere, or the draft fails on the branch's charts | Us: check the spec (typo? key only works with another setting?); the message says what |
@@ -54,14 +61,28 @@ git diff charts/*/tests/snapshots     # review, then commit + push
 After each build: build page -> **Test Result** (needs the JUnit plugin, installed on most Jenkins; without it the
 build still works and only this page is missing). One row per check, grouped by stage and chart:
 `lint.<chart>`, `unit.<chart>` (one class per test suite), `snapshots.<chart>`, `schemas.k8s-<version>.<chart>`,
-`catalog.check` (4 catalog checks), `catalog.coverage` (one row per feature) and, with SPEC_FILE, `spec.pr-<N>` (5 spec checks). Known chart bugs show as
+`catalog.check` (4 catalog checks), `catalog.coverage` (one row per feature) and, with SPEC_FILE, `spec.pr-<N>` (5 spec checks,
+6 with CHART_BRANCH: "charts: match the charts the branch changes"); CHART_BRANCH without SPEC_FILE: `spec.branch`. Known chart bugs show as
 skipped with the bug number; features nothing tests show as skipped too. Click a failed row to see the reason (for snapshots: the diff). The job page shows a
 trend graph over the last builds.
 
-## 4b. Later: build every PR automatically
-Multibranch Pipeline (GitHub Branch Source) on the same repo, "Discover pull requests from origin" (and forks,
-with trust "From users with Admin or Write permission"). Make the check required on `main` once it is stable;
-then the GitHub Actions lint workflows can be retired (DECISIONS #2).
+## 4b. Make it a required check on main (D6 – needs a repo admin of uptycslabs/kspm-helm-charts)
+The pipeline already turns red for a chart change without a spec, a spec for the wrong chart, and an untested change
+(gate). What is missing is only that GitHub BLOCKS the merge until this job is green. We cannot do that ourselves
+(no admin rights on the repo); hand these steps to the admin. Not tried yet – check plugin names on our Jenkins.
+1. **helm-automation must be reachable by the job.** Today the job builds the fork `avivek-uptycs/kspm-helm-charts`;
+   for a required check, push `helm-automation` to uptycslabs (it is never merged to main) or keep the fork – the job
+   only needs read access.
+2. **Start the job for every PR** – the Jenkinsfile lives on helm-automation, NOT in the PR branch, so a Multibranch
+   job on the PR branches would not find it. Use a trigger on the existing Pipeline job instead (e.g. "GitHub Pull
+   Request Builder" or "Generic Webhook Trigger" plugin + a GitHub webhook for pull_request events) that sets:
+   `CHART_BRANCH` = PR head branch, `CHART_REPO` = PR head repo URL (forks too), `SPEC_FILE` = `ci/specs/pr-<PR number>.yaml`.
+   A PR without a committed spec then fails at **Spec** ("file not found") – QA writes the spec, re-runs.
+3. **Report the result to the PR** as a commit status with one fixed name, e.g. `helm-automation`
+   (GitHub plugin step `githubNotify` / "Set GitHub commit status"; needs a GitHub token with `repo:status`).
+4. **GitHub → Settings → Branches → rule for `main` → "Require status checks to pass before merging"** → select
+   `helm-automation`; also "Require branches to be up to date" (our Chart branch stage rejects a branch behind main anyway).
+5. Then the GitHub Actions lint workflows can be retired (DECISIONS #2).
 
 ## 5. What a good first build looks like
 Stages `Tool image`, `Lint`, `Unit tests`, `Snapshots`, `Schemas`, `Catalog` all green. In the console:

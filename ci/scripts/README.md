@@ -13,7 +13,7 @@ docker run --rm -u $(id -u):$(id -g) -v $PWD:/workspace bparekhuptycs/kspm:helm-
 | `check-snapshots.sh --update` | Rewrites the snapshots after an **intended** change; commit them with the chart change | 5 |
 | `pr-checks.sh all\|spec\|lint\|unit\|snapshots\|schemas\|catalog\|coverage\|mutation` | The PR checks. Jenkins runs one stage at a time; `all` runs every stage, keeps going after a failure and prints a summary. Logs in `ci-results/<stage>.log` | C1 |
 | `use-chart-branch.sh <repo> <branch>` | Puts the charts of a developer branch, combined with the latest main of that repo, into the workspace (our tests stay). Fails if the branch conflicts with main (developer must pull main). Nothing is committed or pushed | C2 |
-| `check-spec.sh ci/specs/pr-<N>.yaml` | Checks a PR spec is complete: fields, catalog id, values keys exist in the charts under test, positive/negative/edge lines per type, no placeholders. Rejects, never fills in. Stage `spec` (only with `SPEC_FILE`) | D3 |
+| `check-spec.sh ci/specs/pr-<N>.yaml` | Checks a PR spec is complete: fields, catalog id, values keys exist in the charts under test, positive/negative/edge lines per type, no placeholders. Rejects, never fills in. With `CHANGED_CHARTS` (set by pr-checks for a chart branch): `charts:` must be exactly the charts the branch changes. Stage `spec`: with `SPEC_FILE`, and with `CHART_BRANCH` alone (D6: chart files changed + no spec = red; docs-only = ok) | D3, D6 |
 | `generate-tests.sh [--force] ci/specs/pr-<N>.yaml` | D4 rule-based generator: per values key and profile, renders the chart with a generated value vs. the chart default, finds where it shows up and writes draft tests (set -> rendered, default -> not rendered) to `ci/generated/pr-<N>/` (or `OUT_DIR`). Random output (certs, time-based names) is never asserted; a key that changes nothing is an ERROR; list keys are WARNINGs (write by hand); the draft must pass on the charts it came from. Stage `generate` | D4 |
 | `check-catalog.sh` | Checks the feature catalog `ci/features/catalog.yaml`: every PR merged to `MAIN_REF` (default `origin/main`) is listed, every test/profile it names is real; prints coverage per feature (unit / snapshot only / none) and the known gaps | D1 |
 | `check-coverage.sh keys [chart ...]` | D5b values-key coverage: lists every key of values.yaml / gke-values.yaml plus every `.Values.x` a template reads without declaring it, and reports which keys no active test changes to a NON-default value (via `set:` or a `values:` file). Marks keys that have no effect (read by nothing, or only by a helper no template calls). Exceptions in `ci/coverage/exceptions.yaml`. Report only by default; `COVERAGE_GATE=1` (Jenkins: parameter COVERAGE_GATE, on by default since D5b step 4) makes gaps and stale exceptions fail. Stage `coverage` | D5b |
@@ -40,7 +40,7 @@ on the laptop:
 docker run --rm --network=host -u $(id -u):$(id -g) -v $PWD:/workspace bparekhuptycs/kspm:helm-ci-tools-1.0 ci/scripts/tests/validate-schemas_test.sh
 ```
 
-`tests/pr-checks_test.sh` – 40 tests for the PR check script and the Jenkinsfile (each stage passing/failing,
+`tests/pr-checks_test.sh` – 41 tests for the PR check script and the Jenkinsfile (each stage passing/failing,
 later stages still run after a failure, logs, usage errors, Jenkinsfile runs exactly the script's stages; catalog
 stage: up to date, uncatalogued PR, wording for developer branches, fetch of main, fetch failure, bad MAIN_REPO;
 spec stage: passed, rejected with Repro, SPEC_FILE unset = SKIPPED in `all`, other stages keep going, Jenkins
@@ -64,7 +64,7 @@ both charts, list-item keys, key only on the developer branch, every way a field
 YAML would silently drop, placeholders, too short, wrong shapes), the untouched template, all errors in one run,
 shell injection in SPEC_FILE, usage errors.
 
-`tests/use-chart-branch_test.sh` – 28 tests: every state a developer branch can be in (up to date, behind,
+`tests/use-chart-branch_test.sh` – 33 tests (5 for D6: chart change without spec red, docs-only ok, spec charts match / wrong chart, untracked new file, missing main ref): every state a developer branch can be in (up to date, behind,
 conflict, already merged), what it changes (add/delete template, new chart, our tests, .helmignore, docs only),
 bad input (missing branch, case, slashes, injection attempts, wrong repo, no main), workspace reuse, and end to end
 with pr-checks (regression -> red, intended change -> only snapshots differ, syntax error -> lint red).

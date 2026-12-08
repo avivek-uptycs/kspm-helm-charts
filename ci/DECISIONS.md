@@ -515,3 +515,26 @@ reason a reviewer can check (`ci/coverage/exceptions.yaml`). Done in batches, on
 - Laptop note 2026-12-08: Docker containers on the laptop could not resolve DNS (`bad address
   raw.githubusercontent.com`) – the one schema test that downloads a new schema needs `docker run --network=host`
   there (Jenkins parameter DOCKER_RUN_ARGS does the same on an agent).
+
+## Block chart changes without spec / tests (D6, 2026-12-08)
+Plan exit criterion: "required check on main". Split into what the pipeline does (built) and what only a repo admin
+can do (documented, `ci/JENKINS_SETUP.md` 4b – we have no admin rights on uptycslabs/kspm-helm-charts).
+- Already covered by earlier steps: untested change -> Coverage / Mutation red (COVERAGE_GATE, D5b step 4); incomplete
+  spec -> Spec red (D3); drafts not committed -> Generate yellow (D4); merged PR not catalogued -> Catalog (D1).
+- New 1 – **a chart change needs a spec:** with CHART_BRANCH the Spec stage always runs (Jenkins `when` and
+  `pr-checks.sh all`). Changed chart files = `git diff --name-only refs/chart-under-test/main -- charts/` plus untracked
+  files (a new template – git diff alone misses it), the same base as the Mutation stage (only the developer's own
+  changes, not ours). Not counted: `tests/`, `.helmignore` (use-chart-branch.sh keeps ours) and `*.md` (docs change
+  nothing installed). Chart files changed + no SPEC_FILE -> FAILED with the file list and the fix (JUnit `spec.branch`);
+  only docs -> passes; CHART_BRANCH without refs/chart-under-test/main -> exit 2 (never "no spec needed").
+- New 2 – **the spec must match the branch** (open item from D3): check-spec.sh gets CHANGED_CHARTS from pr-checks and
+  adds the check "charts: match the charts the branch changes": every changed chart listed, no unchanged chart listed.
+  Without CHART_BRANCH (SPEC_FILE alone) the check is not run – there is no branch to compare with.
+- Tests: use-chart-branch_test.sh +5 end-to-end (fake upstream + real use-chart-branch.sh: no spec red with the file
+  named, docs-only passes, charts match ok / wrong chart red, untracked new file + both charts, missing main ref exit 2);
+  pr-checks_test.sh +1 (`all` with CHART_BRANCH does not skip spec) and the Jenkinsfile Spec-stage test updated.
+  7/7 deliberate breaks of the new code caught (untracked files ignored, *.md counted, match check off, extra chart not
+  flagged, missing-ref check removed, no spec passes, `all` skips spec again).
+- Required check on main: needs (1) the job reachable for PRs, (2) a PR trigger on the existing job that sets
+  CHART_BRANCH / CHART_REPO / SPEC_FILE=ci/specs/pr-<N>.yaml (a Multibranch job would look for the Jenkinsfile in the PR
+  branch, where it is not), (3) a commit status `helm-automation`, (4) branch protection requiring it. Admin task.

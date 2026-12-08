@@ -70,6 +70,9 @@ want_our_tests() {   # our tests/ folders are exactly the committed ones from he
 }
 fail_if()        { ERR+="  - $1"$'\n'; }
 pr_check()       { OUT2=$(cd "$WS" && K8S_VERSIONS=1.33.0 ci/scripts/pr-checks.sh "$1" 2>&1); RC2=$?; }
+spec_check()     { OUT2=$(cd "$WS" && env "$@" ci/scripts/pr-checks.sh spec 2>&1); RC2=$?; }   # spec_check VAR=value ...
+want2()          { grep -qF -- "$1" <<<"$OUT2" || ERR+="  - spec stage output should contain: $1"$'\n'; }
+no_want2()       { ! grep -qF -- "$1" <<<"$OUT2" || ERR+="  - spec stage output must NOT contain: $1"$'\n'; }
 
 t() {
   local name=$1 repro=$2 fn=$3
@@ -94,6 +97,8 @@ grace_60()       { sed -i 's/terminationGracePeriodSeconds: 10/terminationGraceP
 k8s_desc()       { sed -i 's/^description:.*/description: changed on main/' charts/k8sosquery/Chart.yaml; }
 add_template()   { printf 'apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: dev-new\ndata:\n  a: "1"\n' > charts/kubequery/templates/dev-new.yaml; }
 del_template()   { git rm -q charts/kubequery/templates/nginx-secret.yaml; }
+doc_only()       { printf '# kubequery\nnotes\n' > charts/kubequery/README.md; }   # docs only – changes nothing installed
+both_charts()    { grace_30 && k8s_desc; }
 new_chart()      { mkdir -p charts/newchart/templates; printf 'apiVersion: v2\nname: newchart\nversion: 0.1.0\n' > charts/newchart/Chart.yaml; }
 del_chart()      { git rm -rq charts/kubequery; }
 touch_tests()    { echo "# developer edit" >> charts/k8sosquery/tests/daemonset_test.yaml; }
@@ -395,6 +400,88 @@ test_e2e_intended_change() {
 }
 t "[e2e] branch changes existing value grace 10->30 -> unit FAILS naming the guarding test, snapshots differ, lint/schemas PASS" \
   "branch with the grace change, run the script, then ci/scripts/pr-checks.sh all" test_e2e_intended_change
+
+# ================================================ D6: a chart change needs a spec ===
+
+# Situation: branch changes a kubequery template (grace 10 -> 30); Jenkins runs with CHART_BRANCH and NO SPEC_FILE.
+# Expect:    Spec stage FAILED (exit 1) naming the chart and the changed file, how to fix it, a JUnit failure –
+#            a chart change cannot go through without a spec (D6).
+test_d6_no_spec() {
+  dev_branch grace main grace_30
+  run_script "$(U)" grace; want_rc 0
+  spec_check CHART_BRANCH=grace
+  [ "$RC2" = 1 ] || fail_if "spec stage should FAIL (exit 1) for a chart change without a spec, got $RC2"
+  want2 "chart branch grace changes: kubequery"; want2 "  charts/kubequery/templates/deployment.yaml"
+  want2 "FAIL  the branch changes charts/ (kubequery) but SPEC_FILE is empty – every chart change needs a spec"
+  want2 "fix: write ci/specs/pr-<PR number>.yaml"
+  grep -qF 'name="chart change has a spec"><failure' "$WS/ci-results/junit-spec.xml" 2>/dev/null || fail_if "junit-spec.xml must have the failure 'chart change has a spec'"
+}
+t "[d6] branch changes a kubequery template, no SPEC_FILE -> spec stage FAILED naming the file" \
+  "branch with grace 10->30, run the script, then CHART_BRANCH=grace ci/scripts/pr-checks.sh spec" test_d6_no_spec
+
+# Situation: branch changes only docs (charts/kubequery/README.md); no SPEC_FILE.
+# Expect:    PASSED, "no spec needed" – *.md changes nothing that is installed. Also: no CHART_BRANCH and no SPEC_FILE
+#            -> nothing to check (as before D6).
+test_d6_docs_only() {
+  dev_branch docs main doc_only
+  run_script "$(U)" docs; want_rc 0
+  want_file charts/kubequery/README.md
+  spec_check CHART_BRANCH=docs
+  [ "$RC2" = 0 ] || fail_if "a docs-only branch needs no spec, got exit $RC2"
+  want2 "chart branch docs changes: no chart file"; want2 "no chart file changed (only tests/docs) – no spec needed"
+  spec_check
+  [ "$RC2" = 0 ] || fail_if "no CHART_BRANCH, no SPEC_FILE must pass, got $RC2"; want2 "SPEC_FILE not set – no PR spec to check"
+}
+t "[d6] docs-only branch (README.md) without spec -> PASSED, no spec needed; no branch + no spec -> nothing to check" \
+  "branch adding charts/kubequery/README.md, run the script, then CHART_BRANCH=docs ci/scripts/pr-checks.sh spec" test_d6_docs_only
+
+# Situation: branch changes kubequery; the spec (pr-21) says charts: [kubequery] – then a copy of it says [k8sosquery].
+# Expect:    [kubequery] -> the new check "charts: match the charts the branch changes (kubequery)" is ok and the spec
+#            PASSES; [k8sosquery] -> FAILED twice over: kubequery changed but not listed, k8sosquery listed but unchanged.
+test_d6_spec_charts_match() {
+  dev_branch grace main grace_30
+  run_script "$(U)" grace; want_rc 0
+  spec_check CHART_BRANCH=grace SPEC_FILE=ci/specs/pr-21.yaml
+  [ "$RC2" = 0 ] || fail_if "spec pr-21 (charts: [kubequery]) for a kubequery branch should PASS, got $RC2"
+  want2 "ok    charts: match the charts the branch changes (kubequery)"
+  (cd "$WS" && yq -i '.charts = ["k8sosquery"]' ci/specs/pr-21.yaml)
+  spec_check CHART_BRANCH=grace SPEC_FILE=ci/specs/pr-21.yaml
+  [ "$RC2" = 1 ] || fail_if "spec listing k8sosquery for a kubequery branch should FAIL, got $RC2"
+  want2 "FAIL  charts: match the charts the branch changes (kubequery)"
+  want2 "the branch changes charts/kubequery (charts/kubequery/templates/deployment.yaml ...) but charts: [k8sosquery] does not list kubequery – add it"
+  want2 "charts: lists k8sosquery, but the branch changes nothing in charts/k8sosquery – remove it"
+}
+t "[d6] spec charts: [kubequery] for a kubequery branch -> ok; [k8sosquery] -> FAILED (missing + not changed)" \
+  "CHART_BRANCH=grace SPEC_FILE=ci/specs/pr-21.yaml ci/scripts/pr-checks.sh spec (then charts: [k8sosquery])" test_d6_spec_charts_match
+
+# Situation: branch adds a NEW template file (git does not track it in the workspace) and changes k8sosquery's
+#            Chart.yaml – both charts; no spec. Then without CHART_BRANCH, only SPEC_FILE (no branch: no match check).
+# Expect:    both charts named, the new file listed (git diff alone would miss it); FAILED without a spec.
+#            SPEC_FILE alone: the old D3 check, no "charts: match" line.
+test_d6_new_file_both_charts() {
+  dev_branch two main both_charts
+  ( cd "$DEV" && git checkout -q two && add_template && git add -A && git commit -qm "dev: new template" && git push -q -f origin two ) || fail_if "setup"
+  run_script "$(U)" two; want_rc 0
+  spec_check CHART_BRANCH=two
+  [ "$RC2" = 1 ] || fail_if "two charts changed, no spec -> FAIL, got $RC2"
+  want2 "chart branch two changes: k8sosquery kubequery"
+  want2 "  charts/kubequery/templates/dev-new.yaml"; want2 "  charts/k8sosquery/Chart.yaml"
+  spec_check SPEC_FILE=ci/specs/pr-21.yaml
+  [ "$RC2" = 0 ] || fail_if "SPEC_FILE alone (no branch) should pass the D3 checks, got $RC2"
+  no_want2 "charts: match"
+}
+t "[d6] branch adds an untracked template + changes the other chart -> both charts and the new file named; SPEC_FILE alone = no match check" \
+  "branch with grace + k8sosquery Chart.yaml + templates/dev-new.yaml, CHART_BRANCH=two ci/scripts/pr-checks.sh spec" test_d6_new_file_both_charts
+
+# Situation: CHART_BRANCH set, but the Chart branch stage did not run (no refs/chart-under-test/main).
+# Expect:    exit 2 with the reason – never "no chart file changed" when the change could not be measured.
+test_d6_missing_ref() {
+  spec_check CHART_BRANCH=grace
+  [ "$RC2" = 2 ] || fail_if "missing refs/chart-under-test/main must be exit 2, got $RC2"
+  want2 "ERROR: refs/chart-under-test/main is missing"; no_want2 "no spec needed"
+}
+t "[d6] CHART_BRANCH without the Chart branch step (no main ref) -> exit 2, never 'no spec needed'" \
+  "CHART_BRANCH=grace ci/scripts/pr-checks.sh spec in a fresh workspace" test_d6_missing_ref
 
 # Situation: branch has a template syntax error.
 # Expect:    lint FAILS (and nothing reports PASSED for lint).

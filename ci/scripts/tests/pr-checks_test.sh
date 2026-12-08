@@ -497,6 +497,21 @@ t "[pr][mutation] survivor -> PASSED (report only, skipped case); no main ref or
   "as above with an unchecked line added; then git update-ref -d refs/chart-under-test/main; then MUTATION=fulll" \
   test_mutation_survivor_and_errors
 
+# Situation: "all" with CHART_BRANCH set, no SPEC_FILE, and the branch changed one chart line (hostNetwork + trailing
+#            space: same output, every other stage stays green).
+# Expect:    spec is NOT skipped like before D6: STAGE spec FAILED (chart change without a spec), so "all" exits 1.
+test_all_branch_without_spec() {
+  chart_main_ref
+  sed -i '63s/hostNetwork: true$/hostNetwork: true /' charts/k8sosquery/templates/daemonset.yaml
+  ENVV+=(CHART_BRANCH=dev-x MUTATION=off); run_check all
+  want_rc 1; want_text "STAGE spec: FAILED"; ! grep -qE '^  spec +SKIPPED' <<<"$OUT" || fail_if "spec must not be SKIPPED when CHART_BRANCH is set"
+  want_text "the branch changes charts/ (k8sosquery) but SPEC_FILE is empty"
+  want_text "STAGE unit: PASSED"
+}
+t "[pr][spec] all + CHART_BRANCH changing a chart line, no SPEC_FILE -> spec FAILED (not skipped), exit 1" \
+  "commit charts, git update-ref refs/chart-under-test/main HEAD, change daemonset.yaml:63, CHART_BRANCH=dev-x ci/scripts/pr-checks.sh all" \
+  test_all_branch_without_spec
+
 # ================================================================ JENKINSFILE ===
 
 # Situation: someone adds a stage to pr-checks.sh but forgets the Jenkinsfile (or the other way round).
@@ -526,18 +541,19 @@ t "[pr][jenkinsfile] failing stage -> marked red, later stages still run, logs a
   "grep -n 'catchError\\|archiveArtifacts\\|K8S_VERSIONS\\|timeout' Jenkinsfile" test_jenkinsfile_keeps_going
 
 # Situation: QA sets SPEC_FILE in Jenkins.
-# Expect:    Spec stage runs only when SPEC_FILE is set, AFTER Chart branch (so the branch's new values keys
+# Expect:    Spec stage runs when SPEC_FILE or CHART_BRANCH is set (D6: a chart branch without a spec is red), AFTER Chart branch (so the branch's new values keys
 #            exist) and BEFORE Lint; SPEC_FILE reaches the container; a rejected spec is red (default FAILURE).
 test_jenkinsfile_spec() {
   grep -q "string(name: 'SPEC_FILE'" Jenkinsfile || fail_if "no SPEC_FILE parameter"
   grep -q -- '-e SPEC_FILE' Jenkinsfile || fail_if "SPEC_FILE not passed into the tool container"
   grep -q "steps { prCheck('spec') }" Jenkinsfile || fail_if "Spec stage must use prCheck('spec') with the default FAILURE (red)"
-  grep -A1 "stage('Spec')" Jenkinsfile | grep -q "env.SPEC_FILE" || fail_if "Spec stage must run only when SPEC_FILE is set"
+  grep -A1 "stage('Spec')" Jenkinsfile | grep -qF "return (env.SPEC_FILE ?: '') != '' || (env.CHART_BRANCH ?: '') != ''" \
+    || fail_if "Spec stage must run when SPEC_FILE or CHART_BRANCH is set"
   local order; order=$(grep -o "stage('[A-Za-z ]*')" Jenkinsfile | tr '\n' ' ')
   local want="stage('Tool image') stage('Chart branch') stage('Spec') stage('Generate') stage('Lint') stage('Unit tests') stage('Snapshots') stage('Schemas') stage('Catalog') stage('Coverage') stage('Mutation') "
   [ "$order" = "$want" ] || fail_if "stages must be exactly (each once, in this order): $want – got: $order"
 }
-t "[pr][jenkinsfile] Spec stage: only with SPEC_FILE, after Chart branch, before Lint, red on reject" \
+t "[pr][jenkinsfile] Spec stage: with SPEC_FILE or CHART_BRANCH, after Chart branch, before Lint, red on reject" \
   "grep -n \"SPEC_FILE\\|stage('\" Jenkinsfile" test_jenkinsfile_spec
 
 # Situation: Generate wrote a draft.

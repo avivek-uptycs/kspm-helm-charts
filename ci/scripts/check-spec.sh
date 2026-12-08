@@ -14,6 +14,9 @@
 # branch's charts (Chart branch stage runs first), so values keys added by the PR are found.
 # Env: JUNIT_FILE (write JUnit XML), CATALOG (default ci/features/catalog.yaml),
 #      PROFILES (default ci/values-profiles/profiles.yaml, lists the charts).
+#      CHANGED_CHARTS (D6, set by pr-checks.sh when CHART_BRANCH is tested): the charts the branch really changes
+#      (space-separated, may be empty) -> extra check: the spec's charts: list must be exactly these.
+#      CHANGED_FILES: the changed chart files (one per line) – only used to name them in the message.
 # Exit codes: 0 = spec OK (warnings possible), 1 = spec rejected, 2 = usage error.
 # =============================================================================
 set -uo pipefail
@@ -214,5 +217,18 @@ if [ "$(q 'has("expected_behavior")')" = true ]; then
   fi
 fi
 report "expected_behavior: positive / negative / edge complete for type ${TYPE:-?}"
+
+# ------------------------------------------------------------------ 6. charts match the branch (D6)
+# Only when a chart branch is tested: a spec for the wrong chart generates tests for the wrong chart, and the
+# chart the branch really changes gets none.
+if [ -n "${CHANGED_CHARTS+x}" ]; then
+  for c in $CHANGED_CHARTS; do
+    in_list "$c" "$SPEC_CHARTS" || err "the branch changes charts/$c ($(grep "^charts/$c/" <<<"${CHANGED_FILES:-}" | head -3 | tr '\n' ' ')...) but charts: [${SPEC_CHARTS% }] does not list $c – add it"
+  done
+  for c in $SPEC_CHARTS; do
+    in_list "$c" "$CHANGED_CHARTS" || err "charts: lists $c, but the branch changes nothing in charts/$c – remove it (or is the branch incomplete?)"
+  done
+  n=${CHANGED_CHARTS% }; report "charts: match the charts the branch changes (${n:-none})"
+fi
 
 finish

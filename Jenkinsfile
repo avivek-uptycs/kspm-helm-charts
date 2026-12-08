@@ -90,8 +90,10 @@ pipeline {
       }
     }
     // D3: after Chart branch, so values keys the developer added are found. Red when rejected.
+    // D6: also runs with CHART_BRANCH alone – a branch that changes chart files without a SPEC_FILE is red, and a spec's
+    // charts: must be exactly the charts the branch changes.
     stage('Spec') {
-      when { expression { return (env.SPEC_FILE ?: '') != '' } }
+      when { expression { return (env.SPEC_FILE ?: '') != '' || (env.CHART_BRANCH ?: '') != '' } }
       steps { prCheck('spec') }
     }
     // D4: draft tests from the spec (needs the branch's charts -> after Chart branch). Yellow = QA must review + commit.

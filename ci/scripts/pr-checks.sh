@@ -8,7 +8,10 @@
 #   ci/scripts/pr-checks.sh <stage>     # one stage: spec | lint | unit | snapshots | schemas | catalog | coverage | mutation
 #
 #   spec       ci/scripts/check-spec.sh $SPEC_FILE – D3: the PR spec (ci/specs/pr-<N>.yaml) is complete.
-#              SPEC_FILE empty -> nothing to check: "spec" alone passes, "all" lists it as SKIPPED
+#              SPEC_FILE empty -> nothing to check: "spec" alone passes, "all" lists it as SKIPPED.
+#              D6, CHART_BRANCH set: the branch's changed chart files (vs refs/chart-under-test/main; not tests/,
+#              .helmignore, *.md) need a spec: none + SPEC_FILE empty -> FAILED; with SPEC_FILE its charts: must be
+#              exactly the changed charts; no chart file changed -> passes without a spec.
 #   generate   D4: with SPEC_FILE and no committed ci/generated/pr-<N>/ yet -> ci/scripts/generate-tests.sh writes a
 #              DRAFT to $RESULTS_DIR/generated/pr-<N>/ (+ marker file NEEDS_REVIEW: Jenkins turns yellow) for QA to
 #              review and commit. Already committed -> nothing to do. SPEC_FILE empty -> SKIPPED like spec.
@@ -130,9 +133,49 @@ stage_unit() {
   remove_generated_tests
   return $rc
 }
+# D6: chart files the branch under test changes vs the main it was combined with (refs/chart-under-test/main, left by
+# use-chart-branch.sh) – the same base the Mutation stage uses, so only the developer's own changes count. New files
+# git does not track yet count too (use-chart-branch.sh copies them in). Not counted: our tests/ and .helmignore
+# (use-chart-branch.sh keeps ours) and *.md (docs change nothing that is installed).
+changed_chart_files() {
+  local g=(git -c safe.directory="$PWD")
+  { "${g[@]}" diff --name-only refs/chart-under-test/main -- charts/ && "${g[@]}" ls-files --others --exclude-standard -- charts/; } \
+    | grep -Ev '^charts/[^/]+/(tests/|\.helmignore$)|\.md$' | sort -u
+  return "${PIPESTATUS[0]}"
+}
+# D6: a chart change needs a spec. CHART_BRANCH that changes chart files + no SPEC_FILE = red; with SPEC_FILE the
+# spec's charts: must be exactly the charts the branch changes (check-spec.sh, CHANGED_CHARTS).
 stage_spec() {
-  if [ -z "${SPEC_FILE:-}" ]; then echo "SPEC_FILE not set – no PR spec to check"; return 0; fi
-  JUNIT_FILE="$RESULTS_DIR/junit-spec.xml" ci/scripts/check-spec.sh "$SPEC_FILE"
+  local files="" changed="" c
+  if [ -n "${CHART_BRANCH:-}" ]; then
+    if ! git -c safe.directory="$PWD" rev-parse -q --verify refs/chart-under-test/main >/dev/null; then
+      echo "ERROR: refs/chart-under-test/main is missing – run ci/scripts/use-chart-branch.sh first (Jenkins stage 'Chart branch')"; return 2
+    fi
+    files=$(changed_chart_files) || { echo "ERROR: git diff against refs/chart-under-test/main failed"; return 2; }
+    [ -z "$files" ] || changed=$(sed -E 's|^charts/([^/]+)/.*|\1|' <<<"$files" | sort -u | tr '\n' ' ')
+    echo "chart branch $CHART_BRANCH changes: ${changed:-no chart file}"
+    [ -z "$files" ] || sed 's/^/  /' <<<"$files"
+  fi
+  if [ -z "${SPEC_FILE:-}" ]; then
+    if [ -z "${CHART_BRANCH:-}" ]; then echo "SPEC_FILE not set – no PR spec to check"; return 0; fi
+    junit_open "$RESULTS_DIR/junit-spec.xml" "spec"
+    if [ -z "$changed" ]; then
+      echo "ok    no chart file changed (only tests/docs) – no spec needed"
+      junit_pass "spec.branch" "no chart file changed – no spec needed"; junit_close; return 0
+    fi
+    local msg="the branch changes charts/ (${changed% }) but SPEC_FILE is empty – every chart change needs a spec"
+    echo "FAIL  $msg"
+    echo "  fix: write ci/specs/pr-<PR number>.yaml (copy ci/specs/TEMPLATE.yaml, rules in ci/specs/README.md), commit it on"
+    echo "       helm-automation and run again with SPEC_FILE=ci/specs/pr-<PR number>.yaml"
+    junit_fail "spec.branch" "chart change has a spec" "$msg" "$files"; junit_close
+    echo; echo "FAILED: chart change without a spec."
+    return 1
+  fi
+  if [ -n "${CHART_BRANCH:-}" ]; then
+    CHANGED_CHARTS="$changed" CHANGED_FILES="$files" JUNIT_FILE="$RESULTS_DIR/junit-spec.xml" ci/scripts/check-spec.sh "$SPEC_FILE"
+  else
+    JUNIT_FILE="$RESULTS_DIR/junit-spec.xml" ci/scripts/check-spec.sh "$SPEC_FILE"
+  fi
 }
 stage_snapshots() { JUNIT_FILE="$RESULTS_DIR/junit-snapshots.xml" ci/scripts/check-snapshots.sh; }
 stage_schemas()   { JUNIT_FILE="$RESULTS_DIR/junit-schemas.xml" ci/scripts/validate-schemas.sh; }
@@ -238,7 +281,9 @@ if [ "$1" != all ]; then run_stage "$1"; exit $?; fi
 
 declare -A RESULT; failed=0
 for s in $STAGES; do
-  if { [ "$s" = spec ] || [ "$s" = generate ]; } && [ -z "${SPEC_FILE:-}" ]; then RESULT[$s]="SKIPPED (SPEC_FILE not set)"; continue; fi
+  # spec runs with CHART_BRANCH even without SPEC_FILE (D6: a chart change without a spec is red)
+  if [ "$s" = spec ] && [ -z "${SPEC_FILE:-}" ] && [ -z "${CHART_BRANCH:-}" ]; then RESULT[$s]="SKIPPED (SPEC_FILE not set)"; continue; fi
+  if [ "$s" = generate ] && [ -z "${SPEC_FILE:-}" ]; then RESULT[$s]="SKIPPED (SPEC_FILE not set)"; continue; fi
   if run_stage "$s"; then RESULT[$s]=PASSED; else RESULT[$s]=FAILED; failed=1; fi
 done
 echo
