@@ -136,7 +136,7 @@ t() {
 test_real_repo() {
   run_check
   want_rc 0
-  want_text "self-check ok: 268 active tests in both copies, output identical with markers removed, 8 expected failures at the same lines"
+  want_text "self-check ok: 285 active tests in both copies, output identical with markers removed, 8 expected failures at the same lines"
   want_text "$K8S_LINE"
   want_line "EXCEPTION    namespace\.yaml:1 \{\{ if ne \.Release\.Namespace \"default\" \}\} – known-bug: KNOWN BUG #7"
   want_line "NOT MEASURED _helpers\.tpl:513 .*k8sosquery\.protectInspectorEnabled"

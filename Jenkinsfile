@@ -15,6 +15,10 @@
 //                        CHART_BRANCH changed vs main (no CHART_BRANCH: nothing to measure, seconds); full = every
 //                        template line of both charts (~14 h on a 5-CPU agent, stopped at 4 h – run it on a laptop,
 //                        ~40 min on 20 CPUs); off = nothing.
+// CLUSTER_TESTS       -> E1 (default off): Cluster stage on the QA cluster – takes the cluster lock (one run at a time,
+//                        across all jobs and laptops), read-only smoke check + baseline (revisions, images + digests),
+//                        releases the lock. Needs tool image 1.1+ (kubectl, helm4) and the Jenkins credential
+//                        'qa-cluster-kubeconfig' (Secret file, ci/JENKINS_SETUP.md).
 //
 // Every stage runs ci/scripts/pr-checks.sh <stage> inside the CI tool image, so the result is the
 // same as on a laptop. A failing stage is marked red but the next stages still run, so one build
@@ -35,14 +39,16 @@ pipeline {
            description: 'PR spec to check, e.g. ci/specs/pr-70.yaml (written by QA on helm-automation, see ci/specs/README.md). Empty = no spec check')
     string(name: 'K8S_VERSIONS', defaultValue: '1.29.0 1.33.0',
            description: 'Kubernetes versions the rendered charts must be valid for (space separated, full versions like 1.33.0)')
-    string(name: 'TOOL_IMAGE', defaultValue: 'bparekhuptycs/kspm:helm-ci-tools-1.0',
-           description: 'CI tool image with helm, helm-unittest, kubeconform, dyff, yq (see ci/tool-image/)')
+    string(name: 'TOOL_IMAGE', defaultValue: 'bparekhuptycs/kspm:helm-ci-tools-1.1',
+           description: 'CI tool image with helm, helm4, kubectl, helm-unittest, kubeconform, dyff, yq (see ci/tool-image/; 1.1+ needed for CLUSTER_TESTS)')
     string(name: 'DOCKER_RUN_ARGS', defaultValue: '',
            description: 'Extra "docker run" options, e.g. --network=host if containers on this agent cannot resolve DNS')
     choice(name: 'MUTATION', choices: ['changed', 'full', 'off'],
            description: 'Mutation testing: changed = only template lines CHART_BRANCH changed vs main (no CHART_BRANCH: nothing to measure; a branch like CON-7487 ~3 min); full = every template line of both charts – NOT on this 5-CPU agent (~14 h, stopped after 4 h): run full on a laptop (~40 min, 20 CPUs) or a bigger agent; off = skip')
     booleanParam(name: 'COVERAGE_GATE', defaultValue: true,
            description: 'D5b gate (on since step 4, every measure at 100%): a values key no test sets, a template branch side no test takes, a template break nothing notices, or a STALE exception turns Coverage / Mutation red. Off = report only (gaps are skipped tests)')
+    booleanParam(name: 'CLUSTER_TESTS', defaultValue: false,
+           description: 'E1: Cluster stage on the QA cluster (read-only smoke check + baseline, under the cluster lock). Needs TOOL_IMAGE 1.1 or newer and the Jenkins credential qa-cluster-kubeconfig (Secret file). Waits up to 30 min if another run holds the cluster.')
   }
 
   options {
@@ -58,7 +64,7 @@ pipeline {
     SPEC_FILE       = "${(params.SPEC_FILE ?: '').trim()}"
     // params are empty on the very first build of a new job; fall back to the defaults
     K8S_VERSIONS    = "${params.K8S_VERSIONS ?: '1.29.0 1.33.0'}"
-    TOOL_IMAGE      = "${params.TOOL_IMAGE ?: 'bparekhuptycs/kspm:helm-ci-tools-1.0'}"
+    TOOL_IMAGE      = "${params.TOOL_IMAGE ?: 'bparekhuptycs/kspm:helm-ci-tools-1.1'}"
     DOCKER_RUN_ARGS = "${params.DOCKER_RUN_ARGS ?: ''}"
     MUTATION        = "${params.MUTATION ?: 'changed'}"
   }
@@ -124,11 +130,17 @@ pipeline {
     // (coverage.mutations.<chart>) and the stage is red; gate off = report only (skipped). A failed measurement is
     // always red. Runs on every CPU of the agent (count in the log).
     stage('Mutation')  { steps { prCheck('mutation', 'FAILURE', env.MUTATION == 'full' ? 240 : 60) } }
+    // E1: QA cluster, only when asked (CLUSTER_TESTS). Last, so the render checks above report first. Red when the
+    // preflight fails (old tool image, no credential), the cluster stays busy 30 min, the lock is BROKEN, or a check fails.
+    stage('Cluster') {
+      when { expression { return params.CLUSTER_TESTS == true } }
+      steps { clusterRun('check') }
+    }
   }
 
   post {
     always {
-      archiveArtifacts artifacts: 'ci-results/*.log, ci-results/*.txt, ci-results/*.xml, ci-results/generated/**', allowEmptyArchive: true
+      archiveArtifacts artifacts: 'ci-results/*.log, ci-results/*.txt, ci-results/*.xml, ci-results/generated/**, ci-results/cluster/**', allowEmptyArchive: true
       script {
         // C4: per-test results on the "Test Result" page. Stage colours stay as set above (red/yellow),
         // so the JUnit step must not change the build result itself.
@@ -140,7 +152,7 @@ pipeline {
       }
     }
     failure {
-      echo 'PR checks FAILED – open the red stage(s); each ends with "STAGE <name>: FAILED" (or the branch problem) and a Repro command. Spec stage red = fix ci/specs/pr-<N>.yaml (lines marked -).'
+      echo 'PR checks FAILED – open the red stage(s); each ends with "STAGE <name>: FAILED" (or the branch problem) and a Repro command. Spec stage red = fix ci/specs/pr-<N>.yaml (lines marked -). Cluster stage red = Test Result page, cluster.* cases (preflight, lock, checks); ci-results/cluster/baseline.json in Build Artifacts.'
     }
     unstable {
       echo 'UNSTABLE: draft tests were generated (Generate stage – review and commit them) and/or snapshots differ (chart output of this branch changed – expected for an intended change, review the diff in the Snapshots stage) and/or the feature catalog on helm-automation needs updating (Catalog stage – not the branch\'s fault).'
@@ -160,6 +172,47 @@ def prCheck(String stage, String onFail = 'FAILURE', int minutes = 30) {
           -v "\$WORKSPACE":/workspace -w /workspace -e K8S_VERSIONS -e CHART_BRANCH -e SPEC_FILE -e MUTATION -e COVERAGE_GATE=${params.COVERAGE_GATE == false ? '0' : '1'} \\
           "\$TOOL_IMAGE" ci/scripts/pr-checks.sh ${stage}
       """
+    }
+  }
+}
+
+// E1: run ci/scripts/cluster-run.sh <steps> in the tool image with the QA cluster kubeconfig (Jenkins credential
+// qa-cluster-kubeconfig, mounted read-only, never printed). The lock holder is this build (jenkins:<job>#<build>).
+// Abort / timeout: Jenkins stops only the "docker run" command – the container itself would go on without anyone
+// watching. So the container has a fixed name and the finally block stops it ("docker stop" = TERM, then KILL after
+// 90 s): cluster-run.sh then stops the step and releases the lock (or marks it BROKEN if the step changes the cluster).
+// --init: a small init process as PID 1 passes the TERM on to cluster-run.sh. Normal end: the container is already
+// gone (--rm) and nothing is stopped.
+def clusterRun(String steps) {
+  String container = "helm-ci-cluster-${env.BUILD_TAG}".replaceAll('[^A-Za-z0-9_.-]', '-')
+  catchError(buildResult: 'FAILURE', stageResult: 'FAILURE') {
+    echo "Cluster: kubeconfig from Jenkins credential 'qa-cluster-kubeconfig' (Secret file) – if it is missing, add it as in ci/JENKINS_SETUP.md"
+    withCredentials([file(credentialsId: 'qa-cluster-kubeconfig', variable: 'CLUSTER_KUBECONFIG')]) {
+      withEnv(["CLUSTER_CONTAINER=${container}",
+               "LOCK_HOLDER=jenkins:${env.JOB_NAME}#${env.BUILD_NUMBER}",
+               "LOCK_INFO=${env.BUILD_URL ?: ''}"]) {
+        try {
+          // up to 30 min waiting for the lock (LOCK_WAIT_SECONDS) + the steps
+          timeout(time: 45, unit: 'MINUTES') {
+            sh """
+              docker run --rm --init --name "\$CLUSTER_CONTAINER" \$DOCKER_RUN_ARGS -u "\$(id -u):\$(id -g)" \\
+                -v "\$WORKSPACE":/workspace -w /workspace \\
+                -v "\$CLUSTER_KUBECONFIG":/run/helm-automation/kubeconfig:ro -e KUBECONFIG=/run/helm-automation/kubeconfig \\
+                -e LOCK_HOLDER -e LOCK_INFO \\
+                "\$TOOL_IMAGE" ci/scripts/cluster-run.sh ${steps}
+            """
+          }
+        } finally {
+          timeout(time: 3, unit: 'MINUTES') {
+            sh '''
+              if docker inspect "$CLUSTER_CONTAINER" >/dev/null 2>&1; then
+                echo "Cluster: container still running (abort or timeout) – stopping it so that the cluster lock is released"
+                docker stop -t 90 "$CLUSTER_CONTAINER" >/dev/null || true
+              fi
+            '''
+          }
+        }
+      }
     }
   }
 }

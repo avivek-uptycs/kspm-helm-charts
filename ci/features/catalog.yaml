@@ -41,6 +41,7 @@ features:
     prs: [1]
     tests:
       - {file: daemonset_test.yaml, match: "[image] custom registry"}
+      - {file: image_tags_test.yaml, match: "image kept as given"}
     profiles: [default, chart-defaults]
     gaps: []
 
@@ -53,6 +54,7 @@ features:
       - {file: daemonset_test.yaml, match: "nginx cert mounted"}
       - {file: known_bugs_test.yaml, match: "registry with port"}
       - {file: pr29_image_test.yaml, match: "[gen pr-29]"}
+      - {file: image_tags_test.yaml, match: "nginx cert at"}
     profiles: [default]
     gaps: []
 
@@ -318,6 +320,7 @@ features:
     tests:
       - {file: protect_inspector_test.yaml, match: "[protect]"}
       - {file: pr64_protect-inspector_test.yaml, match: "[gen pr-64]"}
+      - {file: image_tags_test.yaml, match: "sidecar"}
     profiles: [protect]
     gaps: []
 

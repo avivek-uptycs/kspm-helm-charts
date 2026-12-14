@@ -1,0 +1,138 @@
+{
+  "kind": "List",
+  "items": [
+    {
+      "metadata": {
+        "namespace": "kube-system",
+        "name": "cilium-abcde",
+        "labels": {
+          "k8s-app": "cilium"
+        }
+      },
+      "spec": {
+        "nodeName": "kube-workernode-qa",
+        "containers": [
+          {
+            "name": "cilium-agent",
+            "image": "quay.io/cilium/cilium:v1.16.2"
+          }
+        ]
+      },
+      "status": {
+        "phase": "Running",
+        "containerStatuses": [
+          {
+            "name": "cilium-agent",
+            "image": "quay.io/cilium/cilium:v1.16.2",
+            "imageID": "quay.io/cilium/cilium@sha256:1111",
+            "ready": true,
+            "restartCount": 0,
+            "state": {
+              "running": {}
+            }
+          }
+        ]
+      }
+    },
+    {
+      "metadata": {
+        "namespace": "uptycs",
+        "name": "uptycs-osquery-7665r",
+        "labels": {
+          "app.kubernetes.io/name": "uptycs-osquery"
+        }
+      },
+      "spec": {
+        "nodeName": "kube-masternode-qa",
+        "containers": [
+          {
+            "name": "uptycs-osquery",
+            "image": "docker.io/bparekhuptycs/kspm:5.23.1.26-k8sosquery-Uptycs-Protect"
+          }
+        ]
+      },
+      "status": {
+        "phase": "Running",
+        "containerStatuses": [
+          {
+            "name": "uptycs-osquery",
+            "image": "docker.io/bparekhuptycs/kspm:5.23.1.26-k8sosquery-Uptycs-Protect",
+            "imageID": "docker.io/bparekhuptycs/kspm@sha256:a004a8295b8bf9facb00310fda41787bbf68c06ce7b6382c8371f20d6aefecd4",
+            "ready": true,
+            "restartCount": 0,
+            "state": {
+              "running": {}
+            }
+          }
+        ]
+      }
+    },
+    {
+      "metadata": {
+        "namespace": "uptycs",
+        "name": "uptycs-osquery-gbgsp",
+        "labels": {
+          "app.kubernetes.io/name": "uptycs-osquery"
+        }
+      },
+      "spec": {
+        "nodeName": "kube-workernode-qa",
+        "containers": [
+          {
+            "name": "uptycs-osquery",
+            "image": "docker.io/bparekhuptycs/kspm:5.23.1.26-k8sosquery-Uptycs-Protect"
+          }
+        ]
+      },
+      "status": {
+        "phase": "Running",
+        "containerStatuses": [
+          {
+            "name": "uptycs-osquery",
+            "image": "docker.io/bparekhuptycs/kspm:5.23.1.26-k8sosquery-Uptycs-Protect",
+            "imageID": "docker.io/bparekhuptycs/kspm@sha256:a004a8295b8bf9facb00310fda41787bbf68c06ce7b6382c8371f20d6aefecd4",
+            "ready": true,
+            "restartCount": 0,
+            "state": {
+              "running": {}
+            }
+          }
+        ]
+      }
+    },
+    {
+      "metadata": {
+        "namespace": "kubequery",
+        "name": "kubequery-56896477bd-6xlnl",
+        "labels": {
+          "app": "kubequery",
+          "pod-template-hash": "56896477bd"
+        }
+      },
+      "spec": {
+        "nodeName": "kube-workernode-qa",
+        "containers": [
+          {
+            "name": "uptycs-kubequery",
+            "image": "docker.io/bparekhuptycs/kspm:kubequery-5.2.6-x86_64"
+          }
+        ]
+      },
+      "status": {
+        "phase": "Running",
+        "containerStatuses": [
+          {
+            "name": "uptycs-kubequery",
+            "image": "docker.io/bparekhuptycs/kspm:kubequery-5.2.6-x86_64",
+            "imageID": "docker.io/bparekhuptycs/kspm@sha256:dfdb48f24f5dc65b460c68fd2173360854a037af9839e45243e542b16882493e",
+            "ready": true,
+            "restartCount": 0,
+            "state": {
+              "running": {}
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

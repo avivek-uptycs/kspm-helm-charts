@@ -1,0 +1,3 @@
+[{"revision":1,"updated":"2026-11-16T08:36:21.089096471Z","status":"superseded","chart":"kubequery-1.3.5","app_version":"","description":"Install complete"},
+ {"revision":2,"updated":"2026-12-08T11:42:28.137371162Z","status":"failed","chart":"kubequery-1.3.5","app_version":"","description":"Upgrade \"kubequery\" failed: conflict occurred while applying object /compliance-rule-automount-service-account-token compliance.uptycs.io/v1beta1, Kind=ComplianceRule: Apply failed with 2 conflicts: conflicts with \"kubectl-client-side-apply\":\n- .reason\n- .spec.rego"},
+ {"revision":3,"updated":"2026-12-08T11:43:13.861217346Z","status":"deployed","chart":"kubequery-1.3.5","app_version":"","description":"Upgrade complete"}]

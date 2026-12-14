@@ -9,7 +9,7 @@
 | 5 | Approvers for generated tests/snapshots | Whoever runs the pipeline for the PR reviews and approves. No CODEOWNERS / chart-owner approval. Safety comes from the pipeline: existing tests cannot be edited or deleted without the run failing | Decided |
 | 6 | Merge strategy | Merge commits (existing). Bisect walks `--first-parent` so each step = one PR | Observed |
 | 7 | Helm version | **v3.22.1** (latest Helm 3), pinned in `ci/tool-image/Dockerfile` with all other tool versions. Laptops should match | Decided |
-| 8 | Tool image | `bparekhuptycs/kspm:helm-ci-tools-1.0` (public QA Docker Hub repo, shared with product images – always use the `helm-ci-tools-<ver>` tag prefix). Rebuild: `docker build --network=host -t kspm-helm-ci:local ci/tool-image` | Decided |
+| 8 | Tool image | `bparekhuptycs/kspm:helm-ci-tools-1.0` (public QA Docker Hub repo, shared with product images – always use the `helm-ci-tools-<ver>` tag prefix). **1.1** (E1) adds kubectl v1.30.14 + helm 4 v4.3.2 as `helm4` (both sha256-checked) and flock; render stages unchanged (full regression green with 1.1, pushed 2026-12-14, digest `sha256:c5e7cdf9d4cc…`); Jenkins default since E1. Rebuild: `docker build --network=host -t kspm-helm-ci:local ci/tool-image` | Decided |
 | 9 | Jenkins agents | Can run Docker and pull from Docker Hub (confirmed 2026-11-25) – pipeline runs inside the tool image | Decided |
 
 ## Test authoring and generation (agreed design)
@@ -538,3 +538,48 @@ can do (documented, `ci/JENKINS_SETUP.md` 4b – we have no admin rights on upty
 - Required check on main: needs (1) the job reachable for PRs, (2) a PR trigger on the existing job that sets
   CHART_BRANCH / CHART_REPO / SPEC_FILE=ci/specs/pr-<N>.yaml (a Multibranch job would look for the Jenkinsfile in the PR
   branch, where it is not), (3) a commit status `helm-automation`, (4) branch protection requiring it. Admin task.
+
+## Cluster access (E1, 2026-12-08 .. 12-14)
+- **Cluster:** the QA cluster (unmanaged, master `kube-masternode-qa` 192.168.144.170, 2 amd64 nodes, Kubernetes v1.30.5,
+  cilium, Helm **4.3.2** on the node). Shared with other security tests; `k8sosquery` 1.5.0 + `kubequery` 1.3.5 are already
+  installed as releases in `default` (enrolled to stack alphacentauri). Fixed cluster-wide names -> a second copy cannot be
+  installed, so later steps upgrade these releases in place and always roll back. Agreed: tests may disturb these agents
+  (test cluster); fresh install only on explicit opt-in (E2).
+- **Access:** ServiceAccount `helm-automation/helm-automation` with **cluster-admin** (approved 2026-12-11: charts create
+  CRDs, ClusterRoles, webhooks), long-lived token Secret, kubeconfig made + proven by `ci/cluster/make-kubeconfig.sh` on the
+  master node (CA checked, never insecure). Jenkins credential `qa-cluster-kubeconfig` (Secret file). Jenkins agent reaches
+  :6443 (HTTP 200, 2026-12-11).
+- **Lock** (`ci/scripts/cluster-lock.sh`): Kubernetes Lease `helm-automation/helm-automation-lock`, never deleted (free =
+  empty holder); every change is create or replace-with-resourceVersion (409 = another run won). Heartbeat every 60 s;
+  STALE after 300 s without change, judged by the waiter's own clock (no clock-skew issue, like client-go leader
+  election). BROKEN state (run stopped half-way through a cluster change) never expires – a human checks and clears it.
+  Wait max 30 min. Chosen over `disableConcurrentBuilds`, which would queue every render-only PR build and does not cover
+  other jobs or laptops. Proven on the real cluster 2026-12-11 (32 pass, 0 fail, 6 skipped in real mode).
+- **Runner** (`cluster-run.sh`): preflight (kubectl, helm4, helm, jq, kubeconfig – before the lock is touched) -> acquire ->
+  heartbeat -> steps (all run, worst exit code kept) -> release. Abort: handled at once (background + wait); read-only
+  step -> release; changing step -> BROKEN; lost lock -> remaining steps skipped, red (exit 5).
+- **Smoke check** (`cluster-check.sh`, read-only, 11 JUnit checks): API, nodes, rights, per release deployed / helm 3 sees
+  the same as helm 4 / rolled out / pods ready; baseline.json with revisions, history, images + digests, Protect on/off.
+  Never reads values or Secret contents (they hold enrollment secrets).
+- **Jenkins:** parameter `CLUSTER_TESTS` (default off), stage **Cluster** last. Found while building: Jenkins Abort stops
+  only the `docker run` CLI – the container keeps running unwatched (proven locally: after a KILL of the CLI the container
+  was still running). So the container has a fixed name + `--init`, and a `finally` block runs `docker stop -t 90`; proven
+  locally against the fake Lease API: normal end, TERM and KILL of the CLI -> lock free; abort during a changing step ->
+  BROKEN with reason.
+- **Images:** templates parse the image tag (version gates), so never pin by digest in values. Default: keep the running
+  image (reuse values), record pod imageID digests before/after as evidence; optional per-chart image parameters later
+  (decision #3). Docker Hub facts (2026-12-11, public, no pull secret): k8sosquery `<v4>-Uptycs[-Protect]-<build>` plus
+  single-arch `-x86_64/-aarch64/-ppc64le/-s390x`; the tag without suffix is multi-arch. Unit tests for these forms:
+  `charts/k8sosquery/tests/image_tags_test.yaml` (17). Questions Q8 (`latest`) and Q9 (single-arch tag) in
+  `ci/coverage/QUESTIONS.md`.
+- **Bug candidate #12 – SUSPECTED, to be proven in E3:** the kubequery agent itself applies the Compliance CRD and the
+  ComplianceRules (field manager `kubectl-client-side-apply`) right after Helm creates them. Helm 4 uses server-side apply,
+  so the next `helm upgrade` fails with a field conflict. Evidence on the QA cluster: kubequery revision 2 FAILED with
+  "Apply failed with 2 conflicts: conflicts with kubectl-client-side-apply" on ComplianceRule
+  `compliance-rule-automount-service-account-token`; managedFields show Helm then kubectl-client-side-apply 2 s later;
+  revision 3 was done with `--force-conflicts`. Proof needed: E3 upgrade as a customer would (no `--force-conflicts`).
+- **Tests:** cluster-lock 38 + 17 breaks, make-kubeconfig 18 + 16, cluster-check 43 + 30, cluster-run 28 + 23 (fake APIs,
+  no cluster needed); pr-checks `[jenkinsfile] Cluster stage` + 13 one-off breaks. A clean Jenkins run (CLUSTER_TESTS off)
+  is now 827 tests (+17 image-tag tests).
+- **Deferred (security, raise with cluster owners at the end of Phase E):** QA node SSH uses a shared password account –
+  effectively cluster-admin for anyone who has it; recommend keys, `PasswordAuthentication no`, per-person accounts.

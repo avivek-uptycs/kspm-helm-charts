@@ -1,0 +1,229 @@
+# =============================================================================
+# k8sosquery – real published image tags, including the per-architecture tags (E1)
+#
+# Docker Hub uptycs/k8sosquery publishes every build 10 times (checked 2026-12-11):
+#   <v4>-Uptycs-<build>                    non-Protect, multi-arch
+#   <v4>-Uptycs-<build>-<arch>             non-Protect, single-arch
+#   <v4>-Uptycs-Protect-<build>            Protect, multi-arch
+#   <v4>-Uptycs-Protect-<build>-<arch>     Protect, single-arch
+#   <arch> = x86_64 | aarch64 | ppc64le | s390x,  e.g. 5.23.1.31-Uptycs-Protect-202611250834-x86_64
+# The chart reads three things from the tag, and the arch suffix must change none of them:
+#   1. the version (text before the first "-")     -> nginx CA cert path (>= 5.12.2.7: /etc/osquery/cert)
+#   2. "Uptycs-Protect" in the image name          -> Protect build
+#   3. the version again, against 5.23.1.23         -> osquery-protect-inspector sidecar allowed
+# And the image must reach every container unchanged (the suffix is what picks the CPU architecture).
+#
+# How to read a test:
+#   Customer: the situation the customer is in
+#   Expect:   what the chart must render, and why it matters
+#   Repro:    run this from the repo root to see the rendered YAML yourself
+# Run this file:
+#   docker run --rm -v "$PWD":/workspace bparekhuptycs/kspm:helm-ci-tools-1.0 helm unittest -d -f 'tests/image_tags_test.yaml' charts/k8sosquery
+# =============================================================================
+suite: "k8sosquery | real image tags with architecture suffix (normal and Protect)"
+templates: [templates/daemonset.yaml, templates/daemonset-nodegroups.yaml, templates/NOTES.txt]
+release: {name: k8sosquery, namespace: uptycs}
+tests:
+  # ---------------------------------------------------------- non-Protect ---
+  # Customer: x86 cluster, pins the single-arch non-Protect tag 5.23.1.31-Uptycs-202611250834-x86_64.
+  # Expect:   image used exactly as given (suffix kept), version read as 5.23.1.31 -> new cert path.
+  #           If the suffix broke the version read, the cert would go to the old path and TLS to Uptycs would fail.
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs --set daemonset.containers.image_name=uptycs/k8sosquery:5.23.1.31-Uptycs-202611250834-x86_64 --show-only templates/daemonset.yaml
+  - it: "[image-tags] non-Protect 5.23.1.31-Uptycs-<build>-x86_64 -> image kept as given, nginx cert at /etc/osquery/cert"
+    template: templates/daemonset.yaml
+    set: {daemonset.containers.image_name: uptycs/k8sosquery:5.23.1.31-Uptycs-202611250834-x86_64}
+    asserts:
+      - equal: {path: "spec.template.spec.containers[0].image", value: uptycs/k8sosquery:5.23.1.31-Uptycs-202611250834-x86_64}
+      - contains:
+          path: "spec.template.spec.containers[0].volumeMounts"
+          content: {name: nginxsecret, mountPath: /etc/osquery/cert, readOnly: true}
+
+  # Customer: ARM cluster, pins the single-arch non-Protect tag ...-aarch64.
+  # Expect:   same as x86_64: image kept, new cert path.
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs --set daemonset.containers.image_name=uptycs/k8sosquery:5.23.1.31-Uptycs-202611250834-aarch64 --show-only templates/daemonset.yaml
+  - it: "[image-tags] non-Protect 5.23.1.31-Uptycs-<build>-aarch64 -> image kept as given, nginx cert at /etc/osquery/cert"
+    template: templates/daemonset.yaml
+    set: {daemonset.containers.image_name: uptycs/k8sosquery:5.23.1.31-Uptycs-202611250834-aarch64}
+    asserts:
+      - equal: {path: "spec.template.spec.containers[0].image", value: uptycs/k8sosquery:5.23.1.31-Uptycs-202611250834-aarch64}
+      - contains:
+          path: "spec.template.spec.containers[0].volumeMounts"
+          content: {name: nginxsecret, mountPath: /etc/osquery/cert, readOnly: true}
+
+  # Customer: non-Protect ...-x86_64 tag, but turns the Protect sidecar on by mistake.
+  # Expect:   NO sidecar (non-Protect images have no protect-insp; it would crash-loop) and the install message
+  #           says Protect Disabled. "x86_64" must not be mistaken for anything Protect-related.
+  # Repro:    helm install --dry-run k8sosquery charts/k8sosquery -n uptycs --set daemonset.containers.image_name=uptycs/k8sosquery:5.23.1.31-Uptycs-202611250834-x86_64 --set daemonset.protectInspector.enabled=true
+  - it: "[image-tags] non-Protect ...-x86_64 + sidecar enabled by mistake -> NO sidecar (1 container)"
+    template: templates/daemonset.yaml
+    set:
+      daemonset.containers.image_name: uptycs/k8sosquery:5.23.1.31-Uptycs-202611250834-x86_64
+      daemonset.protectInspector.enabled: true
+    asserts:
+      - lengthEqual: {path: spec.template.spec.containers, count: 1}
+
+  - it: "[image-tags] non-Protect ...-x86_64 + sidecar enabled by mistake -> install message 'Protect: Disabled', 'sidecar: Disabled'"
+    template: templates/NOTES.txt
+    set:
+      daemonset.containers.image_name: uptycs/k8sosquery:5.23.1.31-Uptycs-202611250834-x86_64
+      daemonset.protectInspector.enabled: true
+    asserts:
+      - matchRegexRaw: {pattern: "Uptycs Protect: Disabled"}
+      - matchRegexRaw: {pattern: "osquery-protect-inspector sidecar: Disabled"}
+
+  # -------------------------------------------------------------- Protect ---
+  # Customer: Protect customer on x86, pins 5.23.1.31-Uptycs-Protect-202611250834-x86_64, sidecar on.
+  # Expect:   2 containers; BOTH use the exact single-arch image (a sidecar on another image/arch would not start);
+  #           new cert path.
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs --set daemonset.containers.image_name=uptycs/k8sosquery:5.23.1.31-Uptycs-Protect-202611250834-x86_64 --set daemonset.protectInspector.enabled=true --show-only templates/daemonset.yaml
+  - it: "[image-tags] Protect ...-x86_64 + sidecar enabled -> sidecar added, both containers use the same -x86_64 image"
+    template: templates/daemonset.yaml
+    set:
+      daemonset.containers.image_name: uptycs/k8sosquery:5.23.1.31-Uptycs-Protect-202611250834-x86_64
+      daemonset.protectInspector.enabled: true
+    asserts:
+      - lengthEqual: {path: spec.template.spec.containers, count: 2}
+      - equal: {path: "spec.template.spec.containers[1].name", value: osquery-protect-inspector}
+      - equal: {path: "spec.template.spec.containers[0].image", value: uptycs/k8sosquery:5.23.1.31-Uptycs-Protect-202611250834-x86_64}
+      - equal: {path: "spec.template.spec.containers[1].image", value: uptycs/k8sosquery:5.23.1.31-Uptycs-Protect-202611250834-x86_64}
+      - contains:
+          path: "spec.template.spec.containers[0].volumeMounts"
+          content: {name: nginxsecret, mountPath: /etc/osquery/cert, readOnly: true}
+
+  # Customer: same as above, reads the install message.
+  # Expect:   'Uptycs Protect: Enabled' and 'sidecar: Enabled'.
+  # Repro:    helm install --dry-run k8sosquery charts/k8sosquery -n uptycs --set daemonset.containers.image_name=uptycs/k8sosquery:5.23.1.31-Uptycs-Protect-202611250834-x86_64 --set daemonset.protectInspector.enabled=true
+  - it: "[image-tags] Protect ...-x86_64 + sidecar enabled -> install message 'Protect: Enabled', 'sidecar: Enabled'"
+    template: templates/NOTES.txt
+    set:
+      daemonset.containers.image_name: uptycs/k8sosquery:5.23.1.31-Uptycs-Protect-202611250834-x86_64
+      daemonset.protectInspector.enabled: true
+    asserts:
+      - matchRegexRaw: {pattern: "Uptycs Protect: Enabled"}
+      - matchRegexRaw: {pattern: "osquery-protect-inspector sidecar: Enabled"}
+
+  # Customer: Protect customers on the other three published architectures, sidecar on.
+  # Expect:   sidecar added for every architecture, with the image kept as given.
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs --set daemonset.containers.image_name=uptycs/k8sosquery:5.23.1.31-Uptycs-Protect-202611250834-<aarch64|ppc64le|s390x> --set daemonset.protectInspector.enabled=true --show-only templates/daemonset.yaml
+  - it: "[image-tags] Protect ...-aarch64 + sidecar enabled -> sidecar added with the -aarch64 image"
+    template: templates/daemonset.yaml
+    set:
+      daemonset.containers.image_name: uptycs/k8sosquery:5.23.1.31-Uptycs-Protect-202611250834-aarch64
+      daemonset.protectInspector.enabled: true
+    asserts:
+      - lengthEqual: {path: spec.template.spec.containers, count: 2}
+      - equal: {path: "spec.template.spec.containers[1].image", value: uptycs/k8sosquery:5.23.1.31-Uptycs-Protect-202611250834-aarch64}
+
+  - it: "[image-tags] Protect ...-ppc64le + sidecar enabled -> sidecar added with the -ppc64le image"
+    template: templates/daemonset.yaml
+    set:
+      daemonset.containers.image_name: uptycs/k8sosquery:5.23.1.31-Uptycs-Protect-202611250834-ppc64le
+      daemonset.protectInspector.enabled: true
+    asserts:
+      - lengthEqual: {path: spec.template.spec.containers, count: 2}
+      - equal: {path: "spec.template.spec.containers[1].image", value: uptycs/k8sosquery:5.23.1.31-Uptycs-Protect-202611250834-ppc64le}
+
+  - it: "[image-tags] Protect ...-s390x + sidecar enabled -> sidecar added with the -s390x image"
+    template: templates/daemonset.yaml
+    set:
+      daemonset.containers.image_name: uptycs/k8sosquery:5.23.1.31-Uptycs-Protect-202611250834-s390x
+      daemonset.protectInspector.enabled: true
+    asserts:
+      - lengthEqual: {path: spec.template.spec.containers, count: 2}
+      - equal: {path: "spec.template.spec.containers[1].image", value: uptycs/k8sosquery:5.23.1.31-Uptycs-Protect-202611250834-s390x}
+
+  # Customer: Protect ...-x86_64 tag, sidecar left at its default (off).
+  # Expect:   NO sidecar (the tag alone never turns it on), but the install message still says Protect Enabled.
+  # Repro:    helm install --dry-run k8sosquery charts/k8sosquery -n uptycs --set daemonset.containers.image_name=uptycs/k8sosquery:5.23.1.31-Uptycs-Protect-202611250834-x86_64
+  - it: "[image-tags] Protect ...-x86_64, sidecar left off -> NO sidecar (1 container)"
+    template: templates/daemonset.yaml
+    set: {daemonset.containers.image_name: uptycs/k8sosquery:5.23.1.31-Uptycs-Protect-202611250834-x86_64}
+    asserts:
+      - lengthEqual: {path: spec.template.spec.containers, count: 1}
+
+  - it: "[image-tags] Protect ...-x86_64, sidecar left off -> install message 'Protect: Enabled', 'sidecar: Disabled'"
+    template: templates/NOTES.txt
+    set: {daemonset.containers.image_name: uptycs/k8sosquery:5.23.1.31-Uptycs-Protect-202611250834-x86_64}
+    asserts:
+      - matchRegexRaw: {pattern: "Uptycs Protect: Enabled"}
+      - matchRegexRaw: {pattern: "osquery-protect-inspector sidecar: Disabled"}
+
+  # Customer: Protect customer with node groups, ...-aarch64 tag, sidecar on.
+  # Expect:   the default AND every node-group DaemonSet get the sidecar, all with the same -aarch64 image.
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs --set daemonset.containers.image_name=uptycs/k8sosquery:5.23.1.31-Uptycs-Protect-202611250834-aarch64 --set daemonset.protectInspector.enabled=true --set daemonset.nodeGroups.enabled=true --set-json 'daemonset.nodeGroups.groups=[{"name":"large","nodeSelector":{"node-type":"large"}}]' --show-only templates/daemonset-nodegroups.yaml
+  - it: "[image-tags] Protect ...-aarch64 + sidecar + node groups -> node-group DaemonSet has the sidecar and the same image"
+    template: templates/daemonset-nodegroups.yaml
+    set:
+      daemonset.containers.image_name: uptycs/k8sosquery:5.23.1.31-Uptycs-Protect-202611250834-aarch64
+      daemonset.protectInspector.enabled: true
+      daemonset.nodeGroups.enabled: true
+      daemonset.nodeGroups.groups: [{name: large, nodeSelector: {node-type: large}}]
+    asserts:
+      - lengthEqual: {path: spec.template.spec.containers, count: 2}
+      - equal: {path: "spec.template.spec.containers[0].image", value: uptycs/k8sosquery:5.23.1.31-Uptycs-Protect-202611250834-aarch64}
+      - equal: {path: "spec.template.spec.containers[1].image", value: uptycs/k8sosquery:5.23.1.31-Uptycs-Protect-202611250834-aarch64}
+
+  # ----------------------------------------------------------------- edge ---
+  # Customer: Protect image exactly at the sidecar minimum, in the full published form with build AND arch suffix.
+  # Expect:   5.23.1.23 is read (not "23-Uptycs-...") -> sidecar added. Guards the boundary against the longest tag.
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs --set daemonset.containers.image_name=uptycs/k8sosquery:5.23.1.23-Uptycs-Protect-202610200000-x86_64 --set daemonset.protectInspector.enabled=true --show-only templates/daemonset.yaml
+  - it: "[image-tags] Protect boundary 5.23.1.23-Uptycs-Protect-<build>-x86_64 + sidecar enabled -> sidecar added"
+    template: templates/daemonset.yaml
+    set:
+      daemonset.containers.image_name: uptycs/k8sosquery:5.23.1.23-Uptycs-Protect-202610200000-x86_64
+      daemonset.protectInspector.enabled: true
+    asserts:
+      - lengthEqual: {path: spec.template.spec.containers, count: 2}
+
+  # Customer: Protect image one below the sidecar minimum, full published form.
+  # Expect:   NO sidecar – 5.23.1.22 has no protect-insp, the sidecar would crash-loop.
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs --set daemonset.containers.image_name=uptycs/k8sosquery:5.23.1.22-Uptycs-Protect-202610150000-x86_64 --set daemonset.protectInspector.enabled=true --show-only templates/daemonset.yaml
+  - it: "[image-tags] Protect 5.23.1.22-Uptycs-Protect-<build>-x86_64 (below minimum) + sidecar enabled -> NO sidecar"
+    template: templates/daemonset.yaml
+    set:
+      daemonset.containers.image_name: uptycs/k8sosquery:5.23.1.22-Uptycs-Protect-202610150000-x86_64
+      daemonset.protectInspector.enabled: true
+    asserts:
+      - lengthEqual: {path: spec.template.spec.containers, count: 1}
+
+  # Customer: image exactly at the cert-path boundary, in the full published form with build AND arch suffix.
+  # Expect:   5.12.2.7 is read -> new cert path /etc/osquery/cert.
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs --set daemonset.containers.image_name=uptycs/k8sosquery:5.12.2.7-Uptycs-202301010000-x86_64 --show-only templates/daemonset.yaml
+  - it: "[image-tags] cert boundary 5.12.2.7-Uptycs-<build>-x86_64 -> nginx cert at /etc/osquery/cert"
+    template: templates/daemonset.yaml
+    set: {daemonset.containers.image_name: uptycs/k8sosquery:5.12.2.7-Uptycs-202301010000-x86_64}
+    asserts:
+      - contains:
+          path: "spec.template.spec.containers[0].volumeMounts"
+          content: {name: nginxsecret, mountPath: /etc/osquery/cert, readOnly: true}
+
+  # Customer: image one below the cert-path boundary, full published form.
+  # Expect:   old cert path /etc/osquery, which that old image expects.
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs --set daemonset.containers.image_name=uptycs/k8sosquery:5.12.2.6-Uptycs-202301010000-x86_64 --show-only templates/daemonset.yaml
+  - it: "[image-tags] 5.12.2.6-Uptycs-<build>-x86_64 (below cert boundary) -> nginx cert at old path /etc/osquery"
+    template: templates/daemonset.yaml
+    set: {daemonset.containers.image_name: uptycs/k8sosquery:5.12.2.6-Uptycs-202301010000-x86_64}
+    asserts:
+      - contains:
+          path: "spec.template.spec.containers[0].volumeMounts"
+          content: {name: nginxsecret, mountPath: /etc/osquery, readOnly: true}
+      - notContains:
+          path: "spec.template.spec.containers[0].volumeMounts"
+          content: {name: nginxsecret, mountPath: /etc/osquery/cert, readOnly: true}
+
+  # Customer: the image the QA cluster runs today (E1 survey): docker.io/bparekhuptycs/kspm:5.23.1.26-k8sosquery-Uptycs-Protect
+  #           – other registry/repo, "docker.io/" prefix, a different word after the version. Sidecar on.
+  # Expect:   version 5.23.1.26 read, Protect detected -> sidecar added, new cert path. This is the image the
+  #           cluster tests (Phase E) install, so the unit tests must agree with what the cluster will show.
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs --set daemonset.containers.image_name=docker.io/bparekhuptycs/kspm:5.23.1.26-k8sosquery-Uptycs-Protect --set daemonset.protectInspector.enabled=true --show-only templates/daemonset.yaml
+  - it: "[image-tags] QA image docker.io/bparekhuptycs/kspm:5.23.1.26-k8sosquery-Uptycs-Protect + sidecar enabled -> sidecar added, cert at /etc/osquery/cert"
+    template: templates/daemonset.yaml
+    set:
+      daemonset.containers.image_name: docker.io/bparekhuptycs/kspm:5.23.1.26-k8sosquery-Uptycs-Protect
+      daemonset.protectInspector.enabled: true
+    asserts:
+      - lengthEqual: {path: spec.template.spec.containers, count: 2}
+      - equal: {path: "spec.template.spec.containers[1].image", value: docker.io/bparekhuptycs/kspm:5.23.1.26-k8sosquery-Uptycs-Protect}
+      - contains:
+          path: "spec.template.spec.containers[0].volumeMounts"
+          content: {name: nginxsecret, mountPath: /etc/osquery/cert, readOnly: true}

@@ -1,0 +1,2 @@
+[{"revision":1,"updated":"2026-11-16T08:32:15.404475759Z","status":"superseded","chart":"k8sosquery-1.5.0","app_version":"","description":"Install complete"},
+ {"revision":2,"updated":"2026-12-08T11:41:37.302582496Z","status":"deployed","chart":"k8sosquery-1.5.0","app_version":"","description":"Upgrade complete"}]

@@ -1,0 +1,61 @@
+# =============================================================================
+# E1 – the account the cluster tests use on the QA cluster. Applied ONCE by a cluster admin with
+# ci/cluster/make-kubeconfig.sh (on the master node); never applied by Jenkins.
+#
+#   Namespace       helm-automation          holds everything below + the test lock (Lease helm-automation-lock)
+#   ServiceAccount  helm-automation          the identity of the cluster tests
+#   Secret          helm-automation-token    its long-lived token (goes into the Jenkins credential, nowhere else)
+#   ClusterRoleBinding helm-automation-cluster-admin -> ClusterRole cluster-admin
+#
+# Why cluster-admin (user decision 2026-12-11): helm upgrade/rollback of both charts creates and changes cluster-wide
+# objects (ClusterRoles + bindings, CRDs, webhooks, namespaces), and Kubernetes lets an account grant only permissions
+# it holds itself – kubequery's ClusterRole reads almost everything, so a smaller role would fail the upgrades.
+# Consequence: the token is a full-admin key to the QA cluster. Kept only as a Jenkins "Secret file" credential.
+#
+# Revoke at once (the token stops working immediately):
+#   kubectl -n helm-automation delete secret helm-automation-token
+# Remove everything:
+#   kubectl delete clusterrolebinding helm-automation-cluster-admin; kubectl delete namespace helm-automation
+# =============================================================================
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: helm-automation
+  labels:
+    app.kubernetes.io/managed-by: helm-automation
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: helm-automation
+  namespace: helm-automation
+  labels:
+    app.kubernetes.io/managed-by: helm-automation
+---
+# A token Secret created on purpose (Kubernetes >= 1.24 no longer makes one automatically). Kubernetes fills in
+# data.token and data.ca.crt. Unlike "kubectl create token" it does not expire; deleting it revokes it.
+apiVersion: v1
+kind: Secret
+type: kubernetes.io/service-account-token
+metadata:
+  name: helm-automation-token
+  namespace: helm-automation
+  labels:
+    app.kubernetes.io/managed-by: helm-automation
+  annotations:
+    kubernetes.io/service-account.name: helm-automation
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: helm-automation-cluster-admin
+  labels:
+    app.kubernetes.io/managed-by: helm-automation
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: cluster-admin
+subjects:
+  - kind: ServiceAccount
+    name: helm-automation
+    namespace: helm-automation

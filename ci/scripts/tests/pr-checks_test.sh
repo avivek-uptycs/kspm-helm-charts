@@ -263,7 +263,7 @@ test_spec_rejected() {
   replace_first ci/specs/pr-60.yaml "    - daemonset.volumes" "    - daemonset.volumez"
   ENVV+=(SPEC_FILE=ci/specs/pr-60.yaml); run_check spec
   want_rc 1; want_text "STAGE spec: FAILED"; want_text "daemonset.volumez"
-  want_text "-e SPEC_FILE=ci/specs/pr-60.yaml bparekhuptycs/kspm:helm-ci-tools-1.0 ci/scripts/pr-checks.sh spec"
+  want_text "-e SPEC_FILE=ci/specs/pr-60.yaml bparekhuptycs/kspm:helm-ci-tools-1.1 ci/scripts/pr-checks.sh spec"
 }
 t "[pr][spec] spec names key daemonset.volumez -> spec FAILED, Repro includes -e SPEC_FILE" \
   "change the key in ci/specs/pr-60.yaml; SPEC_FILE=ci/specs/pr-60.yaml ci/scripts/pr-checks.sh spec" test_spec_rejected
@@ -339,7 +339,7 @@ test_generated_tests_in_unit() {
   [ ! -e ci-results/generated/NEEDS_REVIEW ] || fail_if "NEEDS_REVIEW although the tests are committed"
   run_check unit
   want_rc 0; want_text "--- + generated tests of PR #70"; want_text "generated pr-70: Customer can set a priority class"
-  want_text "Tests:       274 passed, 3 skipped, 277 total"
+  want_text "Tests:       291 passed, 3 skipped, 294 total"
   ! ls charts/*/tests/pr70_generated_test.yaml >/dev/null 2>&1 || fail_if "generated test copy left in charts/*/tests after the run"
 }
 t "[pr][generate] committed ci/generated/pr-70 -> generate idle, unit runs +6 generated tests, copy removed after" \
@@ -410,7 +410,7 @@ EOF
   want_no_text "NOT COVERED  daemonset-nodegroups.yaml:100 "
   ! ls charts/*/tests/pr70_generated_test.yaml >/dev/null 2>&1 || fail_if "generated test copy left in charts/*/tests after the coverage stage"
   run_check unit
-  want_rc 0; want_text "Tests:       268 passed, 3 skipped, 271 total"
+  want_rc 0; want_text "Tests:       285 passed, 3 skipped, 288 total"
 }
 t "[pr][coverage] committed generated tests of the PR -> counted by coverage like by unit (66/67 -> 67/67), copy removed after" \
   "write ci/generated/pr-70/k8sosquery_test.yaml, SPEC_FILE=ci/specs/pr-70.yaml ci/scripts/pr-checks.sh coverage" \
@@ -550,7 +550,7 @@ test_jenkinsfile_spec() {
   grep -A1 "stage('Spec')" Jenkinsfile | grep -qF "return (env.SPEC_FILE ?: '') != '' || (env.CHART_BRANCH ?: '') != ''" \
     || fail_if "Spec stage must run when SPEC_FILE or CHART_BRANCH is set"
   local order; order=$(grep -o "stage('[A-Za-z ]*')" Jenkinsfile | tr '\n' ' ')
-  local want="stage('Tool image') stage('Chart branch') stage('Spec') stage('Generate') stage('Lint') stage('Unit tests') stage('Snapshots') stage('Schemas') stage('Catalog') stage('Coverage') stage('Mutation') "
+  local want="stage('Tool image') stage('Chart branch') stage('Spec') stage('Generate') stage('Lint') stage('Unit tests') stage('Snapshots') stage('Schemas') stage('Catalog') stage('Coverage') stage('Mutation') stage('Cluster') "
   [ "$order" = "$want" ] || fail_if "stages must be exactly (each once, in this order): $want – got: $order"
 }
 t "[pr][jenkinsfile] Spec stage: with SPEC_FILE or CHART_BRANCH, after Chart branch, before Lint, red on reject" \
@@ -594,6 +594,44 @@ test_jenkinsfile_gate() {
 }
 t "[pr][jenkinsfile] COVERAGE_GATE parameter (default on) passed to the container; missing param = gate on" \
   "grep -n COVERAGE_GATE Jenkinsfile" test_jenkinsfile_gate
+
+# Situation: E1 – QA ticks CLUSTER_TESTS to run the read-only smoke check on the QA cluster.
+# Expect:    off by default (no cluster access unless asked); the stage runs cluster-run.sh with a known step, last;
+#            kubeconfig from the Secret-file credential qa-cluster-kubeconfig, mounted read-only, never put into the
+#            Groovy string (would show in the log); this build is the lock holder; the container has a fixed name and
+#            --init, and a finally block stops it (Jenkins Abort stops only the docker CLI – without this the lock is
+#            not released); 45-min limit (30 min lock wait + steps); red on failure; baseline archived; and NO
+#            disableConcurrentBuilds (the lock serialises cluster use – render-only builds must not queue).
+test_jenkinsfile_cluster() {
+  grep -q "booleanParam(name: 'CLUSTER_TESTS', defaultValue: false," Jenkinsfile || fail_if "no CLUSTER_TESTS boolean parameter with default false"
+  grep -A1 "stage('Cluster')" Jenkinsfile | grep -qF "when { expression { return params.CLUSTER_TESTS == true } }" \
+    || fail_if "Cluster stage must run only when CLUSTER_TESTS is ticked (missing param = off)"
+  local steps; steps=$(grep -o "clusterRun('[a-z ]*')" Jenkinsfile | sed "s/clusterRun('\(.*\)')/\1/")
+  [ -n "$steps" ] || fail_if "Cluster stage does not call clusterRun('<steps>')"
+  local known; known=$(sed -n 's/.*for s in "\$@"; do case \$s in \([a-z|]*\)) ;; \*).*/\1/p' ci/scripts/cluster-run.sh | tr '|' ' ')
+  for st in $steps; do [[ " $known " == *" $st "* ]] || fail_if "clusterRun step '$st' is not a cluster-run.sh step ($known)"; done
+  grep -qF "file(credentialsId: 'qa-cluster-kubeconfig', variable: 'CLUSTER_KUBECONFIG')" Jenkinsfile || fail_if "kubeconfig must come from the Secret-file credential qa-cluster-kubeconfig"
+  grep -qF -- '-v "\$CLUSTER_KUBECONFIG":/run/helm-automation/kubeconfig:ro -e KUBECONFIG=/run/helm-automation/kubeconfig' Jenkinsfile \
+    || fail_if "kubeconfig must be mounted read-only and given as KUBECONFIG, via the shell variable (\\\$CLUSTER_KUBECONFIG)"
+  ! grep -qE '\$\{(env\.)?CLUSTER_KUBECONFIG\}' Jenkinsfile || fail_if "kubeconfig path interpolated by Groovy – Jenkins warns and it may leak into the log"
+  grep -qF '"LOCK_HOLDER=jenkins:${env.JOB_NAME}#${env.BUILD_NUMBER}"' Jenkinsfile || fail_if "lock holder must be this build (jenkins:<job>#<build>)"
+  grep -qF -- '-e LOCK_HOLDER -e LOCK_INFO' Jenkinsfile || fail_if "LOCK_HOLDER / LOCK_INFO not passed into the container"
+  grep -qF 'docker run --rm --init --name "\$CLUSTER_CONTAINER"' Jenkinsfile || fail_if "cluster container needs --rm --init and the fixed name (abort handling)"
+  grep -qF 'ci/scripts/cluster-run.sh ${steps}' Jenkinsfile || fail_if "the container must run ci/scripts/cluster-run.sh <steps>"
+  grep -A3 "} finally {" Jenkinsfile | grep -q 'docker inspect "\$CLUSTER_CONTAINER"' || fail_if "finally block must check whether the container still runs"
+  grep -A6 "} finally {" Jenkinsfile | grep -qF 'docker stop -t 90 "$CLUSTER_CONTAINER"' || fail_if "finally block must stop the container (TERM, 90 s grace) – else an abort leaves the lock held"
+  sed -n '/^def clusterRun/,/^}/p' Jenkinsfile | sed -n '/try {/,/} finally {/p' | grep -q "timeout(time: 45, unit: 'MINUTES')" || fail_if "cluster step needs a 45-min limit (30 min lock wait + steps) inside the try"
+  sed -n '/^def clusterRun/,/^}/p' Jenkinsfile | grep -q "catchError(buildResult: 'FAILURE', stageResult: 'FAILURE')" \
+    || fail_if "Cluster stage must be red (FAILURE) on failure and let the build finish (catchError)"
+  grep -q "ci-results/cluster/\*\*" Jenkinsfile || fail_if "ci-results/cluster/** (baseline.json) not archived"
+  ! grep -q "disableConcurrentBuilds" Jenkinsfile || fail_if "disableConcurrentBuilds would queue every PR build – the cluster lock already serialises cluster use"
+  local pdef edef; pdef=$(sed -n "s/.*string(name: 'TOOL_IMAGE', defaultValue: '\([^']*\)'.*/\1/p" Jenkinsfile)
+  edef=$(sed -n "s/.*TOOL_IMAGE *= \"\${params.TOOL_IMAGE ?: '\([^']*\)'}\".*/\1/p" Jenkinsfile)
+  [ -n "$pdef" ] && [ "$pdef" = "$edef" ] || fail_if "TOOL_IMAGE parameter default ('$pdef') and env fallback ('$edef') must be the same image"
+  [ "$pdef" != "bparekhuptycs/kspm:helm-ci-tools-1.0" ] || fail_if "TOOL_IMAGE default is 1.0 – it has no kubectl/helm4, every CLUSTER_TESTS build would fail its preflight"
+}
+t "[pr][jenkinsfile] Cluster stage (E1): CLUSTER_TESTS off by default, credential ro, build = lock holder, abort stops container, 45 min, red, baseline archived" \
+  "grep -n 'CLUSTER\\|clusterRun\\|finally' Jenkinsfile" test_jenkinsfile_cluster
 
 # Situation: coverage stage with the gate on (as in Jenkins): first the repo as committed (no gaps), then a new values
 #            key probeKnob that a template reads and no test sets.

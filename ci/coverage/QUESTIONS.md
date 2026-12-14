@@ -31,3 +31,13 @@ Q7 keys (from `check-coverage.sh keys`, 2026-12-07):
 | kubequery | `webhookServerTLS.crt`, `webhookServerTLS.key` | no template reads them – the webhook cert is generated on every render; a customer's own cert is ignored |
 
 (kubequery `nameOverride` does have an effect: it is the CN of the generated webhook certificate.)
+
+## Image tag questions (E1, 2026-12-11)
+
+Found while testing the real published tags (`charts/k8sosquery/tests/image_tags_test.yaml`). These are not
+coverage gaps, so they are NOT in `ci/coverage/exceptions.yaml`. Facts checked on Docker Hub on 2026-12-11.
+
+| # | Chart | What we found | Repro | Question |
+|---|-------|---------------|-------|----------|
+| Q8 | k8sosquery | `uptycs/k8sosquery:latest` is the same image as `5.23.1.31-Uptycs-202611250834` (same digest `sha256:ae6243c4…`), but the chart reads no version from `latest`, so it mounts the nginx CA cert at the OLD path `/etc/osquery` (5.12.2.7 and newer expect `/etc/osquery/cert`), and never adds the Protect sidecar. Proven: the mismatch. NOT proven: whether osquery then fails to reach Uptycs. | `helm template k8sosquery charts/k8sosquery -n uptycs --set daemonset.containers.image_name=uptycs/k8sosquery:latest --show-only templates/daemonset.yaml \| grep -B1 'name: nginxsecret'` -> `mountPath: /etc/osquery` | Is `latest` supported? If yes: should an unversioned tag default to the NEW cert path, or should the chart refuse it with a clear message? |
+| Q9 | k8sosquery | Every build is also published per CPU (`-x86_64`, `-aarch64`, `-ppc64le`, `-s390x`, single-arch); the tag without a suffix is multi-arch. The chart uses one image for every DaemonSet (also node groups) and has no arch guard, so a single-arch tag on a mixed-arch cluster starts pods that fail on the other nodes (`exec format error`). This is an image choice, not a template bug. | `--set daemonset.containers.image_name=uptycs/k8sosquery:5.23.1.31-Uptycs-202611250834-x86_64` on a cluster with arm64 nodes | Should the docs say "use the tag without arch suffix", or should the chart add `nodeSelector kubernetes.io/arch` when the tag has an arch suffix? |

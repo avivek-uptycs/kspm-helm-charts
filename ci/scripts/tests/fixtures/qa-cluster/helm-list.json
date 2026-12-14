@@ -1,0 +1,3 @@
+[{"name":"cilium","namespace":"kube-system","revision":"4","updated":"2026-06-18 11:49:34.88384695 +0000 UTC","status":"deployed","chart":"cilium-1.16.2","app_version":"1.16.2"},
+ {"name":"k8sosquery","namespace":"default","revision":"2","updated":"2026-12-08 11:41:37.302582496 +0000 UTC","status":"deployed","chart":"k8sosquery-1.5.0","app_version":""},
+ {"name":"kubequery","namespace":"default","revision":"3","updated":"2026-12-08 11:43:13.861217346 +0000 UTC","status":"deployed","chart":"kubequery-1.3.5","app_version":""}]

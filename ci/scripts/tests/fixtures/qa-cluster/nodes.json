@@ -1,0 +1,5 @@
+{"kind":"List","items":[
+ {"metadata":{"name":"kube-masternode-qa"},"status":{"nodeInfo":{"kubeletVersion":"v1.30.6","architecture":"amd64"},
+  "conditions":[{"type":"MemoryPressure","status":"False"},{"type":"Ready","status":"True"}]}},
+ {"metadata":{"name":"kube-workernode-qa"},"status":{"nodeInfo":{"kubeletVersion":"v1.30.5","architecture":"amd64"},
+  "conditions":[{"type":"MemoryPressure","status":"False"},{"type":"Ready","status":"True"}]}}]}

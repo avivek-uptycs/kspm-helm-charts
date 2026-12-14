@@ -1,0 +1,13 @@
+{"kind":"List","items":[
+ {"kind":"DaemonSet","metadata":{"namespace":"kube-system","name":"cilium","generation":3,
+   "annotations":{"meta.helm.sh/release-name":"cilium","meta.helm.sh/release-namespace":"kube-system"}},
+  "spec":{"selector":{"matchLabels":{"k8s-app":"cilium"}}},
+  "status":{"desiredNumberScheduled":2,"numberReady":2,"updatedNumberScheduled":2,"numberAvailable":2,"observedGeneration":3}},
+ {"kind":"DaemonSet","metadata":{"namespace":"uptycs","name":"uptycs-osquery","generation":1,
+   "annotations":{"meta.helm.sh/release-name":"k8sosquery","meta.helm.sh/release-namespace":"default"}},
+  "spec":{"selector":{"matchLabels":{"app.kubernetes.io/name":"uptycs-osquery"}}},
+  "status":{"desiredNumberScheduled":2,"numberReady":2,"updatedNumberScheduled":2,"numberAvailable":2,"observedGeneration":1}},
+ {"kind":"Deployment","metadata":{"namespace":"kubequery","name":"kubequery","generation":3,
+   "annotations":{"meta.helm.sh/release-name":"kubequery","meta.helm.sh/release-namespace":"default"}},
+  "spec":{"replicas":1,"selector":{"matchLabels":{"app":"kubequery"}}},
+  "status":{"replicas":1,"readyReplicas":1,"updatedReplicas":1,"availableReplicas":1,"observedGeneration":3}}]}

@@ -80,7 +80,7 @@ test_clean_run() {
     valid_xml "$R/$f.xml"; want_count "$R/$f.xml" failures "<failure" 0
   done
   want_count $R/junit-lint.xml test-cases "<testcase" 3
-  want_count $R/junit-unit-k8sosquery.xml test-cases "<testcase" 271
+  want_count $R/junit-unit-k8sosquery.xml test-cases "<testcase" 288
   want_count $R/junit-unit-kubequery.xml test-cases "<testcase" 167
   want_count $R/junit-snapshots.xml test-cases "<testcase" 15
   want_count $R/junit-schemas.xml test-cases "<testcase" 30
@@ -96,7 +96,7 @@ test_clean_run() {
   want_count $R/junit-mutation.xml test-cases "<testcase" 2
   want_count $R/junit-mutation.xml skipped "<skipped" 0
 }
-t "[junit] clean run -> 9 valid reports, 810 test cases (3 lint, 438 unit, 15 snapshots, 30 schemas, 56 catalog, 105 + 161 coverage, 2 mutation), 0 failures, 58 skipped (17 known bugs + 41 branch exceptions/not measured)" \
+t "[junit] clean run -> 9 valid reports, 827 test cases (3 lint, 455 unit, 15 snapshots, 30 schemas, 56 catalog, 105 + 161 coverage, 2 mutation), 0 failures, 58 skipped (17 known bugs + 41 branch exceptions/not measured)" \
   "ci/scripts/pr-checks.sh all; ls ci-results/junit-*.xml" test_clean_run
 
 # Situation: OpenShift profiles hit known chart Bug 9 in the schema check.
@@ -235,13 +235,13 @@ test_unit_grouping() {
     bad=$(grep -o 'classname="[^"]*"' "$f" | grep -v "^classname=\"unit\.$c\.[^.\"]*\"$" | sort -u)
     [ -z "$bad" ] || fail_if "$f: classnames not in group unit.$c (or with an extra dot): $bad"
   done
-  want_count $R/junit-unit-k8sosquery.xml test-cases "<testcase" 271
+  want_count $R/junit-unit-k8sosquery.xml test-cases "<testcase" 288
   want_count $R/junit-unit-kubequery.xml test-cases "<testcase" 167
   want_in $R/junit-unit-kubequery.xml 'classname="unit.kubequery.NOTES-txt after install"'
   want_in $R/junit-unit-kubequery.xml 'classname="unit.kubequery.Deployment basics"'
   want_in $R/junit-unit-k8sosquery.xml 'classname="unit.k8sosquery.KNOWN BUGS (skipped until fixed)"'
 }
-t "[junit][unit] unit cases grouped as unit.<chart>.<suite> (not '(root)'), NOTES.txt -> NOTES-txt, 271+167 cases kept" \
+t "[junit][unit] unit cases grouped as unit.<chart>.<suite> (not '(root)'), NOTES.txt -> NOTES-txt, 288+167 cases kept" \
   "ci/scripts/pr-checks.sh unit; grep -o 'classname=\"[^\"]*\"' ci-results/junit-unit-*.xml | sort -u" test_unit_grouping
 
 # ============================================== DEVELOPER BRANCH WORDING (C2) ===

@@ -8,6 +8,7 @@ the same result as running the script on a laptop.
 - If the agent itself runs inside a container, the Docker daemon must see the same workspace path
   (the job mounts `$WORKSPACE` into the tool container).
 - Plugins: **Pipeline** and **Git** (plus GitHub Branch Source for step 3).
+- Only for the optional Cluster stage (section 7): network access to the QA cluster API and the Jenkins credential `qa-cluster-kubeconfig`.
 
 ## 2. First run: a plain Pipeline job on our branch
 1. New Item -> name `kspm-helm-charts-pr` -> **Pipeline**.
@@ -104,3 +105,55 @@ The first build downloads Kubernetes schemas (~2-3 min in Schemas); later builds
 | Schemas: `a schema download hung` / `failed downloading schema` | agent cannot reach raw.githubusercontent.com | re-run; check proxy/firewall |
 | Any stage: DNS errors inside the container | Docker DNS on that agent | Build with Parameters, `DOCKER_RUN_ARGS=--network=host` |
 | Lint / Unit / Snapshots / Schemas with `STAGE ...: FAILED` | a real chart problem | the stage output ends with a `Repro:` command to run it locally |
+| Cluster | see section 7c | |
+
+## 7. Cluster tests on the QA cluster (E1)
+Optional stage **Cluster**, only when the build parameter `CLUSTER_TESTS` is ticked (default off – a normal PR build
+never touches a cluster). Today it runs the **read-only smoke check**: API reachable, nodes Ready, our rights, both
+releases (`k8sosquery`, `kubequery` in `default`) deployed and rolled out, and it records a baseline (revisions, history,
+running images + digests) in `ci-results/cluster/baseline.json`. Later steps (E2/E3) add install and upgrade tests.
+
+### 7a. One-time setup (needed once, before the first CLUSTER_TESTS build)
+1. **Account + kubeconfig** (cluster admin, on the QA master node – already done 2026-12-11; repeat only to make a
+   new file): copy `ci/cluster/` to the node, run `./make-kubeconfig.sh`. It creates namespace/ServiceAccount
+   `helm-automation` (cluster-admin, `ci/cluster/access.yaml`), writes `helm-automation-qa.kubeconfig` and proves it works
+   (certificate checked). Running it again keeps the same token (the Jenkins credential stays valid); `--rotate` makes a
+   new token and the old one stops working at once.
+2. **Jenkins credential:** Manage Jenkins -> Credentials -> System -> Global credentials -> **Add Credentials**:
+   Kind **Secret file**, File = the kubeconfig, **ID `qa-cluster-kubeconfig`** (exactly this), Description
+   "QA cluster – helm-automation". Then delete every other copy of the file (node, laptop): it is a cluster-admin key.
+3. **Tool image 1.1 or newer** (has `kubectl` v1.30 and `helm4` v4.3.2 – the QA cluster uses Helm 4). 1.0 has neither:
+   the stage then fails at once with "preflight failed – 'kubectl' not found".
+4. **Network:** the agent (and containers started on it – add `DOCKER_RUN_ARGS=--network=host` if they cannot reach it)
+   must reach `https://192.168.144.170:6443` (agent confirmed 2026-12-11).
+
+### 7b. Run it
+Build with Parameters: tick `CLUSTER_TESTS` (`TOOL_IMAGE` default is 1.1 since E1). The stage runs
+last. A good run ends with `LOCK: released`, the Test Result page has `cluster.lock` (preflight, lock acquired, step
+check, held until the end, released) and `cluster.check` (11 checks) all green, and Build Artifacts has
+`ci-results/cluster/baseline.json`.
+
+**One run at a time:** the cluster has fixed cluster-wide names, so runs take a lock (Kubernetes Lease
+`helm-automation/helm-automation-lock`) – across all Jenkins jobs and laptops. A second run waits up to 30 min, then is
+red ("cluster stayed busy", names who holds it). A run that dies without releasing it leaves a lock that nobody renews;
+after 5 min (`LOCK_LEASE_SECONDS`) the next run takes it over. **Abort** in Jenkins is safe: the job stops the container,
+which releases the lock (or, during a step that changes the cluster, marks it BROKEN – see below).
+
+### 7c. If the Cluster stage is red
+| Message | Meaning | What to do |
+|---|---|---|
+| `Could not find credentials entry with ID 'qa-cluster-kubeconfig'` | credential missing / other ID | 7a step 2 |
+| `preflight failed – 'kubectl' not found` (or `helm4`) | old tool image | `TOOL_IMAGE` = 1.1 or newer |
+| `preflight failed – KUBECONFIG file ... does not exist` | credential not mounted (agent runs in a container whose Docker daemon cannot see the workspace path) | agent admin, see section 1 |
+| `cannot talk to the cluster API` | network / cluster down / token rotated | `curl -k https://192.168.144.170:6443/version` from the agent; new token -> new credential |
+| `the cluster stayed busy` | another run held the lock 30 min | wait, re-run; the message names the holder (build URL) |
+| `the cluster lock is BROKEN` | an earlier run was stopped half-way through a step that changes the cluster | a human checks the cluster (`helm4 history k8sosquery -n default`, `helm4 history kubequery -n default`, `kubectl get pods -A`), repairs it, then clears the lock (below) |
+| `the cluster lock was LOST during the run` | the heartbeat could not renew for 5 min (network) – another run may have used the cluster too | results of this run are not trustworthy; re-run |
+| a `cluster.check` case red | the cluster is not in a good starting state (release failed, pods not ready, …) | the case text says what and gives a Repro command |
+
+Look at or clear the lock by hand (laptop, with the kubeconfig; tool image 1.1):
+```bash
+docker run --rm --network=host -u $(id -u):$(id -g) -v $PWD:/workspace -w /workspace \
+  -v /path/to/qa.kubeconfig:/kc:ro -e KUBECONFIG=/kc bparekhuptycs/kspm:helm-ci-tools-1.1 ci/scripts/cluster-lock.sh status
+# after checking the cluster, free a BROKEN lock:   ... ci/scripts/cluster-lock.sh clear
+```

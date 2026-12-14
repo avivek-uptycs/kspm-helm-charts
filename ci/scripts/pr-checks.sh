@@ -250,7 +250,7 @@ repro() {   # how to run the same stage by hand
     unit)          [ -z "${SPEC_FILE:-}" ] || env="-e SPEC_FILE=$SPEC_FILE " ;;
     mutation)      env="-e MUTATION=${MUTATION:-changed} "; [ -z "${CHART_BRANCH:-}" ] || env+="-e CHART_BRANCH=$CHART_BRANCH " ;;
   esac
-  echo "docker run --rm --network=host -u \$(id -u):\$(id -g) -v \$PWD:/workspace $env""bparekhuptycs/kspm:helm-ci-tools-1.0 ci/scripts/pr-checks.sh $1"
+  echo "docker run --rm --network=host -u \$(id -u):\$(id -g) -v \$PWD:/workspace $env""bparekhuptycs/kspm:helm-ci-tools-1.1 ci/scripts/pr-checks.sh $1"
 }
 
 run_stage() {   # run_stage <stage> – prints and logs, returns the stage result
