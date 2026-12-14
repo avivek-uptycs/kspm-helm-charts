@@ -147,6 +147,34 @@ tests:
       - equal: {path: "metadata.annotations.owner", value: secops}
 
 
+  # Customer: normal install (the ComplianceRule CRD is in the cluster), NSA compliance on.
+  # Bug #13:  rule N032 compliance-rule-automount-service-account-token: its title says the token
+  #           "should be set to false", but the rego flags pods where automountServiceAccountToken is NOT TRUE
+  #           and the reason says "should be set to true". So it flags pods that switched the token off (the safe
+  #           setting) and misses pods that set it to true. The agent replaces the rule with the tenant's text
+  #           (check "not ... == false") seconds later – that text difference is also why every Helm 4 upgrade
+  #           of kubequery stops with a field conflict (bug #12). Seen on the QA cluster 2026-12-14 (E3).
+  # Expect:   the rego flags pods whose token is not false, and the reason does not say "should be set to true".
+  # Repro:    (cluster with the CRD) helm template kubequery charts/kubequery -n kubequery <common> --dry-run=server --show-only templates/compliance_rule_default_config.yaml | grep -B12 -A8 'name: compliance-rule-automount-service-account-token'
+  - it: "[BUG] rule N032 (automount service account token) -> must flag pods whose token is NOT false (title: should be set to false)"
+    skip: {reason: "KNOWN BUG #13: N032 rego checks '== true' (inverted) – remove skip when fixed"}
+    template: templates/compliance_rule_default_config.yaml
+    kubernetesProvider:
+      scheme:
+        "apiextensions.k8s.io/v1/CustomResourceDefinition":
+          gvr: {group: apiextensions.k8s.io, version: v1, resource: customresourcedefinitions}
+          namespaced: false
+      objects:
+        - apiVersion: apiextensions.k8s.io/v1
+          kind: CustomResourceDefinition
+          metadata: {name: compliancerules.compliance.uptycs.io}
+    documentSelector: {path: metadata.name, value: compliance-rule-automount-service-account-token}
+    asserts:
+      - equal: {path: complianceID, value: N032}
+      - matchRegex: {path: spec.rego, pattern: 'not input\.object\.Object\.spec\.automountServiceAccountToken == false'}
+      - notMatchRegex: {path: spec.rego, pattern: 'automountServiceAccountToken == true'}
+      - notMatchRegex: {path: reason, pattern: 'should be set to true'}
+
   # ---- Bug #11 (3 tests). values.yaml says commonLabels/commonAnnotations go on "all created Kubernetes resources",
   # but PR #48 never changed validating-webhooks.yaml or the Gatekeeper CRD template: the Secret webhook-server-tls
   # (every install), both ValidatingWebhookConfigurations and the ConstraintTemplate CRD get none. Policy tools

@@ -604,10 +604,12 @@ t "[pr][jenkinsfile] COVERAGE_GATE parameter (default on) passed to the containe
 #            disableConcurrentBuilds (the lock serialises cluster use – render-only builds must not queue).
 test_jenkinsfile_cluster() {
   grep -q "booleanParam(name: 'CLUSTER_TESTS', defaultValue: false," Jenkinsfile || fail_if "no CLUSTER_TESTS boolean parameter with default false"
-  grep -A1 "stage('Cluster')" Jenkinsfile | grep -qF "when { expression { return params.CLUSTER_TESTS == true } }" \
-    || fail_if "Cluster stage must run only when CLUSTER_TESTS is ticked (missing param = off)"
-  local steps; steps=$(grep -o "clusterRun('[a-z ]*')" Jenkinsfile | sed "s/clusterRun('\(.*\)')/\1/")
-  [ -n "$steps" ] || fail_if "Cluster stage does not call clusterRun('<steps>')"
+  grep -A1 "stage('Cluster')" Jenkinsfile | grep -qF "when { expression { return params.CLUSTER_TESTS == true || params.UPGRADE_TESTS == true } }" \
+    || fail_if "Cluster stage must run only when CLUSTER_TESTS (or UPGRADE_TESTS) is ticked (missing param = off)"
+  local cstage; cstage=$(sed -n "/stage('Cluster')/,/^    }/p" Jenkinsfile)
+  grep -qF "clusterRun(steps, " <<<"$cstage" || fail_if "Cluster stage does not call clusterRun(steps, <minutes>)"
+  local steps; steps=$(grep -oE "steps = '[a-z ]+'" <<<"$cstage" | sed "s/steps = '\(.*\)'/\1/")
+  [ -n "$steps" ] || fail_if "Cluster stage sets no steps ('check' ...)"
   local known; known=$(sed -n 's/.*for s in "\$@"; do case \$s in \([a-z|]*\)) ;; \*).*/\1/p' ci/scripts/cluster-run.sh | tr '|' ' ')
   for st in $steps; do [[ " $known " == *" $st "* ]] || fail_if "clusterRun step '$st' is not a cluster-run.sh step ($known)"; done
   grep -qF "file(credentialsId: 'qa-cluster-kubeconfig', variable: 'CLUSTER_KUBECONFIG')" Jenkinsfile || fail_if "kubeconfig must come from the Secret-file credential qa-cluster-kubeconfig"
@@ -620,7 +622,9 @@ test_jenkinsfile_cluster() {
   grep -qF 'ci/scripts/cluster-run.sh ${steps}' Jenkinsfile || fail_if "the container must run ci/scripts/cluster-run.sh <steps>"
   grep -A3 "} finally {" Jenkinsfile | grep -q 'docker inspect "\$CLUSTER_CONTAINER"' || fail_if "finally block must check whether the container still runs"
   grep -A6 "} finally {" Jenkinsfile | grep -qF 'docker stop -t 90 "$CLUSTER_CONTAINER"' || fail_if "finally block must stop the container (TERM, 90 s grace) – else an abort leaves the lock held"
-  sed -n '/^def clusterRun/,/^}/p' Jenkinsfile | sed -n '/try {/,/} finally {/p' | grep -q "timeout(time: 45, unit: 'MINUTES')" || fail_if "cluster step needs a 45-min limit (30 min lock wait + steps) inside the try"
+  grep -qF "def clusterRun(String steps, int minutes = 45) {" Jenkinsfile || fail_if "clusterRun must default to a 45-min limit (30 min lock wait + check)"
+  sed -n '/^def clusterRun/,/^}/p' Jenkinsfile | sed -n '/try {/,/} finally {/p' | grep -q "timeout(time: minutes, unit: 'MINUTES')" || fail_if "cluster step needs its time limit inside the try"
+  grep -qF "clusterRun(steps, steps.contains('upgrade') ? 90 : 45)" <<<"$cstage" || fail_if "Cluster stage: 45 min for the check, 90 min with the upgrade (30 lock + ~25 per release worst case)"
   sed -n '/^def clusterRun/,/^}/p' Jenkinsfile | grep -q "catchError(buildResult: 'FAILURE', stageResult: 'FAILURE')" \
     || fail_if "Cluster stage must be red (FAILURE) on failure and let the build finish (catchError)"
   grep -q "ci-results/cluster/\*\*" Jenkinsfile || fail_if "ci-results/cluster/** (baseline.json) not archived"
@@ -632,6 +636,26 @@ test_jenkinsfile_cluster() {
 }
 t "[pr][jenkinsfile] Cluster stage (E1): CLUSTER_TESTS off by default, credential ro, build = lock holder, abort stops container, 45 min, red, baseline archived" \
   "grep -n 'CLUSTER\\|clusterRun\\|finally' Jenkinsfile" test_jenkinsfile_cluster
+
+# Situation: E3 – QA ticks UPGRADE_TESTS to upgrade the QA cluster's releases to this build's charts and roll back.
+# Expect:    off by default; the Cluster stage runs for it (the read-only check must run first, so 'check upgrade' in
+#            that order); upgrade added ONLY when nothing is red yet (a chart that failed lint/unit/fresh install is not
+#            put on the shared cluster – the build says why); 90 min; every helm/kubectl call stays in the scripts.
+test_jenkinsfile_upgrade() {
+  grep -q "booleanParam(name: 'UPGRADE_TESTS', defaultValue: false," Jenkinsfile || fail_if "no UPGRADE_TESTS boolean parameter with default false"
+  local cstage; cstage=$(sed -n "/stage('Cluster')/,/^    }/p" Jenkinsfile)
+  grep -qF "params.UPGRADE_TESTS == true } }" <<<"$cstage" || fail_if "Cluster stage must also run when only UPGRADE_TESTS is ticked"
+  grep -qF "String steps = 'check'" <<<"$cstage" || fail_if "the read-only check must always be the first step"
+  grep -qF "steps = 'check upgrade'" <<<"$cstage" || fail_if "with UPGRADE_TESTS the steps must be 'check upgrade' (check first)"
+  awk 'index($0, "currentBuild.currentResult == '"'"'FAILURE'"'"'") {f=1} f && index($0, "} else {") {e=1}
+       e && index($0, "steps = '"'"'check upgrade'"'"'") {print "ok"; exit}' <<<"$cstage" | grep -q ok \
+    || fail_if "upgrade must be added only in the else branch of 'currentBuild.currentResult == FAILURE'"
+  grep -qF "UPGRADE_TESTS: SKIPPED – an earlier stage is red" <<<"$cstage" || fail_if "the build must say why the upgrade was skipped"
+  ! grep -qE "helm4? (upgrade|rollback)|kubectl " <<<"$cstage" || fail_if "no helm/kubectl in the Jenkinsfile – the scripts do it (tested, same on a laptop)"
+  grep -q 'upgrade) ;;\|check|upgrade)' ci/scripts/cluster-run.sh || fail_if "cluster-run.sh does not know the step 'upgrade'"
+}
+t "[pr][jenkinsfile] Upgrade tests (E3): UPGRADE_TESTS off by default, runs the Cluster stage as 'check upgrade', skipped when a stage is already red, 90 min, no helm in the Jenkinsfile" \
+  "grep -n 'UPGRADE_TESTS\\|check upgrade' Jenkinsfile" test_jenkinsfile_upgrade
 
 # Situation: E2 – QA ticks FRESH_INSTALL_TESTS to install both charts on brand-new throwaway kind clusters on the agent.
 # Expect:    off by default; Kubernetes versions as a choice with 1.30 (= QA cluster) first; the stage runs

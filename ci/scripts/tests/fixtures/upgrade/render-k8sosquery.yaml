@@ -1,0 +1,16 @@
+---
+# Source: k8sosquery/templates/configmap.yaml
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: uptycs-config
+  namespace: uptycs
+data:
+  flags: "--enroll_secret=SECRET-IN-RENDER-must-not-be-shown"
+---
+# Source: k8sosquery/templates/daemonset.yaml
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: uptycs-osquery
+  namespace: uptycs

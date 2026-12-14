@@ -13,7 +13,10 @@
 #   half-changed, so the lock is marked BROKEN instead of released – no run starts until a human checked the cluster.
 #
 # Usage (inside the CI tool image, KUBECONFIG set):   LOCK_HOLDER=<who> ci/scripts/cluster-run.sh <step>...
-#   steps: check   ci/scripts/cluster-check.sh – read-only smoke check + baseline (E1)
+#   steps: check     ci/scripts/cluster-check.sh – read-only smoke check + baseline (E1)
+#          upgrade   ci/scripts/cluster-upgrade.sh – upgrade the installed releases to the workspace charts, check,
+#                    always roll back (E3). Runs only if every earlier step passed. If it ends with exit 4 (a release
+#                    is NOT back at its baseline) the lock is marked BROKEN and the remaining steps do not run.
 #
 # Environment: LOCK_HOLDER (required, unique per run, e.g. jenkins:helm-pr-checks#123), LOCK_INFO (e.g. build URL),
 #   all LOCK_* of cluster-lock.sh, RESULTS_DIR (ci-results). Report: $RESULTS_DIR/junit-cluster-lock.xml
@@ -26,6 +29,7 @@ set -uo pipefail
 DIR=$(cd "$(dirname "$0")" && pwd)
 LOCK=${CLUSTER_LOCK:-$DIR/cluster-lock.sh}        # tests replace these with stand-ins
 CHECK=${CLUSTER_CHECK:-$DIR/cluster-check.sh}
+UPGRADE=${CLUSTER_UPGRADE:-$DIR/cluster-upgrade.sh}
 RESULTS_DIR=${RESULTS_DIR:-ci-results}
 READ_ONLY_STEPS=${CLUSTER_READ_ONLY_STEPS-" check "}   # tests set "" to test the BROKEN-on-abort path
 CLASS=cluster.lock
@@ -34,7 +38,7 @@ CLASS=cluster.lock
 usage() { sed -n '/^# Usage/,/^# Environment/p' "$0" | sed '$d; s/^# \{0,1\}//' >&2; exit 2; }
 
 [ $# -gt 0 ] || usage
-for s in "$@"; do case $s in check) ;; *) echo "ERROR: unknown step '$s'" >&2; usage ;; esac; done
+for s in "$@"; do case $s in check|upgrade) ;; *) echo "ERROR: unknown step '$s'" >&2; usage ;; esac; done
 [ -n "${LOCK_HOLDER:-}" ] || { echo "ERROR: LOCK_HOLDER is not set (who is running, e.g. jenkins:<job>#<build>)" >&2; exit 2; }
 
 mkdir -p "$RESULTS_DIR"
@@ -170,13 +174,35 @@ for s in "$@"; do
   if [ -f "$LOCK_LOST_FILE" ]; then   # going on could change the cluster under another run
     junit_skip "$CLASS" "step $s" "the cluster lock was lost – the step did not run"; continue
   fi
+  if [ "$BROKEN" = 1 ]; then
+    junit_skip "$CLASS" "step $s" "an earlier step left the cluster changed (lock BROKEN) – the step did not run"; continue
+  fi
+  if [ "$s" = upgrade ] && [ "$RC" != 0 ]; then   # never change a cluster whose state is not known to be good
+    junit_skip "$CLASS" "step $s" "an earlier step failed – the cluster is not in a known-good state, nothing was upgraded"
+    echo "== step $s: SKIPPED – an earlier step failed, nothing is upgraded"; continue
+  fi
   echo "== step $s"
   STEP=$s
-  case $s in check) run "$CHECK"; src=$? ;; esac
+  case $s in check) run "$CHECK"; src=$? ;; upgrade) run "$UPGRADE"; src=$? ;; esac
   STEP=""
   if [ "$src" = 0 ]; then junit_pass "$CLASS" "step $s"
   else junit_fail "$CLASS" "step $s" "step '$s' failed (exit $src) – its own report (junit-cluster-$s.xml) has the details" ""; fi
   worst "$src"
+  # exit 4 from a step that changes the cluster = it says the cluster is NOT back where it was: keep everyone out
+  if [ "$src" = 4 ] && [[ "$READ_ONLY_STEPS" != *" $s "* ]]; then
+    echo "ERROR: step '$s' left the cluster changed – marking the lock BROKEN (a human must check the cluster)" >&2
+    stop_heartbeat
+    "$LOCK" broken "step '$s' left the cluster changed (${LOCK_INFO:-$LOCK_HOLDER}) – check the cluster, then: cluster-lock.sh clear"; brc=$?
+    if [ "$brc" = 0 ]; then
+      junit_fail "$CLASS" "lock: marked BROKEN" "step '$s' left the cluster changed – lock marked BROKEN, no run starts until a human checked the cluster" \
+        "See the step's report (junit-cluster-$s.xml) for what is not back. Then: ci/scripts/cluster-lock.sh clear"
+    else
+      junit_fail "$CLASS" "lock: marked BROKEN" "step '$s' left the cluster changed, and marking the lock BROKEN FAILED (exit $brc)" \
+"The lock stays held without heartbeat: after LOCK_LEASE_SECONDS another run may take it over and test a changed cluster.
+Check the cluster NOW, e.g. ci/scripts/cluster-lock.sh status"
+    fi
+    BROKEN=1
+  fi
 done
 
 # 4./5.

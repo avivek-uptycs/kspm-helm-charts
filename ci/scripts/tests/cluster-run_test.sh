@@ -51,14 +51,21 @@ D=$STUB; echo "check started" >> "$D/lock.log"
 if [ -f "$D/check-loses" ]; then touch "$D/lose"; for i in $(seq 50); do [ -f "$LOCK_LOST_FILE" ] && break; sleep 0.1; done; fi
 echo "check done" >> "$D/lock.log"; exit "$(cat "$D/check-rc" 2>/dev/null || echo 0)"
 EOF
-  chmod +x "$W/lock" "$W/check"
+  # Upgrade stand-in (E3): logs, can hang (upgrade-hang), exit code from upgrade-rc
+  cat > "$W/upgrade" <<'EOF'
+#!/usr/bin/env bash
+D=$STUB; echo "upgrade started" >> "$D/lock.log"
+[ -f "$D/upgrade-hang" ] && exec sleep 60
+echo "upgrade done" >> "$D/lock.log"; exit "$(cat "$D/upgrade-rc" 2>/dev/null || echo 0)"
+EOF
+  chmod +x "$W/lock" "$W/check" "$W/upgrade"
 }
 
 # ---------------------------------------------------------------- helpers ---
 new_world() {
   W="$TMPROOT/w-$RANDOM$RANDOM"; mkdir -p "$W/res"
   write_stubs
-  export STUB=$W CLUSTER_LOCK="$W/lock" CLUSTER_CHECK="$W/check" RESULTS_DIR="$W/res" LOCK_HOLDER=run-A
+  export STUB=$W CLUSTER_LOCK="$W/lock" CLUSTER_CHECK="$W/check" CLUSTER_UPGRADE="$W/upgrade" RESULTS_DIR="$W/res" LOCK_HOLDER=run-A
   # preflight: stand-in tool list (the stand-ins need no kubectl/helm4) and a kubeconfig file that exists
   export CLUSTER_TOOLS="bash jq" KUBECONFIG="$W/kubeconfig"; echo "apiVersion: v1" > "$KUBECONFIG"
   unset CLUSTER_READ_ONLY_STEPS LOCK_INFO KUBECTL HELM4 HELM3
@@ -92,7 +99,7 @@ want_no_log()  { ! grep -qF -- "$1" <<<"$(log)" || ERR+="  - lock/check calls mu
 # lock was just taken and lasts LOCK_LEASE_SECONDS), so it is left out of the order and checked with want_log heartbeat
 want_order()   { local got; got=$(grep -vE '^(heartbeat|heartbeat-stopped|status)$' <<<"$(log)" | paste -sd'|'); [ "$got" = "$1" ] || ERR+="  - calls in order: expected '$1', got '$got'"$'\n'; }
 want_case()    { local s; s=$(case_state "$1"); [ "$s" = "$2" ] || ERR+="  - JUnit case '$1': expected $2, got $s"$'\n'; }
-want_no_procs() { sleep 0.3; local left; left=$(pgrep -fa "$W/(lock|check)" || true); [ -z "$left" ] || ERR+="  - processes left running: $(echo $left)"$'\n'; }
+want_no_procs() { sleep 0.3; local left; left=$(pgrep -fa "$W/(lock|check|upgrade)" || true); [ -z "$left" ] || ERR+="  - processes left running: $(echo $left)"$'\n'; }
 fail_if()      { ERR+="  - $1"$'\n'; }
 
 t() {
@@ -234,16 +241,85 @@ test_abort_broken_fails() {
 t "[abort] Abort during a changing step AND marking BROKEN fails -> lock kept (not released), JUnit says check the cluster NOW, exit 4" \
   "-" test_abort_broken_fails
 
+# ================================================================== UPGRADE ===
+# E3: step "upgrade" (ci/scripts/cluster-upgrade.sh) changes the cluster and always rolls back. Its exit 4 means
+# "a release is NOT back at its baseline" – then nobody may use the cluster until a human checked it.
+
+test_upgrade_ok() {
+  crun check upgrade; want_rc 0
+  want_order "acquire|check started|check done|upgrade started|upgrade done|release"
+  want_case "step check" pass; want_case "step upgrade" pass; want_case "lock: released" pass
+  want_no_log broken; want_no_procs
+}
+t "[upgrade] check passes, upgrade passes -> check, then upgrade, then release; exit 0" \
+  "LOCK_HOLDER=me ci/scripts/cluster-run.sh check upgrade" test_upgrade_ok
+
+test_upgrade_after_failed_check() {
+  echo 1 > "$W/check-rc"; crun check upgrade; want_rc 1
+  want_no_log "upgrade started"; want_case "step upgrade" skip
+  grep -q "an earlier step failed – the cluster is not in a known-good state" "$(J)" || fail_if "JUnit must say why the upgrade was skipped"
+  want_text "step upgrade: SKIPPED"; want_case "lock: released" pass; want_no_procs
+}
+t "[upgrade] check FAILS -> upgrade NOT started (skipped with the reason: cluster not known-good), lock released, exit 1" \
+  "LOCK_HOLDER=me ci/scripts/cluster-run.sh check upgrade   (with a release not healthy)" test_upgrade_after_failed_check
+
+test_upgrade_api_down() {
+  echo 3 > "$W/check-rc"; crun check upgrade; want_rc 3; want_no_log "upgrade started"; want_case "step upgrade" skip
+}
+t "[upgrade] check cannot reach the API (exit 3) -> upgrade not started, exit 3" "-" test_upgrade_api_down
+
+test_upgrade_fails_back() {
+  echo 1 > "$W/upgrade-rc"; crun check upgrade check; want_rc 1
+  want_order "acquire|check started|check done|upgrade started|upgrade done|check started|check done|release"
+  want_case "step upgrade" fail; want_no_log broken; want_case "lock: released" pass
+}
+t "[upgrade] upgrade fails but everything is back (exit 1) -> lock RELEASED (not broken), later steps still run, exit 1" \
+  "-" test_upgrade_fails_back
+
+test_upgrade_not_back() {
+  echo 4 > "$W/upgrade-rc"; crun check upgrade check; want_rc 4
+  grep -q "^broken step 'upgrade' left the cluster changed" <<<"$(log)" || fail_if "lock must be marked BROKEN with the reason"
+  want_no_log release; want_log heartbeat-stopped
+  [ "$(grep -c '^check started$' <<<"$(log)")" = 1 ] || fail_if "the step after a BROKEN cluster must not run"
+  want_case "step upgrade" fail; want_case "lock: marked BROKEN" fail; want_case "lock: released" missing
+  grep -q "the step did not run" "$(J)" || fail_if "the skipped later step must say why"
+  want_text "marking the lock BROKEN"; want_no_procs
+}
+t "[upgrade] upgrade ends with exit 4 (a release NOT back at its baseline) -> heartbeat stopped, lock marked BROKEN with reason, NOT released, later steps skipped, exit 4" \
+  "-" test_upgrade_not_back
+
+test_upgrade_not_back_broken_fails() {
+  echo 4 > "$W/upgrade-rc"; echo 3 > "$W/broken-rc"; crun upgrade; want_rc 4
+  grep -q "marking the lock BROKEN FAILED" "$(J)" || fail_if "JUnit must say marking BROKEN failed and the cluster must be checked now"
+  want_no_log release
+}
+t "[upgrade] exit 4 AND marking BROKEN fails -> lock kept (not released), JUnit says check the cluster NOW, exit 4" "-" test_upgrade_not_back_broken_fails
+
+test_upgrade_exit4_read_only() {
+  echo 4 > "$W/check-rc"; crun check; want_rc 4; want_no_log broken; want_log release
+}
+t "[upgrade][edge] exit 4 from the READ-ONLY check (not a cluster change) -> no BROKEN, lock released" "-" test_upgrade_exit4_read_only
+
+test_abort_upgrade() {
+  touch "$W/upgrade-hang"; crun_bg check upgrade; abort_when "upgrade started"
+  [ "$RC" = 4 ] || fail_if "exit code: expected 4, got $RC"
+  [ "$TOOK" -le 3 ] || fail_if "abort took $TOOK s – must be handled at once"
+  grep -q "^broken run aborted during step 'upgrade'" <<<"$(log)" || fail_if "abort during the upgrade must mark the lock BROKEN"
+  want_no_log release; want_no_procs
+}
+t "[upgrade][abort] Jenkins Abort during the upgrade (default read-only list) -> lock marked BROKEN within 3 s, NOT released, exit 4" \
+  "press Abort during 'step upgrade'" test_abort_upgrade
+
 # ==================================================================== USAGE ===
 
 test_usage() {
   crun; want_rc 2
-  crun upgrade; want_rc 2; want_text "unknown step 'upgrade'"
+  crun install; want_rc 2; want_text "unknown step 'install'"
   crun check nope; want_rc 2
   LOCK_HOLDER= crun check; want_rc 2; want_text "LOCK_HOLDER is not set"
   [ -z "$(log)" ] || fail_if "a usage error must not touch the lock"
 }
-t "[usage] no step / unknown step / no LOCK_HOLDER -> exit 2, lock never touched" "ci/scripts/cluster-run.sh upgrade" test_usage
+t "[usage] no step / unknown step / no LOCK_HOLDER -> exit 2, lock never touched" "ci/scripts/cluster-run.sh install" test_usage
 
 # ================================================================ PREFLIGHT ===
 # Before the lock is touched: tools (old tool image 1.0 has no kubectl/helm4) and kubeconfig (Jenkins credential).

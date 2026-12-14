@@ -544,10 +544,12 @@ features:
     tests:
       - {file: compliance_rules_test.yaml, match: "[compliance]"}
       - {file: compliance_rules_test.yaml, match: "resnotpresentcheck"}
+      - {file: known_bugs_test.yaml, match: "N032"}
     profiles: []
     gaps:
-      - "Unit tests fake the CRD with kubernetesProvider; a real install (helm installs crds/ first, then lookup finds it) needs a cluster (Phase E)"
-      - "CRDs in crds/ are not part of helm template output, so snapshots and schema checks skip them"
+      - "Bug #13: rule N032 (automount service account token) checks the inverted value (skipped test in known_bugs_test.yaml); real install with CRDs + 19 rules is checked by fresh-install.sh (E2)"
+      - "Bug #12: Helm 4 upgrade conflicts with the agent's own rule text (proven on the QA cluster; reported by cluster-upgrade.sh as a known bug)"
+      - "CRDs in crds/ are not part of helm template output, so snapshots and schema checks skip them (helm upgrade never updates them either: cluster-upgrade.sh warns when a chart changes one)"
       - "Bug #10: rules ignore commonLabels/commonAnnotations (skipped test in known_bugs_test.yaml)"
 
   - id: kubequery.openshift

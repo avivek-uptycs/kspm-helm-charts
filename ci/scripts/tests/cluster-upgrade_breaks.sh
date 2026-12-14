@@ -1,0 +1,108 @@
+#!/usr/bin/env bash
+# =============================================================================
+# Proves the cluster-upgrade tests can FAIL: breaks ci/scripts/cluster-upgrade.sh on purpose, one break at a time (in a
+# copy – the real script is never touched), and runs the tests that must notice it. Every break must be CAUGHT.
+# A break that is NOT caught means a test is missing or too weak.
+#
+# Run (from the repo root, ~3 min):
+#   docker run --rm -u $(id -u):$(id -g) -v $PWD:/workspace -w /workspace <tool image 1.1> ci/scripts/tests/cluster-upgrade_breaks.sh
+# =============================================================================
+set -uo pipefail
+SCRIPT=ci/scripts/cluster-upgrade.sh; TESTS=ci/scripts/tests/cluster-upgrade_test.sh; VAR=UPGRADE_SCRIPT
+[ -f "$SCRIPT" ] || { echo "ERROR: run from the repo root" >&2; exit 2; }
+TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
+CAUGHT=0; MISSED=0; MISSED_LIST=()
+
+# brk <what it breaks, in words> <tests to run (name part)> <exact old text> <new text>
+# The old text must occur exactly once in the script (plain text, no regex).
+brk() {
+  local what=$1 filter=$2 copy="$TMP/$(basename "$SCRIPT")"
+  mkdir -p "$TMP/lib"; cp ci/scripts/lib/junit.sh "$TMP/lib/"; cp ci/scripts/cluster-check.sh "$TMP/"   # the copy runs the real check
+  local src old=$3 new=$4 rest n=0; src=$(<"$SCRIPT"); rest=$src
+  while [[ "$rest" == *"$old"* ]]; do n=$((n + 1)); rest=${rest#*"$old"}; done
+  if [ "$n" != 1 ]; then
+    echo "ERROR   break text found $n times (must be exactly 1): $what"; MISSED=$((MISSED + 1)); MISSED_LIST+=("$what (text found $n times)"); return
+  fi
+  shopt -u patsub_replacement 2>/dev/null   # bash 5.2: "&" in the new text must stay "&"
+  printf '%s\n' "${src/"$old"/"$new"}" > "$copy"
+  chmod +x "$copy"
+  env "$VAR=$copy" timeout 300 "$TESTS" "$filter" > "$TMP/out" 2>&1; local rc=$?
+  [ "$rc" != 124 ] && [ "$rc" != 143 ] || { echo "CAUGHT  $what   by: tests did not finish within 300 s (script hangs)"; CAUGHT=$((CAUGHT + 1)); return; }
+  if ! grep -qE '^(PASS|FAIL)  ' "$TMP/out"; then
+    echo "ERROR   no test matches '$filter' – fix the filter: $what"; MISSED=$((MISSED + 1)); MISSED_LIST+=("$what (no test ran)"); return
+  fi
+  if [ "$rc" = 0 ]; then echo "MISSED  $what   (tests '$filter' all passed)"; MISSED=$((MISSED + 1)); MISSED_LIST+=("$what")
+  else echo "CAUGHT  $what   by: $(grep '^FAIL' "$TMP/out" | head -2 | sed 's/^FAIL  //' | cut -c1-90 | paste -sd '|' -)"; CAUGHT=$((CAUGHT + 1)); fi
+}
+
+# ---- usage
+brk "arguments silently ignored" "[usage]" '[ $# -eq 0 ] || usage' 'true'
+brk "malformed UPGRADE_RELEASES accepted" "[usage]" \
+    '    || { echo "ERROR: UPGRADE_RELEASES entry '"'"'$r'"'"' is not <namespace>/<release>" >&2; exit 2; }' '    || true'
+brk "UPGRADE_TIMEOUT=0 accepted" "[usage]" 'for v in TIMEOUT WAIT CALL_TIMEOUT; do' 'for v in WAIT CALL_TIMEOUT; do'
+# ---- baseline
+brk "unhealthy release upgraded anyway" "kubequery pod not ready before" \
+    $'Repro: CHECK_RELEASES=$r ci/scripts/cluster-check.sh"\n    worst 1; continue' $'Repro: CHECK_RELEASES=$r ci/scripts/cluster-check.sh"\n    worst 1'
+brk "API unreachable is not exit 3" "API unreachable" '    worst 3; later=0' '    worst 1; later=0'
+brk "chart folder with another chart upgraded anyway" "another chart than the release runs" \
+    'if [ "${bchart%-*}" != "${target%-*}" ]; then' 'if false; then'
+brk "missing chart folder goes on" "chart folder missing" '    worst 2; continue' '    worst 2'
+# ---- render + secrets
+brk "render failure still upgrades" "does not render" '    worst 1; out=""; continue' '    worst 1; out=""'
+brk "dry-run without --hide-secret (Secrets printed)" "[normal][safety] flags" \
+    '          --dry-run=server --hide-secret 2>"$TMP/err"); hrc=$?' '          --dry-run=server 2>"$TMP/err"); hrc=$?'
+brk "values not reused (customer's values and secrets lost)" "[normal] healthy" \
+    '--reset-then-reuse-values --wait \' '--wait \'
+brk "error text not redacted" "does not render" 'redact() { sed -E '"'"'s#[A-Za-z0-9+/]{40,}={0,2}#<redacted>#g'"'"'; }' 'redact() { cat; }'
+brk "helm's normal output (NOTES, release info) shown" "Secrets: helm stdout" \
+    '      --timeout "${TIMEOUT}s" "${FORCE[@]}" >/dev/null 2>"$TMP/err"; urc=$?' '      --timeout "${TIMEOUT}s" "${FORCE[@]}" 2>"$TMP/err"; urc=$?'
+brk "text after NOTES: read as objects" "chart without ComplianceRules" \
+    '    /^NOTES:/    { if (m) flush(); m = 0 }' '    /^NOTES:/    { next }'
+brk "inner checks write their own JUnit (duplicate cluster.check cases)" "[normal] evidence" \
+    'JUNIT_FILE=/dev/null BASELINE_FILE' 'BASELINE_FILE'
+# ---- bug #12
+brk "conflicts counted as no conflict" "agent re-applied N032" \
+    "      if grep -q 'Apply failed with .* conflict' <<<\"\$ao\"; then" "      if false; then"
+brk "conflict found but upgrade without --force-conflicts" "agent re-applied N032" '      FORCE=(--force-conflicts)' '      :'
+brk "--force-conflicts always (hides bug #12 when it is fixed)" "[normal][safety] flags" '  FORCE=()' '  FORCE=(--force-conflicts)'
+brk "server dry-run errors ignored" "not a conflict" '    if [ -n "$errors" ]; then' '    if false; then'
+# ---- CRDs
+brk "CRD difference not reported" "crds/ file differs" '    elif [ -n "$diffs" ]; then' '    elif false; then'
+brk "CRD difference made red (a warning only)" "crds/ file differs" \
+    '      skip "$T_CRD" "WARNING:' '      worst 1; skip "$T_CRD" "WARNING:'
+brk "CRD compare errors ignored" "kubectl diff errors" '    if [ -n "$derr" ]; then' '    if false; then'
+# ---- upgrade + after
+brk "no --wait on the upgrade" "[normal] healthy" '--reset-then-reuse-values --wait \' '--reset-then-reuse-values \'
+brk "after-upgrade check not repeated (slow rollouts red)" "rollout still in progress" \
+    '    [ "$(date +%s)" -ge "$end" ] && return 1' '    return 1'
+brk "image change after the upgrade not noticed" "changed the image" '      [ -z "$gone" ] || probs+=' '      true || probs+='
+brk "no new revision after the upgrade not noticed" "no new revision exists" \
+    '      [ "$ach" = "$target" ] && [ "$ast" = deployed ] && [ "$ar" -gt "$B" ] 2>/dev/null \' '      true \'
+brk "unhealthy after the upgrade not noticed" "pods crash after the upgrade" \
+    $'    if [ "$hrc" != 0 ]; then\n      probs+="not healthy within $WAIT s after the upgrade:' $'    if false; then\n      probs+="not healthy within $WAIT s after the upgrade:'
+# ---- rollback + back
+brk "no rollback after a failed upgrade" "helm4 upgrade fails" \
+    '  run timeout "$((TIMEOUT + 120))" "$HELM4" rollback "$name" "$B"' '  [ "$urc" = 0 ] && run timeout "$((TIMEOUT + 120))" "$HELM4" rollback "$name" "$B"'
+brk "rollback to the wrong revision" "[normal] healthy" \
+    '"$HELM4" rollback "$name" "$B" -n "$ns"' '"$HELM4" rollback "$name" "$((B + 1))" -n "$ns"'
+brk "rollback without --force-conflicts (fails on bug #12)" "[normal] healthy" \
+    '--wait --timeout "${TIMEOUT}s" --force-conflicts \' '--wait --timeout "${TIMEOUT}s" \'
+brk "failed rollback is not exit 4 (lock would be released)" "rollback fails" \
+    $'Baseline: $BEFORE"\n    skip "$T back at the baseline after the rollback" "the rollback failed"\n    worst 4' \
+    $'Baseline: $BEFORE"\n    skip "$T back at the baseline after the rollback" "the rollback failed"\n    worst 1'
+brk "next release touched after a failed rollback" "rollback fails" \
+    $'"the rollback failed"\n    worst 4; STOP=$r; continue' $'"the rollback failed"\n    worst 4; continue'
+brk "digest after rollback not compared" "another digest after the rollback" \
+    '    if [ "$(images "$BEFORE" full)" != "$(images "$CJSON" full)" ]; then' '    if [ "$(images "$BEFORE" tag)" != "$(images "$CJSON" tag)" ]; then'
+brk "chart after rollback not compared" "shows another chart" \
+    '    [ "$bch" = "$bchart" ] && [ "$bst" = deployed ]' '    [ "$bst" = deployed ]'
+brk "unhealthy after rollback is not exit 4" "pods not healthy after the rollback" \
+    $'Repro: helm4 history $name -n $ns; CHECK_RELEASES=$r ci/scripts/cluster-check.sh"\n    worst 4; STOP=$r; continue' \
+    $'Repro: helm4 history $name -n $ns; CHECK_RELEASES=$r ci/scripts/cluster-check.sh"\n    worst 1; continue'
+# ---- abort
+brk "TERM not handled (Jenkins Abort waits for helm --wait)" "[abort]" 'trap aborted TERM INT HUP' 'trap - TERM'
+brk "helm run in the foreground (abort waits up to 5 min)" "[abort]" \
+    'run() { "$@" & CHILD=$!; wait "$CHILD"; local rc=$?; CHILD=""; return "$rc"; }' 'run() { "$@"; }'
+echo
+echo "Cluster-upgrade breaks: $CAUGHT caught, $MISSED missed, $((CAUGHT + MISSED)) total"
+[ "$MISSED" = 0 ] || { printf '  missed: %s\n' "${MISSED_LIST[@]}"; exit 1; }

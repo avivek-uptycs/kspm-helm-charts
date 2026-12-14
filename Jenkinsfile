@@ -23,6 +23,10 @@
 //                        throwaway kind cluster per Kubernetes version (FRESH_K8S) x Helm 4 and 3, both charts installed
 //                        with fake values, checked, uninstalled, cluster deleted. Never the QA cluster. Needs Docker
 //                        (privileged containers) on the agent; kind is downloaded once (.cache/kind, sha256 checked).
+// UPGRADE_TESTS       -> E3 (default off): in the Cluster stage, after the read-only check: upgrades the releases on the
+//                        QA cluster to the charts of this build (main, or CHART_BRANCH), checks them and ALWAYS rolls back
+//                        (ci/scripts/cluster-upgrade.sh, Helm 4). Skipped when an earlier stage is already red (a broken
+//                        chart is not put on the shared cluster). A release not back at its baseline -> lock BROKEN.
 //
 // Every stage runs ci/scripts/pr-checks.sh <stage> inside the CI tool image, so the result is the
 // same as on a laptop. A failing stage is marked red but the next stages still run, so one build
@@ -57,6 +61,8 @@ pipeline {
            description: 'E2: Kubernetes versions for the Fresh install stage: 1.30 = same as the QA cluster (~8 min); "1.29 1.30 1.33" = release check (~25 min)')
     booleanParam(name: 'CLUSTER_TESTS', defaultValue: false,
            description: 'E1: Cluster stage on the QA cluster (read-only smoke check + baseline, under the cluster lock). Needs TOOL_IMAGE 1.1 or newer and the Jenkins credential qa-cluster-kubeconfig (Secret file). Waits up to 30 min if another run holds the cluster.')
+    booleanParam(name: 'UPGRADE_TESTS', defaultValue: false,
+           description: 'E3: upgrade the releases on the QA cluster to this build\'s charts (main or CHART_BRANCH), check, ALWAYS roll back (Helm 4). Runs in the Cluster stage after the check (ticks CLUSTER_TESTS for you). Skipped if an earlier stage is red. ~5-10 min.')
   }
 
   options {
@@ -144,11 +150,26 @@ pipeline {
       when { expression { return params.FRESH_INSTALL_TESTS == true } }
       steps { freshInstall() }
     }
-    // E1: QA cluster, only when asked (CLUSTER_TESTS). Last, so the render checks above report first. Red when the
-    // preflight fails (old tool image, no credential), the cluster stays busy 30 min, the lock is BROKEN, or a check fails.
+    // E1: QA cluster, only when asked (CLUSTER_TESTS, or UPGRADE_TESTS which needs the check first). Last, so the render
+    // checks above report first. Red when the preflight fails (old tool image, no credential), the cluster stays busy
+    // 30 min, the lock is BROKEN, or a check fails. E3: UPGRADE_TESTS adds step upgrade – but only if nothing is red yet.
     stage('Cluster') {
-      when { expression { return params.CLUSTER_TESTS == true } }
-      steps { clusterRun('check') }
+      when { expression { return params.CLUSTER_TESTS == true || params.UPGRADE_TESTS == true } }
+      steps {
+        script {
+          String steps = 'check'
+          if (params.UPGRADE_TESTS == true) {
+            if (currentBuild.currentResult == 'FAILURE') {
+              echo 'UPGRADE_TESTS: SKIPPED – an earlier stage is red, so this chart is not put on the shared QA cluster. Fix the red stage first; only the read-only check runs.'
+            } else {
+              steps = 'check upgrade'
+            }
+          }
+          // lock wait (up to 30 min) + check; the upgrade adds up to ~25 min per release in the worst case (helm
+          // --timeout 5 min for upgrade and rollback, 5 min each to be healthy again)
+          clusterRun(steps, steps.contains('upgrade') ? 90 : 45)
+        }
+      }
     }
   }
 
@@ -166,7 +187,7 @@ pipeline {
       }
     }
     failure {
-      echo 'PR checks FAILED – open the red stage(s); each ends with "STAGE <name>: FAILED" (or the branch problem) and a Repro command. Spec stage red = fix ci/specs/pr-<N>.yaml (lines marked -). Cluster stage red = Test Result page, cluster.* cases (preflight, lock, checks); ci-results/cluster/baseline.json in Build Artifacts. Fresh install stage red = Test Result page, fresh.* cases (each with the reason and a Repro).'
+      echo 'PR checks FAILED – open the red stage(s); each ends with "STAGE <name>: FAILED" (or the branch problem) and a Repro command. Spec stage red = fix ci/specs/pr-<N>.yaml (lines marked -). Cluster stage red = Test Result page, cluster.* cases (preflight, lock, checks, upgrade); ci-results/cluster/ in Build Artifacts (baseline.json, upgrade-<release>-<phase>.json/.log). Lock BROKEN = a release is not back at its baseline: see JENKINS_SETUP section 9. Fresh install stage red = Test Result page, fresh.* cases (each with the reason and a Repro).'
     }
     unstable {
       echo 'UNSTABLE: draft tests were generated (Generate stage – review and commit them) and/or snapshots differ (chart output of this branch changed – expected for an intended change, review the diff in the Snapshots stage) and/or the feature catalog on helm-automation needs updating (Catalog stage – not the branch\'s fault).'
@@ -197,7 +218,7 @@ def prCheck(String stage, String onFail = 'FAILURE', int minutes = 30) {
 // 90 s): cluster-run.sh then stops the step and releases the lock (or marks it BROKEN if the step changes the cluster).
 // --init: a small init process as PID 1 passes the TERM on to cluster-run.sh. Normal end: the container is already
 // gone (--rm) and nothing is stopped.
-def clusterRun(String steps) {
+def clusterRun(String steps, int minutes = 45) {
   String container = "helm-ci-cluster-${env.BUILD_TAG}".replaceAll('[^A-Za-z0-9_.-]', '-')
   catchError(buildResult: 'FAILURE', stageResult: 'FAILURE') {
     echo "Cluster: kubeconfig from Jenkins credential 'qa-cluster-kubeconfig' (Secret file) – if it is missing, add it as in ci/JENKINS_SETUP.md"
@@ -207,7 +228,7 @@ def clusterRun(String steps) {
                "LOCK_INFO=${env.BUILD_URL ?: ''}"]) {
         try {
           // up to 30 min waiting for the lock (LOCK_WAIT_SECONDS) + the steps
-          timeout(time: 45, unit: 'MINUTES') {
+          timeout(time: minutes, unit: 'MINUTES') {
             sh """
               docker run --rm --init --name "\$CLUSTER_CONTAINER" \$DOCKER_RUN_ARGS -u "\$(id -u):\$(id -g)" \\
                 -v "\$WORKSPACE":/workspace -w /workspace \\

@@ -77,6 +77,19 @@ brk "preflight: no ~/.kube/config check when KUBECONFIG is unset" "KUBECONFIG un
     's/^elif \[ ! -r "\${HOME:-\/}\/.kube\/config" \]; then/elif false; then/'
 brk "preflight failure still takes the lock and runs the steps" "[preflight]" \
     's/^  exit 2$/  :/'
+# ---- E3: step upgrade
+brk "upgrade runs although the check failed (cluster not known-good)" "[upgrade] check FAILS" \
+    's/if \[ "\$s" = upgrade \] \&\& \[ "\$RC" != 0 \]; then/if false; then/'
+brk "upgrade step never started" "[upgrade] check passes" \
+    's/ upgrade) run "\$UPGRADE"; src=\$? ;;//'
+brk "exit 4 (release not back) does not mark the lock BROKEN" "[upgrade] upgrade ends with exit 4" \
+    's/if \[ "\$src" = 4 \] \&\& \[\[/if false \&\& [[/'
+brk "exit 4 of the READ-ONLY check marks the lock BROKEN" "[upgrade][edge]" \
+    's/if \[ "\$src" = 4 \] \&\& \[\[ "\$READ_ONLY_STEPS" != \*" \$s "\* \]\]; then/if [ "$src" = 4 ]; then/'
+brk "steps still run after the lock was marked BROKEN" "[upgrade] upgrade ends with exit 4" \
+    's/  if \[ "\$BROKEN" = 1 \]; then/  if false; then/'
+brk "marking BROKEN failed is reported as success" "exit 4 AND marking BROKEN fails" \
+    's/    if \[ "\$brc" = 0 \]; then$/    if true; then/'
 echo
 echo "Cluster-run breaks: $CAUGHT caught, $MISSED missed, $((CAUGHT + MISSED)) total"
 [ "$MISSED" = 0 ] || { printf '  missed: %s\n' "${MISSED_LIST[@]}"; exit 1; }

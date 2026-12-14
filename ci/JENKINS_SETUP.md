@@ -109,6 +109,7 @@ The first build downloads Kubernetes schemas (~2-3 min in Schemas); later builds
 | Lint / Unit / Snapshots / Schemas with `STAGE ...: FAILED` | a real chart problem | the stage output ends with a `Repro:` command to run it locally |
 | Cluster | see section 7c | |
 | Fresh install | see section 8c | |
+| Cluster, `cluster.upgrade.*` cases | see section 9c | |
 
 ## 7. Cluster tests on the QA cluster (E1)
 Optional stage **Cluster**, only when the build parameter `CLUSTER_TESTS` is ticked (default off – a normal PR build
@@ -202,3 +203,52 @@ Left-over clusters (should not happen, but a killed agent could leave some):
 docker ps -a --filter name=^helm-e2- --format '{{.Names}}'     # list them
 docker rm -f $(docker ps -aq --filter name=^helm-e2-)          # remove them (only when no Fresh install build is running)
 ```
+
+## 9. Upgrade tests on the QA cluster (E3)
+Build parameter `UPGRADE_TESTS` (default off). It runs in the **Cluster** stage, after the read-only check (ticking it
+runs the stage even without `CLUSTER_TESTS`). `ci/scripts/cluster-upgrade.sh` upgrades the releases already on the QA
+cluster (`k8sosquery`, then `kubequery`, both in `default`) to **the charts of this build** – main, or the developer branch
+from `CHART_BRANCH` – checks them, and **always rolls back** to the revision they had before. Helm 4 only (what the QA
+team uses). Values and enrollment secrets stay on the cluster (`--reset-then-reuse-values`); they are never read.
+
+Per release (Test Result page, `cluster.upgrade`): baseline healthy · target chart renders with the release's values ·
+(kubequery) **known bug #12** · (kubequery) CRDs in `crds/` match the cluster · upgrade · healthy after the upgrade ·
+rollback · back at the baseline (same revision chart, same containers, images **and** digests). Evidence per phase in
+Build Artifacts: `ci-results/cluster/upgrade-<release>-<before|after-upgrade|after-rollback>.json` and `.log`.
+
+### 9a. Setup
+Nothing new: the E1 setup (credential `qa-cluster-kubeconfig`, tool image 1.1) is enough.
+
+### 9b. Run it
+Build with Parameters: tick `UPGRADE_TESTS` (and `CHART_BRANCH` to test a developer branch). About 5–10 minutes
+after the check; the agents restart twice (upgrade and rollback) if the branch changes their pods.
+- **Skipped when an earlier stage is red** (lint, unit tests, fresh install, …): a chart that already failed is not put on
+  the shared cluster. The Cluster stage then runs only the check and says `UPGRADE_TESTS: SKIPPED – an earlier stage is red`.
+- **Known bug #12 is yellow, not red**: today rule N032 conflicts (bug #13), so the run upgrades kubequery with
+  `--force-conflicts` and says so. When the chart's rule text is fixed, the case turns green by itself.
+- **Abort is safe but needs a human**: Abort during an upgrade or rollback stops the run within seconds and marks the
+  cluster lock **BROKEN** (the release may be half-changed). Proven on kind 2026-12-14. Recover as in 9d.
+
+### 9c. If a `cluster.upgrade` case is red
+| Case / message | Meaning | What to do |
+|---|---|---|
+| `baseline: healthy before the upgrade` red | the release was already unhealthy – it was **not touched** | look at the release (`helm4 history`, pods); not a problem of the chart under test |
+| `target chart renders` red | the branch does not render for this release – **nothing was changed** | helm's error is in the case text; Repro command included |
+| `known bug #12` red ("not a field conflict") | a ComplianceRule is rejected by the API server | the case text has the server's error |
+| `CRDs in crds/ match the cluster` yellow (WARNING) | the branch changes a CRD: `helm upgrade` never applies `crds/` | tell the developer: customers who upgrade keep the old CRD unless they apply it by hand |
+| `upgrade to <chart>` red | helm upgrade failed (e.g. pods never ready) – the rollback still ran | helm's error is in the case text |
+| `healthy after the upgrade` red | pods not ready in 5 min, wrong revision, or a container now runs another image | case text: which pod/why (e.g. CrashLoopBackOff) or before/now image lines |
+| `rollback ...` red or `back at the baseline ...` red, lock **BROKEN** | a release is **not back** where it was – nothing else was touched | 9d |
+
+### 9d. Lock BROKEN after an upgrade run – bring the cluster back
+1. Read the baseline revision: Build Artifacts `ci-results/cluster/upgrade-<release>-before.json`, field
+   `.releases[0].helm4.revision` (the red case also names it).
+2. On a machine with the kubeconfig (QA master node, or tool image 1.1 with the kubeconfig mounted as in 7c):
+```bash
+helm4 history kubequery -n default --max 5                                              # see what happened (helm on the QA node = helm 4)
+helm4 rollback kubequery <baseline revision> -n default --wait --timeout 300s --force-conflicts   # back to the baseline
+CHECK_RELEASES=default/kubequery ci/scripts/cluster-check.sh                            # must end "all passed"
+ci/scripts/cluster-lock.sh clear                                                        # only after the check passed
+```
+`--force-conflicts` is needed on the rollback: without it Helm 4 stops at the kubequery agent's rule (bug #12) – proven on kind.
+

@@ -64,10 +64,10 @@ t() {
 # ================================================================ POSITIVE ===
 
 # Situation: clean run of all stages.
-# Expect:    9 valid reports, every check is a test case (3 lint, 271+167 unit, 15 snapshots, 30 schemas,
+# Expect:    9 valid reports, every check is a test case (3 lint, 288+168 unit, 15 snapshots, 30 schemas,
 #            56 catalog = 4 checks + 52 features, 105 coverage = 51 + 54 values keys, 161 branch coverage =
 #            94 + 67 template blocks), no failures; known bugs
-#            are SKIPPED (13 unit, 4 schema); a feature nothing tests would be SKIPPED in catalog (0 since D2);
+#            are SKIPPED (14 unit, 4 schema); a feature nothing tests would be SKIPPED in catalog (0 since D2);
 #            values keys no test changes would be SKIPPED in coverage (0 since D5b step 4); template blocks that are
 #            a listed exception or not measured are SKIPPED (41 = 25 exceptions + 16 not measured) – not hidden, not
 #            failed. Mutation
@@ -81,11 +81,11 @@ test_clean_run() {
   done
   want_count $R/junit-lint.xml test-cases "<testcase" 3
   want_count $R/junit-unit-k8sosquery.xml test-cases "<testcase" 288
-  want_count $R/junit-unit-kubequery.xml test-cases "<testcase" 167
+  want_count $R/junit-unit-kubequery.xml test-cases "<testcase" 168
   want_count $R/junit-snapshots.xml test-cases "<testcase" 15
   want_count $R/junit-schemas.xml test-cases "<testcase" 30
   want_count $R/junit-unit-k8sosquery.xml skipped "<skipped" 3
-  want_count $R/junit-unit-kubequery.xml skipped "<skipped" 10
+  want_count $R/junit-unit-kubequery.xml skipped "<skipped" 11
   want_count $R/junit-schemas.xml skipped "<skipped" 4
   want_count $R/junit-catalog.xml test-cases "<testcase" 56
   want_count $R/junit-catalog.xml skipped "<skipped" 0
@@ -96,7 +96,7 @@ test_clean_run() {
   want_count $R/junit-mutation.xml test-cases "<testcase" 2
   want_count $R/junit-mutation.xml skipped "<skipped" 0
 }
-t "[junit] clean run -> 9 valid reports, 827 test cases (3 lint, 455 unit, 15 snapshots, 30 schemas, 56 catalog, 105 + 161 coverage, 2 mutation), 0 failures, 58 skipped (17 known bugs + 41 branch exceptions/not measured)" \
+t "[junit] clean run -> 9 valid reports, 828 test cases (3 lint, 456 unit, 15 snapshots, 30 schemas, 56 catalog, 105 + 161 coverage, 2 mutation), 0 failures, 59 skipped (18 known bugs + 41 branch exceptions/not measured)" \
   "ci/scripts/pr-checks.sh all; ls ci-results/junit-*.xml" test_clean_run
 
 # Situation: OpenShift profiles hit known chart Bug 9 in the schema check.
@@ -236,12 +236,12 @@ test_unit_grouping() {
     [ -z "$bad" ] || fail_if "$f: classnames not in group unit.$c (or with an extra dot): $bad"
   done
   want_count $R/junit-unit-k8sosquery.xml test-cases "<testcase" 288
-  want_count $R/junit-unit-kubequery.xml test-cases "<testcase" 167
+  want_count $R/junit-unit-kubequery.xml test-cases "<testcase" 168
   want_in $R/junit-unit-kubequery.xml 'classname="unit.kubequery.NOTES-txt after install"'
   want_in $R/junit-unit-kubequery.xml 'classname="unit.kubequery.Deployment basics"'
   want_in $R/junit-unit-k8sosquery.xml 'classname="unit.k8sosquery.KNOWN BUGS (skipped until fixed)"'
 }
-t "[junit][unit] unit cases grouped as unit.<chart>.<suite> (not '(root)'), NOTES.txt -> NOTES-txt, 288+167 cases kept" \
+t "[junit][unit] unit cases grouped as unit.<chart>.<suite> (not '(root)'), NOTES.txt -> NOTES-txt, 288+168 cases kept" \
   "ci/scripts/pr-checks.sh unit; grep -o 'classname=\"[^\"]*\"' ci-results/junit-unit-*.xml | sort -u" test_unit_grouping
 
 # ============================================== DEVELOPER BRANCH WORDING (C2) ===
