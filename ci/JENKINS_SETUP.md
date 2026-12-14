@@ -9,6 +9,8 @@ the same result as running the script on a laptop.
   (the job mounts `$WORKSPACE` into the tool container).
 - Plugins: **Pipeline** and **Git** (plus GitHub Branch Source for step 3).
 - Only for the optional Cluster stage (section 7): network access to the QA cluster API and the Jenkins credential `qa-cluster-kubeconfig`.
+- Only for the optional Fresh install stage (section 8): Docker that can run privileged containers (kind), ~3 GB free
+  disk, internet to download kind and images (confirmed on the controller 2026-12-14: cgroup v1 and inotify 8192/128 work).
 
 ## 2. First run: a plain Pipeline job on our branch
 1. New Item -> name `kspm-helm-charts-pr` -> **Pipeline**.
@@ -106,6 +108,7 @@ The first build downloads Kubernetes schemas (~2-3 min in Schemas); later builds
 | Any stage: DNS errors inside the container | Docker DNS on that agent | Build with Parameters, `DOCKER_RUN_ARGS=--network=host` |
 | Lint / Unit / Snapshots / Schemas with `STAGE ...: FAILED` | a real chart problem | the stage output ends with a `Repro:` command to run it locally |
 | Cluster | see section 7c | |
+| Fresh install | see section 8c | |
 
 ## 7. Cluster tests on the QA cluster (E1)
 Optional stage **Cluster**, only when the build parameter `CLUSTER_TESTS` is ticked (default off – a normal PR build
@@ -156,4 +159,46 @@ Look at or clear the lock by hand (laptop, with the kubeconfig; tool image 1.1):
 docker run --rm --network=host -u $(id -u):$(id -g) -v $PWD:/workspace -w /workspace \
   -v /path/to/qa.kubeconfig:/kc:ro -e KUBECONFIG=/kc bparekhuptycs/kspm:helm-ci-tools-1.1 ci/scripts/cluster-lock.sh status
 # after checking the cluster, free a BROKEN lock:   ... ci/scripts/cluster-lock.sh clear
+```
+
+## 8. Fresh install on throwaway clusters (E2)
+Optional stage **Fresh install**, only when the build parameter `FRESH_INSTALL_TESTS` is ticked (default off). It runs
+`ci/scripts/fresh-install.sh` **on the agent itself** and never touches the QA cluster: for each Kubernetes version
+(`FRESH_K8S`) and Helm 4 and Helm 3, it makes a brand-new kind cluster (`helm-e2-b<build>-<version>-h<helm>`), installs
+both charts with fake values, checks them, uninstalls them and deletes the cluster before making the next one.
+
+Checks (Test Result page, `fresh.k8s1-30-helm4` and so on): cluster created, install of each chart, pods Running (and
+still running 60 s later), the kubequery CRDs plus every ComplianceRule of the chart (19 today), cluster health (agent
+problems such as a too-low inotify limit show up here, not as a chart failure), uninstall (namespaces gone, CRDs kept)
+and **known bug #7** (install into an existing namespace) as a *skipped* test while the bug exists.
+
+### 8a. Setup
+Nothing to set up. kind v0.27.0 is downloaded on the first run into the workspace (`.cache/kind/`, kept between
+builds, sha256 checked every run), node images come from Docker Hub.
+
+### 8b. Run it
+Build with Parameters: tick `FRESH_INSTALL_TESTS`, and pick `FRESH_K8S`:
+- `1.30`: the same version as the QA cluster, about 8 minutes (the default).
+- `1.29 1.30 1.33`: the release check, about 25 minutes.
+
+The 5-CPU controller runs one cluster at a time; avoid two such builds at the same time.
+**Abort** is safe: the script deletes its cluster, and the job's `finally` step removes any kind container of this build
+that is left over.
+
+### 8c. If the Fresh install stage is red
+| Case / message | Meaning | What to do |
+|---|---|---|
+| `preflight: ... Docker is not reachable` | the Jenkins user cannot use Docker | agent admin (docker group) |
+| `preflight: ... kind v0.27.0: download ... failed or its sha256 is not ...` | no internet, or the release file changed | check the agent's network; never just change the checksum – find out why it differs |
+| `preflight: ... 'helm4' does not run in the tool image` | old tool image | `TOOL_IMAGE` = 1.1 or newer |
+| `cluster created` red, "agent problem, not the chart" | kind could not start a cluster (disk, privileged containers) | the case text has kind's last lines |
+| `cluster health` red | agent problem: kube-system pods not Running, or "too many open files" | raise the inotify limits on the agent (kind suggests `fs.inotify.max_user_watches=524288`, `max_user_instances=512`) – an admin decision |
+| `install <chart>` / `pods Running` / `CRDs and ComplianceRules` / `uninstall` red | a real chart problem on a fresh cluster | the case text says what and shows helm's error or the pod events. Repro on a laptop: `FRESH_K8S=1.30 FRESH_HELM=4 FRESH_KEEP=1 ci/scripts/fresh-install.sh` keeps the cluster to look at |
+| `known bug #7 ...` **red** with "bug #7 looks FIXED" | good news: the install now works into an existing namespace | make it a normal check in `fresh-install.sh`, update the known-bugs table in `ci/DECISIONS.md` |
+| `known bug #7 ...` red with "not with the known bug #7 error" | the install failed for another reason | read the error in the case text |
+
+Left-over clusters (should not happen, but a killed agent could leave some):
+```bash
+docker ps -a --filter name=^helm-e2- --format '{{.Names}}'     # list them
+docker rm -f $(docker ps -aq --filter name=^helm-e2-)          # remove them (only when no Fresh install build is running)
 ```

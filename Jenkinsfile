@@ -19,6 +19,10 @@
 //                        across all jobs and laptops), read-only smoke check + baseline (revisions, images + digests),
 //                        releases the lock. Needs tool image 1.1+ (kubectl, helm4) and the Jenkins credential
 //                        'qa-cluster-kubeconfig' (Secret file, ci/JENKINS_SETUP.md).
+// FRESH_INSTALL_TESTS -> E2 (default off): Fresh install stage – ci/scripts/fresh-install.sh on THIS agent: one new,
+//                        throwaway kind cluster per Kubernetes version (FRESH_K8S) x Helm 4 and 3, both charts installed
+//                        with fake values, checked, uninstalled, cluster deleted. Never the QA cluster. Needs Docker
+//                        (privileged containers) on the agent; kind is downloaded once (.cache/kind, sha256 checked).
 //
 // Every stage runs ci/scripts/pr-checks.sh <stage> inside the CI tool image, so the result is the
 // same as on a laptop. A failing stage is marked red but the next stages still run, so one build
@@ -47,6 +51,10 @@ pipeline {
            description: 'Mutation testing: changed = only template lines CHART_BRANCH changed vs main (no CHART_BRANCH: nothing to measure; a branch like CON-7487 ~3 min); full = every template line of both charts – NOT on this 5-CPU agent (~14 h, stopped after 4 h): run full on a laptop (~40 min, 20 CPUs) or a bigger agent; off = skip')
     booleanParam(name: 'COVERAGE_GATE', defaultValue: true,
            description: 'D5b gate (on since step 4, every measure at 100%): a values key no test sets, a template branch side no test takes, a template break nothing notices, or a STALE exception turns Coverage / Mutation red. Off = report only (gaps are skipped tests)')
+    booleanParam(name: 'FRESH_INSTALL_TESTS', defaultValue: false,
+           description: 'E2: Fresh install stage – both charts on brand-new throwaway kind clusters on this agent (Helm 4 and 3), never the QA cluster. ~8 min for one Kubernetes version.')
+    choice(name: 'FRESH_K8S', choices: ['1.30', '1.29 1.30 1.33'],
+           description: 'E2: Kubernetes versions for the Fresh install stage: 1.30 = same as the QA cluster (~8 min); "1.29 1.30 1.33" = release check (~25 min)')
     booleanParam(name: 'CLUSTER_TESTS', defaultValue: false,
            description: 'E1: Cluster stage on the QA cluster (read-only smoke check + baseline, under the cluster lock). Needs TOOL_IMAGE 1.1 or newer and the Jenkins credential qa-cluster-kubeconfig (Secret file). Waits up to 30 min if another run holds the cluster.')
   }
@@ -130,6 +138,12 @@ pipeline {
     // (coverage.mutations.<chart>) and the stage is red; gate off = report only (skipped). A failed measurement is
     // always red. Runs on every CPU of the agent (count in the log).
     stage('Mutation')  { steps { prCheck('mutation', 'FAILURE', env.MUTATION == 'full' ? 240 : 60) } }
+    // E2: throwaway kind clusters on this agent, only when asked (FRESH_INSTALL_TESTS). Red when a check fails; known bugs
+    // (bug #7) are skipped tests. Before Cluster: it never touches the QA cluster.
+    stage('Fresh install') {
+      when { expression { return params.FRESH_INSTALL_TESTS == true } }
+      steps { freshInstall() }
+    }
     // E1: QA cluster, only when asked (CLUSTER_TESTS). Last, so the render checks above report first. Red when the
     // preflight fails (old tool image, no credential), the cluster stays busy 30 min, the lock is BROKEN, or a check fails.
     stage('Cluster') {
@@ -152,7 +166,7 @@ pipeline {
       }
     }
     failure {
-      echo 'PR checks FAILED – open the red stage(s); each ends with "STAGE <name>: FAILED" (or the branch problem) and a Repro command. Spec stage red = fix ci/specs/pr-<N>.yaml (lines marked -). Cluster stage red = Test Result page, cluster.* cases (preflight, lock, checks); ci-results/cluster/baseline.json in Build Artifacts.'
+      echo 'PR checks FAILED – open the red stage(s); each ends with "STAGE <name>: FAILED" (or the branch problem) and a Repro command. Spec stage red = fix ci/specs/pr-<N>.yaml (lines marked -). Cluster stage red = Test Result page, cluster.* cases (preflight, lock, checks); ci-results/cluster/baseline.json in Build Artifacts. Fresh install stage red = Test Result page, fresh.* cases (each with the reason and a Repro).'
     }
     unstable {
       echo 'UNSTABLE: draft tests were generated (Generate stage – review and commit them) and/or snapshots differ (chart output of this branch changed – expected for an intended change, review the diff in the Snapshots stage) and/or the feature catalog on helm-automation needs updating (Catalog stage – not the branch\'s fault).'
@@ -211,6 +225,30 @@ def clusterRun(String steps) {
               fi
             '''
           }
+        }
+      }
+    }
+  }
+}
+
+// E2: ci/scripts/fresh-install.sh runs on the agent itself (not in the tool image): kind needs Docker, and handing a
+// container the Docker socket would give it root on the agent. helm/kubectl still come from the tool image.
+// Cluster names start with helm-e2-b<build>-, so the finally block can remove exactly this build's clusters if the build
+// was aborted or timed out before the script could delete them (it deletes them itself on a normal end and on TERM).
+def freshInstall() {
+  catchError(buildResult: 'FAILURE', stageResult: 'FAILURE') {
+    withEnv(["RUN_ID=b${env.BUILD_NUMBER}", "FRESH_K8S=${params.FRESH_K8S ?: '1.30'}", "FRESH_PREFIX=helm-e2-b${env.BUILD_NUMBER}-"]) {
+      try {
+        timeout(time: 60, unit: 'MINUTES') { sh 'ci/scripts/fresh-install.sh' }
+      } finally {
+        timeout(time: 5, unit: 'MINUTES') {
+          sh '''
+            left=$(docker ps -aq --filter "name=^${FRESH_PREFIX}")
+            if [ -n "$left" ]; then
+              echo "Fresh install: removing this build's kind clusters (left by an abort or timeout)"
+              docker rm -f $left >/dev/null || true
+            fi
+          '''
         }
       }
     }

@@ -13,4 +13,6 @@ Everything for the Helm chart regression automation. See `DECISIONS.md` for why 
 | `schemas/` | Pinned schemas for non-standard kinds + known chart bugs for the schema check | B4 |
 | `cluster/` | QA cluster access: account (`access.yaml`) + `make-kubeconfig.sh` (run once on the master node) | E1 |
 
+Fresh install tests (E2) need no folder: `scripts/fresh-install.sh` makes its own throwaway kind clusters.
+
 The pipeline itself is `Jenkinsfile` at the repo root – setup steps in `JENKINS_SETUP.md`. Unit tests and snapshots live in `charts/<chart>/tests/`. PR spec files live in `ci/specs/` (see its README).

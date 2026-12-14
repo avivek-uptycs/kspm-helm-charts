@@ -550,7 +550,7 @@ test_jenkinsfile_spec() {
   grep -A1 "stage('Spec')" Jenkinsfile | grep -qF "return (env.SPEC_FILE ?: '') != '' || (env.CHART_BRANCH ?: '') != ''" \
     || fail_if "Spec stage must run when SPEC_FILE or CHART_BRANCH is set"
   local order; order=$(grep -o "stage('[A-Za-z ]*')" Jenkinsfile | tr '\n' ' ')
-  local want="stage('Tool image') stage('Chart branch') stage('Spec') stage('Generate') stage('Lint') stage('Unit tests') stage('Snapshots') stage('Schemas') stage('Catalog') stage('Coverage') stage('Mutation') stage('Cluster') "
+  local want="stage('Tool image') stage('Chart branch') stage('Spec') stage('Generate') stage('Lint') stage('Unit tests') stage('Snapshots') stage('Schemas') stage('Catalog') stage('Coverage') stage('Mutation') stage('Fresh install') stage('Cluster') "
   [ "$order" = "$want" ] || fail_if "stages must be exactly (each once, in this order): $want – got: $order"
 }
 t "[pr][jenkinsfile] Spec stage: with SPEC_FILE or CHART_BRANCH, after Chart branch, before Lint, red on reject" \
@@ -632,6 +632,36 @@ test_jenkinsfile_cluster() {
 }
 t "[pr][jenkinsfile] Cluster stage (E1): CLUSTER_TESTS off by default, credential ro, build = lock holder, abort stops container, 45 min, red, baseline archived" \
   "grep -n 'CLUSTER\\|clusterRun\\|finally' Jenkinsfile" test_jenkinsfile_cluster
+
+# Situation: E2 – QA ticks FRESH_INSTALL_TESTS to install both charts on brand-new throwaway kind clusters on the agent.
+# Expect:    off by default; Kubernetes versions as a choice with 1.30 (= QA cluster) first; the stage runs
+#            ci/scripts/fresh-install.sh on the agent itself (NOT in the tool image: that would need the Docker socket =
+#            root on the agent) with RUN_ID = this build and FRESH_K8S from the choice; 60-min limit; red on failure
+#            (catchError); a finally block removes ONLY this build's kind containers (name prefix helm-e2-b<build>-, with
+#            the trailing dash so build 35 never removes build 350's); no QA credential anywhere near it.
+test_jenkinsfile_fresh() {
+  grep -q "booleanParam(name: 'FRESH_INSTALL_TESTS', defaultValue: false," Jenkinsfile || fail_if "no FRESH_INSTALL_TESTS boolean parameter with default false"
+  grep -qF "choice(name: 'FRESH_K8S', choices: ['1.30', '1.29 1.30 1.33']," Jenkinsfile || fail_if "no FRESH_K8S choice with 1.30 first and the full list second"
+  local known; known=$(sed -n 's/^    \(1\.[0-9]*\)) echo "kindest.*/\1/p' ci/scripts/fresh-install.sh | paste -sd' ')
+  [ "$known" = "1.29 1.30 1.33" ] || fail_if "fresh-install.sh node images ($known) must match the FRESH_K8S full choice (1.29 1.30 1.33)"
+  grep -A1 "stage('Fresh install')" Jenkinsfile | grep -qF "when { expression { return params.FRESH_INSTALL_TESTS == true } }" \
+    || fail_if "Fresh install stage must run only when FRESH_INSTALL_TESTS is ticked (missing param = off)"
+  local fn; fn=$(sed -n '/^def freshInstall/,/^}/p' Jenkinsfile)
+  [ -n "$fn" ] || fail_if "no freshInstall() function"
+  grep -qF "timeout(time: 60, unit: 'MINUTES') { sh 'ci/scripts/fresh-install.sh' }" <<<"$fn" \
+    || fail_if "the stage must run ci/scripts/fresh-install.sh directly on the agent (not in docker run), with a 60-min limit"
+  grep -qF '"RUN_ID=b${env.BUILD_NUMBER}"' <<<"$fn" || fail_if "RUN_ID must be b<build> (cluster names helm-e2-b<build>-...)"
+  grep -qF '"FRESH_K8S=${params.FRESH_K8S ?: '"'1.30'"'}"' <<<"$fn" || fail_if "FRESH_K8S must come from the choice, 1.30 when missing"
+  grep -qF '"FRESH_PREFIX=helm-e2-b${env.BUILD_NUMBER}-"' <<<"$fn" || fail_if "cleanup prefix must be helm-e2-b<build>- (with the dash)"
+  grep -qF "catchError(buildResult: 'FAILURE', stageResult: 'FAILURE')" <<<"$fn" || fail_if "Fresh install must be red on failure and let the build go on (catchError)"
+  sed -n '/} finally {/,$p' <<<"$fn" | grep -qF 'docker ps -aq --filter "name=^${FRESH_PREFIX}"' || fail_if "finally block must find this build's kind containers by name prefix"
+  sed -n '/} finally {/,$p' <<<"$fn" | grep -qF 'docker rm -f $left' || fail_if "finally block must remove the left-over kind containers"
+  ! grep -qE "credentialsId|KUBECONFIG|docker run" <<<"$fn" || fail_if "freshInstall must not use the QA credential, a kubeconfig or docker run"
+  local order; order=$(grep -oE "stage\('(Fresh install|Cluster)'\)" Jenkinsfile | paste -sd' ')
+  [ "$order" = "stage('Fresh install') stage('Cluster')" ] || fail_if "Fresh install must come right before Cluster, got: $order"
+}
+t "[pr][jenkinsfile] Fresh install stage (E2): off by default, FRESH_K8S choice 1.30 first, script on the agent, 60 min, red, finally removes only this build's clusters" \
+  "grep -n 'FRESH\\|freshInstall' Jenkinsfile" test_jenkinsfile_fresh
 
 # Situation: coverage stage with the gate on (as in Jenkins): first the repo as committed (no gaps), then a new values
 #            key probeKnob that a template reads and no test sets.
