@@ -299,7 +299,7 @@ features:
       - {file: pr8_namespace_test.yaml, match: "[gen pr-8]"}
     profiles: [openshift]
     gaps:
-      - "Bug #7: chart creates the Namespace again when it already exists (skipped test in known_bugs_test.yaml, cluster faked); real install needs a cluster (Phase E)"
+      - "Bug #7: chart creates the Namespace again when it already exists (skipped test in known_bugs_test.yaml, cluster faked; the real install fails the same way – known-bug check in fresh-install.sh, E2)"
 
   - id: k8sosquery.common-metadata
     chart: k8sosquery
@@ -534,7 +534,7 @@ features:
       - {file: pr21_gatekeeper_test.yaml, match: "[gen pr-21]"}
     profiles: [protect-admission]
     gaps:
-      - "Gatekeeper CRD 'already in cluster' is unit-tested with a faked cluster (D5); a real install needs a cluster (Phase E)"
+      - "Bug #14: every second helm upgrade deletes the chart's own Gatekeeper CRD and every ConstraintTemplate (skipped test in known_bugs_test.yaml; proven on real clusters by fresh-install.sh, E4, which also checks the webhooks, failurePolicy Ignore, a pod still accepted while the webhooks cannot answer, and the customer's own Gatekeeper CRD)"
 
   - id: kubequery.compliance-rules
     chart: kubequery
@@ -573,7 +573,7 @@ features:
       - {file: openshift_namespace_metadata_test.yaml, match: "[namespace]"}
     profiles: [openshift]
     gaps:
-      - "Bug #7: chart creates the Namespace again when it already exists (skipped test in known_bugs_test.yaml, cluster faked); real install needs a cluster (Phase E)"
+      - "Bug #7: chart creates the Namespace again when it already exists (skipped test in known_bugs_test.yaml, cluster faked; the real install fails the same way – known-bug check in fresh-install.sh, E2)"
 
   - id: kubequery.common-metadata
     chart: kubequery

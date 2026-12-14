@@ -71,16 +71,25 @@ t() {
   rm -rf "$W"
 }
 C4=fresh.k8s1-30-helm4; C3=fresh.k8s1-30-helm3; S=fresh.setup
+P1="protect: install with Protect and both admission controllers"
+P2="protect: webhooks, Services, TLS Secret and Gatekeeper CRD created"
+P3="protect: cluster not blocked while the webhooks cannot answer"
+P4="known bug #14: helm upgrade keeps the chart's own Gatekeeper CRD"
+P5="protect: uninstall removes webhooks, Services and namespace"
+P6="protect: customer's own Gatekeeper CRD kept on install and upgrade"
+PSET="--set uptycsProtectDisabled=false --set admissionControllerParameters.disable_image_admission_controller=false --set admissionControllerParameters.disable_gatekeeper_controller=false"
 R="ci/scripts/fresh-install.sh"
 
 # =================================================================== NORMAL ===
 
 test_ok() {
   frun; want_rc 0
-  want_counts 22 0 4
+  want_counts 34 0 6
   want_case $S "preflight: Docker, tool image, kind, charts" pass; want_case $S "fake certificate made" pass
   local C c
   for C in $C4 $C3; do
+    want_case "$C" "$P1" pass; want_case "$C" "$P2" pass; want_case "$C" "$P3" pass; want_case "$C" "$P4" skip
+    want_case "$C" "$P5" pass; want_case "$C" "$P6" pass
     want_case "$C" "cluster created" pass
     for c in k8sosquery kubequery; do want_case "$C" "install $c" pass; want_case "$C" "$c: pods Running" pass; done
     want_case "$C" "kubequery: CRDs and ComplianceRules" pass; want_case "$C" "cluster health" pass; want_case "$C" "uninstall" pass
@@ -92,10 +101,11 @@ test_ok() {
   want_call "kind create cluster --name helm-e2-t1-130-h3"
   want_call "tool helm4 install kubequery charts/kubequery -n default"; want_call "tool helm install kubequery charts/kubequery -n default"
   want_call "kind delete cluster --name helm-e2-t1-130-h4"; want_call "kind delete cluster --name helm-e2-t1-130-h3"
-  want_text "FRESH INSTALL: PASSED (4 known-bug checks skipped)"
+  want_msg $C4 "$P4" "KNOWN BUG #14"
+  want_text "FRESH INSTALL: PASSED (6 known-bug checks skipped)"
   want_no_clusters; want_no_work
 }
-t "[normal] defaults: Kubernetes 1.30 x Helm 4 and 3 -> 2 NEW clusters, every check passes, bug #7 skipped as KNOWN BUG, clusters + work files deleted, exit 0" \
+t "[normal] defaults: Kubernetes 1.30 x Helm 4 and 3 -> 2 NEW clusters, every check passes, Protect checks pass, bugs #7 and #14 skipped as KNOWN BUG, clusters + work files deleted, exit 0" \
   "$R" test_ok
 
 test_order() {
@@ -104,20 +114,21 @@ test_order() {
   [ "$got" = "create helm-e2-t1-130-h4|delete helm-e2-t1-130-h4|create helm-e2-t1-130-h3|delete helm-e2-t1-130-h3" ] \
     || fail_if "each cluster must be deleted before the next is made (only one at a time on the agent), got: $got"
   # helm 4 cluster sees only helm4, helm 3 cluster only helm
-  awk '/^kind create/ {c=$5} /^tool helm4 install/ && c ~ /h3$/ {print "helm4 on " c} /^tool helm install/ && c ~ /h4$/ {print "helm on " c}' "$W/calls.log" \
-    | grep -q . && fail_if "wrong Helm on a cluster: $(awk '/^kind create/ {c=$5} /^tool helm4? install/ {print c, $2}' "$W/calls.log" | paste -sd' ')"
+  # (no "awk | grep -q": with pipefail an early grep exit makes the pipeline fail and hides the finding)
+  local wrong; wrong=$(awk '/^kind create/ {c=$5} /^tool helm4 (install|upgrade)/ && c ~ /h3$/ {print "helm4 on " c} /^tool helm (install|upgrade)/ && c ~ /h4$/ {print "helm on " c}' "$W/calls.log")
+  [ -z "$wrong" ] || fail_if "wrong Helm on a cluster: $(printf '%s' "$wrong" | sort -u | paste -sd' ')"
 }
 t "[normal] one cluster at a time (created, used, deleted, then the next); Helm 4 cluster uses helm4 only, Helm 3 cluster helm only" "$R" test_order
 
 test_full() {
   FRESH_K8S="1.29 1.30 1.33" FRESH_HELM=4 frun; want_rc 0
-  want_counts 32 0 6
+  want_counts 50 0 9
   want_call "--name helm-e2-t1-129-h4 --image kindest/node:v1.29.14@sha256:8703bd94ee24e51b778d5556ae310c6c0fa67d761fae6379c8e0bb480e6fea29"
   want_call "--name helm-e2-t1-130-h4 --image kindest/node:v1.30.10@sha256:4de75d0e82481ea846c0ed1de86328d821c1e6a6a91ac37bf804e5313670e507"
   want_call "--name helm-e2-t1-133-h4 --image kindest/node:v1.33.0@sha256:02f73d6ae3f11ad5d543f16736a2cb2a63a300ad60e81dac22099b0b04784a4e"
   want_case fresh.k8s1-33-helm4 "cluster created" pass; want_no_call "helm install"; want_no_clusters
 }
-t "[normal] FRESH_K8S='1.29 1.30 1.33' FRESH_HELM=4 -> 3 clusters with the pinned node images (digests), 32 cases" \
+t "[normal] FRESH_K8S='1.29 1.30 1.33' FRESH_HELM=4 -> 3 clusters with the pinned node images (digests), 50 cases" \
   "FRESH_K8S='1.29 1.30 1.33' FRESH_HELM=4 $R" test_full
 
 test_fake_values() {
@@ -333,7 +344,7 @@ t "[known-bug] install into an existing namespace fails with ANOTHER error -> FA
 
 test_bug7_cleanup() {
   FRESH_HELM=4 FRESH_KEEP=1 frun; want_rc 0
-  ls "$W/c/helm-e2-t1-130-h4/ns" | grep -qE '^(uptycs|kubequery)$' && fail_if "bug #7 check must delete the namespaces it created"
+  grep -qE '^(uptycs|kubequery)$' <<<"$(ls "$W/c/helm-e2-t1-130-h4/ns")" && fail_if "bug #7 check must delete the namespaces it created"
   want_call "tool kubectl delete namespace uptycs --wait=false"
 }
 t "[known-bug] after the bug #7 check its namespaces are deleted again" "$R" test_bug7_cleanup
@@ -345,6 +356,138 @@ test_exit_worst() {
   want_text "FRESH INSTALL: FAILED – 4 check(s)"
 }
 t "[fail] k8sosquery install fails in both Helm clusters -> every failure reported (4: install + bug #7 check per cluster), exit 1" "$R" test_exit_worst
+
+# ========================================================= PROTECT (E4) ===
+# Fake cluster: the Protect install creates webhooks/Services/Secret and the Gatekeeper CRD (owner kubequery) unless
+# it is already there; helm upgrade deletes the chart's own CRD and its ConstraintTemplates (bug #14) unless switched.
+
+test_p_flow() {
+  FRESH_HELM=4 frun; want_rc 0
+  want_call "tool helm4 install kubequery charts/kubequery -n default --set deployment.spec.containers.image_name=uptycs/uptycs-kubequery:5.2.6 --set deployment.spec.hostname=helm-e2 --set-file secrets.nginx_secret=$W/work/fake-ca.pem $PSET"
+  want_call "tool kubectl get validatingwebhookconfiguration kubequery-webhook -o jsonpath={.webhooks[*].failurePolicy}"
+  want_call "tool kubectl get validatingwebhookconfiguration kubequery-webhook-gatekeeper"
+  want_call "tool kubectl -n kubequery get service kubequery-webhook-gatekeeper"; want_call "tool kubectl -n kubequery get secret webhook-server-tls"
+  want_call "tool kubectl -n helm-e4-probe run helm-e4-probe --image=registry.k8s.io/pause:3.10 --restart=Never"
+  want_call "tool kubectl delete namespace helm-e4-probe --wait=false"
+  want_call "tool kubectl apply -f $W/work/ct.yaml"; want_call "tool helm4 upgrade kubequery charts/kubequery -n default --reuse-values"
+  want_call "tool helm template x charts/kubequery"; want_call "tool kubectl apply -f $W/work/gk-crd.yaml"
+  # order: main uninstall -> Protect block -> bug #7; the Protect install only after namespace kubequery is gone
+  # the ConstraintTemplate exists BEFORE each upgrade (else bug #14 would not show that customer policies are lost)
+  local got; got=$(grep -E "^tool helm4 (install|uninstall|upgrade) kubequery|^tool kubectl create namespace kubequery|^tool kubectl apply -f .*/(ct|gk-crd)\.yaml" "$W/calls.log" \
+    | sed -E 's/^tool (helm4|kubectl) //; s/ charts.*| -n default.*//; s#apply -f .*/#apply #' | paste -sd'|')
+  [ "$got" = "install kubequery|uninstall kubequery|install kubequery|apply ct.yaml|upgrade kubequery|uninstall kubequery|apply gk-crd.yaml|apply ct.yaml|install kubequery|upgrade kubequery|uninstall kubequery|create namespace kubequery|install kubequery" ] \
+    || fail_if "order must be: install, uninstall, Protect install, ConstraintTemplate, upgrade, uninstall, customer CRD + ConstraintTemplate, install, upgrade, uninstall, bug #7 – got: $got"
+  grep -q "fake Protect\|INSTALLATION FAILED" "$W/out" && fail_if "no install may fail in the normal flow"
+}
+t "[protect] normal flow: Protect install with both admission controllers, webhooks + policy + Services + Secret checked, probe pod, ConstraintTemplate, upgrade, uninstall, customer-CRD round, then bug #7" "$R" test_p_flow
+
+test_p_install_fail() {
+  touch "$W/protect-install-fail"; FRESH_HELM=4 frun; want_rc 1
+  want_case $C4 "$P1" fail; want_msg $C4 "$P1" "fake Protect failure"
+  for p in "$P2" "$P3" "$P4" "$P5" "$P6"; do want_case $C4 "$p" skip; done
+  want_case $C4 "known bug #7 kubequery: install into an existing namespace" skip; want_no_call "helm4 upgrade"
+}
+t "[protect] install with Protect fails -> FAILS with helm's error, the other Protect checks skipped, bug #7 still checked" "$R" test_p_install_fail
+
+test_p_webhook_missing() {
+  touch "$W/webhook-missing-kubequery-webhook-gatekeeper"; FRESH_HELM=4 frun; want_rc 1
+  want_case $C4 "$P2" fail; want_msg $C4 "$P2" "ValidatingWebhookConfiguration/kubequery-webhook-gatekeeper"
+  want_case $C4 "$P3" pass
+}
+t "[protect] Gatekeeper webhook not created -> 'webhooks …' FAILS, names it" "$R" test_p_webhook_missing
+
+test_p_policy() {
+  echo Fail > "$W/webhook-policy"; FRESH_HELM=4 frun; want_rc 1
+  want_case $C4 "$P2" fail; want_msg $C4 "$P2" "kubequery-webhook (failurePolicy 'Fail')"; want_msg $C4 "$P2" "would block the customer's cluster"
+}
+t "[protect] webhooks with failurePolicy Fail -> FAILS (kubequery down would block every customer deployment)" "$R" test_p_policy
+
+test_p_no_crd() {
+  touch "$W/no-gk-crd"; FRESH_HELM=4 frun; want_rc 1
+  want_case $C4 "$P2" fail; want_msg $C4 "$P2" "CRD/constrainttemplates.templates.gatekeeper.sh (owned by release kubequery; got 'absent')"
+  want_case $C4 "$P4" fail; want_msg $C4 "$P4" "could not create a ConstraintTemplate"
+}
+t "[protect] Gatekeeper CRD not created -> 'webhooks …' FAILS, bug #14 check FAILS (not hidden as the known bug)" "$R" test_p_no_crd
+
+test_p_blocked() {
+  touch "$W/cluster-blocked"; FRESH_HELM=4 frun; want_rc 1
+  want_case $C4 "$P3" fail; want_msg $C4 "$P3" "REJECTED"; want_msg $C4 "$P3" "no endpoints available"
+  want_call "tool kubectl delete namespace helm-e4-probe --wait=false"
+}
+t "[protect] normal pod rejected while the webhooks cannot answer -> FAILS with the API error, probe namespace still removed" "$R" test_p_blocked
+
+test_p_bug14_fixed() {
+  touch "$W/bug14-fixed"; FRESH_HELM=4 frun; want_rc 1
+  want_case $C4 "$P4" fail; want_msg $C4 "$P4" "bug #14 looks FIXED"; want_case $C4 "$P6" pass
+}
+t "[known-bug] bug #14 fixed (CRD + ConstraintTemplate survive the upgrade) -> FAILS on purpose: make it a normal check, update DECISIONS" "$R" test_p_bug14_fixed
+
+test_p_bug14_other() {
+  touch "$W/bug14-other"; FRESH_HELM=4 frun; want_rc 1
+  want_case $C4 "$P4" fail; want_msg $C4 "$P4" "neither the known bug #14 nor fixed"; want_msg $C4 "$P4" "ConstraintTemplate LOST"
+}
+t "[known-bug] upgrade keeps the CRD but loses the ConstraintTemplate -> FAILS (another bug, not hidden as #14)" "$R" test_p_bug14_other
+
+test_p_upgrade_fail() {
+  touch "$W/upgrade-fail"; FRESH_HELM=4 frun; want_rc 1
+  want_case $C4 "$P4" fail; want_msg $C4 "$P4" "upgrade (same chart, same values) failed"; want_msg $C4 "$P4" "fake upgrade failure"
+  want_case $C4 "$P5" pass; want_case $C4 "$P6" fail; want_msg $C4 "$P6" "upgrade with the customer's Gatekeeper CRD failed"
+}
+t "[protect] helm upgrade fails -> bug #14 check and customer-CRD check FAIL with helm's error, uninstall still checked" "$R" test_p_upgrade_fail
+
+test_p_webhook_left() {
+  touch "$W/webhook-left"; FRESH_HELM=4 frun; want_rc 1
+  want_case $C4 "$P5" fail; want_msg $C4 "$P5" "ValidatingWebhookConfiguration/kubequery-webhook"; want_msg $C4 "$P5" "leftover webhook"
+  want_case $C4 "$P6" skip
+}
+t "[protect] uninstall leaves the webhooks -> FAILS (they keep intercepting the customer's objects), customer-CRD check skipped" "$R" test_p_webhook_left
+
+test_p_taken() {
+  touch "$W/customer-crd-taken"; FRESH_HELM=4 frun; want_rc 1          # with bug #14 the next upgrade then deletes it
+  want_case $C4 "$P6" fail; want_msg $C4 "$P6" "customer's CRD is DELETED"
+  touch "$W/bug14-fixed"; FRESH_HELM=4 frun; want_rc 1                  # without bug #14 it stays taken over
+  want_case $C4 "$P6" fail; want_msg $C4 "$P6" "owned by 'kubequery'"; want_msg $C4 "$P6" "must never take over"
+}
+t "[protect] install takes over the customer's Gatekeeper CRD -> FAILS: 'DELETED' (bug #14 upgrade) or 'owned by kubequery' (an uninstall would delete the customer's Gatekeeper)" "$R" test_p_taken
+
+test_p_deleted() {
+  touch "$W/customer-crd-deleted"; FRESH_HELM=4 frun; want_rc 1
+  want_case $C4 "$P6" fail; want_msg $C4 "$P6" "customer's CRD is DELETED"; want_msg $C4 "$P6" "ConstraintTemplate LOST"
+}
+t "[protect] upgrade deletes the customer's Gatekeeper CRD -> FAILS, says CRD deleted and template lost" "$R" test_p_deleted
+
+test_p_ct_fail() {
+  touch "$W/ct-apply-fail"; FRESH_HELM=4 frun; want_rc 1
+  want_case $C4 "$P4" fail; want_msg $C4 "$P4" "could not create a ConstraintTemplate"
+  want_case $C4 "$P6" fail; want_msg $C4 "$P6" "could not set up the customer's Gatekeeper CRD"
+}
+t "[protect] ConstraintTemplate cannot be created -> both CRD checks FAIL with the error (no false known bug)" "$R" test_p_ct_fail
+
+test_p_crd_left() {
+  touch "$W/bug14-fixed" "$W/gk-crd-kept"; FRESH_HELM=4 frun
+  want_call "tool kubectl delete crd constrainttemplates.templates.gatekeeper.sh --wait=true"; want_case $C4 "$P6" pass
+}
+t "[edge] chart's own Gatekeeper CRD still there after the uninstall (a fix with 'keep') -> deleted before the customer-CRD round, which passes" "$R" test_p_crd_left
+
+test_p_skip_uninstall() {
+  touch "$W/uninstall-fail"; FRESH_HELM=4 frun; want_rc 1
+  for p in "$P1" "$P2" "$P3" "$P4" "$P5" "$P6"; do want_case $C4 "$p" skip; done
+  want_msg $C4 "$P1" "not installed and uninstalled cleanly"; grep -q "uptycsProtectDisabled=false" <<<"$(calls)" && fail_if "no Protect install on an unclean cluster"
+}
+t "[protect] first uninstall failed -> every Protect check skipped (no Protect install on an unclean cluster)" "$R" test_p_skip_uninstall
+
+test_p_skip_kq() {
+  touch "$W/install-fail-kubequery"; FRESH_HELM=4 frun; want_rc 1
+  want_case $C4 "$P1" skip; want_case $C4 "$P6" skip
+}
+t "[protect] kubequery install failed earlier -> Protect checks skipped" "$R" test_p_skip_kq
+
+test_p_ns_slow() {
+  echo 4 > "$W/ns-slow"; FRESH_HELM=4 frun; want_rc 0
+  want_case $C4 "uninstall" pass; want_case $C4 "$P1" pass; want_case $C4 "$P5" pass; want_case $C4 "$P6" pass
+  grep -q "being terminated" "$W/out" && fail_if "an install ran while namespace kubequery was still Terminating"
+}
+t "[edge] namespace kubequery Terminating for a while after each uninstall -> every next install waits until it is gone, all pass" "$R" test_p_ns_slow
 
 # ===================================================================== ABORT ===
 

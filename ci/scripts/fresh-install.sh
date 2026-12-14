@@ -14,6 +14,19 @@
 #                            deletes CRDs)
 #   known bug #7 <chart>     namespace exists before the install -> install fails today (skipped test = KNOWN BUG);
 #                            red when it starts to work (bug fixed: make it a normal check, update ci/DECISIONS.md)
+# E4 – kubequery with Uptycs Protect + both admission controllers (only on these throwaway clusters: on a shared cluster
+# the webhooks would see every customer object). Runs after the clean uninstall above:
+#   protect: install …           helm install with uptycsProtectDisabled=false, image admission + Gatekeeper on
+#   protect: webhooks …          both ValidatingWebhookConfigurations (failurePolicy Ignore), their Services, the TLS
+#                                Secret and the Gatekeeper ConstraintTemplate CRD (created by the release) are there
+#   protect: cluster not blocked a normal pod in another namespace is still accepted while the webhooks cannot answer
+#                                (fake tenant) – a broken webhook must never stop the customer's deployments
+#   known bug #14                a ConstraintTemplate, then helm upgrade (same chart, same values): today the upgrade
+#                                deletes the chart's own CRD and the template with it (skipped test = KNOWN BUG);
+#                                red when the CRD survives (bug fixed: make it a normal check, update ci/DECISIONS.md)
+#   protect: uninstall …         webhooks, Services and the namespace gone
+#   protect: customer's own Gatekeeper CRD   CRD there before the install (not from Helm) + a ConstraintTemplate:
+#                                install and upgrade work, the CRD stays the customer's, the template is kept
 # Fake values: placeholder secrets, public images (FRESH_*_IMAGE) and a fresh self-signed fake CA per run (kubequery
 # panics "empty caCert" without a valid PEM). The agents cannot enroll (fake cloud) but keep running – enough here.
 #
@@ -183,6 +196,119 @@ CRDS=$(sed -n 's/^  name:[[:space:]]*//p' charts/kubequery/crds/*.yaml 2>/dev/nu
 # (lookup), so an offline render has none. Helm installs crds/ first, so the first install must create all of them.
 RULES=$(cat charts/kubequery/templates/*.yaml 2>/dev/null | grep -c '^kind: ComplianceRule[[:space:]]*$')
 
+# --------------------------------------------------------- E4: Protect ---
+GK_CRD=constrainttemplates.templates.gatekeeper.sh
+PROTECT_SET="--set uptycsProtectDisabled=false --set admissionControllerParameters.disable_image_admission_controller=false --set admissionControllerParameters.disable_gatekeeper_controller=false"
+WEBHOOKS="kubequery-webhook kubequery-webhook-gatekeeper"
+PROBE_NS=helm-e4-probe
+PROTECT_CASES=("protect: install with Protect and both admission controllers"
+  "protect: webhooks, Services, TLS Secret and Gatekeeper CRD created"
+  "protect: cluster not blocked while the webhooks cannot answer"
+  "known bug #14: helm upgrade keeps the chart's own Gatekeeper CRD"
+  "protect: uninstall removes webhooks, Services and namespace"
+  "protect: customer's own Gatekeeper CRD kept on install and upgrade")
+crd_owner() {  # crd_owner: the Helm release that owns the Gatekeeper CRD, "-" when not Helm's, "" when absent
+  tool kubectl get crd "$GK_CRD" -o 'jsonpath={.metadata.annotations.meta\.helm\.sh/release-name}{"|"}' 2>/dev/null \
+    | sed 's/^|$/-/; s/|$//'
+}
+ct_write() {   # a ConstraintTemplate, as a customer (or Uptycs) would create one
+  printf '%s\n' "apiVersion: templates.gatekeeper.sh/v1beta1" "kind: ConstraintTemplate" "metadata:" "  name: helm-e4-demo" \
+    "spec:" "  crd:" "    spec:" "      names:" "        kind: HelmE4Demo" "  targets:" "  - target: admission.k8s.gatekeeper.sh" \
+    "    rego: |" "      package helme4demo" '      violation[{"msg": "never"}] { false }' > "$WORK/ct.yaml"
+}
+ct_apply() {   # ct_apply: CRD Established, then the ConstraintTemplate created; prints the error on failure
+  tool kubectl wait --for=condition=Established "crd/$GK_CRD" --timeout=60s >/dev/null 2>&1
+  tool kubectl apply -f "$WORK/ct.yaml" 2>&1 >/dev/null
+}
+ct_there() { tool kubectl get constrainttemplate helm-e4-demo >/dev/null 2>&1; }
+kq_gone() {    # kq_gone: wait until namespace kubequery is gone (a new install fails while it is terminating)
+  local deadline=$((SECONDS + NS_WAIT))
+  while ns_exists "$(ns_of kubequery)"; do [ "$SECONDS" -ge "$deadline" ] && return 1; sleep "$POLL"; done
+}
+protect_checks() {
+  local out missing bad o ns; ns=$(ns_of kubequery)
+  local P1=${PROTECT_CASES[0]} P2=${PROTECT_CASES[1]} P3=${PROTECT_CASES[2]} P4=${PROTECT_CASES[3]} P5=${PROTECT_CASES[4]} P6=${PROTECT_CASES[5]}
+  ct_write
+  # shellcheck disable=SC2046,SC2086
+  if ! out=$(tool "$H" install kubequery charts/kubequery -n default $(set_args kubequery) $PROTECT_SET 2>&1); then
+    fail "$C" "$P1" "$H install with Protect on failed" "$(printf '%s' "$out" | tail -8)"
+    for o in "$P2" "$P3" "$P4" "$P5" "$P6"; do skip "$C" "$o" "Protect install failed"; done
+    tool "$H" uninstall kubequery -n default >/dev/null 2>&1; kq_gone; return
+  fi
+  pass "$C" "$P1"
+
+  missing=""; bad=""
+  for o in $WEBHOOKS; do
+    if ! tool kubectl get validatingwebhookconfiguration "$o" >/dev/null 2>&1; then missing+=" ValidatingWebhookConfiguration/$o"
+    else
+      local fp; fp=$(tool kubectl get validatingwebhookconfiguration "$o" -o 'jsonpath={.webhooks[*].failurePolicy}' 2>/dev/null)
+      [ "$fp" = Ignore ] || bad+=" $o (failurePolicy '${fp:-none}')"
+    fi
+    tool kubectl -n "$ns" get service "$o" >/dev/null 2>&1 || missing+=" Service/$ns/$o"
+  done
+  tool kubectl -n "$ns" get secret webhook-server-tls >/dev/null 2>&1 || missing+=" Secret/$ns/webhook-server-tls"
+  o=$(crd_owner); [ "$o" = kubequery ] || missing+=" CRD/$GK_CRD (owned by release kubequery; got '${o:-absent}')"
+  if [ -n "$missing$bad" ]; then
+    fail "$C" "$P2" "missing:${missing:- none}; webhooks that are not failurePolicy Ignore (would block the customer's cluster when kubequery is down):${bad:- none}"
+  else pass "$C" "$P2"; fi
+
+  tool kubectl create namespace "$PROBE_NS" >/dev/null 2>&1
+  if out=$(tool kubectl -n "$PROBE_NS" run helm-e4-probe --image=registry.k8s.io/pause:3.10 --restart=Never --request-timeout=60s 2>&1); then
+    pass "$C" "$P3"
+  else
+    fail "$C" "$P3" "a normal pod in namespace $PROBE_NS was REJECTED while kubequery's webhooks cannot answer – a broken admission webhook blocks the customer's deployments" "$out"
+  fi
+  tool kubectl delete namespace "$PROBE_NS" --wait=false >/dev/null 2>&1
+
+  if out=$(ct_apply); then
+    if ! out=$(tool "$H" upgrade kubequery charts/kubequery -n default --reuse-values 2>&1); then
+      fail "$C" "$P4" "$H upgrade (same chart, same values) failed" "$(printf '%s' "$out" | tail -8)"
+    elif [ "$(crd_owner)" = kubequery ] && ct_there; then
+      fail "$C" "$P4" "bug #14 looks FIXED: the Gatekeeper CRD and the ConstraintTemplate survive helm upgrade – make this a normal check and update ci/DECISIONS.md (known bugs)"
+    elif [ -z "$(crd_owner)" ]; then
+      skip "$C" "$P4" "KNOWN BUG #14: helm upgrade deleted the chart's own Gatekeeper CRD $GK_CRD and every ConstraintTemplate with it (the template renders the CRD only when lookup finds none) – see ci/DECISIONS.md"
+      KNOWN=$((KNOWN + 1))
+    else
+      fail "$C" "$P4" "after helm upgrade: CRD owner '$(crd_owner)', ConstraintTemplate $(ct_there && echo kept || echo LOST) – neither the known bug #14 nor fixed"
+    fi
+  else
+    fail "$C" "$P4" "could not create a ConstraintTemplate on the chart's Gatekeeper CRD" "$out"
+  fi
+
+  if ! out=$(tool "$H" uninstall kubequery -n default 2>&1); then
+    fail "$C" "$P5" "$H uninstall failed" "$out"
+    skip "$C" "$P6" "Protect uninstall failed"; return
+  fi
+  kq_gone; missing=""
+  for o in $WEBHOOKS; do tool kubectl get validatingwebhookconfiguration "$o" >/dev/null 2>&1 && missing+=" ValidatingWebhookConfiguration/$o"; done
+  ns_exists "$ns" && missing+=" Namespace/$ns (and the Services in it)"
+  if [ -n "$missing" ]; then
+    fail "$C" "$P5" "still there after helm uninstall:$missing – a leftover webhook keeps intercepting the customer's objects"
+    skip "$C" "$P6" "cluster not clean after the Protect uninstall"; return
+  fi
+  pass "$C" "$P5"
+
+  # customer's own Gatekeeper: the CRD exists before the install and is not Helm's
+  # shellcheck disable=SC2046,SC2086
+  tool helm template x charts/kubequery $(set_args kubequery) $PROTECT_SET --show-only templates/templates.gatekeeper.sh_constrainttemplate.yaml \
+    > "$WORK/gk-crd.yaml" 2>/dev/null
+  [ "$(crd_owner)" = "" ] || tool kubectl delete crd "$GK_CRD" --wait=true >/dev/null 2>&1   # left over (bug #14 fixed)
+  if ! out=$(tool kubectl apply -f "$WORK/gk-crd.yaml" 2>&1) || ! out=$(ct_apply); then
+    fail "$C" "$P6" "could not set up the customer's Gatekeeper CRD + ConstraintTemplate" "$out"; return
+  fi
+  # shellcheck disable=SC2046,SC2086
+  if ! out=$(tool "$H" install kubequery charts/kubequery -n default $(set_args kubequery) $PROTECT_SET 2>&1); then
+    fail "$C" "$P6" "$H install with the customer's Gatekeeper CRD already there failed" "$(printf '%s' "$out" | tail -8)"
+  elif ! out=$(tool "$H" upgrade kubequery charts/kubequery -n default --reuse-values 2>&1); then
+    fail "$C" "$P6" "$H upgrade with the customer's Gatekeeper CRD failed" "$(printf '%s' "$out" | tail -8)"
+  else
+    o=$(crd_owner)
+    if [ "$o" = "-" ] && ct_there; then pass "$C" "$P6"
+    else fail "$C" "$P6" "after install + upgrade: the customer's CRD is $([ -z "$o" ] && echo DELETED || echo "owned by '$o'"), ConstraintTemplate $(ct_there && echo kept || echo LOST) – the chart must never take over or delete the customer's Gatekeeper"; fi
+  fi
+  tool "$H" uninstall kubequery -n default >/dev/null 2>&1; kq_gone
+}
+
 # ------------------------------------------------------------- one cluster ---
 run_combo() {   # run_combo <k8s minor> <helm major>
   local v=$1 h=$2 C N IMG H want got c ns ok out
@@ -266,7 +392,7 @@ inotify limits on the agent: $(cat /proc/sys/fs/inotify/max_user_watches 2>/dev/
   fi
 
   # uninstall
-  ok=1; out=""
+  ok=1; out=""; UNINST_OK=0
   for c in $CHARTS; do
     [ -n "${INSTALLED[$c]:-}" ] || continue
     out+=$(tool "$H" uninstall "$c" -n default 2>&1) || ok=0
@@ -282,10 +408,14 @@ inotify limits on the agent: $(cat /proc/sys/fs/inotify/max_user_watches 2>/dev/
     missing=""; [ -z "${INSTALLED[kubequery]:-}" ] || for crd in $CRDS; do tool kubectl get crd "$crd" >/dev/null 2>&1 || missing+=" $crd"; done
     if [ -n "$left" ]; then fail "$C" "uninstall" "namespaces still there $NS_WAIT s after helm uninstall:$left" "$(tool kubectl get namespace 2>&1)"
     elif [ -n "$missing" ]; then fail "$C" "uninstall" "CRDs deleted by the uninstall:$missing (Helm keeps CRDs – customers' rules would be lost)"
-    else pass "$C" "uninstall"; fi
+    else pass "$C" "uninstall"; [ -z "${INSTALLED[kubequery]:-}" ] || UNINST_OK=1; fi
   else
     fail "$C" "uninstall" "$H uninstall failed" "$out"
   fi
+
+  # E4: Protect + admission controllers – needs a clean cluster (kubequery uninstalled, namespace gone)
+  if [ "${UNINST_OK:-0}" = 1 ]; then protect_checks
+  else for c in "${PROTECT_CASES[@]}"; do skip "$C" "$c" "kubequery was not installed and uninstalled cleanly above"; done; fi
 
   # known bug #7: the namespace exists before the install
   for c in $CHARTS; do

@@ -175,6 +175,38 @@ tests:
       - notMatchRegex: {path: spec.rego, pattern: 'automountServiceAccountToken == true'}
       - notMatchRegex: {path: reason, pattern: 'should be set to true'}
 
+  # Customer: Protect + Gatekeeper on, no Gatekeeper of their own. helm install created the ConstraintTemplate CRD
+  #           (owned by this release); the customer then runs "helm upgrade" (any change, or none).
+  # Bug #14:  templates.gatekeeper.sh_constrainttemplate.yaml renders the CRD only when lookup finds NO such CRD.
+  #           On the upgrade lookup finds the chart's OWN CRD -> not rendered -> Helm deletes it, and Kubernetes
+  #           deletes every ConstraintTemplate with it (silent, exit 0). The next upgrade creates it again, empty.
+  #           Proven on kind 2026-12-14 (Helm 4 and Helm 3); checked on real clusters by fresh-install.sh (E4).
+  # Expect:   a CRD that belongs to this release is rendered again (a CRD from the customer's own Gatekeeper,
+  #           not owned by the release, stays untouched – pr21_gatekeeper_test.yaml).
+  # Repro:    (cluster where this release created the CRD) helm template kubequery charts/kubequery -n kubequery <common> --set uptycsProtectDisabled=false --set admissionControllerParameters.disable_gatekeeper_controller=false --dry-run=server --show-only templates/templates.gatekeeper.sh_constrainttemplate.yaml
+  - it: "[BUG] Gatekeeper CRD created by this release -> helm upgrade must keep rendering it (else Helm deletes it and every ConstraintTemplate)"
+    skip: {reason: "KNOWN BUG #14: the CRD is rendered only when lookup finds none, so an upgrade deletes the chart's own CRD – remove skip when fixed"}
+    template: templates/templates.gatekeeper.sh_constrainttemplate.yaml
+    set:
+      uptycsProtectDisabled: false
+      admissionControllerParameters.disable_gatekeeper_controller: false
+    kubernetesProvider:
+      scheme:
+        "apiextensions.k8s.io/v1/CustomResourceDefinition":
+          gvr: {group: apiextensions.k8s.io, version: v1, resource: customresourcedefinitions}
+          namespaced: false
+      objects:
+        - apiVersion: apiextensions.k8s.io/v1
+          kind: CustomResourceDefinition
+          metadata:
+            name: constrainttemplates.templates.gatekeeper.sh
+            labels: {app.kubernetes.io/managed-by: Helm, gatekeeper.sh/system: "yes"}
+            annotations: {meta.helm.sh/release-name: kubequery, meta.helm.sh/release-namespace: kubequery}
+    asserts:
+      - hasDocuments: {count: 1}
+      - isKind: {of: CustomResourceDefinition}
+      - equal: {path: metadata.name, value: constrainttemplates.templates.gatekeeper.sh}
+
   # ---- Bug #11 (3 tests). values.yaml says commonLabels/commonAnnotations go on "all created Kubernetes resources",
   # but PR #48 never changed validating-webhooks.yaml or the Gatekeeper CRD template: the Secret webhook-server-tls
   # (every install), both ValidatingWebhookConfigurations and the ConstraintTemplate CRD get none. Policy tools

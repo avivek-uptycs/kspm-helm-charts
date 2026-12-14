@@ -500,7 +500,7 @@ test_jenkinsfile() {
   J="$REPO/Jenkinsfile"
   grep -q "git clean -ffdxq -e .cache/" "$J"                       || fail_if "workspace not cleaned at build start"
   grep -q 'use-chart-branch.sh "\\$CHART_REPO" "\\$CHART_BRANCH"' "$J" || fail_if "Chart branch stage does not call use-chart-branch.sh with quoted params"
-  sed -n "/stage('Chart branch')/,/^    }/p" "$J" | grep -q 'catchError(' && fail_if "Chart branch stage must NOT use catchError (a conflict must stop the build)"
+  grep -q 'catchError(' <<<"$(sed -n "/stage('Chart branch')/,/^    }/p" "$J")" && fail_if "Chart branch stage must NOT use catchError (a conflict must stop the build)"
   grep -q "prCheck('snapshots', env.CHART_BRANCH ? 'UNSTABLE' : 'FAILURE')" "$J" || fail_if "snapshots not UNSTABLE for developer branches"
   grep -q "ci-results/\*.txt" "$J"                                 || fail_if "chart-under-test.txt not archived"
 }

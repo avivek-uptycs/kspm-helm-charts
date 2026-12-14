@@ -23,6 +23,9 @@
 //                        throwaway kind cluster per Kubernetes version (FRESH_K8S) x Helm 4 and 3, both charts installed
 //                        with fake values, checked, uninstalled, cluster deleted. Never the QA cluster. Needs Docker
 //                        (privileged containers) on the agent; kind is downloaded once (.cache/kind, sha256 checked).
+//                        E4: then kubequery with Uptycs Protect + both admission controllers on the same throwaway
+//                        cluster (webhooks, failurePolicy Ignore, cluster not blocked, known bug #14, customer's own
+//                        Gatekeeper CRD) – only there, never on the shared QA cluster.
 // UPGRADE_TESTS       -> E3 (default off): in the Cluster stage, after the read-only check: upgrades the releases on the
 //                        QA cluster to the charts of this build (main, or CHART_BRANCH), checks them and ALWAYS rolls back
 //                        (ci/scripts/cluster-upgrade.sh, Helm 4). Skipped when an earlier stage is already red (a broken
@@ -56,7 +59,7 @@ pipeline {
     booleanParam(name: 'COVERAGE_GATE', defaultValue: true,
            description: 'D5b gate (on since step 4, every measure at 100%): a values key no test sets, a template branch side no test takes, a template break nothing notices, or a STALE exception turns Coverage / Mutation red. Off = report only (gaps are skipped tests)')
     booleanParam(name: 'FRESH_INSTALL_TESTS', defaultValue: false,
-           description: 'E2: Fresh install stage – both charts on brand-new throwaway kind clusters on this agent (Helm 4 and 3), never the QA cluster. ~8 min for one Kubernetes version.')
+           description: 'E2/E4: Fresh install stage – both charts on brand-new throwaway kind clusters on this agent (Helm 4 and 3), plus kubequery with Protect + admission webhooks; never the QA cluster. ~8 min for one Kubernetes version.')
     choice(name: 'FRESH_K8S', choices: ['1.30', '1.29 1.30 1.33'],
            description: 'E2: Kubernetes versions for the Fresh install stage: 1.30 = same as the QA cluster (~8 min); "1.29 1.30 1.33" = release check (~25 min)')
     booleanParam(name: 'CLUSTER_TESTS', defaultValue: false,

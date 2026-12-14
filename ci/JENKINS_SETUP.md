@@ -173,6 +173,18 @@ still running 60 s later), the kubequery CRDs plus every ComplianceRule of the c
 problems such as a too-low inotify limit show up here, not as a chart failure), uninstall (namespaces gone, CRDs kept)
 and **known bug #7** (install into an existing namespace) as a *skipped* test while the bug exists.
 
+**E4 – Protect and admission webhooks** (same throwaway cluster, after the clean uninstall; about 25 s more per cluster).
+kubequery is installed again with `uptycsProtectDisabled=false` and both admission controllers on – only here, because on
+the shared QA cluster the webhooks would see every object of every team:
+- `protect: install ...` and `protect: webhooks, Services, TLS Secret and Gatekeeper CRD created` – both
+  ValidatingWebhookConfigurations must have `failurePolicy: Ignore`;
+- `protect: cluster not blocked while the webhooks cannot answer` – a normal pod in another namespace must still be
+  accepted (kubequery cannot answer with a fake tenant). Proven meaningful: with `Fail` the same pod is rejected;
+- `known bug #14: helm upgrade keeps the chart's own Gatekeeper CRD` – *skipped* while the upgrade still deletes the CRD
+  and every ConstraintTemplate;
+- `protect: uninstall removes webhooks, Services and namespace`;
+- `protect: customer's own Gatekeeper CRD kept on install and upgrade` – the chart must never take it over or delete it.
+
 ### 8a. Setup
 Nothing to set up. kind v0.27.0 is downloaded on the first run into the workspace (`.cache/kind/`, kept between
 builds, sha256 checked every run), node images come from Docker Hub.
@@ -197,6 +209,12 @@ that is left over.
 | `install <chart>` / `pods Running` / `CRDs and ComplianceRules` / `uninstall` red | a real chart problem on a fresh cluster | the case text says what and shows helm's error or the pod events. Repro on a laptop: `FRESH_K8S=1.30 FRESH_HELM=4 FRESH_KEEP=1 ci/scripts/fresh-install.sh` keeps the cluster to look at |
 | `known bug #7 ...` **red** with "bug #7 looks FIXED" | good news: the install now works into an existing namespace | make it a normal check in `fresh-install.sh`, update the known-bugs table in `ci/DECISIONS.md` |
 | `known bug #7 ...` red with "not with the known bug #7 error" | the install failed for another reason | read the error in the case text |
+| `protect: webhooks ...` red with "failurePolicy" | a webhook would block the customer's cluster whenever kubequery is down | chart problem – report it, do not merge |
+| `protect: cluster not blocked ...` red ("REJECTED") | the admission webhook stops normal deployments | chart problem – the case shows the API error |
+| `known bug #14 ...` **red** with "bug #14 looks FIXED" | good news: the Gatekeeper CRD survives `helm upgrade` | make it a normal check in `fresh-install.sh`, update the known-bugs table in `ci/DECISIONS.md` |
+| `known bug #14 ...` red with "neither the known bug #14 nor fixed" / "upgrade ... failed" | another problem with the upgrade | read the case text |
+| `protect: uninstall ...` red ("leftover webhook") | webhooks stay after uninstall and keep intercepting objects | chart problem |
+| `protect: customer's own Gatekeeper CRD ...` red | the chart took over or deleted a Gatekeeper CRD it did not create | chart problem – a customer would lose their Gatekeeper |
 
 Left-over clusters (should not happen, but a killed agent could leave some):
 ```bash

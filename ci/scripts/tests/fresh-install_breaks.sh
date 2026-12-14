@@ -118,6 +118,56 @@ brk "bug #7 check does not pre-create the namespace (tests nothing)" "[normal] d
     'tool kubectl create namespace "$ns" >/dev/null 2>&1' ':'
 brk "bug #7 check leaves its namespaces" "namespaces are deleted again" \
     'tool kubectl delete namespace "$ns" --wait=false >/dev/null 2>&1' ':'
+# ---- E4: Protect + admission controllers
+brk "Protect block never runs (cases missing)" "[normal] defaults" \
+    'if [ "${UNINST_OK:-0}" = 1 ]; then protect_checks' 'if false; then protect_checks'
+brk "Protect block runs on an unclean cluster" "first uninstall failed" \
+    'if [ "${UNINST_OK:-0}" = 1 ]; then protect_checks' 'if true; then protect_checks'
+brk "Protect install without the Gatekeeper switch" "[protect] normal flow" \
+    '--set admissionControllerParameters.disable_gatekeeper_controller=false"' '"'
+brk "Protect install failure not reported" "install with Protect fails" \
+    'fail "$C" "$P1" "$H install with Protect on failed"' 'skip "$C" "$P1" "$H install with Protect on failed"'
+brk "missing webhook not noticed" "Gatekeeper webhook not created" \
+    'missing+=" ValidatingWebhookConfiguration/$o"
+    else' ': 
+    else'
+brk "failurePolicy not checked" "failurePolicy Fail" \
+    '[ "$fp" = Ignore ] || bad+=' 'true || bad+='
+brk "Gatekeeper CRD ownership not checked" "Gatekeeper CRD not created" \
+    'o=$(crd_owner); [ "$o" = kubequery ] || missing+=' 'o=$(crd_owner); true || missing+='
+brk "rejected probe pod passes" "normal pod rejected" \
+    'fail "$C" "$P3" "a normal pod' 'pass "$C" "$P3"; : "a normal pod'
+brk "probe namespace left behind" "normal pod rejected" \
+    'tool kubectl delete namespace "$PROBE_NS" --wait=false >/dev/null 2>&1' ':'
+brk "no ConstraintTemplate before the upgrade (impact not shown)" "[protect] normal flow" \
+    'if out=$(ct_apply); then
+    if ! out=$(tool "$H" upgrade' 'if true; then
+    if ! out=$(tool "$H" upgrade'
+brk "bug #14 fixed not noticed (stays a skip)" "bug #14 fixed" \
+    'fail "$C" "$P4" "bug #14 looks FIXED' 'skip "$C" "$P4" "bug #14 looks FIXED'
+brk "any CRD state counted as bug #14 (other bugs hidden)" "keeps the CRD but loses the ConstraintTemplate" \
+    'elif [ -z "$(crd_owner)" ]; then
+      skip "$C" "$P4"' 'elif true; then
+      skip "$C" "$P4"'
+brk "failed upgrade counted as bug #14" "helm upgrade fails" \
+    'if ! out=$(tool "$H" upgrade kubequery charts/kubequery -n default --reuse-values 2>&1); then
+      fail "$C" "$P4"' 'if false; then
+      fail "$C" "$P4"'
+brk "leftover webhook after uninstall not noticed" "uninstall leaves the webhooks" \
+    'tool kubectl get validatingwebhookconfiguration "$o" >/dev/null 2>&1 && missing+=' 'false && missing+='
+brk "customer CRD round without the customer's CRD" "[protect] normal flow" \
+    'if ! out=$(tool kubectl apply -f "$WORK/gk-crd.yaml" 2>&1) ||' 'if ! out=$(true) ||'
+brk "customer CRD taken over not noticed" "takes over the customer" \
+    'if [ "$o" = "-" ] && ct_there; then pass "$C" "$P6"' 'if [ -n "$o" ] && ct_there; then pass "$C" "$P6"'
+brk "customer CRD deleted not noticed" "deletes the customer's Gatekeeper CRD" \
+    'if [ "$o" = "-" ] && ct_there; then pass "$C" "$P6"' 'if true; then pass "$C" "$P6"'
+brk "chart's leftover CRD not removed before the customer round" "still there after the uninstall" \
+    '[ "$(crd_owner)" = "" ] || tool kubectl delete crd' 'true || tool kubectl delete crd'
+brk "bug #14 not counted as a known bug in the summary" "[normal] defaults" \
+    'only when lookup finds none) – see ci/DECISIONS.md"
+      KNOWN=$((KNOWN + 1))' 'only when lookup finds none) – see ci/DECISIONS.md"'
+brk "Protect install while namespace kubequery is still terminating (customer round)" "Terminating for a while" \
+    'while ns_exists "$(ns_of kubequery)"; do' 'while false; do'
 # ---- end
 brk "abort leaves the run's clusters" "[abort]" \
     'trap aborted TERM INT HUP' 'trap - TERM'
