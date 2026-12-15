@@ -74,6 +74,7 @@
 #   RUN_ID          part of the cluster names (default b$BUILD_NUMBER, or l<pid> on a laptop)
 #   FRESH_NODEGROUPS=0   skip the node-group cluster (its checks are reported as skipped)
 #   FRESH_NG_WAIT_SECONDS (240) pods settle after each node-group step   FRESH_NG_HOLD_SECONDS (40) OnDelete hold
+#   FRESH_NG_DIAG_SECONDS (30) limit for each failure-diagnostic call (events, crictl, ps, kubelet log, docker stats)
 #   FRESH_KEEP=1    keep the clusters for debugging (delete later: kind delete clusters --all … see the log)
 #   RESULTS_DIR     ci-results – report: $RESULTS_DIR/junit-fresh-install.xml
 #   kind: pinned v0.27.0, downloaded once to .cache/kind/ (KIND_CACHE_DIR) and checked by sha256 every run
@@ -306,7 +307,7 @@ protect_checks() {
     elif [ "$(crd_owner)" = kubequery ] && ct_there; then
       fail "$C" "$P4" "bug #14 looks FIXED: the Gatekeeper CRD and the ConstraintTemplate survive helm upgrade – make this a normal check and update ci/DECISIONS.md (known bugs)"
     elif [ -z "$(crd_owner)" ]; then
-      skip "$C" "$P4" "KNOWN BUG #14: helm upgrade deleted the chart's own Gatekeeper CRD $GK_CRD and every ConstraintTemplate with it (the template renders the CRD only when lookup finds none) – see ci/DECISIONS.md"
+      skip "$C" "$P4" "KNOWN BUG #14 (CON-7594): helm upgrade deleted the chart's own Gatekeeper CRD $GK_CRD and every ConstraintTemplate with it (the template renders the CRD only when lookup finds none) – see ci/DECISIONS.md"
       KNOWN=$((KNOWN + 1))
     else
       fail "$C" "$P4" "after helm upgrade: CRD owner '$(crd_owner)', ConstraintTemplate $(ct_there && echo kept || echo LOST) – neither the known bug #14 nor fixed"
@@ -714,7 +715,41 @@ ng_settle() {
     sleep "$POLL"
   done
 }
-ng_show() { printf 'want: %s\nseen (node|DaemonSet|uid|rev|phase|deleting|ready|cpu|memory):\n%s\n' "$1" "${NG_STATE:-none}"; }
+ng_show() { printf 'want: %s\nseen (node|DaemonSet|uid|rev|phase|deleting|ready|cpu|memory):\n%s\n' "$1" "${NG_STATE:-none}"; ng_diag; }
+# ng_diag: why the pods did not settle – failure text only, read-only, throwaway cluster, each call limited to 30 s.
+# The namespace's last events; for every node with a pod that is not Running + ready or is being deleted: its osquery
+# containers (crictl), its osquery processes with their state (STAT D = stuck in the kernel, e.g. on a host mount:
+# even a kill cannot stop it), the kubelet's last kill/error lines; then CPU/memory of the kind nodes and the host's
+# load and free memory (a node too short of memory is slow to stop pods). Found in Jenkins #46: a pod stayed Running
+# 3.5 min past its 30 s grace period, on the laptop the same step takes 1 min.
+NG_DIAG=${FRESH_NG_DIAG_SECONDS:-30}                # limit for each diagnostic call
+# ng_dx <filter> <command…>: one diagnostic – the command's output and errors through the filter (a fixed text of this
+# script, e.g. "tail -6"), then a note when it did not answer within NG_DIAG s (a node that hangs is a finding too).
+ng_dx() {
+  local out rc; out=$(timeout "$NG_DIAG" "${@:2}" 2>&1); rc=$?
+  printf '%s\n' "$out" | eval "$1"
+  case $rc in 124|143) echo "(no answer within $NG_DIAG s: ${*:3:3})" ;; esac   # 124 GNU timeout (Jenkins agent), 143 busybox (tool image)
+}
+ng_diag() {
+  local ns n nodes
+  ns=$(ns_of k8sosquery)
+  nodes=$(awk -F'|' '$1 != "" && !($5 == "Running" && $6 == "" && $7 == "true") { print $1 }' <<<"${NG_STATE:-}" | sort -u)
+  echo "diagnostics:"
+  echo "-- events in $ns (last 15):"
+  tool kubectl -n "$ns" get events --sort-by=.lastTimestamp --request-timeout=30s 2>&1 | tail -15
+  for n in $nodes; do
+    echo "-- node $n: osquery containers (crictl ps -a):"
+    ng_dx "tail -6" "$DOCKER" exec "$N-$n" crictl ps -a --name osquery
+    echo "-- node $n: osquery processes (STAT D = stuck in the kernel, a kill cannot stop it):"
+    ng_dx "awk 'NR == 1 || /osquery|Error/' | cut -c1-160 | tail -8" "$DOCKER" exec "$N-$n" ps -eo pid,stat,etime,wchan:24,args
+    echo "-- node $n: kubelet (last kill/error lines):"
+    ng_dx "grep -iE 'kill|error|fail|timeout' | cut -c1-220 | tail -12" "$DOCKER" exec "$N-$n" journalctl -u kubelet --no-pager -n 400
+  done
+  echo "-- kind nodes (docker stats):"
+  ng_dx "tail -3" "$DOCKER" stats --no-stream --format '{{.Name}} cpu={{.CPUPerc}} mem={{.MemUsage}}' "$N-control-plane" "$N-worker" "$N-worker2"
+  echo "-- host: load and memory:"
+  ng_dx "tail -4" "$DOCKER" exec "$N-control-plane" sh -c 'cat /proc/loadavg; grep -E "^(MemTotal|MemAvailable|SwapFree):" /proc/meminfo'
+}
 ng_uids() { cut -d'|' -f3 <<<"$NG_STATE" | sort; }
 ng_watch_stop() {
   [ -n "$NG_WATCH" ] || return 0

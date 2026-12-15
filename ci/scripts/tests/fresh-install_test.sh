@@ -718,6 +718,65 @@ test_ng_state() {
 }
 t "[nodegroups] a pod Pending / being deleted / not ready -> not settled, placement FAILS (only Running + not deleting + ready counts)" "$NGR" test_ng_state
 
+test_ng_diag() {
+  echo "Running|2026-12-15T13:12:32Z|false" > "$W/ng-pod-state"; touch "$W/ng-proc-stuck"; FRESH_HELM=4 frun; want_rc 1
+  want_case $CN "$G2" fail
+  local m; for m in "diagnostics:" "-- events in uptycs (last 15):" "FailedKillPod  pod/uptycs-osquery-medium-x" \
+      "-- node worker2: osquery containers (crictl ps -a):" "5m  Running  uptycs-osquery" \
+      "-- node worker2: osquery processes (STAT D = stuck in the kernel, a kill cannot stop it):" "   4242 Dl        05:00 fuse_wait" \
+      "-- node worker2: kubelet (last kill/error lines):" "KillContainer from runtime service failed" \
+      "helm-e2-t1-130-ng-worker2 cpu=1.5% mem=300MiB" "MemAvailable: 5000000 kB"; do want_msg $CN "$G2" "$m"; done
+  want_text "fuse_wait"   # on the console too, not only on the Test Result page
+  want_call "docker exec helm-e2-t1-130-ng-worker2 crictl ps -a --name osquery"
+  want_call "docker stats --no-stream --format {{.Name}} cpu={{.CPUPerc}} mem={{.MemUsage}} helm-e2-t1-130-ng-control-plane helm-e2-t1-130-ng-worker helm-e2-t1-130-ng-worker2"
+  want_call "tool kubectl -n uptycs get events --sort-by=.lastTimestamp --request-timeout=30s"
+  # only the node whose pod did not settle: the settled nodes are not examined
+  want_no_call "docker exec helm-e2-t1-130-ng-worker crictl"; want_no_call "docker exec helm-e2-t1-130-ng-control-plane crictl"
+  grep -qF -- "-- node worker:" <<<"$(case_msg $CN "$G2")" && fail_if "settled node worker must not get a node section"
+  grep -qF "/sbin/init" <<<"$(case_msg $CN "$G2")" && fail_if "the process list must show only osquery processes (and the header), not /sbin/init"
+  grep -c "^docker exec helm-e2-t1-130-ng-worker2 journalctl -u kubelet --no-pager -n 400$" <<<"$(calls)" | grep -qx 1 \
+    || fail_if "the kubelet log of worker2 must be read exactly once"
+  # being deleted but still ready (the #46 pod before it turned not ready): examined too
+  new_world; echo "Running|2026-12-15T13:12:32Z|true" > "$W/ng-pod-state"; FRESH_HELM=4 frun; want_rc 1
+  want_msg $CN "$G2" "-- node worker2: osquery containers (crictl ps -a):"
+}
+t "[nodegroups] pods do not settle -> the failure shows events, the stuck node's containers, processes (STAT D), kubelet errors, node CPU/memory" "$NGR" test_ng_diag
+
+test_ng_diag_healthy() {
+  echo "Running|2026-12-15T13:12:32Z|false" > "$W/ng-pod-state"; FRESH_HELM=4 frun; want_rc 1
+  want_msg $CN "$G2" "   4242 Sl        05:00 futex_wait_queue"; want_msg $CN "$G2" "5m  Exited  uptycs-osquery"
+  grep -qF "KillContainer" <<<"$(case_msg $CN "$G2")" && fail_if "no kubelet error line expected when nothing is stuck"
+}
+t "[nodegroups] pods do not settle, nothing stuck -> diagnostics show the processes as they are (no false D, no false kubelet error)" "$NGR" test_ng_diag_healthy
+
+test_ng_diag_nonode() {
+  touch "$W/ng-relabel-stuck"; FRESH_HELM=4 frun; want_rc 1
+  want_case $CN "$G4" fail; want_msg $CN "$G4" "diagnostics:"; want_msg $CN "$G4" "-- kind nodes (docker stats):"
+  want_no_call "crictl"; grep -qF -- "-- node " <<<"$(case_msg $CN "$G4")" && fail_if "all pods settled (wrong group only): no node section expected"
+  ng_rest_skip 5 "earlier node-group check failed"
+}
+t "[nodegroups] wrong group but every pod Running + ready -> diagnostics with events and node CPU/memory, no node examined" "$NGR" test_ng_diag_nonode
+
+test_ng_diag_broken() {
+  echo "Running|2026-12-15T13:12:32Z|false" > "$W/ng-pod-state"; touch "$W/ng-proc-stuck"
+  touch "$W/ng-diag-broken"
+  FRESH_HELM=4 frun; want_rc 1
+  want_case $CN "$G2" fail; want_msg $CN "$G2" "worker2|uptycs-osquery-large|"; want_msg $CN "$G2" "Error response from daemon: container is not running"
+  want_case $CN "$G3" skip; want_case $CN "$G8" pass
+  local n; n=$(grep -c "Error response from daemon: container is not running" <<<"$(case_msg $CN "$G2")")
+  [ "$n" = 5 ] || fail_if "each of the 5 failing diagnostics must show its error (crictl, ps, kubelet, stats, host), seen $n"
+}
+t "[nodegroups] the diagnostics themselves fail (node gone) -> the error is shown, the check still FAILS with the pod list, the run goes on" "$NGR" test_ng_diag_broken
+
+test_ng_diag_hang() {
+  echo "Running|2026-12-15T13:12:32Z|false" > "$W/ng-pod-state"; touch "$W/ng-diag-hang"
+  FRESH_NG_DIAG_SECONDS=1 FRESH_HELM=4 frun; want_rc 1
+  want_msg $CN "$G2" "(no answer within 1 s: exec helm-e2-t1-130-ng-worker2 crictl)"
+  want_msg $CN "$G2" "   4242 Sl        05:00 futex_wait_queue"   # the next diagnostics still run
+  grep -qF "abc123" <<<"$(case_msg $CN "$G2")" && fail_if "crictl's late answer must not be shown (it was stopped at the limit)"
+}
+t "[nodegroups] a diagnostic hangs -> stopped at FRESH_NG_DIAG_SECONDS, '(no answer within …)' shown, the other diagnostics still run" "$NGR" test_ng_diag_hang
+
 test_ng_deleted_running() {
   touch "$W/ng-deleted-running"; FRESH_HELM=4 frun; want_rc 0; want_case $CN "$G8" pass
 }

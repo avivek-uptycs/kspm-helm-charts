@@ -61,6 +61,9 @@
 #   ng-install-fail    node-group install fails                   ng-wrong-ds         worker2 gets the default DaemonSet's pod
 #   ng-two             worker2 also runs a default pod                 ng-res-wrong        medium's pod gets large's limits
 #   ng-tags-shared     worker2 gets the shared tags               ng-relabel-stuck    a label change moves no pod
+#   ng-proc-stuck      failure diagnostics: osqueryd in state D, its container still Running, a FailedKillPod event
+#   ng-diag-broken     the failure diagnostics' docker calls (stats, exec crictl/ps/journalctl/sh) fail
+#   ng-diag-hang       crictl on a node answers only after 3 s (the tests set the diagnostics' limit to 1 s)
 #   ng-rolling-keeps   RollingUpdate replaces nothing             ng-ondelete-replaces  OnDelete replaces like RollingUpdate
 #   ng-no-recreate     a deleted pod does not come back           ng-default-left     disableDefault keeps the default DaemonSet
 #   ng-catchall-left   the catch-all DaemonSet stays after the group is removed     ng-upgrade-fail  node-group upgrade fails
@@ -202,9 +205,14 @@ kind)
   esac ;;
 # ---------------------------------------------------------------- docker ---
 docker)
+  if [ -f "$D/ng-diag-broken" ]; then   # the failure diagnostics' own calls fail
+    case "$1 ${3:-} ${4:-}" in "stats "*|"exec crictl ps"|"exec sh -c"|"exec journalctl -u") echo "Error response from daemon: container is not running" >&2; exit 1 ;; esac
+    [ "$1 ${3:-} ${5:-}" = "exec ps pid,stat,etime,wchan:24,args" ] && { echo "Error response from daemon: container is not running" >&2; exit 1; }
+  fi
   case $1 in
     info) exit "$(cat "$D/docker-info-rc" 2>/dev/null || echo 0)" ;;
     rm) touch "$D/watch-stop" ;;
+    stats) for n in "${@: -3}"; do echo "$n cpu=1.5% mem=300MiB / 7.6GiB"; done ;;
     run)   # the tool image (tool() without FRESH_TOOL_RUNNER): options, image, command -> the tool stand-in
       shift; kc=""
       while [ $# -gt 0 ]; do
@@ -224,12 +232,30 @@ docker)
       esac
       shift 2
       case $1 in
-        journalctl) cat "$D/journal" 2>/dev/null; exit 0 ;;
+        journalctl)
+          if [ "$2" = -u ]; then   # the kubelet's log (failure diagnostics)
+            echo "kubelet: I1215 SyncLoop (probe) pod=uptycs/uptycs-osquery-medium-x"
+            [ -f "$D/ng-proc-stuck" ] && echo 'kubelet: E1215 "KillContainer from runtime service failed" err="rpc error: code = DeadlineExceeded" containerName="uptycs-osquery"'
+            exit 0
+          fi
+          cat "$D/journal" 2>/dev/null; exit 0 ;;
         cat) cat "$C/$NF$2" 2>/dev/null || { echo "cat: $2: No such file or directory" >&2; exit 1; } ;;
         ls) ls -la "$C/$NF$3" 2>&1 ;;
         test) [ -s "$C/$NF$3" ] ;;
         rm) rm -rf "${C:?}/$NF$3" ;;
+        crictl) [ -f "$D/ng-diag-hang" ] && sleep 3
+                printf 'CONTAINER  IMAGE  CREATED  STATE  NAME  ATTEMPT  POD ID  POD\nabc123  x  5m  %s  uptycs-osquery  0  p1  uptycs-osquery-medium-x\n' \
+                  "$([ -f "$D/ng-proc-stuck" ] && echo Running || echo Exited)" ;;
+        sh)   # only what the command asks for
+          [[ "$3" == *"cat /proc/loadavg"* ]] && echo "0.42 0.30 0.20 1/300 99"
+          [[ "$3" == *'grep -E "^(MemTotal|MemAvailable|SwapFree):" /proc/meminfo'* ]] && printf 'MemTotal: 8000000 kB\nMemAvailable: 5000000 kB\nSwapFree: 0 kB\n'
+          exit 0 ;;
         ps)
+          if [ "$1 $2 ${3:-}" = "ps -eo pid,stat,etime,wchan:24,args" ]; then
+            echo "    PID STAT     ELAPSED WCHAN                    COMMAND"; echo "      1 Ss         10:00 do_epoll_wait            /sbin/init"
+            echo "   4242 $([ -f "$D/ng-proc-stuck" ] && echo Dl || echo Sl)        05:00 $([ -f "$D/ng-proc-stuck" ] && echo fuse_wait || echo futex_wait_queue) /opt/uptycs/osquery/bin/osqueryd --flagfile=x"
+            exit 0
+          fi
           [ -f "$C/rel/k8sosquery" ] && [ ! -f "$D/osqueryd-gone" ] || exit 0
           E=/opt/uptycs/osquery/etc; certs="--tls_server_certs=$E/ca.crt "; [ -f "$D/osqueryd-no-certs" ] && certs=""
           echo "/opt/uptycs/osquery/bin/osqueryd --flagfile=$E/osquery.flags --software_update=false ${certs}--enroll_secret_path=$E/uptycs.secret"
@@ -379,6 +405,9 @@ tool)
         if [ -f "$D/ready-after-$rel" ] && [ "$n" -lt "$(cat "$D/ready-after-$rel")" ]; then echo "$rel-x   0/1   ContainerCreating   0   1s"
         elif [ -f "$D/pods-$rel" ]; then cat "$D/pods-$rel"
         else echo "$rel-x   1/1   Running   0   1m"; fi ;;
+      "get events") echo "LAST SEEN  TYPE  REASON  OBJECT  MESSAGE"
+        [ -f "$D/ng-proc-stuck" ] && echo "1m  Warning  FailedKillPod  pod/uptycs-osquery-medium-x  error killing pod: context deadline exceeded"
+        echo "2m  Normal  Killing  pod/uptycs-osquery-medium-x  Stopping container uptycs-osquery"; exit 0 ;;
       "describe pods") printf 'Name: x\nEvents:\n  Warning  BackOff  fake back-off restarting failed container\n' ;;
       "get crd") [ -f "$C/crd/$3" ] || { echo "Error from server (NotFound): customresourcedefinitions \"$3\" not found" >&2; exit 1; }
                  [[ "${5:-}" == jsonpath=* ]] && printf '%s|' "$(cat "$C/crd/$3")"; exit 0 ;;

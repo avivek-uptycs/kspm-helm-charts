@@ -328,6 +328,39 @@ brk "watch not stopped before it is judged" "$NG normal flow" \
 brk "abort leaves the pod watch container" "node-group pod watch runs" \
     '  [ -z "${NG_WATCH:-}" ] || "$DOCKER" rm -f "$NG_WATCH" >/dev/null 2>&1' '  :'
 
+# ---- node-group failure diagnostics (after Jenkins #46: a pod stuck Running 3.5 min past its grace period)
+DG="the failure shows events"
+brk "diag: failures show no diagnostics" "$DG" \
+    '"${NG_STATE:-none}"; ng_diag; }' '"${NG_STATE:-none}"; }'
+brk "diag: no events" "$DG" \
+    'tool kubectl -n "$ns" get events --sort-by=.lastTimestamp --request-timeout=30s 2>&1 | tail -15' ':'
+brk "diag: settled pods count as stuck (every node examined)" "$DG" \
+    '$1 != "" && !($5 == "Running" && $6 == "" && $7 == "true") { print $1 }' '$1 != "" { print $1 }'
+brk "diag: a pod being deleted is not examined" "$DG" \
+    '!($5 == "Running" && $6 == "" && $7 == "true")' '!($5 == "Running" && $7 == "true")'
+brk "diag: no containers (crictl)" "$DG" \
+    'ng_dx "tail -6" "$DOCKER" exec "$N-$n" crictl ps -a --name osquery' ':'
+brk "diag: no process state (STAT D)" "$DG" \
+    'ps -eo pid,stat,etime,wchan:24,args' 'ps -eo pid,etime,args'
+brk "diag: process list not filtered to osquery" "STAT D" \
+    "awk 'NR == 1 || /osquery|Error/'" "awk '1'"
+brk "diag: no kubelet lines" "$DG" \
+    "grep -iE 'kill|error|fail|timeout' | cut -c1-220 | tail -12" "grep -c XYZ"
+brk "diag: kubelet log read on the wrong node" "$DG" \
+    '"$DOCKER" exec "$N-$n" journalctl -u kubelet' '"$DOCKER" exec "$N-control-plane" journalctl -u kubelet'
+brk "diag: no node CPU/memory" "$DG" \
+    'ng_dx "tail -3" "$DOCKER" stats' 'ng_dx "tail -3" true'
+brk "diag: no host memory" "$DG" \
+    'grep -E "^(MemTotal|MemAvailable|SwapFree):" /proc/meminfo' 'true'
+brk "diag: error output hidden" "diagnostics themselves fail" \
+    'out=$(timeout "$NG_DIAG" "${@:2}" 2>&1)' 'out=$(timeout "$NG_DIAG" "${@:2}" 2>/dev/null)'
+brk "diag: no time limit (a hanging node hangs the run)" "a diagnostic hangs" \
+    'out=$(timeout "$NG_DIAG" "${@:2}" 2>&1)' 'out=$("${@:2}" 2>&1)'
+brk "diag: a call that hit the limit is not reported" "a diagnostic hangs" \
+    'case $rc in 124|143) echo "(no answer' 'case $rc in 0) echo "(no answer'
+brk "diag: FRESH_NG_DIAG_SECONDS ignored" "a diagnostic hangs" \
+    'NG_DIAG=${FRESH_NG_DIAG_SECONDS:-30}' 'NG_DIAG=30'
+
 # ---- end
 brk "abort leaves the run's clusters" "[abort]" \
     'trap aborted TERM INT HUP' 'trap - TERM'
