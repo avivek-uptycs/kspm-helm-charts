@@ -93,6 +93,10 @@ pipeline {
         // Undo everything an earlier build left in this reused workspace (replaced charts, logs),
         // keep only the schema cache. Tracked files were already reset by the checkout.
         sh 'git clean -ffdxq -e .cache/'
+        // E5: remove OLD left-over Fresh install kind clusters (older than 6 h: the agent died mid-build, so no finally
+        // ran). Every build, not only Fresh install ones: left-over nodes restart with Docker and use CPU/memory.
+        // Only kind clusters named helm-e2-*; never fails the build (problems are WARNINGs).
+        sh 'ci/scripts/sweep-kind.sh || true'
         script {
           currentBuild.description = (env.CHART_BRANCH ? "charts: ${env.CHART_BRANCH}" : 'charts: helm-automation') +
                                      (env.SPEC_FILE ? ", spec: ${env.SPEC_FILE}" : '')
@@ -259,6 +263,7 @@ def clusterRun(String steps, int minutes = 45) {
 // container the Docker socket would give it root on the agent. helm/kubectl still come from the tool image.
 // Cluster names start with helm-e2-b<build>-, so the finally block can remove exactly this build's clusters if the build
 // was aborted or timed out before the script could delete them (it deletes them itself on a normal end and on TERM).
+// -v: kind gives every node an unnamed volume for /var (~1 GB, holds the images); without -v it stays behind (E5).
 def freshInstall() {
   catchError(buildResult: 'FAILURE', stageResult: 'FAILURE') {
     withEnv(["RUN_ID=b${env.BUILD_NUMBER}", "FRESH_K8S=${params.FRESH_K8S ?: '1.30'}", "FRESH_PREFIX=helm-e2-b${env.BUILD_NUMBER}-"]) {
@@ -270,7 +275,7 @@ def freshInstall() {
             left=$(docker ps -aq --filter "name=^${FRESH_PREFIX}")
             if [ -n "$left" ]; then
               echo "Fresh install: removing this build's kind clusters (left by an abort or timeout)"
-              docker rm -f $left >/dev/null || true
+              docker rm -f -v $left >/dev/null || true
             fi
           '''
         }

@@ -638,3 +638,30 @@ can do (documented, `ci/JENKINS_SETUP.md` 4b – we have no admin rights on upty
 - Laptop proof 2026-12-14: `FRESH_K8S=1.30 FRESH_HELM="4 3"` on real kind -> PASSED, 34 cases (6 skipped: #7 x4, #14 x2), 7 min in total; the Protect block adds ~25 s per cluster. Probe check proven meaningful on a separate kind cluster: chart's `Ignore` -> pod created; webhook patched to `Fail` -> the same pod rejected ("failed calling webhook kubequery-webhook.kubequery.svc ... connection refused").
 - Found while writing the breaks: `test_order` (E2) checked "wrong Helm on a cluster" with `awk ... | grep -q . && fail_if` – under `pipefail` BusyBox awk dies of SIGPIPE when grep stops after the first line, the pipeline counts as failed and the finding is hidden (break "Helm 3 cluster uses helm4" was caught in E2 only by timing luck). Fixed with a variable; the same `cmd | grep -q && fail_if` shape fixed in two more tests (fresh-install bug #7 cleanup, use-chart-branch catchError).
 - Tests: fresh-install 46 -> 63 (16 Protect/#14 + 1 slow-namespace edge), breaks 40 -> 60, all caught. Unit: kubequery 169 tests / 12 skipped (19 known bugs). Catalog: #7 gaps now say the real install is checked (E2); admission-controllers gap = bug #14 plus what E4 checks. Not possible here: GKE Autopilot and OpenShift (#9) need those platforms.
+- **Confirmed in Jenkins build #40** (2026-12-14, commit 260cba9, `FRESH_INSTALL_TESTS` on, `FRESH_K8S=1.30`): SUCCESS, 863 tests / 0 failed / 66 skipped – exactly as predicted. `fresh` 34 = 28 pass + 6 skip (#7 x4, #14 x2); every Protect check green on Helm 4 and Helm 3; bug #14 seen on the Jenkins agent's clusters too. Stage 9 min; no kind container left (`docker ps ... helm-e2-b40-` empty).
+
+## Cleanup (E5)
+
+Read-only check (2026-12-15) of what a run can leave behind:
+
+| What | Handled? | Finding |
+|---|---|---|
+| kind clusters after an aborted/timed-out build | yes – script deletes on normal end + TERM; Jenkinsfile `finally` runs `docker rm -f` on `helm-e2-b<build>-*` | **volume leak (proven)**: kind gives each node an unnamed volume for `/var`; `kind delete` removes it, `docker rm -f` without `-v` does not |
+| kind clusters when the agent dies and `finally` never runs | **no** | `helm-e2-*` containers stay forever – needs a sweeper |
+| `.fresh-install/` work folder | yes – script removes it; `git clean` at the next build start | nothing to do |
+| `.cache/` (kind 10 MB, kubeconform 3 MB) | kept on purpose | grows only when pinned versions change |
+| QA Helm history (+2 revisions per upgrade run) | yes – helm4 `upgrade`/`rollback` default `--history-max 10` (checked in tool image 1.1) | bounded; the failed rev 2 (#12 evidence) will be pruned after ~3 more runs – #12 is already proven and recorded |
+| Lease lock, tool containers | yes – lease expiry/release; `--rm` + `docker stop` in `finally` | nothing to do |
+
+- Laptop proof 2026-12-15 (kind v0.27.0, node 1.30.10): cluster `helm-e5-leaktest`, `/var` = 927 MB. Removed the Jenkins way (`docker rm -f`) -> container gone, volume **left (977.8 MB, 0 links)**. Control: same with `docker rm -f -v` -> volume gone, volume list identical to before the test. Leftover removed; laptop clean.
+- Builds #36/#40 ended normally (`kind delete`), so they should not have leaked; only aborted/timed-out builds hit the `finally` path.
+
+### E5 build (2026-12-15)
+
+- **Part 1 – leak fixed:** Jenkinsfile `finally` of the Fresh install stage now `docker rm -f -v` (and the manual command in `JENKINS_SETUP.md` 8). `pr-checks_test` Fresh install test requires `-v` and refuses any `docker rm` without it; 3 one-off breaks caught.
+- **Part 2 – sweeper:** `ci/scripts/sweep-kind.sh`, run on the agent in the first stage of **every** build (`|| true`): left-over nodes restart with Docker and use CPU/memory, so it must not wait for the next Fresh install build. Removes a cluster only when kind's label, cluster name `helm-e2-*`, every container name `helm-e2-*` and the YOUNGEST node older than 6 h. Why age, not "not my build": builds may run in parallel (no `disableConcurrentBuilds`); a live cluster is at most ~65 min old (stage 60 + finally 5 min) and a build stops after 5 h, so 6 h is safe even if a stage timer did not fire. Any doubt (creation time unreadable / in the future, inspect fails, odd container name) -> kept with a WARNING; never fails the build; each docker call has a 60 s limit; `SWEEP_HOURS` below 2 refused.
+- Tests: `sweep-kind_test.sh` 22 (fake docker `tests/fake-docker-sweep.sh`, fixed "now"), `sweep-kind_breaks.sh` 22/22 caught (one break first MISSED – the label filter – because the fake refused the changed call and the script turned it into a WARNING; the test now also requires the exact labelled `docker ps` call and no WARNING). `pr-checks_test` new `[jenkinsfile] Sweep (E5)`, 7 one-off breaks caught; Groovy parse OK.
+- Laptop proof (real kind v0.27.0, 1.30.10): `e5-other` (not ours, oldest), `helm-e2-e5old`, `helm-e2-e5young`; with "now" = old + 6 h 30 s -> only `helm-e2-e5old` removed with its volume, `e5-other` untouched; young at 5 h 59 min -> kept, at 6 h 0 min 30 s -> removed. Volumes identical to before the test at the end. (The first attempt to create `helm-e2-e5young` failed once for an unknown reason – output was hidden; the retry worked.)
+- Side risk, not changed now: the cluster prefix `helm-e2-b<build>-` has no job name. If a second Jenkins job ever runs this Jenkinsfile, its build N would get the same names and its `finally` could remove the other job's clusters. Today only `kspm-qa-automation/Helm-automation` runs it. Fix later: add a short job id to `FRESH_PREFIX`.
+- Already leaked volumes (before part 1) cannot be swept: anonymous volumes carry no kind label. Part 3 = read-only listing on the Jenkins agent.
+- **Part 3 – Jenkins agent checked (2026-12-15, read-only):** no kind containers, **0 volumes** (no dangling ones) -> nothing leaked so far (no Fresh install build was ever aborted). Docker on the agent: 18 images 5.4 GB (kind node image + tool images, kept on purpose so builds need no pulls), build cache 705 B. Nothing to clean.

@@ -662,7 +662,8 @@ t "[pr][jenkinsfile] Upgrade tests (E3): UPGRADE_TESTS off by default, runs the 
 #            ci/scripts/fresh-install.sh on the agent itself (NOT in the tool image: that would need the Docker socket =
 #            root on the agent) with RUN_ID = this build and FRESH_K8S from the choice; 60-min limit; red on failure
 #            (catchError); a finally block removes ONLY this build's kind containers (name prefix helm-e2-b<build>-, with
-#            the trailing dash so build 35 never removes build 350's); no QA credential anywhere near it.
+#            the trailing dash so build 35 never removes build 350's) WITH their /var volumes (-v, E5: without it ~1 GB per
+#            node stays on the agent); no QA credential anywhere near it.
 test_jenkinsfile_fresh() {
   grep -q "booleanParam(name: 'FRESH_INSTALL_TESTS', defaultValue: false," Jenkinsfile || fail_if "no FRESH_INSTALL_TESTS boolean parameter with default false"
   grep -qF "choice(name: 'FRESH_K8S', choices: ['1.30', '1.29 1.30 1.33']," Jenkinsfile || fail_if "no FRESH_K8S choice with 1.30 first and the full list second"
@@ -679,13 +680,32 @@ test_jenkinsfile_fresh() {
   grep -qF '"FRESH_PREFIX=helm-e2-b${env.BUILD_NUMBER}-"' <<<"$fn" || fail_if "cleanup prefix must be helm-e2-b<build>- (with the dash)"
   grep -qF "catchError(buildResult: 'FAILURE', stageResult: 'FAILURE')" <<<"$fn" || fail_if "Fresh install must be red on failure and let the build go on (catchError)"
   sed -n '/} finally {/,$p' <<<"$fn" | grep -qF 'docker ps -aq --filter "name=^${FRESH_PREFIX}"' || fail_if "finally block must find this build's kind containers by name prefix"
-  sed -n '/} finally {/,$p' <<<"$fn" | grep -qF 'docker rm -f $left' || fail_if "finally block must remove the left-over kind containers"
+  sed -n '/} finally {/,$p' <<<"$fn" | grep -qF 'docker rm -f -v $left' || fail_if "finally block must remove the left-over kind containers WITH their volumes (docker rm -f -v)"
+  ! grep -nE 'docker rm( -f)? \$' Jenkinsfile ci/JENKINS_SETUP.md || fail_if "a 'docker rm' of kind containers without -v leaves each node's /var volume (~1 GB) behind (E5)"
   ! grep -qE "credentialsId|KUBECONFIG|docker run" <<<"$fn" || fail_if "freshInstall must not use the QA credential, a kubeconfig or docker run"
   local order; order=$(grep -oE "stage\('(Fresh install|Cluster)'\)" Jenkinsfile | paste -sd' ')
   [ "$order" = "stage('Fresh install') stage('Cluster')" ] || fail_if "Fresh install must come right before Cluster, got: $order"
 }
 t "[pr][jenkinsfile] Fresh install stage (E2): off by default, FRESH_K8S choice 1.30 first, script on the agent, 60 min, red, finally removes only this build's clusters" \
   "grep -n 'FRESH\\|freshInstall' Jenkinsfile" test_jenkinsfile_fresh
+
+# Situation: E5 – the agent died in the middle of a Fresh install build, so its kind clusters were never deleted.
+# Expect:    EVERY build (not only Fresh install ones) runs ci/scripts/sweep-kind.sh in the first stage, on the agent
+#            (kind containers live in the agent's Docker, not in the tool image), after git clean; it can never fail
+#            the build (|| true); no settings passed, so the safe default of 6 h applies.
+test_jenkinsfile_sweep() {
+  local first; first=$(sed -n "/stage('Tool image')/,/stage('/p" Jenkinsfile | sed '$d')
+  [ -n "$first" ] || fail_if "no stage 'Tool image'"
+  [ "$(grep -oE "stage\('[^']+'\)" Jenkinsfile | head -1)" = "stage('Tool image')" ] || fail_if "'Tool image' must be the first stage"
+  grep -qxF "        sh 'ci/scripts/sweep-kind.sh || true'" <<<"$first" || fail_if "the first stage must run: sh 'ci/scripts/sweep-kind.sh || true' (on the agent, never failing the build)"
+  ! grep -q "when" <<<"$first" || fail_if "the first stage must not have a 'when' (the sweep runs in every build)"
+  local nclean nsweep; nclean=$(grep -n "git clean" <<<"$first" | cut -d: -f1); nsweep=$(grep -n "sweep-kind.sh" <<<"$first" | cut -d: -f1 | head -1)
+  [ -n "$nclean" ] && [ -n "$nsweep" ] && [ "$nsweep" -gt "$nclean" ] || fail_if "the sweep must run after git clean"
+  [ "$(grep -c 'sweep-kind.sh' Jenkinsfile | tr -d ' ')" -ge 1 ] && ! grep -q "SWEEP_HOURS\|SWEEP_DRY_RUN" Jenkinsfile || fail_if "the Jenkinsfile must not change SWEEP_HOURS / SWEEP_DRY_RUN (safe default 6 h)"
+  [ -x ci/scripts/sweep-kind.sh ] || fail_if "ci/scripts/sweep-kind.sh must be executable"
+}
+t "[pr][jenkinsfile] Sweep (E5): every build runs sweep-kind.sh in the first stage, after git clean, never fails the build, default 6 h" \
+  "grep -n 'sweep-kind' Jenkinsfile" test_jenkinsfile_sweep
 
 # Situation: coverage stage with the gate on (as in Jenkins): first the repo as committed (no gaps), then a new values
 #            key probeKnob that a template reads and no test sets.

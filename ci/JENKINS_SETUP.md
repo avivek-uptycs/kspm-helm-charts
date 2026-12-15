@@ -216,10 +216,18 @@ that is left over.
 | `protect: uninstall ...` red ("leftover webhook") | webhooks stay after uninstall and keep intercepting objects | chart problem |
 | `protect: customer's own Gatekeeper CRD ...` red | the chart took over or deleted a Gatekeeper CRD it did not create | chart problem – a customer would lose their Gatekeeper |
 
-Left-over clusters (should not happen, but a killed agent could leave some):
+Left-over clusters (should not happen, but a killed agent could leave some). **Every build removes them by itself**
+(E5): the first stage runs `ci/scripts/sweep-kind.sh`, which removes `helm-e2-*` kind clusters whose nodes are all
+older than 6 h, with their volumes (log lines `sweep: ...`; a `sweep: WARNING` never fails the build). A cluster
+kept on the agent with `FRESH_KEEP=1` is removed too once it is older than 6 h. To look or clean up sooner by hand:
+```bash
+SWEEP_DRY_RUN=1 ci/scripts/sweep-kind.sh                       # what the sweep would remove now
+SWEEP_HOURS=2 ci/scripts/sweep-kind.sh                          # remove those older than 2 h (2 = smallest allowed)
+```
+Or by hand (only when no Fresh install build is running):
 ```bash
 docker ps -a --filter name=^helm-e2- --format '{{.Names}}'     # list them
-docker rm -f $(docker ps -aq --filter name=^helm-e2-)          # remove them (only when no Fresh install build is running)
+docker rm -f -v $(docker ps -aq --filter name=^helm-e2-)          # remove them + their /var volumes (only when no Fresh install build is running)
 ```
 
 ## 9. Upgrade tests on the QA cluster (E3)
