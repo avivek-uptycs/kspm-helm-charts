@@ -215,6 +215,12 @@ that is left over.
 | `known bug #14 ...` red with "neither the known bug #14 nor fixed" / "upgrade ... failed" | another problem with the upgrade | read the case text |
 | `protect: uninstall ...` red ("leftover webhook") | webhooks stay after uninstall and keep intercepting objects | chart problem |
 | `protect: customer's own Gatekeeper CRD ...` red | the chart took over or deleted a Gatekeeper CRD it did not create | chart problem – a customer would lose their Gatekeeper |
+| `behaviour: osquery got the chart's CA, ...` red | a file the chart delivers (CA, enroll secret, flags, tags) does not reach osquery's folder on the node, or differs – the pod can still be Running | chart/image mismatch – the case shows the node folder and the image's start-script log |
+| `behaviour: osqueryd runs with every file it is given` red | no osqueryd on the node, a file it is started with is missing, or the container restarted | read the case text |
+| `behaviour: kubequery uses the chart's CA` red | kubequery trusts another CA than the chart's nginx-secret | chart/image mismatch |
+| `behaviour: kubequery may read everything, ...` red | kubequery's rights differ from the catalog (`kubequery.rbac`) – the case lists each right | a wider right (delete, create pods, secrets write) = security problem, do not merge; a narrower one = check with the chart owners, then update `RBAC_WANT` in `fresh-install.sh` |
+| `known bug #16 ...` / `known bug #15 ...` **red** with "looks FIXED" | good news: the proxy (#16) / the CA with a tag without a version (#15) now reaches osquery | make it a normal check in `fresh-install.sh`, update the known-bugs table in `ci/DECISIONS.md` (and the pr-18 unit test / Q8) |
+| `known bug #16 ...` / `known bug #15 ...` red with "neither the known bug ... nor fixed" | another problem with the same feature | read the case text |
 
 Left-over clusters (should not happen, but a killed agent could leave some). **Every build removes them by itself**
 (E5): the first stage runs `ci/scripts/sweep-kind.sh`, which removes `helm-e2-*` kind clusters whose nodes are all

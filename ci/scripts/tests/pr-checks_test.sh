@@ -339,7 +339,7 @@ test_generated_tests_in_unit() {
   [ ! -e ci-results/generated/NEEDS_REVIEW ] || fail_if "NEEDS_REVIEW although the tests are committed"
   run_check unit
   want_rc 0; want_text "--- + generated tests of PR #70"; want_text "generated pr-70: Customer can set a priority class"
-  want_text "Tests:       291 passed, 3 skipped, 294 total"
+  want_text "Tests:       291 passed, 4 skipped, 295 total"
   ! ls charts/*/tests/pr70_generated_test.yaml >/dev/null 2>&1 || fail_if "generated test copy left in charts/*/tests after the run"
 }
 t "[pr][generate] committed ci/generated/pr-70 -> generate idle, unit runs +6 generated tests, copy removed after" \
@@ -410,7 +410,7 @@ EOF
   want_no_text "NOT COVERED  daemonset-nodegroups.yaml:100 "
   ! ls charts/*/tests/pr70_generated_test.yaml >/dev/null 2>&1 || fail_if "generated test copy left in charts/*/tests after the coverage stage"
   run_check unit
-  want_rc 0; want_text "Tests:       285 passed, 3 skipped, 288 total"
+  want_rc 0; want_text "Tests:       285 passed, 4 skipped, 289 total"
 }
 t "[pr][coverage] committed generated tests of the PR -> counted by coverage like by unit (66/67 -> 67/67), copy removed after" \
   "write ci/generated/pr-70/k8sosquery_test.yaml, SPEC_FILE=ci/specs/pr-70.yaml ci/scripts/pr-checks.sh coverage" \

@@ -81,7 +81,9 @@ brk "RUN_ID not shortened (kind node names > 63 chars)" "cluster names" \
     "| cut -c1-20)" ")"
 # ---- fake values
 brk "fake CA not passed to kubequery (panics 'empty caCert')" "fake values" \
-    ' --set-file secrets.nginx_secret=$WORK/fake-ca.pem' ''
+    '--set deployment.spec.hostname=helm-e2 --set-file secrets.nginx_secret=$WORK/fake-ca.pem' '--set deployment.spec.hostname=helm-e2'
+brk "fake CA not passed to osquery (node CA check would compare placeholders)" "fake values" \
+    '$OSQ_IMAGE --set-file secrets.nginx_secret=$WORK/fake-ca.pem' '$OSQ_IMAGE'
 brk "fake CA keeps the YAML indent (invalid PEM)" "fake values" \
     "s/^    //p' > \"\$WORK/fake-ca.pem\"" "p' > \"\$WORK/fake-ca.pem\""
 brk "missing fake CA goes on" "fake CA cannot be made" \
@@ -168,6 +170,70 @@ brk "bug #14 not counted as a known bug in the summary" "[normal] defaults" \
       KNOWN=$((KNOWN + 1))' 'only when lookup finds none) – see ci/DECISIONS.md"'
 brk "Protect install while namespace kubequery is still terminating (customer round)" "Terminating for a while" \
     'while ns_exists "$(ns_of kubequery)"; do' 'while false; do'
+# ---- step 15: behaviour
+brk "node CA not compared (any CA accepted)" "differs from the chart's" \
+    '[ "$node_v" = "$chart_v" ] || bad+=" ca.crt' 'true || bad+=" ca.crt'
+brk "empty chart CA accepted (empty = empty)" "empty = empty" \
+    'if ! grep -q "BEGIN CERTIFICATE" <<<"$chart_v"; then bad+=' 'if false; then bad+='
+brk "flags file not checked" "osquery.flags not copied" \
+    'elif [ "$node_v" != "$chart_v" ]; then bad+=" $file' 'elif false; then bad+=" $file'
+brk "tags on the node not checked" "tags do not reach" \
+    'elif [ "$node_v" != "$want_tags" ]; then bad+=" tags on the node' 'elif false; then bad+=" tags on the node'
+brk "tags compared as given (osquery's key=value form ignored)" "[behaviour] normal flow" \
+    "| sed 's#/#=#')" ")"
+brk "only one tag set (list form never tested)" "fake values" \
+    'TAGS_FAKE="helm-e2/fresh,team/qa"' 'TAGS_FAKE="helm-e2/fresh"'
+brk "SubjectAccessReview for the wrong user (namespace left out)" "may delete pods" \
+    '"user":"system:serviceaccount:%s:%s"' '"user":"system:serviceaccount:%s"'
+brk "SubjectAccessReview without the ServiceAccount groups" "may delete pods" \
+    '"groups":["system:serviceaccounts","system:serviceaccounts:%s","system:authenticated"],' '"groups":[],'
+brk "no SOFTWARE_DIR -> a guessed folder instead of FAIL" "SOFTWARE_DIR" \
+    '  if [ -z "$OSQ_DIR" ]; then' '  [ -n "$OSQ_DIR" ] || OSQ_DIR=/opt/uptycs/osquery; if false; then'
+brk "proxy: bug #16 'fixed' not reported" "bug #16 fixed" \
+    'if grep -qxF "proxy_hostname=$PROXY_FAKE" <<<"$node_v"; then' 'if false; then'
+brk "proxy: any proxy accepted as the known bug" "ANOTHER proxy" \
+    'elif grep -qx "proxy_hostname=" <<<"$node_v" && ' 'elif '
+brk "proxy: signature 'no osquery.proxy in the ConfigMap' not checked" "osquery.proxy too" \
+    '&& [ -z "$(cm_val "$ns" uptycs-config osquery.proxy)" ]; then' '; then'
+brk "proxy: signature 'proxy under osquery.local_proxy' not checked" "did not deliver it" \
+    '&& [ "$(cm_val "$ns" uptycs-config osquery.local_proxy' '&& true || [ "$(cm_val "$ns" uptycs-config osquery.local_proxy'
+brk "osqueryd process not required" "no osqueryd process" \
+    'if [ -z "$line" ]; then fail "$C" "$B3"' 'if false; then fail "$C" "$B3"'
+brk "--tls_server_certs not required" "without --tls_server_certs" \
+    'if [ -z "$path" ]; then bad+=" --$opt not given;"' 'if [ -z "$path" ]; then :'
+brk "restarts not checked" "restarted" \
+    '|| bad+=" container restarts:' '|| true " container restarts:'
+brk "kubequery CA not compared" "image's own CA" \
+    'if [ "$ca" = "$chart" ]; then pass "$C" "$B4"' 'if true; then pass "$C" "$B4"'
+brk "kubequery without --tls_server_certs passes" "kubequery flags without" \
+    'if [ -z "$path" ]; then fail "$C" "$B4"' 'if false; then fail "$C" "$B4"'
+brk "RBAC answers not compared" "may delete pods" \
+    '[ "$got" = "$want" ] || wrong+=' 'true || wrong+='
+brk "RBAC: delete rights no longer checked" "may delete pods" \
+    '"no delete - pods default" ' ''
+brk "#15: node not wiped first (stale CA hides the bug)" "normal flow" \
+    '  node rm -rf "$OSQ_DIR"   ' '  :   '
+brk "#15: bug fixed not reported" "bug #15 fixed" \
+    'elif grep -q "BEGIN CERTIFICATE" <<<"$chart" && [ "$node_v" = "$chart" ]; then' 'elif false; then'
+brk "#15: any missing CA taken as the known bug (copy error not required)" "WITHOUT the known copy error" \
+    "elif [ -z \"\$node_v\" ] && osq_logs | grep -qF \"can't stat '/etc/osquery/cert/ca.crt'\"; then" 'elif [ -z "$node_v" ]; then'
+brk "#15: re-tag failure ignored" "cannot be re-tagged" \
+    'if ! out=$(node ctr -n k8s.io images tag' 'if false && out=$(node ctr -n k8s.io images tag'
+brk "#15: pod not running taken as the known bug" "never runs" \
+    'if [ "$(running "$ns")" -lt 1 ]; then' 'if false; then'
+brk "#15: image name not normalised for containerd (docker.io/)" "[behaviour] normal flow" \
+    '*/*) echo "docker.io/$1" ;;' '*/*) echo "$1" ;;'
+brk "#15: registry with a port gets docker.io/ in front" "registry with a port" \
+    'case ${1%%/*} in *.*|*:*|localhost) echo "$1" ;;' 'case ${1%%/*} in localhost) echo "$1" ;;'
+brk "behaviour checks run even when k8sosquery is not running" "install fails -> its behaviour" \
+    'if [ -n "${RUNOK[k8sosquery]:-}" ]; then osquery_behaviour' 'if true; then osquery_behaviour'
+brk "#15 runs although osquery never ran" "never runs (e.g. image" \
+    'if [ "$OSQ_CLEAN" = 1 ] && [ -n "${RUNOK[k8sosquery]:-}" ]; then bug15_check' 'if [ "$OSQ_CLEAN" = 1 ]; then bug15_check'
+brk "#15 runs although k8sosquery was not uninstalled cleanly" "helm uninstall fails" \
+    'if [ "$OSQ_CLEAN" = 1 ] && [ -n' 'if true && [ -n'
+brk "fake values: no tags/proxy set for osquery" "fake values" \
+    ' --set configmap.data.tags=${TAGS_FAKE//,/\\,} --set configmap.data.local_proxy=$PROXY_FAKE" ;;' '" ;;'
+
 # ---- end
 brk "abort leaves the run's clusters" "[abort]" \
     'trap aborted TERM INT HUP' 'trap - TERM'

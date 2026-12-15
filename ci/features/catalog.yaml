@@ -56,7 +56,8 @@ features:
       - {file: pr29_image_test.yaml, match: "[gen pr-29]"}
       - {file: image_tags_test.yaml, match: "nginx cert at"}
     profiles: [default]
-    gaps: []
+    gaps:
+      - "Bug #15 (Q8): image tag without a version (latest) -> CA at the old path, the image cannot copy it, osquery has NO CA on a new node – proven on real kind nodes by fresh-install.sh (step 15, known-bug check); no unit test until Q8 says what is right (new path or refuse)"
 
   - id: k8sosquery.secrets
     chart: k8sosquery
@@ -100,8 +101,10 @@ features:
     tests:
       - {file: config_secrets_test.yaml, match: "local_proxy"}
       - {file: pr18_proxy_test.yaml, match: "[gen pr-18]"}
+      - {file: known_bugs_test.yaml, match: "osquery.proxy"}
     profiles: [nodegroups]
-    gaps: []
+    gaps:
+      - "Bug #16: the chart writes the proxy to osquery.local_proxy, the image reads osquery.proxy – osquery never uses the customer's proxy (skipped test in known_bugs_test.yaml; proven on real kind nodes by fresh-install.sh, step 15, which also checks that CA, enroll secret, flags and tags reach the node)"
 
   - id: k8sosquery.configmap-name
     chart: k8sosquery

@@ -110,6 +110,8 @@ Test-writing rules (apply to all future and generated tests):
 | 12 | kubequery | The kubequery agent re-applies the default ComplianceRules with its own (tenant) text as field manager `kubectl-client-side-apply`, forcing ownership of `.reason` and `.spec.rego`. Helm 4 uses server-side apply, so the next `helm upgrade` stops with "Apply failed with 2 conflicts: conflicts with kubectl-client-side-apply: .reason, .spec.rego". **Proven read-only on the QA cluster 2026-12-14** (E3 step 1b): `managedFields` show `helm` owns nothing in `spec`, the agent owns `spec.rego` (written 2 s after Helm's forced revision 3); the rule from revision 3 applied as field manager `helm` with `kubectl apply --server-side --dry-run=server` -> exactly that conflict (nothing saved, history unchanged). Same error as the QA team's failed revision 2. Root cause of the text difference: bug #13 | Every `helm upgrade` of kubequery with Helm 4 fails unless the customer adds `--force-conflicts` (Helm 3 uses client-side apply: not affected) | High for Helm 4 users |
 | 13 | kubequery | Default rule N032 `compliance-rule-automount-service-account-token` (`compliance_rule_default_config.yaml`): title says "should be set to **false**", but the rego flags pods where `automountServiceAccountToken` is not **true** and the reason says "should be set to true". So it flags pods that turned the token off (the safe setting) and misses pods that set it to true. The text the agent writes from the tenant has the correct check (`not ... == false`, "is set to true by default, if not explicitly specified as false"). Seen in the `kubectl diff` of E3 step 1b, 2026-12-14 | Wrong NSA finding until the agent overwrites the rule (seconds after install, and again after every forced Helm 4 upgrade); agentless or offline clusters keep the wrong rule; the difference causes #12 | Medium |
 | 14 | kubequery | Protect + Gatekeeper on: `templates.gatekeeper.sh_constrainttemplate.yaml` renders the Gatekeeper ConstraintTemplate CRD only when `lookup` does NOT find it, and has no `helm.sh/resource-policy: keep`. Install: CRD absent -> Helm creates it. **Next upgrade: lookup finds the chart's OWN CRD -> not rendered -> Helm deletes it**, and with it every ConstraintTemplate (and the constraints built on them). The upgrade after that creates it again (empty) – it flips on every upgrade. **Proven on kind 2026-12-14** (Kubernetes 1.30.10): install -> CRD managed-by Helm + a ConstraintTemplate; `helm4 upgrade --reuse-values` (same chart, same values) -> CRD and template gone; 2nd upgrade -> CRD back; 3rd upgrade with Helm 3 -> gone again. Control: CRD installed by the customer's Gatekeeper before (not Helm-owned) -> kept, template kept | Customers with Protect + Gatekeeper lose all Gatekeeper policies on every second `helm upgrade` (silent, exit 0); if the customer runs their own Gatekeeper after the chart created the CRD, the upgrade deletes Gatekeeper's CRD too | High |
+| 15 | k8sosquery | Q8 made real: image tag without a version (`latest`) -> nginx CA mounted at the OLD path `/etc/osquery` (read-only); the 5.12.2.7+ image's start script then cannot create `/etc/osquery/cert` and cannot copy the CA (`cp: can't stat '/etc/osquery/cert/ca.crt'`) but still starts osqueryd with `--tls_server_certs=/opt/uptycs/osquery/etc/ca.crt`. **Proven on a NEW kind node 2026-12-15: that file does not exist.** Same mechanism proves the impact of #2 (registry with a port) | osquery cannot verify Uptycs TLS -> no data, while the pod is Running 1/1 with 0 restarts; on a node that had an earlier install the STALE CA is used (hostPath survives uninstall), which hides it | High (if `latest` is supported – Q8) |
+| 16 | k8sosquery | Proxy (`configmap.data.local_proxy`, PR #18, also per node group): the chart puts it in the ConfigMap file `osquery.local_proxy`, but the image's start script reads `/etc/osquery/flags/osquery.proxy` (every image checked: 5.12.1.11 of June 2024 – current when #18 was merged –, 5.22.1.14, 5.23.1.31). **Proven on kind 2026-12-15**: chart as is -> `cat: can't open '/etc/osquery/flags/osquery.proxy'`, node `.local_flags` = `proxy_hostname=` (empty); control (same chart, file renamed `osquery.proxy`) -> `.local_flags` = `proxy_hostname=proxy.example.svc.cluster.local:3128`, proxy in osquery's logs. Unit tests/snapshots only see the file name, never the image | A customer who must go through a proxy sets `local_proxy`, install is green, but osquery never uses the proxy -> no data reaches Uptycs (silent) | High |
 
 ### Other observations (questions for chart owners, no test yet)
 - k8sosquery on OpenShift: if a customer sets `tolerations: []`, the OpenShift infra toleration is also dropped.
@@ -665,3 +667,64 @@ Read-only check (2026-12-15) of what a run can leave behind:
 - Side risk, not changed now: the cluster prefix `helm-e2-b<build>-` has no job name. If a second Jenkins job ever runs this Jenkinsfile, its build N would get the same names and its `finally` could remove the other job's clusters. Today only `kspm-qa-automation/Helm-automation` runs it. Fix later: add a short job id to `FRESH_PREFIX`.
 - Already leaked volumes (before part 1) cannot be swept: anonymous volumes carry no kind label. Part 3 = read-only listing on the Jenkins agent.
 - **Part 3 – Jenkins agent checked (2026-12-15, read-only):** no kind containers, **0 volumes** (no dangling ones) -> nothing leaked so far (no Fresh install build was ever aborted). Docker on the agent: 18 images 5.4 GB (kind node image + tool images, kept on purpose so builds need no pulls), build cache 705 B. Nothing to clean.
+- **Confirmed in Jenkins** (2026-12-15, commit fd7cb10, default parameters): SUCCESS, 829 tests / 0 failed / 60 skipped (±0 – as predicted). First stage log: `+ ci/scripts/sweep-kind.sh` -> `sweep: nothing to sweep (no helm-e2-* kind clusters)`. The build ran in workspace `Helm-automation@2` – Jenkins gave it a second workspace, so builds of this job really can run side by side (why the sweep goes by age, not by build).
+
+## Behaviour tests (plan step 15) – feasibility probe
+
+Question: what can a RUNNING install prove that rendering cannot? Read-only look into both images (2026-12-15):
+the osquery image's `/usr/local/bin/entrypoint.sh` reads FIXED paths (`/etc/osquery/cert/ca.crt`,
+`/etc/osquery/flags/osquery.{flags,tags,proxy}`, `/etc/osquery/secrets/uptycs.secret`), copies them to the node
+(`$CHROOT_DIR$SOFTWARE_DIR/etc/`) and starts `chroot … osqueryd --tls_server_certs=…/etc/ca.crt …`; it has no
+`set -e`, so a failed copy is silent. kubequery's entrypoint copies `/opt/uptycs/config/*` to `/opt/uptycs/etc/`; its
+flags point at the chart's mount `/opt/uptycs/etc/nginx/ca.crt` (the image's baked `/opt/uptycs/etc/ca.crt` is unused).
+Images have `sh ls cat ps`, no `osqueryi`.
+
+Probe on a throwaway kind cluster on the laptop (`helm-e2-probe15`, node 1.30.10, fake values + a fresh fake CA,
+`configmap.data.tags=env/probe15`, `local_proxy=proxy.example.svc.cluster.local`; deleted afterwards):
+
+| What | Image tag 5.23.1.31-Uptycs-… | Image tag `latest` (same digest) |
+|---|---|---|
+| CA mount | `/etc/osquery/cert` | `/etc/osquery` (old path) |
+| CA copied to the node | yes, sha256 = fake CA | **no** – `mkdir: can't create directory '/etc/osquery/cert': Read-only file system`, `cp: can't stat '/etc/osquery/cert/ca.crt'` |
+| node `ca.crt` osqueryd uses | the chart's CA | a STALE copy from the install before (hostPath survives uninstall) – on a new node: missing (to prove) |
+| tags | node `uptycs_tags` = `env/probe15` | same |
+| proxy | chart writes `osquery.local_proxy`; the entrypoint reads `osquery.proxy` -> `cat: can't open '/etc/osquery/flags/osquery.proxy'` -> **customer proxy probably never applied (bug candidate, to prove)** | same |
+| osqueryd | running, flags as above, 0 restarts, sees the node's processes (39) | same |
+
+kubequery (5.2.6): Running, runs as uid 1000, uses the chart's CA path, enroll fails only on the fake cloud name (expected).
+RBAC as `kubequery-sa` (`kubectl auth can-i`): list pods/secrets in all namespaces, get nodes, list clusterroles, create
+events, create CRDs = yes; delete pods/CRDs, create pods, update deployments, patch secrets, create clusterrolebindings
+= no – matches the catalog ("read every resource; write only events, CRDs, Gatekeeper and Uptycs rules; no delete").
+
+Side finding: `helm uninstall` leaves osquery's hostPath folder on every node (`/opt/uptycs/osquery`: binary, CA, **enroll
+secret**, database) – a reinstall reuses stale files (this is what hid the `latest` failure). Question for chart owners.
+
+Probe 2 (2026-12-15, new kind cluster `helm-e2-probe15b`, node folder wiped between runs, cluster deleted):
+1) tag `latest` on a NEW node -> CA copy fails, **node `ca.crt` missing** -> bug #15 (Q8 real). 2) tag 5.23.1.31, chart as
+is, `local_proxy=proxy.example.svc.cluster.local:3128` -> CA ok, `.local_flags` = `proxy_hostname=` (empty).
+3) CONTROL: same, chart copy with the ConfigMap file named `osquery.proxy` -> `.local_flags` =
+`proxy_hostname=proxy.example.svc.cluster.local:3128` -> bug #16 (proxy never applied). Pods were Running 1/1, 0
+restarts in all three – a "pods Running" check can never see either bug; only a look at what reached the node can.
+
+### Step 15 piece 1 – built (2026-12-15)
+
+`fresh-install.sh` got 6 cases per cluster, run on the throwaway kind clusters only (fake values):
+
+| Case | How |
+|---|---|
+| `behaviour: osquery got the chart's CA, enroll secret, flags and tags on the node` | `docker exec <node> cat $SOFTWARE_DIR/etc/<file>` = the chart's Secret/ConfigMap in the cluster (CA must be a real PEM: empty = empty is a failure); tags: the run sets two (`helm-e2/fresh,team/qa`), osquery keeps them as the lines `helm-e2=fresh`, `team=qa` (seen on real nodes) – compared in that form. `SOFTWARE_DIR` read from the DaemonSet, never guessed |
+| `known bug #16: the proxy setting reaches osquery` | run sets `local_proxy=helm-e2-proxy.invalid:3128`; `.local_flags` empty AND the ConfigMap holds it only as `osquery.local_proxy` = the bug's signature -> skip; proxy there -> red "looks FIXED"; anything else -> red |
+| `behaviour: osqueryd runs with every file it is given` | `ps` on the node: osqueryd with `--flagfile`, `--tls_server_certs`, `--enroll_secret_path`, each file there and not empty; 0 container restarts |
+| `behaviour: kubequery uses the chart's CA` | `kubectl exec`: the file kubequery's `--tls_server_certs` names = the chart's nginx-secret |
+| `behaviour: kubequery may read everything, write only its own objects, delete nothing` | one SubjectAccessReview per right (exact group + resource, as kubequery's ServiceAccount WITH its groups), 20 fixed rights from the catalog (`RBAC_WANT`; "list secrets" = yes by design today). Not `kubectl auth can-i`: on a real cluster it answered "no" for `create constrainttemplates.templates.gatekeeper.sh` (Gatekeeper CRD not installed -> "the server doesn't have a resource type"), although the ClusterRole allows it – the review said true |
+| `known bug #15: image tag without a version -> the CA reaches the node` | after the clean uninstall: node folder wiped (a NEW node – an old copy hid the bug in the first probe), the same osquery image re-tagged on the node (`ctr images tag` -> `…:helm-e2-unversioned`, no pull, same bytes), installed; CA missing + the start script's `can't stat '/etc/osquery/cert/ca.crt'` = skip; CA there -> red "looks FIXED" |
+
+- The run now also passes the fake CA, tags and proxy to k8sosquery (before: only kubequery got the CA).
+- Unit: known-bug test #16 in `charts/k8sosquery/tests/known_bugs_test.yaml` (ConfigMap must hold `osquery.proxy`) – verified skipped today, fails today without the skip, passes on a fixed copy. No unit test for #15 until Q8 is answered. Note: the generated `pr18_proxy_test.yaml` asserts today's (wrong) file name – change it with the fix. Pins: k8sosquery 289 tests / 4 skipped, clean Jenkins run 830 / 61 skipped. Catalog gaps for `k8sosquery.proxy` (#16) and `k8sosquery.nginx-cert-path` (#15).
+- First real run on the laptop (kind 1.30, Helm 4 + 3) found 3 flaws in the NEW checks, none in the charts: (1) the tags
+  form above (`helm-e2=fresh`, not `helm-e2/fresh`), (2) the `can-i` problem above, (3) when the osquery pod never ran
+  (laptop: kind cannot pull images – WARP), #15 FAILED ("folder unknown") instead of being skipped -> now skipped. Each
+  got a test and a break. Laptop runs need the images loaded into kind (scratch wrapper around kind: `docker save |
+  ctr import` after `create cluster`, passed as `KIND=`); Jenkins pulls.
+- Tests: `fresh-install_test.sh` 63 -> 87 (fake cluster imitates the start script, node files, Secrets/ConfigMaps, exec, SubjectAccessReview), breaks 60 -> 92, all caught. `pr-checks_test` 45/45 and `junit-reports_test` 18/18 with the new pins.
+- Real run on the laptop after the fixes (kind 1.30, Helm 4 + 3, images preloaded): **PASSED, 46 cases, 0 failed, 10 skipped** (#7 x4, #14 x2, #15 x2, #16 x2), 9 min, nothing left behind.

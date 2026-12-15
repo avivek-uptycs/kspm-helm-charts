@@ -56,3 +56,18 @@ tests:
         - {apiVersion: v1, kind: Namespace, metadata: {name: uptycs}}
     asserts:
       - hasDocuments: {count: 0}
+
+  # Customer: must reach Uptycs through a proxy and sets configmap.data.local_proxy (PR #18), e.g. a proxy Service.
+  # Bug #16:  the chart writes the proxy to the ConfigMap file osquery.local_proxy, but the image's start script reads
+  #           /etc/osquery/flags/osquery.proxy (every image checked: 5.12.1.11 of June 2024 – current when PR #18 was
+  #           merged –, 5.22.1.14, 5.23.1.31) -> osquery runs WITHOUT the proxy, no data reaches Uptycs. Proven on kind
+  #           (ci/DECISIONS.md, step 15): chart as is -> .local_flags "proxy_hostname=" (empty); file renamed -> the proxy.
+  # Expect:   the proxy in the file the image reads: osquery.proxy. (The generated pr-18 test asserts today's file name
+  #           osquery.local_proxy – change it too when this is fixed.)
+  # Repro:    helm template k8sosquery charts/k8sosquery -n uptycs --set configmap.data.local_proxy=proxy.example:3128 --show-only templates/configmap.yaml | grep -A1 proxy
+  - it: "[BUG] local_proxy set -> ConfigMap must hold it as osquery.proxy (the file the osquery image reads)"
+    skip: {reason: "KNOWN BUG #16: chart writes osquery.local_proxy, the image reads osquery.proxy – remove skip when fixed"}
+    templates: [templates/configmap.yaml]
+    set: {configmap.data.local_proxy: "proxy.example:3128"}
+    asserts:
+      - equal: {path: "data[\"osquery.proxy\"]", value: "proxy.example:3128\n"}

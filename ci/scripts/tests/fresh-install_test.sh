@@ -77,6 +77,12 @@ P3="protect: cluster not blocked while the webhooks cannot answer"
 P4="known bug #14: helm upgrade keeps the chart's own Gatekeeper CRD"
 P5="protect: uninstall removes webhooks, Services and namespace"
 P6="protect: customer's own Gatekeeper CRD kept on install and upgrade"
+B1="behaviour: osquery got the chart's CA, enroll secret, flags and tags on the node"
+B2="known bug #16: the proxy setting reaches osquery"
+B3="behaviour: osqueryd runs with every file it is given"
+B4="behaviour: kubequery uses the chart's CA"
+B5="behaviour: kubequery may read everything, write only its own objects, delete nothing"
+B6="known bug #15: image tag without a version -> the CA reaches the node"
 PSET="--set uptycsProtectDisabled=false --set admissionControllerParameters.disable_image_admission_controller=false --set admissionControllerParameters.disable_gatekeeper_controller=false"
 R="ci/scripts/fresh-install.sh"
 
@@ -84,7 +90,7 @@ R="ci/scripts/fresh-install.sh"
 
 test_ok() {
   frun; want_rc 0
-  want_counts 34 0 6
+  want_counts 46 0 10
   want_case $S "preflight: Docker, tool image, kind, charts" pass; want_case $S "fake certificate made" pass
   local C c
   for C in $C4 $C3; do
@@ -95,17 +101,20 @@ test_ok() {
     want_case "$C" "kubequery: CRDs and ComplianceRules" pass; want_case "$C" "cluster health" pass; want_case "$C" "uninstall" pass
     want_case "$C" "known bug #7 k8sosquery: install into an existing namespace" skip
     want_case "$C" "known bug #7 kubequery: install into an existing namespace" skip
+    want_case "$C" "$B1" pass; want_case "$C" "$B2" skip; want_case "$C" "$B3" pass
+    want_case "$C" "$B4" pass; want_case "$C" "$B5" pass; want_case "$C" "$B6" skip
   done
+  want_msg $C4 "$B2" "KNOWN BUG #16"; want_msg $C4 "$B6" "KNOWN BUG #15"
   want_msg $C4 "known bug #7 k8sosquery: install into an existing namespace" "KNOWN BUG #7"
   want_call "kind create cluster --name helm-e2-t1-130-h4 --image kindest/node:v1.30.10@sha256:4de75d0e82481ea846c0ed1de86328d821c1e6a6a91ac37bf804e5313670e507"
   want_call "kind create cluster --name helm-e2-t1-130-h3"
   want_call "tool helm4 install kubequery charts/kubequery -n default"; want_call "tool helm install kubequery charts/kubequery -n default"
   want_call "kind delete cluster --name helm-e2-t1-130-h4"; want_call "kind delete cluster --name helm-e2-t1-130-h3"
   want_msg $C4 "$P4" "KNOWN BUG #14"
-  want_text "FRESH INSTALL: PASSED (6 known-bug checks skipped)"
+  want_text "FRESH INSTALL: PASSED (10 known-bug checks skipped)"
   want_no_clusters; want_no_work
 }
-t "[normal] defaults: Kubernetes 1.30 x Helm 4 and 3 -> 2 NEW clusters, every check passes, Protect checks pass, bugs #7 and #14 skipped as KNOWN BUG, clusters + work files deleted, exit 0" \
+t "[normal] defaults: Kubernetes 1.30 x Helm 4 and 3 -> 2 NEW clusters, every check passes, Protect + behaviour checks pass, bugs #7 #14 #15 #16 skipped as KNOWN BUG, clusters + work files deleted, exit 0" \
   "$R" test_ok
 
 test_order() {
@@ -122,24 +131,24 @@ t "[normal] one cluster at a time (created, used, deleted, then the next); Helm 
 
 test_full() {
   FRESH_K8S="1.29 1.30 1.33" FRESH_HELM=4 frun; want_rc 0
-  want_counts 50 0 9
+  want_counts 68 0 15
   want_call "--name helm-e2-t1-129-h4 --image kindest/node:v1.29.14@sha256:8703bd94ee24e51b778d5556ae310c6c0fa67d761fae6379c8e0bb480e6fea29"
   want_call "--name helm-e2-t1-130-h4 --image kindest/node:v1.30.10@sha256:4de75d0e82481ea846c0ed1de86328d821c1e6a6a91ac37bf804e5313670e507"
   want_call "--name helm-e2-t1-133-h4 --image kindest/node:v1.33.0@sha256:02f73d6ae3f11ad5d543f16736a2cb2a63a300ad60e81dac22099b0b04784a4e"
   want_case fresh.k8s1-33-helm4 "cluster created" pass; want_no_call "helm install"; want_no_clusters
 }
-t "[normal] FRESH_K8S='1.29 1.30 1.33' FRESH_HELM=4 -> 3 clusters with the pinned node images (digests), 50 cases" \
+t "[normal] FRESH_K8S='1.29 1.30 1.33' FRESH_HELM=4 -> 3 clusters with the pinned node images (digests), 68 cases" \
   "FRESH_K8S='1.29 1.30 1.33' FRESH_HELM=4 $R" test_full
 
 test_fake_values() {
   FRESH_HELM=4 FRESH_KEEP=1 frun; want_rc 0
-  want_call "tool helm4 install k8sosquery charts/k8sosquery -n default --set daemonset.containers.image_name=$OSQ"
+  want_call "tool helm4 install k8sosquery charts/k8sosquery -n default --set daemonset.containers.image_name=$OSQ --set-file secrets.nginx_secret=$W/work/fake-ca.pem --set configmap.data.tags=helm-e2/fresh\\,team/qa --set configmap.data.local_proxy=helm-e2-proxy.invalid:3128"
   want_call "--set deployment.spec.containers.image_name=uptycs/uptycs-kubequery:5.2.6 --set deployment.spec.hostname=helm-e2 --set-file secrets.nginx_secret=$W/work/fake-ca.pem"
   grep -q "BEGIN CERTIFICATE" "$W/work/fake-ca.pem" 2>/dev/null || fail_if "fake-ca.pem must hold the PEM made by helm template"
   grep -q "^    " "$W/work/fake-ca.pem" && fail_if "fake-ca.pem lines must not keep the YAML indent"
   want_call "tool helm template $W/work/fakeca"
 }
-t "[normal] fake values: public images, hostname, fresh fake CA (helm genCA, no openssl) passed with --set-file" "$R (FRESH_KEEP=1 keeps .fresh-install/)" test_fake_values
+t "[normal] fake values: public images, hostname, fresh fake CA (helm genCA, no openssl) passed with --set-file to both charts, osquery tags + proxy" "$R (FRESH_KEEP=1 keeps .fresh-install/)" test_fake_values
 
 test_images_env() {
   FRESH_HELM=4 FRESH_OSQUERY_IMAGE=my/osq:1 FRESH_KUBEQUERY_IMAGE=my/kq:2 frun; want_rc 0
@@ -318,8 +327,9 @@ test_health_inotify() {
 }
 t "[fail] node journal has 'too many open files' -> 'cluster health' FAILS with the agent's inotify limits" "$R" test_health_inotify
 
-test_uninstall_fail() { touch "$W/uninstall-fail"; FRESH_HELM=4 frun; want_rc 1; want_case $C4 "uninstall" fail; want_msg $C4 "uninstall" "fake failure"; want_no_clusters; }
-t "[fail] helm uninstall fails -> 'uninstall' FAILS, cluster still deleted" "$R" test_uninstall_fail
+test_uninstall_fail() { touch "$W/uninstall-fail"; FRESH_HELM=4 frun; want_rc 1; want_case $C4 "uninstall" fail; want_msg $C4 "uninstall" "fake failure"; want_no_clusters
+  want_case $C4 "$B6" skip; want_no_call "helm-e2-unversioned"; }
+t "[fail] helm uninstall fails -> 'uninstall' FAILS, cluster still deleted, #15 skipped (osquery still installed)" "$R" test_uninstall_fail
 
 test_ns_stuck() { touch "$W/ns-stuck"; FRESH_HELM=4 frun; want_rc 1; want_case $C4 "uninstall" fail; want_msg $C4 "uninstall" "namespaces still there 2 s after helm uninstall: uptycs kubequery"; }
 t "[fail] namespaces stay after uninstall (stuck finalizer) -> 'uninstall' FAILS, names them" "$R" test_ns_stuck
@@ -488,6 +498,92 @@ test_p_ns_slow() {
   grep -q "being terminated" "$W/out" && fail_if "an install ran while namespace kubequery was still Terminating"
 }
 t "[edge] namespace kubequery Terminating for a while after each uninstall -> every next install waits until it is gone, all pass" "$R" test_p_ns_slow
+
+# ================================================================ BEHAVIOUR (step 15) ===
+# Each situation: one switch in the fake cluster; Helm 4 only (one cluster) to keep it short.
+beh() { FRESH_HELM=4 frun; }
+test_b_flow() {
+  beh; want_rc 0
+  want_call "docker exec helm-e2-t1-130-h4-control-plane cat /opt/uptycs/osquery/etc/ca.crt"
+  want_call "tool kubectl -n uptycs get secret nginx-secret -o jsonpath={.data.ca\.crt}"
+  want_call "docker exec helm-e2-t1-130-h4-control-plane ps -eo args"
+  want_call "docker exec helm-e2-t1-130-h4-control-plane test -s /opt/uptycs/osquery/etc/ca.crt"
+  want_call "tool kubectl -n kubequery exec deploy/kubequery -- cat /opt/uptycs/etc/nginx/ca.crt"
+  want_call "tool kubectl create -f $W/work/sar.json -o jsonpath={.status.allowed}"
+  want_call "docker exec helm-e2-t1-130-h4-control-plane rm -rf /opt/uptycs/osquery"
+  want_call "docker exec helm-e2-t1-130-h4-control-plane ctr -n k8s.io images tag --force docker.io/$OSQ docker.io/uptycs/k8sosquery:helm-e2-unversioned"
+  want_call "--set daemonset.containers.image_name=uptycs/k8sosquery:helm-e2-unversioned"
+  # order: behaviour while running, before the uninstall; #15 after the uninstall and before Protect; node wiped first
+  local got; got=$(grep -nE "ps -eo args|^tool helm4 uninstall k8sosquery|rm -rf /opt/uptycs/osquery|helm-e2-unversioned$|uptycsProtectDisabled=false" "$W/calls.log" | head -7 | sed -E 's/^[0-9]+://; s/^(docker exec [^ ]+ |tool )//' | cut -c1-40 | paste -sd'|')
+  [ "$got" = "ps -eo args|helm4 uninstall k8sosquery -n default|rm -rf /opt/uptycs/osquery|ctr -n k8s.io images tag --force docker.|helm4 install k8sosquery charts/k8sosque|helm4 uninstall k8sosquery -n default|helm4 install kubequery charts/kubequery" ] \
+    || fail_if "order must be: osqueryd checked while running, uninstall, node wiped, unversioned tag, unversioned install, its uninstall, then Protect – got: $got"
+}
+t "[behaviour] normal flow: node files read and compared with the cluster's Secret/ConfigMap, osqueryd + files, kubequery CA + can-i, then (after uninstall) node wiped, unversioned tag, #15 check, then Protect" "FRESH_HELM=4 $R" test_b_flow
+
+test_b_ca_wrong() { touch "$W/node-ca-wrong"; beh; want_rc 1; want_case $C4 "$B1" fail; want_msg $C4 "$B1" "ca.crt DIFFERENT on the node"; }
+t "[behaviour] node ca.crt differs from the chart's nginx-secret -> FAILS, says DIFFERENT" "$R" test_b_ca_wrong
+test_b_flags() { touch "$W/node-flags-missing"; beh; want_rc 1; want_case $C4 "$B1" fail; want_msg $C4 "$B1" "osquery.flags MISSING on the node"; want_msg $C4 "$B1" "osquery start script:"; }
+t "[behaviour] osquery.flags not copied to the node -> FAILS, says MISSING, shows the start script log" "$R" test_b_flags
+test_b_tags() { touch "$W/tags-lost"; beh; want_rc 1; want_case $C4 "$B1" fail; want_msg $C4 "$B1" "tags on the node '' (want: helm-e2=fresh team=qa)"; }
+t "[behaviour] tags do not reach the node -> FAILS with both values" "$R" test_b_tags
+test_b_swdir() { touch "$W/no-swdir"; beh; want_rc 1; want_case $C4 "$B1" fail; want_case $C4 "$B2" fail; want_case $C4 "$B3" fail; want_case $C4 "$B6" fail; want_msg $C4 "$B1" "SOFTWARE_DIR"; }
+t "[behaviour] DaemonSet has no SOFTWARE_DIR -> the 3 osquery checks and #15 FAIL (folder unknown), nothing guessed" "$R" test_b_swdir
+test_b16_fixed() { touch "$W/bug16-fixed"; beh; want_rc 1; want_case $C4 "$B2" fail; want_msg $C4 "$B2" "bug #16 looks FIXED"; want_case $C4 "$B1" pass; }
+t "[known-bug] bug #16 fixed (osquery uses the proxy) -> FAILS on purpose: make it a normal check, update DECISIONS + pr-18 test" "$R" test_b16_fixed
+test_b16_other() { touch "$W/proxy-other"; beh; want_rc 1; want_case $C4 "$B2" fail; want_msg $C4 "$B2" "neither the known bug #16 nor fixed"; }
+t "[known-bug] osquery uses ANOTHER proxy than the one set -> FAILS (not hidden as #16)" "$R" test_b16_other
+test_b_ca_empty() { touch "$W/osq-ca-empty"; beh; want_rc 1; want_case $C4 "$B1" fail; want_msg $C4 "$B1" "holds no certificate"; }
+t "[behaviour] chart's CA empty (and so the node's) -> FAILS: empty = empty is not a match" "$R" test_b_ca_empty
+test_b16_nocm() { touch "$W/proxy-not-in-cm"; beh; want_rc 1; want_case $C4 "$B2" fail; want_msg $C4 "$B2" "neither the known bug #16 nor fixed"; }
+t "[known-bug] proxy empty on the node because the chart did not deliver it at all -> FAILS (not the #16 signature)" "$R" test_b16_nocm
+test_b16_both() { touch "$W/proxy-both"; beh; want_rc 1; want_case $C4 "$B2" fail; want_msg $C4 "$B2" "neither the known bug #16 nor fixed"; }
+t "[known-bug] ConfigMap holds the proxy as osquery.proxy too, but osquery still has none -> FAILS (another problem, not #16)" "$R" test_b16_both
+test_b_osqd_gone() { touch "$W/osqueryd-gone"; beh; want_rc 1; want_case $C4 "$B3" fail; want_msg $C4 "$B3" "no osqueryd process"; }
+t "[behaviour] no osqueryd process on the node (pod Running anyway) -> FAILS" "$R" test_b_osqd_gone
+test_b_certs_flag() { touch "$W/osqueryd-no-certs"; beh; want_rc 1; want_case $C4 "$B3" fail; want_msg $C4 "$B3" "--tls_server_certs not given"; }
+t "[behaviour] osqueryd started without --tls_server_certs -> FAILS" "$R" test_b_certs_flag
+test_b_restarts() { touch "$W/restarts"; beh; want_rc 1; want_case $C4 "$B3" fail; want_msg $C4 "$B3" "container restarts: '3'"; }
+t "[behaviour] osquery container restarted (crash between polls) -> FAILS with the count" "$R" test_b_restarts
+test_b_file_gone() {   # the file osqueryd names is missing: ca.crt not copied (what bug #15 does) on the normal tag
+  touch "$W/node-ca-wrong"; beh; want_case $C4 "$B3" pass   # wrong content but present: B3 checks presence only
+  rm -f "$W/node-ca-wrong"; touch "$W/bug15-fixed" "$W/unversioned-fail"; beh; want_case $C4 "$B6" fail; want_msg $C4 "$B6" "install with the unversioned tag failed"
+}
+t "[behaviour] B3 checks presence (wrong content is B1's job); unversioned install fails -> #15 FAILS with helm's error" "$R" test_b_file_gone
+test_b_kq_ca() { touch "$W/kq-ca-baked"; beh; want_rc 1; want_case $C4 "$B4" fail; want_msg $C4 "$B4" "not the chart's nginx-secret"; }
+t "[behaviour] kubequery uses its image's own CA, not the chart's -> FAILS" "$R" test_b_kq_ca
+test_b_kq_tls() { touch "$W/kq-no-tls"; beh; want_rc 1; want_case $C4 "$B4" fail; want_msg $C4 "$B4" "name no --tls_server_certs"; }
+t "[behaviour] kubequery flags without --tls_server_certs -> FAILS" "$R" test_b_kq_tls
+test_b_rbac() {
+  printf '%s\n' "delete - pods default" "list - pods -" > "$W/rbac-flip"; beh; want_rc 1; want_case $C4 "$B5" fail
+  want_msg $C4 "$B5" "delete - pods default (verb group resource namespace): want no, got 'yes'"
+  want_msg $C4 "$B5" "list - pods - (verb group resource namespace): want yes, got 'no'"
+}
+t "[behaviour] kubequery may delete pods and may not list pods -> FAILS, names both rights" "$R" test_b_rbac
+test_b15_fixed() { touch "$W/bug15-fixed"; beh; want_rc 1; want_case $C4 "$B6" fail; want_msg $C4 "$B6" "bug #15 looks FIXED"; }
+t "[known-bug] bug #15 fixed (CA reaches the node with an unversioned tag) -> FAILS on purpose: make it a normal check, update DECISIONS + Q8" "$R" test_b15_fixed
+test_b15_other() { touch "$W/bug15-other"; beh; want_rc 1; want_case $C4 "$B6" fail; want_msg $C4 "$B6" "neither the known bug #15 nor fixed"; }
+t "[known-bug] unversioned: CA missing but WITHOUT the known copy error -> FAILS (not hidden as #15)" "$R" test_b15_other
+test_b15_tag() { touch "$W/ctr-tag-fail"; beh; want_rc 1; want_case $C4 "$B6" fail; want_msg $C4 "$B6" "could not give the osquery image a tag"; want_no_call "image_name=uptycs/k8sosquery:helm-e2-unversioned"; }
+t "[behaviour] image cannot be re-tagged on the node -> #15 FAILS, no install tried" "$R" test_b15_tag
+test_b15_notrunning() { touch "$W/unversioned-notrunning"; FRESH_WAIT_SECONDS=1 beh; want_rc 1; want_case $C4 "$B6" fail; want_msg $C4 "$B6" "not Running"; }
+t "[behaviour] unversioned osquery pod never runs -> #15 FAILS (no false known bug)" "$R" test_b15_notrunning
+test_b_skip() {
+  touch "$W/install-fail-k8sosquery"; beh; want_rc 1
+  want_case $C4 "$B1" skip; want_case $C4 "$B2" skip; want_case $C4 "$B3" skip; want_case $C4 "$B6" skip; want_case $C4 "$B4" pass
+}
+t "[behaviour] k8sosquery install fails -> its behaviour checks and #15 skipped, kubequery's still run" "$R" test_b_skip
+test_b_notrunning() {
+  printf 'uptycs-osquery-x   0/1   ImagePullBackOff   0   4m\n' > "$W/pods-k8sosquery"; FRESH_WAIT_SECONDS=1 FRESH_SETTLE_SECONDS=0 beh; want_rc 1
+  want_case $C4 "k8sosquery: pods Running" fail; want_case $C4 "uninstall" pass
+  want_case $C4 "$B1" skip; want_case $C4 "$B6" skip; want_msg $C4 "$B6" "was not running"; want_no_call "helm-e2-unversioned"
+}
+t "[behaviour] osquery pod never runs (e.g. image cannot be pulled) but uninstall is clean -> behaviour checks AND #15 skipped, not a false failure" "$R" test_b_notrunning
+test_b_ref() {
+  FRESH_OSQUERY_IMAGE=myreg.local:5000/team/osq:5.23.1.31 beh
+  want_call "ctr -n k8s.io images tag --force myreg.local:5000/team/osq:5.23.1.31 myreg.local:5000/team/osq:helm-e2-unversioned"
+  want_call "--set daemonset.containers.image_name=myreg.local:5000/team/osq:helm-e2-unversioned"
+}
+t "[edge] FRESH_OSQUERY_IMAGE from a registry with a port -> re-tagged under its own name (no docker.io/), port kept" "FRESH_OSQUERY_IMAGE=... $R" test_b_ref
 
 # ===================================================================== ABORT ===
 

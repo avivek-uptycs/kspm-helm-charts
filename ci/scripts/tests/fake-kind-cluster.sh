@@ -35,6 +35,22 @@
 #   gk-crd-kept              helm uninstall keeps the chart's own Gatekeeper CRD (e.g. a fix with resource-policy keep)
 #   ns-slow                  after uninstalling kubequery its namespace is Terminating for this many "get namespace"
 #                            calls; an install meanwhile fails "because it is being terminated" (as on a real cluster)
+# Step 15 – behaviour. k8sosquery install imitates the image's start script: the chart's CA, enroll secret, flags and
+# tags are copied to the node folder c/<cluster>/nodefs/opt/uptycs/osquery/etc (kept after uninstall, like hostPath);
+# objects in c/<cluster>/obj/<ns>/<name>.<key>; osquery's log in c/<cluster>/osqlog. Switches:
+#   bug16-fixed        chart writes osquery.proxy -> .local_flags holds the proxy     proxy-other   .local_flags holds another proxy
+#   bug15-fixed        unversioned tag: the CA still reaches the node                  bug15-other   unversioned: CA missing, no cp error
+#   node-ca-wrong      node ca.crt differs from the chart's    node-flags-missing  no osquery.flags on the node
+#   tags-lost          no tags on the node                     no-swdir            DaemonSet has no SOFTWARE_DIR
+#   osqueryd-gone      no osqueryd process                     osqueryd-no-certs   osqueryd without --tls_server_certs
+#   restarts           osquery container restarted 3 times     ctr-tag-fail        ctr images tag fails
+#   unversioned-fail   helm install with the unversioned tag fails    unversioned-notrunning  that pod never runs
+#   kq-ca-baked        kubequery's --tls_server_certs file is the image's own CA    kq-no-tls  no --tls_server_certs
+#   rbac-flip          lines "<verb> <group> <resource> <namespace>" ("-" = none) whose SubjectAccessReview answer
+#                      is the opposite of the catalog's; a review for another user than kubequery's SA answers false
+#   osq-ca-empty       the osquery release's nginx-secret is empty (and so is the node's copy)
+#   proxy-not-in-cm    the chart puts no proxy in the ConfigMap at all (node proxy empty for ANOTHER reason than #16)
+#   proxy-both         the ConfigMap holds the proxy under BOTH names, osquery still has none (not the #16 signature)
 # =============================================================================
 set -uo pipefail
 D=$STUB
@@ -42,6 +58,25 @@ who=$1; shift
 echo "$who $*" >> "$D/calls.log"
 
 ns_of() { case $1 in k8sosquery) echo uptycs ;; kubequery) echo kubequery ;; esac; }
+UNV=helm-e2-unversioned
+setval() { local k=$1; shift; local v=""; while [ $# -gt 0 ]; do [ "$1" = --set ] && [[ "$2" == "$k="* ]] && v=${2#"$k="}; shift; done; echo "$v"; }
+setfile() { local k=$1; shift; local v=""; while [ $# -gt 0 ]; do [ "$1" = --set-file ] && [[ "$2" == "$k="* ]] && v=${2#"$k="}; shift; done; echo "$v"; }
+obj() { mkdir -p "$C/obj/$1"; printf '%s' "$4" > "$C/obj/$1/$2.$3"; }   # obj <ns> <name> <key> <value>
+osq_start() {   # what the osquery image's start script does on install (see ci/DECISIONS.md, step 15)
+  local img=$1 ca=$2 tags=$3 proxy=$4 E=$C/nodefs/opt/uptycs/osquery/etc
+  mkdir -p "$E"; : > "$C/osqlog"
+  if [ "${img##*:}" = "$UNV" ] && [ ! -f "$D/bug15-fixed" ]; then
+    [ -f "$D/bug15-other" ] || printf "mkdir: can't create directory '/etc/osquery/cert': Read-only file system\ncp: can't stat '/etc/osquery/cert/ca.crt': No such file or directory\n" >> "$C/osqlog"
+  elif [ -f "$D/node-ca-wrong" ]; then echo WRONG > "$E/ca.crt"
+  else printf '%s' "$ca" > "$E/ca.crt"; fi
+  printf '%s' "__UPTYCS_SECRET__" > "$E/uptycs.secret"
+  [ -f "$D/node-flags-missing" ] || printf '%s' "$(cat "$C/obj/uptycs/uptycs-config.osquery.flags")" > "$E/osquery.flags"
+  # osquery keeps "a/1,b/2" as the lines "a=1" "b=2" (seen on real nodes)
+  if [ -f "$D/tags-lost" ]; then : > "$E/uptycs_tags"; else tr ',' '\n' <<<"$tags" | sed 's#/#=#' > "$E/uptycs_tags"; fi
+  if [ -f "$D/proxy-other" ]; then echo "proxy_hostname=other.proxy:1" > "$E/.local_flags"
+  elif [ -f "$D/bug16-fixed" ]; then echo "proxy_hostname=$proxy" > "$E/.local_flags"
+  else echo "proxy_hostname=" > "$E/.local_flags"; fi
+}
 GK=constrainttemplates.templates.gatekeeper.sh
 
 case $who in
@@ -68,7 +103,22 @@ kind)
 docker)
   case $1 in
     info) exit "$(cat "$D/docker-info-rc" 2>/dev/null || echo 0)" ;;
-    exec) cat "$D/journal" 2>/dev/null; exit 0 ;;
+    exec)
+      C=$D/c/${2%-control-plane}; shift 2
+      case $1 in
+        journalctl) cat "$D/journal" 2>/dev/null; exit 0 ;;
+        cat) cat "$C/nodefs$2" 2>/dev/null || { echo "cat: $2: No such file or directory" >&2; exit 1; } ;;
+        ls) ls -la "$C/nodefs$3" 2>&1 ;;
+        test) [ -s "$C/nodefs$3" ] ;;
+        rm) rm -rf "${C:?}/nodefs$3" ;;
+        ps)
+          [ -f "$C/rel/k8sosquery" ] && [ ! -f "$D/osqueryd-gone" ] || exit 0
+          E=/opt/uptycs/osquery/etc; certs="--tls_server_certs=$E/ca.crt "; [ -f "$D/osqueryd-no-certs" ] && certs=""
+          echo "/opt/uptycs/osquery/bin/osqueryd --flagfile=$E/osquery.flags --software_update=false ${certs}--enroll_secret_path=$E/uptycs.secret"
+          echo "/opt/uptycs/osquery/bin/osqueryd" ;;
+        ctr) [ -f "$D/ctr-tag-fail" ] && { echo "ctr: image \"$7\": not found" >&2; exit 1; }; echo "$8" ;;
+        *) echo "fake docker exec: unknown: $*" >&2; exit 9 ;;
+      esac ;;
     *) echo "fake docker: unknown: $*" >&2; exit 9 ;;
   esac ;;
 # ------------------------------------------------------------------ tool ---
@@ -109,6 +159,23 @@ tool)
           elif [ -f "$D/customer-crd-taken" ]; then echo kubequery > "$C/crd/$GK"; fi
         fi
         touch "$C/ns/$ns" "$C/rel/$rel"; echo "$cmd" > "$C/rel/$rel"
+        caf=$(setfile secrets.nginx_secret "$@"); ca=__UPTYCS_NGINX_CRT__; [ -n "$caf" ] && ca=$(cat "$caf")
+        [ "$rel" = k8sosquery ] && [ -f "$D/osq-ca-empty" ] && ca=""
+        obj "$ns" nginx-secret ca.crt "$ca"
+        if [ "$rel" = k8sosquery ]; then
+          img=$(setval daemonset.containers.image_name "$@")
+          [ "${img##*:}" = "$UNV" ] && [ -f "$D/unversioned-fail" ] && { rm -f "$C/rel/$rel"; echo "Error: INSTALLATION FAILED: fake unversioned failure"; exit 1; }
+          tags=$(setval configmap.data.tags "$@"); tags=${tags//\\,/,}; proxy=$(setval configmap.data.local_proxy "$@")
+          obj uptycs uptycs-secret uptycs.secret "__UPTYCS_SECRET__"
+          obj uptycs uptycs-config osquery.flags "--config_refresh=60"$'\n'"--fake_flag=1"
+          obj uptycs uptycs-config osquery.tags "$tags"$'\n'
+          if [ -f "$D/proxy-not-in-cm" ]; then :
+          elif [ -f "$D/proxy-both" ]; then obj uptycs uptycs-config osquery.proxy "$proxy"$'\n'; obj uptycs uptycs-config osquery.local_proxy "$proxy"$'\n'
+          elif [ -f "$D/bug16-fixed" ]; then obj uptycs uptycs-config osquery.proxy "$proxy"$'\n'
+          else obj uptycs uptycs-config osquery.local_proxy "$proxy"$'\n'; fi
+          echo "$img" > "$C/osq-image"
+          osq_start "$img" "$ca" "$tags" "$proxy"
+        fi
         if [ "$rel" = kubequery ] && [ ! -f "$D/no-crds" ]; then
           touch "$C/crd/compliancerules.compliance.uptycs.io" "$C/crd/rules.security.events.uptycs.io"
           cat "$D/rules" 2>/dev/null > "$C/rules" || echo 19 > "$C/rules"; [ -s "$C/rules" ] || echo 19 > "$C/rules"
@@ -134,7 +201,7 @@ tool)
           rm -f "$C"/svc/* "$C"/secret/* "$C/protect"
           if [ -f "$C/crd/$GK" ] && [ "$(cat "$C/crd/$GK")" = kubequery ] && [ ! -f "$D/gk-crd-kept" ]; then rm -f "$C/crd/$GK" "$C"/ct/*; fi
         fi
-        rm -f "$C/rel/$rel"
+        rm -f "$C/rel/$rel"; rm -rf "${C:?}/obj/$(ns_of "$rel")"
         if [ -f "$D/ns-slow" ] && [ "$rel" = kubequery ]; then cp "$D/ns-slow" "$C/terminating-kubequery"
         elif [ ! -f "$D/ns-stuck" ]; then rm -f "$C/ns/$(ns_of "$rel")"; fi
         [ "$rel" = kubequery ] && rm -f "$C/rules"
@@ -150,6 +217,8 @@ tool)
         v=$(cat "$D/node-version" 2>/dev/null || cat "$C/version")
         echo "$(basename "$C")-control-plane   $st   control-plane   1m   $v" ;;
       "get pods")
+        if [[ " $* " == *" -o jsonpath="* ]]; then [ -f "$D/restarts" ] && echo 3 || echo 0; exit 0; fi
+        if [ "$ns" = uptycs ] && [ -f "$C/rel/k8sosquery" ] && [ -f "$D/unversioned-notrunning" ] && [[ "$(cat "$C/osq-image" 2>/dev/null)" == *":$UNV" ]]; then echo "uptycs-osquery-x   0/1   ImagePullBackOff   0   1m"; exit 0; fi
         if [ "$ns" = kube-system ]; then
           echo "coredns-1   1/1   Running   0   1m"
           [ -f "$D/kube-system-bad" ] && echo "coredns-2   0/1   Pending   0   1m"
@@ -170,7 +239,39 @@ tool)
         [ -f "$C/vwc/$3" ] || { echo "Error from server (NotFound): validatingwebhookconfigurations \"$3\" not found" >&2; exit 1; }
         [[ "${5:-}" == jsonpath=* ]] && printf '%s' "$(cat "$C/vwc/$3")"; exit 0 ;;
       "get service") [ -f "$C/svc/$3" ] || { echo "Error from server (NotFound): services \"$3\" not found" >&2; exit 1; } ;;
-      "get secret") [ -f "$C/secret/$3" ] || { echo "Error from server (NotFound): secrets \"$3\" not found" >&2; exit 1; } ;;
+      "get secret")
+        if [[ "${5:-}" == jsonpath=* ]]; then
+          k=${5#jsonpath=\{.data.}; k=${k%\}}; k=${k//\\./.}
+          [ -f "$C/obj/$ns/$3.$k" ] || exit 1; base64 < "$C/obj/$ns/$3.$k" | tr -d '\n'; exit 0
+        fi
+        [ -f "$C/secret/$3" ] || { echo "Error from server (NotFound): secrets \"$3\" not found" >&2; exit 1; } ;;
+      "get configmap")
+        k=${5#jsonpath=\{.data.}; k=${k%\}}; k=${k//\\./.}
+        [ -f "$C/obj/$ns/$3.$k" ] && cat "$C/obj/$ns/$3.$k"; exit 0 ;;
+      "get daemonset") [ -f "$D/no-swdir" ] || printf /opt/uptycs/osquery ;;
+      "get deploy") printf kubequery-sa ;;
+      "exec deploy/kubequery")
+        case $5 in
+          /opt/uptycs/etc/kubequery.flags) [ -f "$D/kq-no-tls" ] || echo "--tls_server_certs=/opt/uptycs/etc/nginx/ca.crt"; echo "--enroll_secret_path=/opt/uptycs/config/enroll/secret" ;;
+          /opt/uptycs/etc/nginx/ca.crt) if [ -f "$D/kq-ca-baked" ]; then echo "BAKED IMAGE CA"; else cat "$C/obj/kubequery/nginx-secret.ca.crt"; fi ;;
+          *) echo "cat: can't open '$5': No such file or directory"; exit 1 ;;
+        esac ;;
+      "create -f")
+        case $3 in
+          *sar.json)   # SubjectAccessReview: the ClusterRole of the chart, as the catalog describes it
+            j=$(cat "$3"); f() { sed -n "s/.*\"$1\":\"\([^\"]*\)\".*/\1/p" <<<"$j"; }
+            user=$(f user); verb=$(f verb); grp=$(f group); res=$(f resource); n=$(f namespace)
+            q="$verb ${grp:--} $res ${n:--}"
+            case "$verb $res" in
+              "list "*|"watch "*|"get "*|"create events"|"create customresourcedefinitions"|"create constrainttemplates"|"patch compliancerules"|"create rules") a=true ;;
+              *) a=false ;;
+            esac
+            if grep -qxF "$q" "$D/rbac-flip" 2>/dev/null; then [ "$a" = true ] && a=false || a=true; fi
+            [[ "$j" == *'"groups":["system:serviceaccounts","system:serviceaccounts:kubequery","system:authenticated"]'* ]] || a=false
+            [ "$user" = system:serviceaccount:kubequery:kubequery-sa ] || a=false
+            printf '%s' "$a" ;;
+          *) echo "fake kubectl create: unknown file $3" >&2; exit 9 ;;
+        esac ;;
       "get constrainttemplate") [ -f "$C/ct/$3" ] || { echo "Error from server (NotFound)" >&2; exit 1; } ;;
       "wait "*) [ -f "$C/crd/$GK" ] || { echo "error: no matching resources found" >&2; exit 1; } ;;
       "apply -f")
@@ -198,7 +299,7 @@ tool)
         else ls "$C/ns"; fi ;;
       "create namespace") touch "$C/ns/$3"; echo "namespace/$3 created" ;;
       "delete namespace") rm -f "$C/ns/$3" ;;
-      "logs "*) exit 0 ;;
+      "logs "*) [ "$ns" = uptycs ] && cat "$C/osqlog" 2>/dev/null; exit 0 ;;
       *) echo "fake kubectl: unknown: $*" >&2; exit 9 ;;
     esac ;;
   *) echo "fake tool: unknown command $cmd" >&2; exit 9 ;;

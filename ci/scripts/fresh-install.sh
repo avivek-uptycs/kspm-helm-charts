@@ -27,6 +27,23 @@
 #   protect: uninstall …         webhooks, Services and the namespace gone
 #   protect: customer's own Gatekeeper CRD   CRD there before the install (not from Helm) + a ConstraintTemplate:
 #                                install and upgrade work, the CRD stays the customer's, the template is kept
+# Plan step 15 – behaviour: what the RUNNING agents really got (a pod can be Running 1/1 and still send nothing). The
+# osquery image's start script copies the files the chart mounts to the node ($SOFTWARE_DIR/etc) and starts osqueryd
+# chrooted on the node; a failed copy is silent. So the node itself is read (docker exec on the kind node):
+#   behaviour: osquery got the chart's CA, enroll secret, flags and tags on the node   node files = the chart's
+#                                Secret/ConfigMap content in the cluster; tags: osquery keeps "a/1,b/2" as the
+#                                lines "a=1" "b=2" (seen on real nodes, image 5.23.1.31) – compared in that form
+#   known bug #16                the run sets a proxy; osquery's .local_flags must hold it. Today the chart writes the
+#                                file osquery.local_proxy, the image reads osquery.proxy -> empty (KNOWN BUG, red when fixed)
+#   behaviour: osqueryd runs with every file it is given   the osqueryd process on the node and every --flagfile /
+#                                --tls_server_certs / --enroll_secret_path it names exist; 0 container restarts
+#   behaviour: kubequery uses the chart's CA   the file kubequery's --tls_server_certs names = the chart's nginx-secret
+#   behaviour: kubequery may read everything, write only its own objects, delete nothing   a SubjectAccessReview per
+#                                right (exact group + resource, as kubequery's ServiceAccount with its groups), a
+#                                fixed allow/deny list (ci/features/catalog.yaml: rbac). NOT "kubectl auth can-i": it
+#                                answers "no" for a resource whose CRD is not installed (seen: Gatekeeper's)
+#   known bug #15                after the uninstall, on a cleaned node: the same osquery image under a tag without a
+#                                version -> the CA must reach the node. Today it does not (KNOWN BUG, red when fixed)
 # Fake values: placeholder secrets, public images (FRESH_*_IMAGE) and a fresh self-signed fake CA per run (kubequery
 # panics "empty caCert" without a valid PEM). The agents cannot enroll (fake cloud) but keep running – enough here.
 #
@@ -70,6 +87,9 @@ FRESH_HELM=${FRESH_HELM:-"4 3"}
 TOOL_IMAGE=${TOOL_IMAGE:-bparekhuptycs/kspm:helm-ci-tools-1.1}
 OSQ_IMAGE=${FRESH_OSQUERY_IMAGE:-uptycs/k8sosquery:5.23.1.31-Uptycs-202611250834}
 KQ_IMAGE=${FRESH_KUBEQUERY_IMAGE:-uptycs/uptycs-kubequery:5.2.6}
+TAGS_FAKE="helm-e2/fresh,team/qa"             # osquery tags the run sets (two: the list form must reach the node too)
+PROXY_FAKE=helm-e2-proxy.invalid:3128         # proxy the run sets (must reach osquery – bug #16)
+UNVERSIONED=helm-e2-unversioned               # tag without a version for the same osquery image (bug #15)
 WAIT=${FRESH_WAIT_SECONDS:-240}; SETTLE=${FRESH_SETTLE_SECONDS:-60}; NS_WAIT=${FRESH_NS_WAIT_SECONDS:-120}
 POLL=${FRESH_POLL_SECONDS:-10}
 DOCKER=${DOCKER:-docker}
@@ -178,7 +198,7 @@ fi
 ns_of()  { sed -n 's/^namespace:[[:space:]]*\([A-Za-z0-9.-]*\).*/\1/p' "charts/$1/values.yaml" | head -1; }
 set_args() {   # fake values per chart
   case $1 in
-    k8sosquery) echo "--set daemonset.containers.image_name=$OSQ_IMAGE" ;;
+    k8sosquery) echo "--set daemonset.containers.image_name=$OSQ_IMAGE --set-file secrets.nginx_secret=$WORK/fake-ca.pem --set configmap.data.tags=${TAGS_FAKE//,/\\,} --set configmap.data.local_proxy=$PROXY_FAKE" ;;
     kubequery)  echo "--set deployment.spec.containers.image_name=$KQ_IMAGE --set deployment.spec.hostname=helm-e2 --set-file secrets.nginx_secret=$WORK/fake-ca.pem" ;;
   esac
 }
@@ -309,6 +329,159 @@ protect_checks() {
   tool "$H" uninstall kubequery -n default >/dev/null 2>&1; kq_gone
 }
 
+# ------------------------------------------------------ step 15: behaviour ---
+B1="behaviour: osquery got the chart's CA, enroll secret, flags and tags on the node"
+B2="known bug #16: the proxy setting reaches osquery"
+B3="behaviour: osqueryd runs with every file it is given"
+B4="behaviour: kubequery uses the chart's CA"
+B5="behaviour: kubequery may read everything, write only its own objects, delete nothing"
+B6="known bug #15: image tag without a version -> the CA reaches the node"
+node()       { "$DOCKER" exec "$N-control-plane" "$@"; }    # a command on the kind node (N: the current cluster)
+secret_val() { tool kubectl -n "$1" get secret "$2" -o "jsonpath={.data.${3//./\\.}}" 2>/dev/null | base64 -d 2>/dev/null; }
+cm_val()     { tool kubectl -n "$1" get configmap "$2" -o "jsonpath={.data.${3//./\\.}}" 2>/dev/null; }
+osq_dir()    {   # the osquery folder on the node = CHROOT_DIR is the node's / + SOFTWARE_DIR of the DaemonSet
+  tool kubectl -n "$(ns_of k8sosquery)" get daemonset -o 'jsonpath={.items[0].spec.template.spec.containers[0].env[?(@.name=="SOFTWARE_DIR")].value}' 2>/dev/null
+}
+osq_logs()   { tool kubectl -n "$(ns_of k8sosquery)" logs -l app.kubernetes.io/name=uptycs-osquery -c uptycs-osquery --tail=50 2>&1; }
+image_ref()  {   # image_ref <image>: the name containerd stores it under (docker.io/... for Docker Hub)
+  case ${1%%/*} in *.*|*:*|localhost) echo "$1" ;; *) case $1 in */*) echo "docker.io/$1" ;; *) echo "docker.io/library/$1" ;; esac ;; esac
+}
+ns_gone()    {   # ns_gone <ns>: wait until the namespace is gone
+  local deadline=$((SECONDS + NS_WAIT))
+  while ns_exists "$1"; do [ "$SECONDS" -ge "$deadline" ] && return 1; sleep "$POLL"; done
+}
+# kubequery's rights: "<want> <verb> <group> <resource> <namespace>" ("-" = core group / all namespaces). From
+# ci/features/catalog.yaml (kubequery.rbac): read every resource (list secrets too – by design today; if the chart
+# owners narrow it, change the line), write only events, CRDs, Gatekeeper and Uptycs rules, delete nothing, never
+# create workloads or grant rights.
+RBAC_WANT=(
+  "yes list - pods -" "yes watch apps deployments -" "yes get - nodes -" "yes list - secrets -"
+  "yes create - events default" "yes create apiextensions.k8s.io customresourcedefinitions -"
+  "yes create templates.gatekeeper.sh constrainttemplates -" "yes patch compliance.uptycs.io compliancerules default"
+  "yes create security.events.uptycs.io rules default"
+  "no delete - pods default" "no delete - namespaces -" "no delete apiextensions.k8s.io customresourcedefinitions -"
+  "no delete compliance.uptycs.io compliancerules default" "no create - pods default"
+  "no update apps deployments default" "no create - secrets default" "no patch - secrets default"
+  "no create rbac.authorization.k8s.io clusterrolebindings -" "no escalate rbac.authorization.k8s.io clusterroles -"
+  "no impersonate - users -")
+sar() {   # sar <ns> <sa> <verb> <group> <resource> <namespace>: "true"/"false" from a SubjectAccessReview
+  local g=$4 n=""; [ "$g" = - ] && g=""; [ "$6" = - ] || n=",\"namespace\":\"$6\""
+  printf '{"apiVersion":"authorization.k8s.io/v1","kind":"SubjectAccessReview","spec":{"user":"system:serviceaccount:%s:%s","groups":["system:serviceaccounts","system:serviceaccounts:%s","system:authenticated"],"resourceAttributes":{"verb":"%s","group":"%s","resource":"%s"%s}}}' \
+    "$1" "$2" "$1" "$3" "$g" "$5" "$n" > "$WORK/sar.json"
+  tool kubectl create -f "$WORK/sar.json" -o 'jsonpath={.status.allowed}' 2>/dev/null
+}
+
+osquery_behaviour() {   # B1-B3, while k8sosquery runs (OSQ_DIR is kept for B6)
+  local ns bad f file kind obj node_v chart_v line opt path rs; ns=$(ns_of k8sosquery)
+  OSQ_DIR=$(osq_dir)
+  if [ -z "$OSQ_DIR" ]; then
+    for f in "$B1" "$B2" "$B3"; do fail "$C" "$f" "could not read SOFTWARE_DIR from the osquery DaemonSet – where osquery keeps its files on the node is unknown"; done
+    return
+  fi
+  # B1: every file the image copies = what the chart delivered
+  bad=""
+  chart_v=$(secret_val "$ns" nginx-secret ca.crt)
+  if ! grep -q "BEGIN CERTIFICATE" <<<"$chart_v"; then bad+=" the chart's nginx-secret holds no certificate;"
+  else node_v=$(node cat "$OSQ_DIR/etc/ca.crt" 2>/dev/null) || node_v=""
+    [ "$node_v" = "$chart_v" ] || bad+=" ca.crt $([ -z "$node_v" ] && echo MISSING || echo DIFFERENT) on the node;"; fi
+  for f in "uptycs.secret|secret|uptycs-secret" "osquery.flags|cm|uptycs-config"; do
+    IFS='|' read -r file kind obj <<<"$f"
+    if [ "$kind" = secret ]; then chart_v=$(secret_val "$ns" "$obj" "$file"); else chart_v=$(cm_val "$ns" "$obj" "$file"); fi
+    node_v=$(node cat "$OSQ_DIR/etc/$file" 2>/dev/null) || node_v=""
+    if [ -z "$chart_v" ]; then bad+=" $file empty in $obj;"
+    elif [ "$node_v" != "$chart_v" ]; then bad+=" $file $([ -z "$node_v" ] && echo MISSING || echo DIFFERENT) on the node;"; fi
+  done
+  # tags: the ConfigMap must hold what the run set; osquery keeps each "key/value" as a line "key=value"
+  chart_v=$(cm_val "$ns" uptycs-config osquery.tags | tr -d '[:space:]')
+  local want_tags; want_tags=$(tr ',' '\n' <<<"$chart_v" | sed 's#/#=#')
+  node_v=$(node cat "$OSQ_DIR/etc/uptycs_tags" 2>/dev/null | sed 's/[[:space:]]*$//' | grep .)
+  if [ "$chart_v" != "$TAGS_FAKE" ]; then bad+=" tags in the ConfigMap '$chart_v' (set: $TAGS_FAKE);"
+  elif [ "$node_v" != "$want_tags" ]; then bad+=" tags on the node '$(paste -sd' ' <<<"$node_v")' (want: $(paste -sd' ' <<<"$want_tags"));"; fi
+  if [ -n "$bad" ]; then
+    fail "$C" "$B1" "osquery does not get what the chart delivers:$bad" "folder $OSQ_DIR/etc on the node:
+$(node ls -la "$OSQ_DIR/etc" 2>&1)
+osquery start script:
+$(osq_logs | tail -15)"
+  else pass "$C" "$B1"; fi
+  # B2: the proxy (bug #16)
+  node_v=$(node cat "$OSQ_DIR/etc/.local_flags" 2>/dev/null)
+  if grep -qxF "proxy_hostname=$PROXY_FAKE" <<<"$node_v"; then
+    fail "$C" "$B2" "bug #16 looks FIXED: osquery now uses the proxy the chart was given ($PROXY_FAKE) – make this a normal check and update ci/DECISIONS.md (known bugs) and the pr-18 unit test"
+  elif grep -qx "proxy_hostname=" <<<"$node_v" && [ "$(cm_val "$ns" uptycs-config osquery.local_proxy | tr -d '[:space:]')" = "$PROXY_FAKE" ] \
+       && [ -z "$(cm_val "$ns" uptycs-config osquery.proxy)" ]; then   # the bug's signature: proxy only under the wrong file name
+    skip "$C" "$B2" "KNOWN BUG #16: the chart writes the proxy to osquery.local_proxy, the image reads osquery.proxy – osquery runs without the customer's proxy (proxy_hostname empty) – see ci/DECISIONS.md"
+    KNOWN=$((KNOWN + 1))
+  else
+    fail "$C" "$B2" "neither the known bug #16 nor fixed: osquery's .local_flags is '${node_v}' (set: $PROXY_FAKE)" "$(osq_logs | tail -10)"
+  fi
+  # B3: osqueryd and the files it is given
+  line=$(node ps -eo args 2>/dev/null | grep -m1 -E "osqueryd .*--flagfile=")
+  if [ -z "$line" ]; then fail "$C" "$B3" "no osqueryd process with --flagfile on the node" "$(osq_logs | tail -15)"
+  else
+    bad=""
+    for opt in flagfile tls_server_certs enroll_secret_path; do
+      path=$(sed -n "s/.*--$opt=\([^ ]*\).*/\1/p" <<<"$line")
+      if [ -z "$path" ]; then bad+=" --$opt not given;"
+      elif ! node test -s "$path"; then bad+=" --$opt=$path does not exist (or is empty);"; fi
+    done
+    rs=$(tool kubectl -n "$ns" get pods -o 'jsonpath={.items[*].status.containerStatuses[*].restartCount}' 2>/dev/null)
+    [ -n "$rs" ] && [ -z "$(tr -d ' 0' <<<"$rs")" ] || bad+=" container restarts: '${rs:-unknown}';"
+    if [ -n "$bad" ]; then fail "$C" "$B3" "osqueryd:$bad" "$line"; else pass "$C" "$B3"; fi
+  fi
+}
+
+kubequery_behaviour() {   # B4-B5, while kubequery runs
+  local ns flags path ca chart sa want q got wrong="" r a; ns=$(ns_of kubequery)
+  flags=$(tool kubectl -n "$ns" exec deploy/kubequery -- cat /opt/uptycs/etc/kubequery.flags 2>&1)
+  path=$(sed -n 's/^--tls_server_certs=\([^ ]*\).*/\1/p' <<<"$flags" | head -1)
+  chart=$(secret_val "$ns" nginx-secret ca.crt)
+  if [ -z "$path" ]; then fail "$C" "$B4" "kubequery's flags name no --tls_server_certs" "$flags"
+  elif ! grep -q "BEGIN CERTIFICATE" <<<"$chart"; then fail "$C" "$B4" "the chart's nginx-secret (namespace $ns) holds no certificate"
+  else
+    ca=$(tool kubectl -n "$ns" exec deploy/kubequery -- cat "$path" 2>&1)
+    if [ "$ca" = "$chart" ]; then pass "$C" "$B4"
+    else fail "$C" "$B4" "the CA kubequery uses ($path) is not the chart's nginx-secret – kubequery would trust the wrong Uptycs certificate" "$(head -3 <<<"$ca")"; fi
+  fi
+  sa=$(tool kubectl -n "$ns" get deploy kubequery -o 'jsonpath={.spec.template.spec.serviceAccountName}' 2>/dev/null)
+  if [ -z "$sa" ]; then fail "$C" "$B5" "could not read kubequery's ServiceAccount"; return; fi
+  for r in "${RBAC_WANT[@]}"; do
+    read -r want q <<<"$r"; read -r -a a <<<"$q"
+    got=$(sar "$ns" "$sa" "${a[@]}")
+    case $got in true) got=yes ;; false) got=no ;; esac
+    [ "$got" = "$want" ] || wrong+="  - $q (verb group resource namespace): want $want, got '${got:-error}'"$'\n'
+  done
+  if [ -n "$wrong" ]; then fail "$C" "$B5" "kubequery's rights ($ns/$sa) differ from the catalog (kubequery.rbac)" "$wrong"
+  else pass "$C" "$B5"; fi
+}
+
+bug15_check() {   # B6, after k8sosquery was uninstalled and its namespace is gone
+  local ns src dst out deadline chart node_v; ns=$(ns_of k8sosquery)
+  [ -n "${OSQ_DIR:-}" ] || { fail "$C" "$B6" "osquery's folder on the node is unknown (see the first behaviour check)"; return; }
+  node rm -rf "$OSQ_DIR"                      # like a NEW node: no files left by the install before (they hide the bug)
+  src=$(image_ref "$OSQ_IMAGE"); dst="${src%:*}:$UNVERSIONED"
+  if ! out=$(node ctr -n k8s.io images tag --force "$src" "$dst" 2>&1); then
+    fail "$C" "$B6" "could not give the osquery image a tag without a version on the node" "$out"; return; fi
+  # shellcheck disable=SC2046
+  if ! out=$(tool "$H" install k8sosquery charts/k8sosquery -n default $(set_args k8sosquery) --set "daemonset.containers.image_name=${OSQ_IMAGE%:*}:$UNVERSIONED" 2>&1); then
+    fail "$C" "$B6" "$H install with the unversioned tag failed" "$(printf '%s' "$out" | tail -8)"; return; fi
+  deadline=$((SECONDS + WAIT))
+  until [ "$(running "$ns")" -ge 1 ] || [ "$SECONDS" -ge "$deadline" ]; do sleep "$POLL"; done
+  sleep "$POLL"                               # the start script copies the files first thing
+  chart=$(secret_val "$ns" nginx-secret ca.crt)
+  node_v=$(node cat "$OSQ_DIR/etc/ca.crt" 2>/dev/null) || node_v=""
+  if [ "$(running "$ns")" -lt 1 ]; then
+    fail "$C" "$B6" "osquery pod with the unversioned tag not Running after $WAIT s" "$(tool kubectl -n "$ns" get pods 2>&1)"
+  elif grep -q "BEGIN CERTIFICATE" <<<"$chart" && [ "$node_v" = "$chart" ]; then
+    fail "$C" "$B6" "bug #15 looks FIXED: with a tag without a version the CA now reaches the node – make this a normal check and update ci/DECISIONS.md (known bugs) and Q8"
+  elif [ -z "$node_v" ] && osq_logs | grep -qF "can't stat '/etc/osquery/cert/ca.crt'"; then
+    skip "$C" "$B6" "KNOWN BUG #15: tag without a version -> chart mounts the CA at the old path /etc/osquery, the image cannot copy it, osquery has NO CA on a new node (cannot verify Uptycs TLS) – see ci/DECISIONS.md, Q8"
+    KNOWN=$((KNOWN + 1))
+  else
+    fail "$C" "$B6" "neither the known bug #15 nor fixed: node ca.crt $([ -z "$node_v" ] && echo missing || echo "differs from the chart's")" "$(osq_logs | tail -10)"
+  fi
+  tool "$H" uninstall k8sosquery -n default >/dev/null 2>&1; ns_gone "$ns" || say "WARNING: namespace $ns still there after $NS_WAIT s"
+}
+
 # ------------------------------------------------------------- one cluster ---
 run_combo() {   # run_combo <k8s minor> <helm major>
   local v=$1 h=$2 C N IMG H want got c ns ok out
@@ -333,7 +506,7 @@ run_combo() {   # run_combo <k8s minor> <helm major>
   fi
 
   # install
-  local -A INSTALLED=()
+  local -A INSTALLED=() RUNOK=()
   for c in $CHARTS; do
     # shellcheck disable=SC2046
     if out=$(tool "$H" install "$c" "charts/$c" -n default $(set_args "$c") 2>&1); then
@@ -356,12 +529,19 @@ run_combo() {   # run_combo <k8s minor> <helm major>
     ns=$(ns_of "$c")
     if [ -z "${INSTALLED[$c]:-}" ]; then skip "$C" "$c: pods Running" "install failed"; continue; fi
     got=$(running "$ns"); local total; total=$(pods_total "$ns")
-    if [ "$got" -ge 1 ] && [ "$got" = "$total" ]; then pass "$C" "$c: pods Running"
+    if [ "$got" -ge 1 ] && [ "$got" = "$total" ]; then pass "$C" "$c: pods Running"; RUNOK[$c]=1
     else
       fail "$C" "$c: pods Running" "$got of $total pods Running and ready in namespace $ns after $WAIT s (+$SETTLE s)" \
         "$(tool kubectl -n "$ns" get pods 2>&1 | head -5; tool kubectl -n "$ns" describe pods 2>&1 | grep -A12 '^Events:' | tail -12)"
     fi
   done
+
+  # step 15: behaviour of the running agents
+  OSQ_DIR=""
+  if [ -n "${RUNOK[k8sosquery]:-}" ]; then osquery_behaviour
+  else for c in "$B1" "$B2" "$B3"; do skip "$C" "$c" "k8sosquery is not running"; done; fi
+  if [ -n "${RUNOK[kubequery]:-}" ]; then kubequery_behaviour
+  else for c in "$B4" "$B5"; do skip "$C" "$c" "kubequery is not running"; done; fi
 
   # CRDs + ComplianceRules (kubequery)
   if [ -n "${INSTALLED[kubequery]:-}" ]; then
@@ -392,7 +572,7 @@ inotify limits on the agent: $(cat /proc/sys/fs/inotify/max_user_watches 2>/dev/
   fi
 
   # uninstall
-  ok=1; out=""; UNINST_OK=0
+  ok=1; out=""; UNINST_OK=0; OSQ_CLEAN=0
   for c in $CHARTS; do
     [ -n "${INSTALLED[$c]:-}" ] || continue
     out+=$(tool "$H" uninstall "$c" -n default 2>&1) || ok=0
@@ -408,10 +588,14 @@ inotify limits on the agent: $(cat /proc/sys/fs/inotify/max_user_watches 2>/dev/
     missing=""; [ -z "${INSTALLED[kubequery]:-}" ] || for crd in $CRDS; do tool kubectl get crd "$crd" >/dev/null 2>&1 || missing+=" $crd"; done
     if [ -n "$left" ]; then fail "$C" "uninstall" "namespaces still there $NS_WAIT s after helm uninstall:$left" "$(tool kubectl get namespace 2>&1)"
     elif [ -n "$missing" ]; then fail "$C" "uninstall" "CRDs deleted by the uninstall:$missing (Helm keeps CRDs – customers' rules would be lost)"
-    else pass "$C" "uninstall"; [ -z "${INSTALLED[kubequery]:-}" ] || UNINST_OK=1; fi
+    else pass "$C" "uninstall"; [ -z "${INSTALLED[kubequery]:-}" ] || UNINST_OK=1; [ -z "${INSTALLED[k8sosquery]:-}" ] || OSQ_CLEAN=1; fi
   else
     fail "$C" "uninstall" "$H uninstall failed" "$out"
   fi
+
+  # step 15: known bug #15 – needs k8sosquery uninstalled cleanly (namespace gone)
+  if [ "$OSQ_CLEAN" = 1 ] && [ -n "${RUNOK[k8sosquery]:-}" ]; then bug15_check
+  else skip "$C" "$B6" "k8sosquery was not running, or not uninstalled cleanly above"; fi
 
   # E4: Protect + admission controllers – needs a clean cluster (kubequery uninstalled, namespace gone)
   if [ "${UNINST_OK:-0}" = 1 ]; then protect_checks
