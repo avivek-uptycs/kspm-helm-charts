@@ -66,7 +66,9 @@ brk "kind create failure ignored" "kind cannot create" \
 brk "Kubernetes version of the node not checked" "another Kubernetes version" \
     'elif [ "$got" != "v$want" ]; then' 'elif false; then'
 brk "installs run although the cluster failed" "kind cannot create" \
-    'delete_cluster "$N"; CLUSTERS=(); return' 'delete_cluster "$N"; CLUSTERS=()'
+    'for c in $CHARTS; do skip "$C" "install $c" "no cluster"; done
+    delete_cluster "$N"; CLUSTERS=(); return' 'for c in $CHARTS; do skip "$C" "install $c" "no cluster"; done
+    delete_cluster "$N"; CLUSTERS=()'
 brk "clusters never deleted (agent fills up)" "[normal] defaults" \
     '"$KIND" delete cluster --name "$1" >/dev/null 2>&1 ||' 'true ||'
 brk "all clusters kept until the end (not one at a time)" "one cluster at a time" \
@@ -180,7 +182,7 @@ brk "flags file not checked" "osquery.flags not copied" \
 brk "tags on the node not checked" "tags do not reach" \
     'elif [ "$node_v" != "$want_tags" ]; then bad+=" tags on the node' 'elif false; then bad+=" tags on the node'
 brk "tags compared as given (osquery's key=value form ignored)" "[behaviour] normal flow" \
-    "| sed 's#/#=#')" ")"
+    "want_tags=\$(tr ',' '\\n' <<<\"\$chart_v\" | sed 's#/#=#')" "want_tags=\$(tr ',' '\\n' <<<\"\$chart_v\")"
 brk "only one tag set (list form never tested)" "fake values" \
     'TAGS_FAKE="helm-e2/fresh,team/qa"' 'TAGS_FAKE="helm-e2/fresh"'
 brk "SubjectAccessReview for the wrong user (namespace left out)" "may delete pods" \
@@ -233,6 +235,98 @@ brk "#15 runs although k8sosquery was not uninstalled cleanly" "helm uninstall f
     'if [ "$OSQ_CLEAN" = 1 ] && [ -n' 'if true && [ -n'
 brk "fake values: no tags/proxy set for osquery" "fake values" \
     ' --set configmap.data.tags=${TAGS_FAKE//,/\\,} --set configmap.data.local_proxy=$PROXY_FAKE" ;;' '" ;;'
+
+# ---- step 15 piece 2: node groups + update strategy
+NG="[nodegroups]"
+brk "node groups never run" "$NG normal flow" \
+    '  else ng_run "$v"; fi' '  else :; fi'
+brk "FRESH_NODEGROUPS=0 not honoured" "FRESH_NODEGROUPS=0" \
+    'if [ "${FRESH_NODEGROUPS:-1}" = 0 ]; then' 'if false; then'
+brk "node-group cluster always uses helm4 (FRESH_HELM=3 ignored)" "FRESH_HELM=3" \
+    '[[ " $FRESH_HELM " == *" 4 "* ]] || NG_H=$(helm_bin "${FRESH_HELM%% *}")' 'true'
+brk "kind config: worker2 labelled large instead of xlarge (list value never used)" "$NG normal flow" \
+    "labels: {node-type: medium}\\n- role: worker\\n  labels: {node-type: xlarge}\\n" "labels: {node-type: medium}\\n- role: worker\\n  labels: {node-type: large}\\n"
+brk "cluster: node version not checked" "nodes report another Kubernetes version" \
+    '$2 == "Ready" && $5 == v {' '$2 == "Ready" {'
+brk "cluster: missing node not noticed" "a worker is missing" \
+    '  elif [ "$got" != "$NG_NODES" ]; then' '  elif false; then'
+brk "cluster failure does not stop the node-group steps" "kind cannot make the 3-node cluster" \
+    '  if [ "$rc" != 0 ] || [ "$got" != "$NG_NODES" ]; then' '  if false; then'
+brk "values: group large without the list value" "fake values" \
+    'nodeSelector: {node-type: [large, xlarge]}' 'nodeSelector: {node-type: large}'
+brk "values: group large without its own tags" "fake values" \
+    '      configmap: {tags: $NG_TAGS_LARGE}' '      configmap: {}'
+brk "pod watch on the wrong namespace" "$NG normal flow" \
+    '( TOOL_NAME=$NG_WATCH tool kubectl -n "$(ns_of k8sosquery)" get pods --watch' '( TOOL_NAME=$NG_WATCH tool kubectl -n default get pods --watch'
+brk "pod watch container not named (cannot be stopped)" "real tool path" \
+    '${TOOL_NAME:+--name "$TOOL_NAME"} ' ''
+brk "install failure does not stop the node-group steps" "node-group install fails" \
+    '    ng_watch_stop; for i in "${NG_CASES[@]:2}"; do skip "$C" "$i" "install failed"; done
+    delete_cluster "$N"; CLUSTERS=(); return' '    :'
+brk "settle: count of 3 pods not required" "a node runs two osquery pods" \
+    '[ "$(grep -c . <<<"$NG_STATE")" = 3 ] && ' ''
+brk "settle: any DaemonSet accepted" "DEFAULT DaemonSet" \
+    "\$1 == n && \$2 == d && (r == \"\" || \$4 == r)" "\$1 == n && (r == \"\" || \$4 == r)"
+brk "settle: rev not compared" "RollingUpdate replaces nothing" \
+    '(r == "" || $4 == r)' '(1)'
+brk "settle: a Pending pod counts as settled" "Pending / being deleted" \
+    '$5 != "Running" || $6' '0 || $6'
+brk "settle: a pod being deleted counts as settled" "Pending / being deleted" \
+    '|| $6 != "" ||' '|| 0 ||'
+brk "settle: a not-ready pod counts as settled" "Pending / being deleted" \
+    '|| $7 != "true" {' '|| 0 {'
+brk "group resources not checked" "another group's cpu/memory" \
+    '[ "$res" = "${r#*=}" ] || bad+=' 'true || bad+='
+brk "tags: not compared" "gets the shared tags" \
+    '[ "$t" = "$want" ] || bad+="  - $n:' 'true || bad+="  - $n:'
+brk "tags: group large's own tags not expected" "$NG normal flow" \
+    '[ "$n" = worker2 ] && want=$large' 'true'
+brk "tags checked although placement failed" "DEFAULT DaemonSet" \
+    '  if [ -n "${NGD[place]:-}" ]; then
+    local shared large' '  if true; then
+    local shared large'
+brk "relabel: move not checked" "keeps its old group's pod" \
+    '      ng_settle "control-plane=uptycs-osquery worker=$exp worker2=uptycs-osquery-large" \' '      true \'
+brk "relabel: label not put back to medium" "$NG normal flow" \
+    ' "-:uptycs-osquery" "medium:uptycs-osquery-medium"; do' ' "-:uptycs-osquery"; do'
+brk "relabel: no-label step left out" "$NG normal flow" \
+    '"large:uptycs-osquery-large" "-:uptycs-osquery" ' '"large:uptycs-osquery-large" '
+brk "RollingUpdate: new version not required" "RollingUpdate replaces nothing" \
+    'elif ! ng_settle "$NG_BASE:2"; then' 'elif ! ng_settle "$NG_BASE"; then'
+brk "RollingUpdate: upgrade failure ignored" "node-group upgrade fails" \
+    'if ! out=$(ng_helm upgrade 2 RollingUpdate false 0); then fail' 'if false; then fail'
+brk "OnDelete: pods replaced on upgrade not noticed" "OnDelete still replaces" \
+    'if [ "$(ng_uids)" != "$before" ]; then bad=' 'if false; then bad='
+brk "OnDelete: upgrade uses RollingUpdate" "$NG normal flow" \
+    'out=$(ng_helm upgrade 3 OnDelete false 0)' 'out=$(ng_helm upgrade 3 RollingUpdate false 0)'
+brk "OnDelete: deleted pod not checked to come back" "deleted pod does not come back" \
+    '          ng_settle "control-plane=uptycs-osquery:2 worker=uptycs-osquery-medium:2 worker2=uptycs-osquery-large:3" \' '          true \'
+brk "OnDelete: deletes some pod, not worker2's" "$NG normal flow" \
+    "grep -- '-large-' | head -1" "head -1"
+brk "disableDefault: default DaemonSet left not noticed" "leaves the default DaemonSet" \
+    'elif tool kubectl -n "$ns" get daemonset uptycs-osquery >/dev/null 2>&1; then bad=' 'elif false; then bad='
+brk "disableDefault: catch-all left not noticed" "leaves the catch-all DaemonSet" \
+    'elif tool kubectl -n "$ns" get daemonset uptycs-osquery-catchall >/dev/null 2>&1; then bad=' 'elif false; then bad='
+brk "disableDefault: never turned back off" "$NG normal flow" \
+    'out=$(ng_helm upgrade 5 RollingUpdate false 0)' 'out=$(ng_helm upgrade 5 RollingUpdate true 1)'
+brk "overlap: two pods allowed" "new pod runs before the old one stopped" \
+    'if (cnt[n] > 1 && ' 'if (cnt[n] > 2 && '
+brk "overlap: a pod being deleted no longer counts" "being deleted but still Running" \
+    'else st[$2] = $3 "|" $4' 'else st[$2] = $3 "|" ($5 != "" ? "Gone" : $4)'
+brk "overlap: a stopped pod (Succeeded) still counts" "stopped (Succeeded) but is not deleted" \
+    'if (a[2] == "Running") {' 'if (1) {'
+brk "overlap: a deleted pod is never forgotten" "force delete" \
+    '{ if ($1 == "DELETED") delete st[$2]; else st[$2]' '{ if (0) delete st[$2]; else st[$2]'
+brk "overlap: watch lines not validated" "prints an error line" \
+    'NF != 5 || $1 !~ /^(ADDED|MODIFIED|DELETED)$/ {' '0 {'
+brk "overlap: empty watch accepted" "watch saw nothing" \
+    "elif [ -n \"\${NGD[move]:-}\" ] && ! grep -q '^DELETED|'" "elif false && ! grep -q '^DELETED|'"
+brk "watch not stopped before it is judged" "$NG normal flow" \
+    '  # G8 from the watch log
+  ng_watch_stop' '  # G8 from the watch log
+  :'
+brk "abort leaves the pod watch container" "node-group pod watch runs" \
+    '  [ -z "${NG_WATCH:-}" ] || "$DOCKER" rm -f "$NG_WATCH" >/dev/null 2>&1' '  :'
 
 # ---- end
 brk "abort leaves the run's clusters" "[abort]" \

@@ -673,8 +673,8 @@ test_jenkinsfile_fresh() {
     || fail_if "Fresh install stage must run only when FRESH_INSTALL_TESTS is ticked (missing param = off)"
   local fn; fn=$(sed -n '/^def freshInstall/,/^}/p' Jenkinsfile)
   [ -n "$fn" ] || fail_if "no freshInstall() function"
-  grep -qF "timeout(time: 60, unit: 'MINUTES') { sh 'ci/scripts/fresh-install.sh' }" <<<"$fn" \
-    || fail_if "the stage must run ci/scripts/fresh-install.sh directly on the agent (not in docker run), with a 60-min limit"
+  grep -qF "timeout(time: 90, unit: 'MINUTES') { sh 'ci/scripts/fresh-install.sh' }" <<<"$fn" \
+    || fail_if "the stage must run ci/scripts/fresh-install.sh directly on the agent (not in docker run), with a 90-min limit (3 clusters per Kubernetes version)"
   grep -qF '"RUN_ID=b${env.BUILD_NUMBER}"' <<<"$fn" || fail_if "RUN_ID must be b<build> (cluster names helm-e2-b<build>-...)"
   grep -qF '"FRESH_K8S=${params.FRESH_K8S ?: '"'1.30'"'}"' <<<"$fn" || fail_if "FRESH_K8S must come from the choice, 1.30 when missing"
   grep -qF '"FRESH_PREFIX=helm-e2-b${env.BUILD_NUMBER}-"' <<<"$fn" || fail_if "cleanup prefix must be helm-e2-b<build>- (with the dash)"

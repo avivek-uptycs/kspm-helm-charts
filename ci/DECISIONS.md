@@ -728,3 +728,42 @@ restarts in all three – a "pods Running" check can never see either bug; only 
   ctr import` after `create cluster`, passed as `KIND=`); Jenkins pulls.
 - Tests: `fresh-install_test.sh` 63 -> 87 (fake cluster imitates the start script, node files, Secrets/ConfigMaps, exec, SubjectAccessReview), breaks 60 -> 92, all caught. `pr-checks_test` 45/45 and `junit-reports_test` 18/18 with the new pins.
 - Real run on the laptop after the fixes (kind 1.30, Helm 4 + 3, images preloaded): **PASSED, 46 cases, 0 failed, 10 skipped** (#7 x4, #14 x2, #15 x2, #16 x2), 9 min, nothing left behind.
+- **Confirmed in Jenkins (build #44, commit 1c72c96)**: SUCCESS, 876 tests, 0 failed, 71 skipped; `fresh` 46 = 36 passed + 10 skipped (same as the laptop), Fresh install stage 12 min for Kubernetes 1.30 (Helm 4 + 3), no kind containers left. Jenkinsfile parameter text updated: ~12 min per Kubernetes version, ~36 min for three.
+
+### Step 15 piece 2 – node groups and update strategy (2026-12-15)
+Unit tests prove the chart WRITES the node-group rules (43 tests) and the update strategy (9); nothing proved that
+Kubernetes FOLLOWS them on real nodes. Probe on a throwaway 3-node kind cluster (laptop, 1.30.10, Helm 4, osquery 5.23):
+all fine – one pod per node from the right DaemonSet (incl. the list value `[large, xlarge]`), group resources, a group's
+tags REPLACE the shared ones (as values.yaml says), RollingUpdate replaced all, OnDelete kept all (a deleted pod came back
+new), relabel moved the pod without an upgrade, disableDefault + catch-all and back. A watch-format check on kind:
+`kubectl get pods --watch --output-watch-events -o jsonpath=…` prints one line per change; a pod being deleted stays
+`Running` until its containers stopped, then `Succeeded`, then DELETED – so "two pods Running on one node" (deleting ones
+included) is the real overlap; empty fields need a `|` separator.
+
+Built in `fresh-install.sh` (`ng_run`): per Kubernetes version ONE more cluster, 3 nodes (control-plane no label, worker
+`node-type=medium`, worker2 `node-type=xlarge`), k8sosquery only, Helm 4 (Helm 3 only when FRESH_HELM has no 4):
+
+| Case | How |
+|---|---|
+| `node groups: 3-node cluster created …` | kind `--config` with node labels; 3 Ready nodes, right version, right labels |
+| `node groups: install …` | groups medium (one value, 500m/500Mi) and large (`[large, xlarge]`, 900m/900Mi, own tags `team/large-nodes`), RollingUpdate maxUnavailable 1, a `helm-e2/rev` pod annotation per step |
+| `… one osquery pod per node …` | wait until every node has exactly one Running, ready, not-deleting pod from the expected DaemonSet; group pods' cpu/memory limits |
+| `… each node gets its group's tags` | node tags file: worker2 `team=large-nodes`, the others the shared tags |
+| `… a node that changes group …` | relabel worker medium -> large -> none -> medium (no upgrade), the right DaemonSet each time |
+| `update strategy RollingUpdate …` | upgrade rev 2 -> every pod rev 2 (only new pods carry it) |
+| `update strategy OnDelete …` | switch to OnDelete, upgrade rev 3 -> after FRESH_NG_HOLD_SECONDS (40) the same pods; delete worker2's pod -> it comes back rev 3, the others stay rev 2 |
+| `… upgrade to disableDefault …` | rev 4: catch-all takes the control-plane, default DaemonSet gone; rev 5 back: default back, catch-all gone |
+| `… never two osquery pods running on one node` | the watch (a named tool container, stopped with `docker rm -f`; also removed on abort and by the Jenkinsfile's finally) from before the install to the end; fails on any overlap, on lines that are not pod changes, and when pods were moved but it saw no DELETED |
+
+- Tests: `fresh-install_test.sh` 87 -> 116 (the fake cluster got a small scheduler: labelled nodes, one pod per node from
+  the values file, both strategies, a pod-change log; 26 switches to break each piece), breaks 92 -> 134, all caught.
+  The breaks found 3 weak spots first, each fixed: a second pod from ANOTHER DaemonSet on a node (only the count catches
+  it), a fake listing that put the wanted pod first by chance, a filter on the wrong test. A RollingUpdate "old pod still
+  there" check was removed: unreachable (all pods rev 2 already means all new).
+- No test used the real `docker run` path of `tool()` – the fake `docker run` now hands the command to the fake tool, one
+  test runs that way (the watch is the one named container).
+- Real run on the laptop (1.30, Helm 4 + 3 + node groups, images preloaded into every node): **PASSED, 55 cases, 0
+  failed, 10 skipped**, 13 min (node-group cluster < 5 min), nothing left behind.
+- Jenkins: Fresh install stage limit 60 -> 90 min (3 clusters per Kubernetes version; "1.29 1.30 1.33" ~55 min
+  expected); parameter text ~18 min per version. Agent memory: 3 kind nodes need ~2 GB more than one (still one cluster
+  at a time) – to check on the agent before the first run.

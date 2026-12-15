@@ -51,6 +51,26 @@
 #   osq-ca-empty       the osquery release's nginx-secret is empty (and so is the node's copy)
 #   proxy-not-in-cm    the chart puts no proxy in the ConfigMap at all (node proxy empty for ANOTHER reason than #16)
 #   proxy-both         the ConfigMap holds the proxy under BOTH names, osquery still has none (not the #16 signature)
+# Step 15 piece 2 – node groups. "kind create cluster --config" makes the nodes control-plane, worker, worker2 with the
+# config's labels (c/<cluster>/nodes/<node> = node-type). helm install/upgrade of k8sosquery with -f <values> (node
+# groups): a small scheduler places one pod per node (c/<cluster>/pods/<pod> = node|DaemonSet|uid|rev|phase|deleting|
+# ready|cpu|memory), keeps c/<cluster>/ds/<name>, writes the node's tags (nodefs-<node>) and logs every pod change in
+# c/<cluster>/podlog (what "kubectl get pods --watch" prints when the watch is stopped: docker rm -f -> $STUB/watch-stop).
+# Switches:
+#   ng-kind-fail       kind create with --config fails            ng-node-missing     only control-plane and worker
+#   ng-install-fail    node-group install fails                   ng-wrong-ds         worker2 gets the default DaemonSet's pod
+#   ng-two             worker2 also runs a default pod                 ng-res-wrong        medium's pod gets large's limits
+#   ng-tags-shared     worker2 gets the shared tags               ng-relabel-stuck    a label change moves no pod
+#   ng-rolling-keeps   RollingUpdate replaces nothing             ng-ondelete-replaces  OnDelete replaces like RollingUpdate
+#   ng-no-recreate     a deleted pod does not come back           ng-default-left     disableDefault keeps the default DaemonSet
+#   ng-catchall-left   the catch-all DaemonSet stays after the group is removed     ng-upgrade-fail  node-group upgrade fails
+#   ng-overlap         a replacement pod runs before the old one stopped            ng-watch-garbage  watch prints an error line
+#   ng-watch-dead      the watch prints nothing
+#   ng-overlap-terminating  the new pod runs while the old one is being deleted but still Running (still an overlap)
+#   ng-stopped-late    the old pod has stopped (Succeeded) but is not deleted yet when the new one runs (NO overlap)
+#   ng-slow            the node-group install sleeps 3 s (to abort during it)
+#   ng-pod-state       "phase|deleting|ready" shown for worker2's pod (e.g. "Pending||true": never settles)
+#   ng-deleted-running the old pod disappears while still Running (force delete), then the new one runs (NO overlap)
 # =============================================================================
 set -uo pipefail
 D=$STUB
@@ -78,6 +98,77 @@ osq_start() {   # what the osquery image's start script does on install (see ci/
   else echo "proxy_hostname=" > "$E/.local_flags"; fi
 }
 GK=constrainttemplates.templates.gatekeeper.sh
+# ---- node groups (step 15 piece 2) ----
+ng_ev() { echo "$1|$2|$(basename "$C")-$3|$4|$5" >> "$C/podlog"; }   # ng_ev <EVENT> <pod> <node> <phase> <deleting>
+ng_want() {   # ng_want <node>: the DaemonSet whose pod belongs there ("" = none)
+  local l; l=$(cat "$C/nodes/$1")
+  [ "$1" = worker2 ] && [ -f "$D/ng-wrong-ds" ] && { echo uptycs-osquery; return; }
+  case $l in
+    medium) echo uptycs-osquery-medium ;; large|xlarge) echo uptycs-osquery-large ;;
+    *) if [ "$(sed -n 's/^dd=//p' "$C/ngcfg")" = true ]; then grep -q '^catch=1' "$C/ngcfg" && echo uptycs-osquery-catchall
+       else echo uptycs-osquery; fi ;;
+  esac
+}
+ng_start() {  # ng_start <node> <ds>: a new pod
+  local n=$1 ds=$2 u p res tags E
+  u=$(( $(cat "$C/uid" 2>/dev/null || echo 0) + 1 )); echo "$u" > "$C/uid"; p="$ds-p$u"
+  case $ds in *-medium) res="500m|500Mi"; [ -f "$D/ng-res-wrong" ] && res="900m|900Mi" ;; *-large) res="900m|900Mi" ;; *) res="1|1Gi" ;; esac
+  echo "$n|$ds|uid-$u|$(sed -n 's/^rev=//p' "$C/ngcfg")|Running||true|$res" > "$C/pods/$p"
+  ng_ev ADDED "$p" "$n" Pending ""; ng_ev MODIFIED "$p" "$n" Running ""
+  tags=$(sed -n 's/^tags=//p' "$C/ngcfg"); { [ "$ds" = uptycs-osquery-large ] && [ ! -f "$D/ng-tags-shared" ]; } && tags=team/large-nodes
+  E=$C/nodefs-$n/opt/uptycs/osquery/etc; [ "$n" = control-plane ] && E=$C/nodefs/opt/uptycs/osquery/etc; mkdir -p "$E"; tr ',' '\n' <<<"$tags" | sed 's#/#=#' > "$E/uptycs_tags"
+}
+ng_stop() {   # ng_stop <pod>
+  local n; n=$(cut -d'|' -f1 "$C/pods/$1")
+  ng_ev MODIFIED "$1" "$n" Running "2026-12-15T10:00:00Z"; ng_ev MODIFIED "$1" "$n" Succeeded "2026-12-15T10:00:00Z"
+  ng_ev DELETED "$1" "$n" Succeeded "2026-12-15T10:00:00Z"; rm -f "$C/pods/$1"
+}
+ng_replace() {  # ng_replace <node> <old pod> <new DaemonSet or "">: the order of the pod changes, as the switches say
+  local n=$1 p=$2 want=$3
+  if [ -z "$want" ]; then ng_stop "$p"
+  elif [ -f "$D/ng-overlap" ]; then ng_start "$n" "$want"; ng_stop "$p"
+  elif [ -f "$D/ng-overlap-terminating" ]; then ng_ev MODIFIED "$p" "$n" Running "2026-12-15T10:00:00Z"; ng_start "$n" "$want"; ng_stop "$p"
+  elif [ -f "$D/ng-deleted-running" ]; then ng_ev DELETED "$p" "$n" Running "2026-12-15T10:00:00Z"; rm -f "$C/pods/$p"; ng_start "$n" "$want"
+  elif [ -f "$D/ng-stopped-late" ]; then
+    ng_ev MODIFIED "$p" "$n" Running "2026-12-15T10:00:00Z"; ng_ev MODIFIED "$p" "$n" Succeeded "2026-12-15T10:00:00Z"
+    ng_start "$n" "$want"; ng_ev DELETED "$p" "$n" Succeeded "2026-12-15T10:00:00Z"; rm -f "$C/pods/$p"
+  else ng_stop "$p"; ng_start "$n" "$want"; fi
+}
+ng_reconcile() {   # ng_reconcile <why: helm|label|delete>
+  local n want p cur rev strat
+  rev=$(sed -n 's/^rev=//p' "$C/ngcfg"); strat=$(sed -n 's/^strategy=//p' "$C/ngcfg")
+  [ -f "$D/ng-rolling-keeps" ] && [ "$strat" = RollingUpdate ] && strat=OnDelete
+  [ -f "$D/ng-ondelete-replaces" ] && [ "$strat" = OnDelete ] && strat=RollingUpdate
+  for n in $(ls "$C/nodes"); do
+    want=$(ng_want "$n"); p=$(grep -l "^$n|" "$C"/pods/* 2>/dev/null | head -1); p=${p##*/}
+    if [ -z "$p" ]; then
+      [ -n "$want" ] && { [ "$1" != delete ] || [ ! -f "$D/ng-no-recreate" ]; } && ng_start "$n" "$want"
+      continue
+    fi
+    cur=$(cut -d'|' -f2 "$C/pods/$p")
+    if [ "$cur" != "$want" ]; then
+      [ "$1" = label ] && [ -f "$D/ng-relabel-stuck" ] && continue
+      ng_replace "$n" "$p" "$want"
+    elif [ "$(cut -d'|' -f4 "$C/pods/$p")" != "$rev" ] && [ "$strat" = RollingUpdate ] && [ "$1" = helm ]; then
+      ng_replace "$n" "$p" "$want"
+    fi
+  done
+  rm -rf "$C/ds"; mkdir -p "$C/ds"
+  { [ "$(sed -n 's/^dd=//p' "$C/ngcfg")" != true ] || [ -f "$D/ng-default-left" ]; } && touch "$C/ds/uptycs-osquery"
+  grep -q '^catch=1' "$C/ngcfg" && touch "$C/ds/uptycs-osquery-catchall"
+  [ -f "$D/ng-catchall-left" ] && [ -f "$C/was-catchall" ] && touch "$C/ds/uptycs-osquery-catchall"
+  grep -q '^catch=1' "$C/ngcfg" && touch "$C/was-catchall"
+  touch "$C/ds/uptycs-osquery-medium" "$C/ds/uptycs-osquery-large"
+  if [ -f "$D/ng-two" ] && [ ! -f "$C/two-done" ]; then touch "$C/two-done"; ng_start worker2 uptycs-osquery; fi
+}
+ng_cfg() {    # ng_cfg <values file>: what the fake reads from the run's values
+  { echo "rev=$(sed -n 's/.*helm-e2\/rev: "\([0-9]*\)".*/\1/p' "$1")"
+    grep -q 'type: OnDelete' "$1" && echo strategy=OnDelete || echo strategy=RollingUpdate
+    echo "dd=$(sed -n 's/^ *disableDefault: //p' "$1")"
+    grep -q 'name: catchall' "$1" && echo catch=1 || echo catch=0
+    echo "tags=$(sed -n 's/^    tags: "\(.*\)"$/\1/p' "$1")"; } > "$C/ngcfg"
+}
+valfile() { while [ $# -gt 0 ]; do [ "$1" = -f ] && { echo "$2"; return; }; shift; done; }
 
 case $who in
 # ------------------------------------------------------------------ kind ---
@@ -86,13 +177,23 @@ kind)
     "version "*) echo "kind v0.27.0 go1.23 linux/amd64" ;;
     "create cluster")
       shift 2; name=""; image=""; kc=""
-      while [ $# -gt 0 ]; do case $1 in --name) name=$2; shift ;; --image) image=$2; shift ;; --kubeconfig) kc=$2; shift ;; esac; shift; done
+      cfg=""
+      while [ $# -gt 0 ]; do case $1 in --name) name=$2; shift ;; --image) image=$2; shift ;; --kubeconfig) kc=$2; shift ;; --config) cfg=$2; shift ;; esac; shift; done
+      [ -n "$cfg" ] && [ -f "$D/ng-kind-fail" ] && { echo "ERROR: failed to create cluster: could not join worker"; exit 1; }
       rc=$(cat "$D/kind-create-rc" 2>/dev/null || echo 0)
       [ "$rc" = 0 ] || { echo "ERROR: failed to create cluster: node(s) already exist for a cluster with the name"; exit "$rc"; }
       v=${image#kindest/node:}; v=${v%%@*}
       mkdir -p "$D/c/$name/ns" "$D/c/$name/rel" "$D/c/$name/crd"
       for n in default kube-system; do touch "$D/c/$name/ns/$n"; done
       echo "${v}" > "$D/c/$name/version"
+      if [ -n "$cfg" ]; then
+        mkdir -p "$D/c/$name/nodes" "$D/c/$name/pods"; : > "$D/c/$name/nodes/control-plane"; : > "$D/c/$name/podlog"
+        i=0; for l in $(sed -n 's/.*labels: {node-type: \([a-z]*\)}.*/\1/p' "$cfg"); do
+          i=$((i + 1)); w=worker; [ "$i" -gt 1 ] && w=worker$i
+          [ "$w" = worker2 ] && [ -f "$D/ng-node-missing" ] && continue
+          echo "$l" > "$D/c/$name/nodes/$w"
+        done
+      fi
       printf 'cluster: %s\n' "$name" > "$kc"
       echo "Creating cluster \"$name\" ..." ;;
     "delete cluster")
@@ -103,14 +204,31 @@ kind)
 docker)
   case $1 in
     info) exit "$(cat "$D/docker-info-rc" 2>/dev/null || echo 0)" ;;
+    rm) touch "$D/watch-stop" ;;
+    run)   # the tool image (tool() without FRESH_TOOL_RUNNER): options, image, command -> the tool stand-in
+      shift; kc=""
+      while [ $# -gt 0 ]; do
+        case $1 in
+          --rm|--network=*) ;;
+          -u|-v|-w|--name) shift ;;
+          -e) [[ "$2" == KUBECONFIG=* ]] && kc=${2#KUBECONFIG=}; shift ;;
+          -*) echo "fake docker run: unknown option $1" >&2; exit 9 ;;
+          *) shift; break ;;
+        esac; shift
+      done
+      KUBECONFIG=$kc exec "$0" tool "$@" ;;
     exec)
-      C=$D/c/${2%-control-plane}; shift 2
+      case $2 in
+        *-control-plane) C=$D/c/${2%-control-plane}; NF=nodefs ;;
+        *-worker|*-worker2) C=$D/c/${2%-worker*}; NF=nodefs-${2##*-} ;;
+      esac
+      shift 2
       case $1 in
         journalctl) cat "$D/journal" 2>/dev/null; exit 0 ;;
-        cat) cat "$C/nodefs$2" 2>/dev/null || { echo "cat: $2: No such file or directory" >&2; exit 1; } ;;
-        ls) ls -la "$C/nodefs$3" 2>&1 ;;
-        test) [ -s "$C/nodefs$3" ] ;;
-        rm) rm -rf "${C:?}/nodefs$3" ;;
+        cat) cat "$C/$NF$2" 2>/dev/null || { echo "cat: $2: No such file or directory" >&2; exit 1; } ;;
+        ls) ls -la "$C/$NF$3" 2>&1 ;;
+        test) [ -s "$C/$NF$3" ] ;;
+        rm) rm -rf "${C:?}/$NF$3" ;;
         ps)
           [ -f "$C/rel/k8sosquery" ] && [ ! -f "$D/osqueryd-gone" ] || exit 0
           E=/opt/uptycs/osquery/etc; certs="--tls_server_certs=$E/ca.crt "; [ -f "$D/osqueryd-no-certs" ] && certs=""
@@ -139,6 +257,15 @@ tool)
   case $cmd in
   helm|helm4)
     case $1 in
+      install|upgrade)
+        vf=$(valfile "$@")
+        if [ -n "$vf" ] && [ "$2" = k8sosquery ]; then   # node groups (step 15 piece 2)
+          [ "$1" = install ] && [ -f "$D/ng-slow" ] && sleep 3
+          [ "$1" = install ] && [ -f "$D/ng-install-fail" ] && { echo "Error: INSTALLATION FAILED: fake node-group failure"; exit 1; }
+          [ "$1" = upgrade ] && [ -f "$D/ng-upgrade-fail" ] && { echo "Error: UPGRADE FAILED: fake node-group failure"; exit 1; }
+          touch "$C/rel/k8sosquery"; mkdir -p "$C/ns"; touch "$C/ns/uptycs"
+          ng_cfg "$vf"; ng_reconcile helm; echo "STATUS: deployed"; exit 0
+        fi ;;&
       install)
         rel=$2; ns=$(ns_of "$rel")
         [ -s "$C/terminating-$ns" ] && { echo "Error: INSTALLATION FAILED: serviceaccounts is forbidden: unable to create new content in namespace $ns because it is being terminated"; exit 1; }
@@ -213,10 +340,31 @@ tool)
     ns=""; [ "$1" = -n ] && { ns=$2; shift 2; }
     case "$1 ${2:-}" in
       "get nodes")
+        if [ -d "$C/nodes" ]; then
+          v=$(cat "$D/node-version" 2>/dev/null || cat "$C/version"); for n in $(ls "$C/nodes"); do echo "$(basename "$C")-$n   Ready   x   1m   $v   $(cat "$C/nodes/$n")"; done; exit 0
+        fi
         st=Ready; [ -f "$D/node-notready" ] && st=NotReady
         v=$(cat "$D/node-version" 2>/dev/null || cat "$C/version")
         echo "$(basename "$C")-control-plane   $st   control-plane   1m   $v" ;;
       "get pods")
+        if [ -d "$C/pods" ]; then
+          if [[ " $* " == *" --watch "* ]]; then
+            rm -f "$D/watch-stop"; for _ in $(seq 1 600); do [ -f "$D/watch-stop" ] && break; sleep 0.05; done
+            [ -f "$D/ng-watch-dead" ] && exit 0
+            [ -f "$D/ng-watch-garbage" ] && echo "error: watch closed by the server"
+            cat "$C/podlog"; exit 0
+          fi
+          if [[ " $* " == *ownerReferences* ]]; then
+            for p in "$C"/pods/*; do
+              [ -f "$p" ] || continue
+              if [ -f "$D/ng-pod-state" ] && grep -q '^worker2|' "$p"; then
+                IFS='|' read -r a b c d _ _ _ h i < "$p"; echo "$(basename "$C")-$a|$b|$c|$d|$(cat "$D/ng-pod-state")|$h|$i"
+              else sed "s#^#$(basename "$C")-#" "$p"; fi
+            done; exit 0
+          fi
+          # -o name: reverse name order, so "the first pod" is not by chance the one a check wants
+          if [[ " $* " == *" -o name "* ]]; then for p in $(ls -r "$C/pods"); do echo "pod/$p"; done; exit 0; fi
+        fi
         if [[ " $* " == *" -o jsonpath="* ]]; then [ -f "$D/restarts" ] && echo 3 || echo 0; exit 0; fi
         if [ "$ns" = uptycs ] && [ -f "$C/rel/k8sosquery" ] && [ -f "$D/unversioned-notrunning" ] && [[ "$(cat "$C/osq-image" 2>/dev/null)" == *":$UNV" ]]; then echo "uptycs-osquery-x   0/1   ImagePullBackOff   0   1m"; exit 0; fi
         if [ "$ns" = kube-system ]; then
@@ -248,7 +396,14 @@ tool)
       "get configmap")
         k=${5#jsonpath=\{.data.}; k=${k%\}}; k=${k//\\./.}
         [ -f "$C/obj/$ns/$3.$k" ] && cat "$C/obj/$ns/$3.$k"; exit 0 ;;
-      "get daemonset") [ -f "$D/no-swdir" ] || printf /opt/uptycs/osquery ;;
+      "get daemonset")
+        if [[ "${3:-}" != -* ]] && [ -n "${3:-}" ]; then [ -f "$C/ds/$3" ]; exit; fi
+        [ -f "$D/no-swdir" ] || printf /opt/uptycs/osquery ;;
+      "label node")
+        n=${3#"$(basename "$C")-"}; [ -f "$C/nodes/$n" ] || { echo "Error from server (NotFound): nodes \"$3\" not found" >&2; exit 1; }
+        case $4 in node-type-) : > "$C/nodes/$n" ;; node-type=*) echo "${4#node-type=}" > "$C/nodes/$n" ;; esac
+        ng_reconcile label; echo "node/$3 labeled" ;;
+      "delete pod/"*) [ -f "$C/pods/${2#pod/}" ] || exit 1; ng_stop "${2#pod/}"; ng_reconcile delete ;;
       "get deploy") printf kubequery-sa ;;
       "exec deploy/kubequery")
         case $5 in

@@ -59,9 +59,9 @@ pipeline {
     booleanParam(name: 'COVERAGE_GATE', defaultValue: true,
            description: 'D5b gate (on since step 4, every measure at 100%): a values key no test sets, a template branch side no test takes, a template break nothing notices, or a STALE exception turns Coverage / Mutation red. Off = report only (gaps are skipped tests)')
     booleanParam(name: 'FRESH_INSTALL_TESTS', defaultValue: false,
-           description: 'E2/E4: Fresh install stage – both charts on brand-new throwaway kind clusters on this agent (Helm 4 and 3), plus kubequery with Protect + admission webhooks; never the QA cluster. ~8 min for one Kubernetes version.')
+           description: 'E2/E4: Fresh install stage – both charts on brand-new throwaway kind clusters on this agent (Helm 4 and 3), plus kubequery with Protect + admission webhooks, plus k8sosquery node groups + update strategy on a 3-node cluster; never the QA cluster. ~18 min for one Kubernetes version.')
     choice(name: 'FRESH_K8S', choices: ['1.30', '1.29 1.30 1.33'],
-           description: 'E2: Kubernetes versions for the Fresh install stage: 1.30 = same as the QA cluster (~8 min); "1.29 1.30 1.33" = release check (~25 min)')
+           description: 'E2: Kubernetes versions for the Fresh install stage: 1.30 = same as the QA cluster (~18 min); "1.29 1.30 1.33" = release check (~55 min)')
     booleanParam(name: 'CLUSTER_TESTS', defaultValue: false,
            description: 'E1: Cluster stage on the QA cluster (read-only smoke check + baseline, under the cluster lock). Needs TOOL_IMAGE 1.1 or newer and the Jenkins credential qa-cluster-kubeconfig (Secret file). Waits up to 30 min if another run holds the cluster.')
     booleanParam(name: 'UPGRADE_TESTS', defaultValue: false,
@@ -268,7 +268,8 @@ def freshInstall() {
   catchError(buildResult: 'FAILURE', stageResult: 'FAILURE') {
     withEnv(["RUN_ID=b${env.BUILD_NUMBER}", "FRESH_K8S=${params.FRESH_K8S ?: '1.30'}", "FRESH_PREFIX=helm-e2-b${env.BUILD_NUMBER}-"]) {
       try {
-        timeout(time: 60, unit: 'MINUTES') { sh 'ci/scripts/fresh-install.sh' }
+        // ~18 min per Kubernetes version (3 clusters: Helm 4, Helm 3, node groups); 90 min leaves room for the 3-version check
+        timeout(time: 90, unit: 'MINUTES') { sh 'ci/scripts/fresh-install.sh' }
       } finally {
         timeout(time: 5, unit: 'MINUTES') {
           sh '''

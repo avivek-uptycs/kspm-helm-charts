@@ -29,8 +29,8 @@ new_world() {
   for who in kind docker tool; do printf '#!/usr/bin/env bash\nexec "%s" %s "$@"\n' "$FAKE" "$who" > "$W/bin/$who"; chmod +x "$W/bin/$who"; done
   export STUB=$W KIND="$W/bin/kind" DOCKER="$W/bin/docker" FRESH_TOOL_RUNNER="$W/bin/tool"
   export RESULTS_DIR="$W/res" FRESH_WORK="$W/work" KIND_CACHE_DIR="$W/cache" RUN_ID=t1
-  export FRESH_WAIT_SECONDS=3 FRESH_SETTLE_SECONDS=0 FRESH_NS_WAIT_SECONDS=2 FRESH_POLL_SECONDS=0.1
-  unset FRESH_K8S FRESH_HELM FRESH_KEEP BUILD_NUMBER KIND_URL KIND_SHA256 FRESH_OSQUERY_IMAGE FRESH_KUBEQUERY_IMAGE
+  export FRESH_WAIT_SECONDS=3 FRESH_SETTLE_SECONDS=0 FRESH_NS_WAIT_SECONDS=2 FRESH_POLL_SECONDS=0.1 FRESH_NG_WAIT_SECONDS=1 FRESH_NG_HOLD_SECONDS=0
+  unset FRESH_K8S FRESH_HELM FRESH_KEEP FRESH_NODEGROUPS BUILD_NUMBER KIND_URL KIND_SHA256 FRESH_OSQUERY_IMAGE FRESH_KUBEQUERY_IMAGE
 }
 frun()  { (cd "${RUN_DIR:-$REPO}" && "$RUN" "$@") > "$W/out" 2>&1; RC=$?; OUT=$(cat "$W/out"); }
 calls() { cat "$W/calls.log" 2>/dev/null; }
@@ -83,6 +83,17 @@ B3="behaviour: osqueryd runs with every file it is given"
 B4="behaviour: kubequery uses the chart's CA"
 B5="behaviour: kubequery may read everything, write only its own objects, delete nothing"
 B6="known bug #15: image tag without a version -> the CA reaches the node"
+CN=fresh.k8s1-30-nodegroups
+G0="node groups: 3-node cluster created (node-type medium, xlarge)"
+G1="node groups: install k8sosquery with two node groups"
+G2="node groups: one osquery pod per node, from its group's DaemonSet, with the group's resources"
+G3="node groups: each node gets its group's tags"
+G4="node groups: a node that changes group gets the new group's pod (Kubernetes moves it, no upgrade)"
+G5="update strategy RollingUpdate: helm upgrade replaces every osquery pod"
+G6="update strategy OnDelete: helm upgrade keeps the pods, a deleted pod comes back new"
+G7="node groups: upgrade to disableDefault with a catch-all group, and back"
+G8="node groups: never two osquery pods running on one node (every pod change watched)"
+NGC=("$G0" "$G1" "$G2" "$G3" "$G4" "$G5" "$G6" "$G7" "$G8")
 PSET="--set uptycsProtectDisabled=false --set admissionControllerParameters.disable_image_admission_controller=false --set admissionControllerParameters.disable_gatekeeper_controller=false"
 R="ci/scripts/fresh-install.sh"
 
@@ -90,7 +101,8 @@ R="ci/scripts/fresh-install.sh"
 
 test_ok() {
   frun; want_rc 0
-  want_counts 46 0 10
+  want_counts 55 0 10
+  for c in "${NGC[@]}"; do want_case "$CN" "$c" pass; done
   want_case $S "preflight: Docker, tool image, kind, charts" pass; want_case $S "fake certificate made" pass
   local C c
   for C in $C4 $C3; do
@@ -120,7 +132,7 @@ t "[normal] defaults: Kubernetes 1.30 x Helm 4 and 3 -> 2 NEW clusters, every ch
 test_order() {
   frun; want_rc 0
   local got; got=$(calls | grep -E '^kind (create|delete)' | awk '{print $2, $5}' | paste -sd'|')
-  [ "$got" = "create helm-e2-t1-130-h4|delete helm-e2-t1-130-h4|create helm-e2-t1-130-h3|delete helm-e2-t1-130-h3" ] \
+  [ "$got" = "create helm-e2-t1-130-h4|delete helm-e2-t1-130-h4|create helm-e2-t1-130-h3|delete helm-e2-t1-130-h3|create helm-e2-t1-130-ng|delete helm-e2-t1-130-ng" ] \
     || fail_if "each cluster must be deleted before the next is made (only one at a time on the agent), got: $got"
   # helm 4 cluster sees only helm4, helm 3 cluster only helm
   # (no "awk | grep -q": with pipefail an early grep exit makes the pipeline fail and hides the finding)
@@ -131,7 +143,7 @@ t "[normal] one cluster at a time (created, used, deleted, then the next); Helm 
 
 test_full() {
   FRESH_K8S="1.29 1.30 1.33" FRESH_HELM=4 frun; want_rc 0
-  want_counts 68 0 15
+  want_counts 95 0 15
   want_call "--name helm-e2-t1-129-h4 --image kindest/node:v1.29.14@sha256:8703bd94ee24e51b778d5556ae310c6c0fa67d761fae6379c8e0bb480e6fea29"
   want_call "--name helm-e2-t1-130-h4 --image kindest/node:v1.30.10@sha256:4de75d0e82481ea846c0ed1de86328d821c1e6a6a91ac37bf804e5313670e507"
   want_call "--name helm-e2-t1-133-h4 --image kindest/node:v1.33.0@sha256:02f73d6ae3f11ad5d543f16736a2cb2a63a300ad60e81dac22099b0b04784a4e"
@@ -395,7 +407,7 @@ test_p_install_fail() {
   touch "$W/protect-install-fail"; FRESH_HELM=4 frun; want_rc 1
   want_case $C4 "$P1" fail; want_msg $C4 "$P1" "fake Protect failure"
   for p in "$P2" "$P3" "$P4" "$P5" "$P6"; do want_case $C4 "$p" skip; done
-  want_case $C4 "known bug #7 kubequery: install into an existing namespace" skip; want_no_call "helm4 upgrade"
+  want_case $C4 "known bug #7 kubequery: install into an existing namespace" skip; want_no_call "helm4 upgrade kubequery"
 }
 t "[protect] install with Protect fails -> FAILS with helm's error, the other Protect checks skipped, bug #7 still checked" "$R" test_p_install_fail
 
@@ -585,6 +597,219 @@ test_b_ref() {
 }
 t "[edge] FRESH_OSQUERY_IMAGE from a registry with a port -> re-tagged under its own name (no docker.io/), port kept" "FRESH_OSQUERY_IMAGE=... $R" test_b_ref
 
+# ============================================================ NODE GROUPS (step 15 piece 2) ===
+NGR="FRESH_HELM=4 FRESH_KEEP=1 ci/scripts/fresh-install.sh   (look at cluster helm-e2-…-ng: kubectl -n uptycs get pods -o wide)"
+ng_rest_skip() {   # ng_rest_skip <first case index> <reason part>: every node-group case from there on is skipped
+  local i; for i in $(seq "$1" 7); do want_case $CN "${NGC[$i]}" skip; want_msg $CN "${NGC[$i]}" "$2"; done
+}
+
+test_ng_flow() {
+  FRESH_HELM=4 frun; want_rc 0
+  for c in "${NGC[@]}"; do want_case $CN "$c" pass; done
+  want_call "kind create cluster --name helm-e2-t1-130-ng --image kindest/node:v1.30.10@sha256:4de75d0e82481ea846c0ed1de86328d821c1e6a6a91ac37bf804e5313670e507 --config $W/work/kind-ng.yaml"
+  want_call "tool kubectl -n uptycs get pods --watch --output-watch-events -o jsonpath={.type}|{.object.metadata.name}|{.object.spec.nodeName}|{.object.status.phase}|{.object.metadata.deletionTimestamp}"
+  want_call "docker rm -f helm-e2-t1-130-ng-watch"; want_call "kind delete cluster --name helm-e2-t1-130-ng"
+  # the steps, in order: install, relabel x3, RollingUpdate, OnDelete (switch, upgrade, delete a pod), disableDefault on/off
+  local got; got=$(calls | sed -n 's/^tool helm4 \(install\|upgrade\) k8sosquery charts\/k8sosquery -n default -f [^ ]*ng-values.yaml .*/\1/p; s/^tool kubectl label node helm-e2-t1-130-ng-worker \([^ ]*\).*/label \1/p; s/^tool kubectl -n uptycs delete pod\/\(uptycs-osquery-[a-z]*\)-.*/delete \1/p; s/^docker rm -f .*-watch$/watch stopped/p' | paste -sd',')
+  [ "$got" = "install,label node-type=large,label node-type-,label node-type=medium,upgrade,upgrade,upgrade,delete uptycs-osquery-large,upgrade,upgrade,watch stopped" ] \
+    || fail_if "node-group steps in the wrong order: $got"
+  [ -z "$(calls | awk '/^kind create cluster --name helm-e2-t1-130-ng/ {ng=1} ng && /^tool helm (install|upgrade)/')" ] || fail_if "the node-group cluster must use helm4 only"
+  want_no_clusters; want_no_work
+}
+t "[nodegroups] normal flow: 3-node cluster with labels, watch started, install, placement + resources, tags, relabel x3, RollingUpdate, OnDelete + delete a pod, disableDefault on/off, watch stopped, cluster deleted" "$NGR" test_ng_flow
+
+test_ng_values() {
+  FRESH_HELM=4 FRESH_KEEP=1 frun; want_rc 0
+  local k=$W/work/kind-ng.yaml v=$W/work/ng-values.yaml
+  grep -q "labels: {node-type: medium}" "$k" && grep -q "labels: {node-type: xlarge}" "$k" && [ "$(grep -c 'role: worker' "$k")" = 2 ] \
+    || fail_if "kind config must have 2 workers labelled node-type medium and xlarge: $(cat "$k" 2>/dev/null | paste -sd' ')"
+  for want in "image_name: $OSQ" 'helm-e2/rev: "5"' "nodeSelector: {node-type: medium}" "nodeSelector: {node-type: [large, xlarge]}" \
+      "resources: {limits: {cpu: 500m, memory: 500Mi}}" "resources: {limits: {cpu: 900m, memory: 900Mi}}" "configmap: {tags: team/large-nodes}" \
+      'tags: "helm-e2/fresh,team/qa"' "disableDefault: false" "type: RollingUpdate, rollingUpdate: {maxUnavailable: 1}"; do
+    grep -qF -- "$want" "$v" || fail_if "last node-group values must contain: $want"
+  done
+  ! grep -q catchall "$v" || fail_if "last values (disableDefault back off) must not have the catch-all group"
+  # the values really render with the chart (the fake does not render)
+  local r; r=$(helm template k8sosquery charts/k8sosquery -f "$v" 2>&1) || fail_if "chart does not render the node-group values: $(tail -3 <<<"$r")"
+  grep -q "name: uptycs-osquery-large" <<<"$r" && grep -q "name: uptycs-osquery-medium" <<<"$r" || fail_if "rendered chart lacks the group DaemonSets"
+  local ng_values_catch; ng_values_catch=$(cd "$REPO" && bash -c 'source <(sed -n "/^ng_values() {/,/^}/p" ci/scripts/fresh-install.sh); OSQ_IMAGE=i TAGS_FAKE=a/b NG_TAGS_LARGE=t/l; ng_values 4 OnDelete true 1')
+  r=$(helm template k8sosquery charts/k8sosquery -f <(echo "$ng_values_catch") 2>&1) || fail_if "chart does not render disableDefault + catch-all + OnDelete: $(tail -3 <<<"$r")"
+  local dss; dss=$(awk '/^kind: DaemonSet/ {d=1} d && /^  name:/ {print $2; d=0}' <<<"$r" | sort | paste -sd' ')
+  [ "$dss" = "uptycs-osquery-catchall uptycs-osquery-large uptycs-osquery-medium" ] && grep -q "type: OnDelete" <<<"$r" \
+    || fail_if "disableDefault + catch-all must render the DaemonSets catchall, large, medium (no default one), strategy OnDelete; got: $dss"
+}
+t "[nodegroups] fake values: 2 labelled workers, groups medium (value) + large ([large, xlarge], own tags), resources, rev annotation, strategies – and they really render with the chart" "$NGR" test_ng_values
+
+test_ng_helm3() {
+  FRESH_HELM=3 frun; want_rc 0
+  for c in "${NGC[@]}"; do want_case $CN "$c" pass; done
+  want_call "tool helm install k8sosquery charts/k8sosquery -n default -f"; want_no_call "helm4 install"; want_no_call "helm4 upgrade"
+}
+t "[nodegroups] FRESH_HELM=3 -> the node-group cluster uses helm (no Helm 4 asked for)" "$NGR" test_ng_helm3
+
+test_ng_off() {
+  FRESH_NODEGROUPS=0 frun; want_rc 0; want_counts 55 0 19
+  for c in "${NGC[@]}"; do want_case $CN "$c" skip; want_msg $CN "$c" "turned off (FRESH_NODEGROUPS=0)"; done
+  want_no_call "helm-e2-t1-130-ng"
+}
+t "[nodegroups] FRESH_NODEGROUPS=0 -> no node-group cluster, its 9 checks reported as skipped (turned off)" "FRESH_NODEGROUPS=0 $R" test_ng_off
+
+test_ng_versions() {
+  FRESH_K8S="1.29 1.33" FRESH_HELM=4 frun; want_rc 0
+  for c in "${NGC[@]}"; do want_case fresh.k8s1-29-nodegroups "$c" pass; want_case fresh.k8s1-33-nodegroups "$c" pass; done
+  want_call "kind create cluster --name helm-e2-t1-129-ng --image kindest/node:v1.29"; want_call "kind create cluster --name helm-e2-t1-133-ng --image kindest/node:v1.33"
+}
+t "[nodegroups] two Kubernetes versions -> one node-group cluster per version" "$NGR" test_ng_versions
+
+test_ng_kind_fail() {
+  touch "$W/ng-kind-fail"; FRESH_HELM=4 frun; want_rc 1
+  want_case $CN "$G0" fail; want_msg $CN "$G0" "agent problem, not the chart"; ng_rest_skip 1 "no cluster"; want_case $CN "$G8" skip
+  want_call "kind delete cluster --name helm-e2-t1-130-ng"; want_no_call "get pods --watch"; want_no_clusters
+}
+t "[nodegroups] kind cannot make the 3-node cluster -> FAILS (agent problem), the other 8 skipped, delete still tried" "$NGR" test_ng_kind_fail
+
+test_ng_node_missing() {
+  touch "$W/ng-node-missing"; FRESH_HELM=4 frun; want_rc 1
+  want_case $CN "$G0" fail; want_msg $CN "$G0" "got 'control-plane= worker=medium'"; want_case $CN "$G1" skip
+}
+t "[nodegroups] a worker is missing -> 'cluster created' FAILS with the nodes seen, nothing installed" "$NGR" test_ng_node_missing
+
+test_ng_wrong_version() {
+  echo v1.29.14 > "$W/node-version"; FRESH_HELM=4 frun; want_rc 1
+  want_case $CN "$G0" fail; want_msg $CN "$G0" "v1.30.10"; want_no_call "-f $W/work/ng-values.yaml"
+}
+t "[nodegroups] nodes report another Kubernetes version -> 'cluster created' FAILS, nothing installed" "$NGR" test_ng_wrong_version
+
+test_ng_install_fail() {
+  touch "$W/ng-install-fail"; FRESH_HELM=4 frun; want_rc 1
+  want_case $CN "$G1" fail; want_msg $CN "$G1" "fake node-group failure"; ng_rest_skip 2 "install failed"
+  want_case $CN "$G8" skip; want_call "docker rm -f helm-e2-t1-130-ng-watch"; want_no_clusters
+}
+t "[nodegroups] node-group install fails -> FAILS with helm's error, the rest skipped, watch stopped, cluster deleted" "$NGR" test_ng_install_fail
+
+test_ng_wrong_ds() {
+  touch "$W/ng-wrong-ds"; FRESH_HELM=4 frun; want_rc 1
+  want_case $CN "$G2" fail; want_msg $CN "$G2" "not every node got exactly one osquery pod from its group's DaemonSet"
+  want_msg $CN "$G2" "worker2|uptycs-osquery|"
+  want_case $CN "$G3" skip; want_case $CN "$G4" skip; ng_rest_skip 5 "earlier node-group check failed"; want_case $CN "$G8" pass
+}
+t "[nodegroups] a group node runs the DEFAULT DaemonSet's pod -> placement FAILS (pods shown), later steps skipped, watch still judged" "$NGR" test_ng_wrong_ds
+
+test_ng_two() {
+  touch "$W/ng-two"; FRESH_HELM=4 frun; want_rc 1
+  want_case $CN "$G2" fail; want_case $CN "$G8" fail; want_msg $CN "$G8" "helm-e2-t1-130-ng-worker2:"
+}
+t "[nodegroups] a node runs two osquery pods -> placement FAILS and the watch FAILS naming the node" "$NGR" test_ng_two
+
+test_ng_real_tool() {
+  unset FRESH_TOOL_RUNNER; FRESH_HELM=4 frun; want_rc 0
+  for c in "${NGC[@]}"; do want_case $CN "$c" pass; done
+  want_call "docker run --rm --network=host --name helm-e2-t1-130-ng-watch -u"
+  [ "$(calls | grep -c '^docker run .*--name ')" = 1 ] || fail_if "only the pod watch may run as a named container, got: $(calls | grep '^docker run .*--name ' | cut -c1-80 | paste -sd'|')"
+}
+t "[nodegroups] real tool path (docker run): the pod watch is the one named container (docker rm -f <name> stops it), node groups pass" "$NGR" test_ng_real_tool
+
+test_ng_state() {
+  local st; for st in "Pending||true" "Running|2026-12-15T10:00:00Z|true" "Running||false"; do
+    new_world; echo "$st" > "$W/ng-pod-state"; FRESH_HELM=4 frun; want_rc 1
+    [ "$(case_state $CN "$G2")" = fail ] || fail_if "worker2's pod '$st' (phase|deleting|ready): placement must FAIL, got $(case_state $CN "$G2")"
+    want_msg $CN "$G2" "worker2|uptycs-osquery-large|"
+  done
+}
+t "[nodegroups] a pod Pending / being deleted / not ready -> not settled, placement FAILS (only Running + not deleting + ready counts)" "$NGR" test_ng_state
+
+test_ng_deleted_running() {
+  touch "$W/ng-deleted-running"; FRESH_HELM=4 frun; want_rc 0; want_case $CN "$G8" pass
+}
+t "[nodegroups] the old pod disappears while still Running (force delete), then the new one runs -> no overlap, passes" "$NGR" test_ng_deleted_running
+
+test_ng_res() {
+  touch "$W/ng-res-wrong"; FRESH_HELM=4 frun; want_rc 1
+  want_case $CN "$G2" fail; want_msg $CN "$G2" "group medium: pod limits '900m/900Mi', want 500m/500Mi"; want_case $CN "$G3" skip
+}
+t "[nodegroups] a group's pod has another group's cpu/memory -> FAILS naming the group" "$NGR" test_ng_res
+
+test_ng_tags() {
+  touch "$W/ng-tags-shared"; FRESH_HELM=4 frun; want_rc 1
+  want_case $CN "$G3" fail; want_msg $CN "$G3" "worker2: 'helm-e2=fresh team=qa', want 'team=large-nodes'"
+  want_case $CN "$G4" pass; want_case $CN "$G7" pass
+}
+t "[nodegroups] group large's node gets the shared tags -> tags FAIL, the other steps still run" "$NGR" test_ng_tags
+
+test_ng_relabel() {
+  touch "$W/ng-relabel-stuck"; FRESH_HELM=4 frun; want_rc 1
+  want_case $CN "$G4" fail; want_msg $CN "$G4" "worker labelled node-type=large: want its pod from uptycs-osquery-large"
+  ng_rest_skip 5 "earlier node-group check failed"; want_no_call "label node helm-e2-t1-130-ng-worker node-type-"
+}
+t "[nodegroups] a relabelled node keeps its old group's pod -> FAILS at the first relabel, later steps skipped" "$NGR" test_ng_relabel
+
+test_ng_rolling() {
+  touch "$W/ng-rolling-keeps"; FRESH_HELM=4 frun; want_rc 1
+  want_case $CN "$G5" fail; want_msg $CN "$G5" "not every pod was replaced by the new version (rev 2)"; ng_rest_skip 6 "earlier node-group check failed"
+}
+t "[nodegroups] RollingUpdate replaces nothing -> FAILS, later steps skipped" "$NGR" test_ng_rolling
+
+test_ng_ondelete() {
+  touch "$W/ng-ondelete-replaces"; FRESH_HELM=4 frun; want_rc 1
+  want_case $CN "$G6" fail; want_msg $CN "$G6" "pods were replaced although the strategy is OnDelete"; ng_rest_skip 7 "earlier node-group check failed"
+  want_no_call "delete pod/"
+}
+t "[nodegroups] OnDelete still replaces the pods on upgrade -> FAILS before any pod is deleted" "$NGR" test_ng_ondelete
+
+test_ng_norecreate() {
+  touch "$W/ng-no-recreate"; FRESH_HELM=4 frun; want_rc 1
+  want_case $CN "$G6" fail; want_msg $CN "$G6" "after deleting pod/uptycs-osquery-large-"; want_msg $CN "$G6" "want a new pod of rev 3 on worker2 only"
+}
+t "[nodegroups] OnDelete: the deleted pod does not come back -> FAILS naming the pod" "$NGR" test_ng_norecreate
+
+test_ng_upgrade_fail() {
+  touch "$W/ng-upgrade-fail"; FRESH_HELM=4 frun; want_rc 1
+  want_case $CN "$G5" fail; want_msg $CN "$G5" "upgrade failed"; ng_rest_skip 6 "earlier node-group check failed"
+}
+t "[nodegroups] node-group upgrade fails -> RollingUpdate FAILS with helm's error, later steps skipped" "$NGR" test_ng_upgrade_fail
+
+test_ng_default_left() {
+  touch "$W/ng-default-left"; FRESH_HELM=4 frun; want_rc 1
+  want_case $CN "$G7" fail; want_msg $CN "$G7" "the default DaemonSet uptycs-osquery is still there"
+}
+t "[nodegroups] disableDefault leaves the default DaemonSet -> FAILS" "$NGR" test_ng_default_left
+
+test_ng_catchall_left() {
+  touch "$W/ng-catchall-left"; FRESH_HELM=4 frun; want_rc 1
+  want_case $CN "$G7" fail; want_msg $CN "$G7" "the catch-all DaemonSet is still there"
+}
+t "[nodegroups] disableDefault off again leaves the catch-all DaemonSet -> FAILS" "$NGR" test_ng_catchall_left
+
+test_ng_overlap() {
+  touch "$W/ng-overlap"; FRESH_HELM=4 frun; want_rc 1
+  want_case $CN "$G8" fail; want_msg $CN "$G8" "a node had two osquery pods running at once"; want_msg $CN "$G8" "helm-e2-t1-130-ng-worker:"
+  want_case $CN "$G7" pass
+}
+t "[nodegroups] a new pod runs before the old one stopped -> watch FAILS naming node and pods (end state alone looks fine)" "$NGR" test_ng_overlap
+
+test_ng_overlap_term() {
+  touch "$W/ng-overlap-terminating"; FRESH_HELM=4 frun; want_rc 1
+  want_case $CN "$G8" fail; want_msg $CN "$G8" "two osquery pods running at once"
+}
+t "[nodegroups] the old pod is being deleted but still Running when the new one runs -> still an overlap, FAILS" "$NGR" test_ng_overlap_term
+
+test_ng_stopped_late() {
+  touch "$W/ng-stopped-late"; FRESH_HELM=4 frun; want_rc 0; want_case $CN "$G8" pass
+}
+t "[nodegroups] the old pod has stopped (Succeeded) but is not deleted yet when the new one runs -> no overlap, passes" "$NGR" test_ng_stopped_late
+
+test_ng_watch_garbage() {
+  touch "$W/ng-watch-garbage"; FRESH_HELM=4 frun; want_rc 1
+  want_case $CN "$G8" fail; want_msg $CN "$G8" "not a pod change"; want_msg $CN "$G8" "error: watch closed by the server"
+}
+t "[nodegroups] the watch prints an error line -> FAILS (a broken watch must not pass as 'no overlap')" "$NGR" test_ng_watch_garbage
+
+test_ng_watch_dead() {
+  touch "$W/ng-watch-dead"; FRESH_HELM=4 frun; want_rc 1
+  want_case $CN "$G8" fail; want_msg $CN "$G8" "saw no pod being replaced"
+}
+t "[nodegroups] the watch saw nothing -> FAILS (it did not run the whole time)" "$NGR" test_ng_watch_dead
+
 # ===================================================================== ABORT ===
 
 test_abort() {
@@ -600,6 +825,21 @@ test_abort() {
 }
 t "[abort] Jenkins Abort (TERM) during the installs -> this run's cluster deleted, work files removed, 'run finished' FAILS, exit 1" \
   "start $R, press Abort in Jenkins" test_abort
+
+test_abort_ng() {
+  touch "$W/ng-slow"
+  (cd "$REPO" && FRESH_HELM=4 "$RUN") > "$W/out" 2>&1 & local pid=$!
+  local i; for i in $(seq 200); do grep -q "get pods --watch" "$W/calls.log" 2>/dev/null && break; sleep 0.1; done
+  sleep 0.5; kill -TERM "$pid"
+  for i in $(seq 100); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
+  kill -0 "$pid" 2>/dev/null && { kill -9 "$pid"; fail_if "run did not stop within 10 s of the abort"; }
+  wait "$pid"; RC=$?; OUT=$(cat "$W/out")
+  want_rc 1; want_text "ABORTED"; want_call "docker rm -f helm-e2-t1-130-ng-watch"
+  want_call "kind delete cluster --name helm-e2-t1-130-ng"; want_no_clusters; want_no_work
+}
+t "[abort] Abort while the node-group pod watch runs -> watch container removed, cluster deleted, work files removed" \
+  "start $R, press Abort in Jenkins during the node groups" test_abort_ng
+
 
 # ================================================================= SUMMARY ===
 echo

@@ -221,6 +221,13 @@ that is left over.
 | `behaviour: kubequery may read everything, ...` red | kubequery's rights differ from the catalog (`kubequery.rbac`) – the case lists each right | a wider right (delete, create pods, secrets write) = security problem, do not merge; a narrower one = check with the chart owners, then update `RBAC_WANT` in `fresh-install.sh` |
 | `known bug #16 ...` / `known bug #15 ...` **red** with "looks FIXED" | good news: the proxy (#16) / the CA with a tag without a version (#15) now reaches osquery | make it a normal check in `fresh-install.sh`, update the known-bugs table in `ci/DECISIONS.md` (and the pr-18 unit test / Q8) |
 | `known bug #16 ...` / `known bug #15 ...` red with "neither the known bug ... nor fixed" | another problem with the same feature | read the case text |
+| `node groups: 3-node cluster created ...` red | kind could not make the 3-node cluster (memory/CPU of the agent) or a node is missing | agent problem, not the chart – `free -g` on the agent; `FRESH_NODEGROUPS=0` skips the node groups meanwhile |
+| `node groups: one osquery pod per node ...` red | a node has no osquery pod, two, or one from the wrong DaemonSet / with another group's cpu/memory – the case lists every pod (node, DaemonSet, phase, ready, limits) | chart bug in `daemonset-nodegroups.yaml` / the node affinity – do not merge |
+| `node groups: each node gets its group's tags` red | a node's tags file is not its group's | chart bug (group ConfigMap) |
+| `node groups: a node that changes group ...` red | after a label change the node keeps the old group's pod, or gets none | chart bug (node affinity / nodeSelector) |
+| `update strategy RollingUpdate ...` / `OnDelete ...` red | an upgrade did not replace the pods (RollingUpdate), or replaced them although the customer chose OnDelete, or a deleted pod did not come back | chart bug (`updateStrategy` not passed on) |
+| `node groups: upgrade to disableDefault ...` red | the catch-all group did not take over, or a DaemonSet stayed behind | chart bug |
+| `node groups: never two osquery pods running on one node` red | at some moment one node ran two osquery pods (a pod being deleted counts until its containers stopped) – the case names node and pods | both write the node's osquery folder: chart bug (podAntiAffinity / maxSurge) – do not merge. "not a pod change" / "saw no pod being replaced" = the watch itself broke: rerun |
 
 Left-over clusters (should not happen, but a killed agent could leave some). **Every build removes them by itself**
 (E5): the first stage runs `ci/scripts/sweep-kind.sh`, which removes `helm-e2-*` kind clusters whose nodes are all

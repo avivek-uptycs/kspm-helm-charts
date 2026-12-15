@@ -44,6 +44,22 @@
 #                                answers "no" for a resource whose CRD is not installed (seen: Gatekeeper's)
 #   known bug #15                after the uninstall, on a cleaned node: the same osquery image under a tag without a
 #                                version -> the CA must reach the node. Today it does not (KNOWN BUG, red when fixed)
+# Plan step 15 piece 2 – node groups and update strategy: per Kubernetes version ONE more cluster with 3 nodes
+# (control-plane: no node-type label, worker: node-type=medium, worker2: node-type=xlarge), k8sosquery only, Helm 4:
+#   node groups: install …            groups medium (one value) and large ([large, xlarge] -> node affinity In)
+#   node groups: one osquery pod per node …   every node runs exactly one pod, from the right DaemonSet (control-plane
+#                                the default one), group pods with the group's cpu/memory limits
+#   node groups: each node gets its group's tags   the node's tags file: group large has its own tags, the others the
+#                                shared ones (a group's tags replace the shared ones)
+#   node groups: a node that changes group …   relabel worker medium -> large -> none -> medium: Kubernetes moves the
+#                                pod to the right DaemonSet each time (no helm upgrade)
+#   update strategy RollingUpdate     helm upgrade with a pod template change -> every pod replaced
+#   update strategy OnDelete          helm upgrade -> the pods stay (FRESH_NG_HOLD_SECONDS); a deleted pod comes back new
+#   node groups: upgrade to disableDefault …   catch-all group takes the control-plane, the default DaemonSet goes;
+#                                and back
+#   node groups: never two osquery pods running on one node   kubectl get pods --watch records every pod change from
+#                                before the install; a pod being deleted counts until its containers stopped (both
+#                                would write the node's osquery folder)
 # Fake values: placeholder secrets, public images (FRESH_*_IMAGE) and a fresh self-signed fake CA per run (kubequery
 # panics "empty caCert" without a valid PEM). The agents cannot enroll (fake cloud) but keep running – enough here.
 #
@@ -56,6 +72,8 @@
 #   FRESH_HELM      Helm major versions, space separated: 4 3 (default "4 3")
 #   TOOL_IMAGE      CI tool image 1.1+ (helm, helm4, kubectl)       DOCKER_RUN_ARGS  extra "docker run" options
 #   RUN_ID          part of the cluster names (default b$BUILD_NUMBER, or l<pid> on a laptop)
+#   FRESH_NODEGROUPS=0   skip the node-group cluster (its checks are reported as skipped)
+#   FRESH_NG_WAIT_SECONDS (240) pods settle after each node-group step   FRESH_NG_HOLD_SECONDS (40) OnDelete hold
 #   FRESH_KEEP=1    keep the clusters for debugging (delete later: kind delete clusters --all … see the log)
 #   RESULTS_DIR     ci-results – report: $RESULTS_DIR/junit-fresh-install.xml
 #   kind: pinned v0.27.0, downloaded once to .cache/kind/ (KIND_CACHE_DIR) and checked by sha256 every run
@@ -111,12 +129,13 @@ Repro: $REPRO"; say "FAIL  $2 – $3"; [ -z "${4:-}" ] || printf '%s\n' "$4" | s
 skip() { junit_skip "$1" "$2" "$3"; say "SKIP  $2 – $3"; }
 
 # tool <cmd...>: helm/helm4/kubectl from the tool image, with the current cluster's kubeconfig (KC).
+# TOOL_NAME=<name>: name the container (the pod watch of the node-group checks is stopped with docker rm -f <name>).
 # FRESH_TOOL_RUNNER: a stand-in (tests).
 tool() {
   if [ -n "${FRESH_TOOL_RUNNER:-}" ]; then KUBECONFIG=${KC:-} "$FRESH_TOOL_RUNNER" "$@"; return; fi
   local extra=${DOCKER_RUN_ARGS//--network=host/}      # already set: given twice, docker run refuses
   # shellcheck disable=SC2086
-  "$DOCKER" run --rm --network=host $extra -u "$(id -u):$(id -g)" -v "$PWD":"$PWD" -w "$PWD" \
+  "$DOCKER" run --rm --network=host $extra ${TOOL_NAME:+--name "$TOOL_NAME"} -u "$(id -u):$(id -g)" -v "$PWD":"$PWD" -w "$PWD" \
     -e KUBECONFIG="${KC:-}" "$TOOL_IMAGE" "$@"
 }
 DOCKER_RUN_ARGS=${DOCKER_RUN_ARGS:-}
@@ -129,6 +148,7 @@ delete_cluster() {
 CLEANED=0
 cleanup() {
   [ "$CLEANED" = 1 ] && return; CLEANED=1
+  [ -z "${NG_WATCH:-}" ] || "$DOCKER" rm -f "$NG_WATCH" >/dev/null 2>&1
   local c; for c in "${CLUSTERS[@]}"; do delete_cluster "$c"; done
   [ "${FRESH_KEEP:-0}" = 1 ] || rm -rf "$WORK"
 }
@@ -623,8 +643,225 @@ inotify limits on the agent: $(cat /proc/sys/fs/inotify/max_user_watches 2>/dev/
   delete_cluster "$N"; CLUSTERS=()      # one cluster at a time: nothing left for cleanup()
 }
 
+# --------------------------------------------- step 15 piece 2: node groups ---
+# One 3-node cluster per Kubernetes version, k8sosquery only, Helm 4 (where a pod runs is Kubernetes' work, not Helm's;
+# Helm 3/4 differences are covered above). Nodes: control-plane (no node-type label -> the default DaemonSet), worker
+# (node-type=medium -> group medium), worker2 (node-type=xlarge -> group large, which lists [large, xlarge]).
+G0="node groups: 3-node cluster created (node-type medium, xlarge)"
+G1="node groups: install k8sosquery with two node groups"
+G2="node groups: one osquery pod per node, from its group's DaemonSet, with the group's resources"
+G3="node groups: each node gets its group's tags"
+G4="node groups: a node that changes group gets the new group's pod (Kubernetes moves it, no upgrade)"
+G5="update strategy RollingUpdate: helm upgrade replaces every osquery pod"
+G6="update strategy OnDelete: helm upgrade keeps the pods, a deleted pod comes back new"
+G7="node groups: upgrade to disableDefault with a catch-all group, and back"
+G8="node groups: never two osquery pods running on one node (every pod change watched)"
+NG_CASES=("$G0" "$G1" "$G2" "$G3" "$G4" "$G5" "$G6" "$G7" "$G8")
+NG_TAGS_LARGE=team/large-nodes
+NG_RES="medium=500m/500Mi large=900m/900Mi"          # group resources the run sets (cpu/memory limits)
+NG_WAIT=${FRESH_NG_WAIT_SECONDS:-240}                # until the pods settle after each change
+NG_HOLD=${FRESH_NG_HOLD_SECONDS:-40}                 # OnDelete: how long the old pods must stay after the upgrade
+NG_BASE="control-plane=uptycs-osquery worker=uptycs-osquery-medium worker2=uptycs-osquery-large"
+NG_NODES="control-plane= worker=medium worker2=xlarge"   # node=node-type label, as created
+NG_WATCH=""
+ng_values() {   # ng_values <rev> <RollingUpdate|OnDelete> <disableDefault> <catch-all group 0|1>: the values file
+  local s='{type: RollingUpdate, rollingUpdate: {maxUnavailable: 1}}'; [ "$2" = OnDelete ] && s='{type: OnDelete}'
+  cat <<V
+daemonset:
+  containers:
+    image_name: $OSQ_IMAGE
+  podAnnotations: {helm-e2/rev: "$1"}
+  updateStrategy: $s
+  nodeGroups:
+    enabled: true
+    disableDefault: $3
+    groups:
+$([ "$4" = 1 ] && echo "    - name: catchall")
+    - name: medium
+      nodeSelector: {node-type: medium}
+      resources: {limits: {cpu: 500m, memory: 500Mi}}
+    - name: large
+      nodeSelector: {node-type: [large, xlarge]}
+      resources: {limits: {cpu: 900m, memory: 900Mi}}
+      configmap: {tags: $NG_TAGS_LARGE}
+configmap:
+  data:
+    tags: "$TAGS_FAKE"
+V
+}
+ng_helm() {     # ng_helm install|upgrade <rev> <strategy> <disableDefault> <catch-all>
+  ng_values "$2" "$3" "$4" "$5" > "$WORK/ng-values.yaml"
+  tool "$NG_H" "$1" k8sosquery charts/k8sosquery -n default -f "$WORK/ng-values.yaml" --set-file "secrets.nginx_secret=$WORK/fake-ca.pem" 2>&1
+}
+ng_pods() {     # one line per osquery pod: node|DaemonSet|uid|rev|phase|deleting|ready|cpu|memory (node without "$N-")
+  tool kubectl -n "$(ns_of k8sosquery)" get pods -o 'jsonpath={range .items[*]}{.spec.nodeName}|{.metadata.ownerReferences[0].name}|{.metadata.uid}|{.metadata.annotations.helm-e2/rev}|{.status.phase}|{.metadata.deletionTimestamp}|{.status.containerStatuses[0].ready}|{.spec.containers[0].resources.limits.cpu}|{.spec.containers[0].resources.limits.memory}{"\n"}{end}' 2>/dev/null \
+    | sed "s#^$N-##" | grep . | sort
+}
+# ng_settle <want>: wait until every node runs exactly one ready osquery pod (none being deleted) as <want> says:
+# "node=DaemonSet[:rev] ...". NG_STATE: the last pod list. 1 when not reached within NG_WAIT.
+ng_settle() {
+  local deadline=$((SECONDS + NG_WAIT)) w node ds rev ok
+  while :; do
+    NG_STATE=$(ng_pods); ok=1
+    [ "$(grep -c . <<<"$NG_STATE")" = 3 ] && [ "$(cut -d'|' -f1 <<<"$NG_STATE" | sort -u | grep -c .)" = 3 ] || ok=0
+    awk -F'|' '$5 != "Running" || $6 != "" || $7 != "true" { bad = 1 } END { exit bad }' <<<"$NG_STATE" || ok=0
+    for w in $1; do
+      node=${w%%=*}; ds=${w#*=}; rev=""; [[ "$ds" == *:* ]] && { rev=${ds#*:}; ds=${ds%%:*}; }
+      awk -F'|' -v n="$node" -v d="$ds" -v r="$rev" '$1 == n && $2 == d && (r == "" || $4 == r) { f = 1 } END { exit !f }' <<<"$NG_STATE" || ok=0
+    done
+    [ "$ok" = 1 ] && return 0
+    [ "$SECONDS" -ge "$deadline" ] && return 1
+    sleep "$POLL"
+  done
+}
+ng_show() { printf 'want: %s\nseen (node|DaemonSet|uid|rev|phase|deleting|ready|cpu|memory):\n%s\n' "$1" "${NG_STATE:-none}"; }
+ng_uids() { cut -d'|' -f3 <<<"$NG_STATE" | sort; }
+ng_watch_stop() {
+  [ -n "$NG_WATCH" ] || return 0
+  "$DOCKER" rm -f "$NG_WATCH" >/dev/null 2>&1; wait "${NG_WPID:-}" 2>/dev/null; NG_WATCH=""
+}
+# ng_overlaps <watch log>: every moment one node had two osquery pods in phase Running (a pod being deleted is still
+# Running until its containers have stopped – seen on kind). Lines: EVENT|pod|node|phase|deletionTimestamp.
+# Exit 2: a line that is not a watch event.
+ng_overlaps() {
+  awk -F'|' '
+    NF != 5 || $1 !~ /^(ADDED|MODIFIED|DELETED)$/ { print "not a watch event: " $0; bad = 1; exit }
+    { if ($1 == "DELETED") delete st[$2]; else st[$2] = $3 "|" $4
+      delete cnt; delete who
+      for (p in st) { split(st[p], a, "|"); if (a[2] == "Running") { cnt[a[1]]++; who[a[1]] = who[a[1]] " " p } }
+      for (n in cnt) if (cnt[n] > 1 && !seen[n who[n]]++) print "  - " n ":" who[n] }
+    END { exit bad ? 2 : 0 }' "$1"
+}
+
+ng_run() {      # ng_run <k8s minor>
+  local v=$1 C N IMG want got out rc i before
+  C="fresh.k8s${v/./-}-nodegroups"; N="$PREFIX-${v/./}-ng"
+  IMG=$(node_image "$v"); want=${IMG#kindest/node:v}; want=${want%%@*}
+  NG_H=helm4; [[ " $FRESH_HELM " == *" 4 "* ]] || NG_H=$(helm_bin "${FRESH_HELM%% *}")
+  KC="$WORK/kubeconfig-$N"
+  say "== Kubernetes $v ($want), node groups and update strategy ($NG_H): cluster $N (3 nodes)"
+  printf 'kind: Cluster\napiVersion: kind.x-k8s.io/v1alpha4\nnodes:\n- role: control-plane\n- role: worker\n  labels: {node-type: medium}\n- role: worker\n  labels: {node-type: xlarge}\n' \
+    > "$WORK/kind-ng.yaml"
+  CLUSTERS+=("$N")
+  out=$("$KIND" create cluster --name "$N" --image "$IMG" --config "$WORK/kind-ng.yaml" --kubeconfig "$KC" --wait 300s 2>&1); rc=$?
+  got=$(tool kubectl get nodes -L node-type --no-headers 2>/dev/null | awk -v v="v$want" -v p="$N-" '$2 == "Ready" && $5 == v { sub(p, "", $1); print $1 "=" $6 }' | sort -t= -k1,1 | paste -sd' ')
+  if [ "$rc" != 0 ]; then
+    fail "$C" "$G0" "kind create cluster failed (exit $rc) – agent problem, not the chart" "$(printf '%s' "$out" | tail -15)"
+  elif [ "$got" != "$NG_NODES" ]; then
+    fail "$C" "$G0" "want 3 Ready nodes with Kubernetes v$want: control-plane (no node-type), worker (medium), worker2 (xlarge); got '${got:-none}'" "$(tool kubectl get nodes -L node-type 2>&1 | tail -5)"
+  else
+    pass "$C" "$G0"
+  fi
+  if [ "$rc" != 0 ] || [ "$got" != "$NG_NODES" ]; then
+    for i in "${NG_CASES[@]:1}"; do skip "$C" "$i" "no cluster"; done
+    delete_cluster "$N"; CLUSTERS=(); return
+  fi
+
+  # every pod change, from before the install to the end (G8)
+  NG_WATCH="$N-watch"; : > "$WORK/ng-watch.log"
+  ( TOOL_NAME=$NG_WATCH tool kubectl -n "$(ns_of k8sosquery)" get pods --watch --output-watch-events \
+      -o 'jsonpath={.type}|{.object.metadata.name}|{.object.spec.nodeName}|{.object.status.phase}|{.object.metadata.deletionTimestamp}{"\n"}' \
+      > "$WORK/ng-watch.log" 2> "$WORK/ng-watch.err" ) & NG_WPID=$!
+
+  local -A NGD=()
+  if out=$(ng_helm install 1 RollingUpdate false 0); then pass "$C" "$G1"
+  else
+    fail "$C" "$G1" "$NG_H install with node groups failed" "$(printf '%s' "$out" | tail -8)"
+    ng_watch_stop; for i in "${NG_CASES[@]:2}"; do skip "$C" "$i" "install failed"; done
+    delete_cluster "$N"; CLUSTERS=(); return
+  fi
+  # G2 placement + resources
+  if ng_settle "$NG_BASE:1"; then
+    local res bad="" g r
+    for r in $NG_RES; do
+      g=${r%%=*}; res=$(awk -F'|' -v d="uptycs-osquery-$g" '$2 == d { print $8 "/" $9 }' <<<"$NG_STATE")
+      [ "$res" = "${r#*=}" ] || bad+="  - group $g: pod limits '$res', want ${r#*=}"$'\n'
+    done
+    if [ -z "$bad" ]; then pass "$C" "$G2"; NGD[place]=1
+    else fail "$C" "$G2" "a group's pod does not have the group's resources" "$bad$(ng_show "$NG_BASE")"; fi
+  else
+    fail "$C" "$G2" "not every node got exactly one osquery pod from its group's DaemonSet within $NG_WAIT s" "$(ng_show "$NG_BASE:1")"
+  fi
+  # G3 tags on each node
+  if [ -n "${NGD[place]:-}" ]; then
+    local shared large n t bad=""
+    shared=$(tr ',' '\n' <<<"$TAGS_FAKE" | sed 's#/#=#'); large=$(sed 's#/#=#' <<<"$NG_TAGS_LARGE")
+    for n in control-plane worker worker2; do
+      want=$shared; [ "$n" = worker2 ] && want=$large
+      t=$("$DOCKER" exec "$N-$n" cat /opt/uptycs/osquery/etc/uptycs_tags 2>/dev/null | sed 's/[[:space:]]*$//' | grep .)
+      [ "$t" = "$want" ] || bad+="  - $n: '$(paste -sd' ' <<<"$t")', want '$(paste -sd' ' <<<"$want")'"$'\n'
+    done
+    if [ -z "$bad" ]; then pass "$C" "$G3"; else fail "$C" "$G3" "a node has the wrong osquery tags (group large has its own: $NG_TAGS_LARGE)" "$bad"; fi
+  else skip "$C" "$G3" "pods not placed as expected above"; fi
+  # G4 a node changes group: medium -> large (list value), -> no label (default), -> medium again
+  if [ -n "${NGD[place]:-}" ]; then
+    local step bad="" lab exp
+    for step in "large:uptycs-osquery-large" "-:uptycs-osquery" "medium:uptycs-osquery-medium"; do
+      lab=${step%%:*}; exp=${step#*:}
+      if [ "$lab" = - ]; then tool kubectl label node "$N-worker" node-type- >/dev/null 2>&1
+      else tool kubectl label node "$N-worker" "node-type=$lab" --overwrite >/dev/null 2>&1; fi
+      ng_settle "control-plane=uptycs-osquery worker=$exp worker2=uptycs-osquery-large" \
+        || { bad="worker labelled node-type=${lab/#-/(none)}: want its pod from $exp within $NG_WAIT s"$'\n'"$(ng_show "worker=$exp")"; break; }
+    done
+    if [ -z "$bad" ]; then pass "$C" "$G4"; NGD[move]=1; else fail "$C" "$G4" "${bad%%$'\n'*}" "$bad"; fi
+  else skip "$C" "$G4" "pods not placed as expected above"; fi
+  # G5 RollingUpdate: a template change replaces every pod
+  if [ -n "${NGD[move]:-}" ]; then
+    # every pod carries the release's rev annotation, so "all pods rev 2" = all pods replaced
+    if ! out=$(ng_helm upgrade 2 RollingUpdate false 0); then fail "$C" "$G5" "$NG_H upgrade failed" "$(printf '%s' "$out" | tail -8)"
+    elif ! ng_settle "$NG_BASE:2"; then fail "$C" "$G5" "not every pod was replaced by the new version (rev 2) within $NG_WAIT s" "$(ng_show "$NG_BASE:2")"
+    else pass "$C" "$G5"; NGD[ru]=1; fi
+  else skip "$C" "$G5" "an earlier node-group check failed (cluster state unknown)"; fi
+  # G6 OnDelete: the upgrade keeps the pods; a deleted pod comes back as the new version
+  if [ -n "${NGD[ru]:-}" ]; then
+    local victim bad=""
+    if ! out=$(ng_helm upgrade 2 OnDelete false 0) || ! ng_settle "$NG_BASE:2"; then bad="switching to OnDelete (same pods) failed: $out"
+    else
+      before=$(ng_uids)
+      if ! out=$(ng_helm upgrade 3 OnDelete false 0); then bad="$NG_H upgrade failed: $(printf '%s' "$out" | tail -3)"
+      else
+        sleep "$NG_HOLD"; NG_STATE=$(ng_pods)
+        if [ "$(ng_uids)" != "$before" ]; then bad="pods were replaced although the strategy is OnDelete ($NG_HOLD s after the upgrade)"$'\n'"$(ng_show "the same 3 pods, rev 2")"
+        else
+          victim=$(tool kubectl -n "$(ns_of k8sosquery)" get pods -o name 2>/dev/null | grep -- '-large-' | head -1)
+          tool kubectl -n "$(ns_of k8sosquery)" delete "$victim" --wait=false >/dev/null 2>&1
+          ng_settle "control-plane=uptycs-osquery:2 worker=uptycs-osquery-medium:2 worker2=uptycs-osquery-large:3" \
+            || bad="after deleting ${victim:-the worker2 pod}: want a new pod of rev 3 on worker2 only, the others still rev 2"$'\n'"$(ng_show "worker2 rev 3, others rev 2")"
+        fi
+      fi
+    fi
+    if [ -z "$bad" ]; then pass "$C" "$G6"; NGD[od]=1; else fail "$C" "$G6" "${bad%%$'\n'*}" "$bad"; fi
+  else skip "$C" "$G6" "an earlier node-group check failed (cluster state unknown)"; fi
+  # G7 disableDefault on (catch-all group takes the unlabelled nodes), then off again
+  if [ -n "${NGD[od]:-}" ]; then
+    local bad="" ns; ns=$(ns_of k8sosquery)
+    if ! out=$(ng_helm upgrade 4 RollingUpdate true 1); then bad="$NG_H upgrade to disableDefault failed: $(printf '%s' "$out" | tail -3)"
+    elif ! ng_settle "control-plane=uptycs-osquery-catchall:4 worker=uptycs-osquery-medium:4 worker2=uptycs-osquery-large:4"; then
+      bad="disableDefault on: want the catch-all group on control-plane (no node-type), medium and large unchanged"$'\n'"$(ng_show "control-plane=catchall worker=medium worker2=large, rev 4")"
+    elif tool kubectl -n "$ns" get daemonset uptycs-osquery >/dev/null 2>&1; then bad="disableDefault on: the default DaemonSet uptycs-osquery is still there"
+    elif ! out=$(ng_helm upgrade 5 RollingUpdate false 0); then bad="$NG_H upgrade back failed: $(printf '%s' "$out" | tail -3)"
+    elif ! ng_settle "$NG_BASE:5"; then bad="disableDefault off again: want the default DaemonSet back on control-plane"$'\n'"$(ng_show "$NG_BASE:5")"
+    elif tool kubectl -n "$ns" get daemonset uptycs-osquery-catchall >/dev/null 2>&1; then bad="disableDefault off again: the catch-all DaemonSet is still there"; fi
+    if [ -z "$bad" ]; then pass "$C" "$G7"; else fail "$C" "$G7" "${bad%%$'\n'*}" "$bad"; fi
+  else skip "$C" "$G7" "an earlier node-group check failed (cluster state unknown)"; fi
+  # G8 from the watch log
+  ng_watch_stop
+  local ov rc8; ov=$(ng_overlaps "$WORK/ng-watch.log"); rc8=$?
+  if [ "$rc8" = 2 ]; then fail "$C" "$G8" "the pod watch printed something that is not a pod change" "$ov"$'\n'"$(tail -3 "$WORK/ng-watch.err" 2>/dev/null)"
+  elif [ -n "$ov" ]; then
+    fail "$C" "$G8" "a node had two osquery pods running at once (both write the node's osquery folder)" "$ov"
+  elif [ -n "${NGD[move]:-}" ] && ! grep -q '^DELETED|' "$WORK/ng-watch.log"; then   # pods were moved: it must have seen that
+    fail "$C" "$G8" "the pod watch saw no pod being replaced – it did not run the whole time" "$(tail -3 "$WORK/ng-watch.log"; tail -3 "$WORK/ng-watch.err" 2>/dev/null)"
+  else pass "$C" "$G8"; fi
+  delete_cluster "$N"; CLUSTERS=()
+}
+
 say "fresh install: Kubernetes $FRESH_K8S x Helm $FRESH_HELM, clusters $PREFIX-*, kind $KIND_VERSION, tool image $TOOL_IMAGE"
 for v in $FRESH_K8S; do for h in $FRESH_HELM; do run_combo "$v" "$h"; done; done
+for v in $FRESH_K8S; do
+  if [ "${FRESH_NODEGROUPS:-1}" = 0 ]; then for c in "${NG_CASES[@]}"; do skip "fresh.k8s${v/./-}-nodegroups" "$c" "turned off (FRESH_NODEGROUPS=0)"; done
+  else ng_run "$v"; fi
+done
 cleanup
 junit_close
 if [ "$FAILS" = 0 ]; then say "FRESH INSTALL: PASSED ($KNOWN known-bug checks skipped)"; exit 0; fi
