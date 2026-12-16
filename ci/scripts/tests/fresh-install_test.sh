@@ -674,6 +674,30 @@ test_ng_node_missing() {
 }
 t "[nodegroups] a worker is missing -> 'cluster created' FAILS with the nodes seen, nothing installed" "$NGR" test_ng_node_missing
 
+ng_node_checks() { calls | grep -c "^tool kubectl get nodes -L node-type --no-headers"; }
+test_ng_workers_late() {
+  echo 3 > "$W/ng-workers-ready-after"; FRESH_NG_WAIT_SECONDS=5 FRESH_HELM=4 frun; want_rc 0
+  for c in "${NGC[@]}"; do want_case $CN "$c" pass; done
+  [ "$(ng_node_checks)" = 4 ] || fail_if "must check the nodes until the workers are Ready (3 NotReady + 1 Ready = 4 checks), got $(ng_node_checks)"
+}
+t "[nodegroups] workers NotReady for the first 3 checks (kind --wait only waits for the control-plane, Jenkins #48) -> waits, 'cluster created' PASSES, full flow runs" "$NGR" test_ng_workers_late
+
+test_ng_workers_never() {
+  # limit 3 s: SECONDS counts whole seconds, so a 1 s limit can end after one check on a busy machine (flaky)
+  touch "$W/ng-workers-notready"; FRESH_NG_WAIT_SECONDS=3 FRESH_HELM=4 frun; want_rc 1
+  want_case $CN "$G0" fail; want_msg $CN "$G0" "within 3 s"; want_msg $CN "$G0" "got 'control-plane='"
+  want_msg $CN "$G0" "NotReady"; ng_rest_skip 1 "no cluster"; want_no_call "-f $W/work/ng-values.yaml"
+  [ "$(ng_node_checks)" -ge 2 ] || fail_if "must check the nodes more than once before giving up, got $(ng_node_checks)"
+  want_call "kind delete cluster --name helm-e2-t1-130-ng"
+}
+t "[nodegroups] workers never turn Ready -> 'cluster created' FAILS after FRESH_NG_WAIT_SECONDS with the node list, the other 8 skipped, nothing installed" "$NGR" test_ng_workers_never
+
+test_ng_nodes_ready_at_once() {
+  FRESH_HELM=4 frun; want_rc 0; want_case $CN "$G0" pass
+  [ "$(ng_node_checks)" = 1 ] || fail_if "nodes Ready at the first check -> exactly 1 check, no waiting, got $(ng_node_checks)"
+}
+t "[nodegroups] all 3 nodes Ready at the first check -> one node check, no extra wait" "$NGR" test_ng_nodes_ready_at_once
+
 test_ng_wrong_version() {
   echo v1.29.14 > "$W/node-version"; FRESH_HELM=4 frun; want_rc 1
   want_case $CN "$G0" fail; want_msg $CN "$G0" "v1.30.10"; want_no_call "-f $W/work/ng-values.yaml"

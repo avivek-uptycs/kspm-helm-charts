@@ -782,3 +782,17 @@ Built in `fresh-install.sh` (`ng_run`): per Kubernetes version ONE more cluster,
   `timeout` exits 124 on the agent (GNU) but 143 in the tool image (busybox), where the tests run – both are accepted.
   All commands checked on a real kind 1.30.10 node first. Tests 116 -> 121, breaks 134 -> 149; the breaks found 3
   weak tests first (a pod being deleted but still ready, one hidden error among five, a hang) – each fixed.
+- **Jenkins #48 (d583699): only `node groups: 3-node cluster created` red** (lint, unit, snapshots, schemas, catalog,
+  coverage, mutation and both normal clusters as expected). Nodes at the check: control-plane Ready (59 s), worker and
+  worker2 NotReady (joined 34 s before). Cause: our script, not the chart – `kind create cluster --wait` only waits
+  for the control-plane; the workers join later and stay NotReady until their pod network is up, and the script
+  checked the nodes once, straight after kind. A race: #46 and the laptop were fast enough. Fix: after kind succeeds,
+  check the nodes every FRESH_POLL_SECONDS until all 3 are Ready with the right version and labels, at most
+  FRESH_NG_WAIT_SECONDS (240); still not Ready -> the same FAIL with "within 240 s" and the node list. A kind failure
+  is still reported at once. Tests 121 -> 124 (workers NotReady for 3 checks -> waits and passes; never Ready ->
+  FAILS after the limit, the other 8 skipped, nothing installed; Ready at once -> exactly one check), fake cluster
+  switches ng-workers-ready-after / ng-workers-notready; breaks 149 -> 153 (no wait, NotReady accepted, keeps waiting
+  after Ready, no time limit) – all 153 caught. First full run: the never-Ready test was flaky with a 1 s limit
+  (bash SECONDS counts whole seconds, so on a busy machine the limit can end after one check) – it now uses 3 s.
+  The tests need yq: run them in the tool image (on the laptop host they all fail with
+  "yq: command not found" – that was the "pre-existing" node-group test failure noted on 2026-12-15).

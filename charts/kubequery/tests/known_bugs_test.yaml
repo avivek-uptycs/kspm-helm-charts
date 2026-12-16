@@ -185,7 +185,7 @@ tests:
   #           not owned by the release, stays untouched – pr21_gatekeeper_test.yaml).
   # Repro:    (cluster where this release created the CRD) helm template kubequery charts/kubequery -n kubequery <common> --set uptycsProtectDisabled=false --set admissionControllerParameters.disable_gatekeeper_controller=false --dry-run=server --show-only templates/templates.gatekeeper.sh_constrainttemplate.yaml
   - it: "[BUG] Gatekeeper CRD created by this release -> helm upgrade must keep rendering it (else Helm deletes it and every ConstraintTemplate)"
-    skip: {reason: "KNOWN BUG #14: the CRD is rendered only when lookup finds none, so an upgrade deletes the chart's own CRD – remove skip when fixed"}
+    skip: {reason: "KNOWN BUG #14 (CON-7594): the CRD is rendered only when lookup finds none, so an upgrade deletes the chart's own CRD – remove skip when fixed"}
     template: templates/templates.gatekeeper.sh_constrainttemplate.yaml
     set:
       uptycsProtectDisabled: false

@@ -64,6 +64,8 @@
 #   ng-proc-stuck      failure diagnostics: osqueryd in state D, its container still Running, a FailedKillPod event
 #   ng-diag-broken     the failure diagnostics' docker calls (stats, exec crictl/ps/journalctl/sh) fail
 #   ng-diag-hang       crictl on a node answers only after 3 s (the tests set the diagnostics' limit to 1 s)
+#   ng-workers-ready-after  the workers are NotReady for this many "get nodes" calls (kind --wait only waits for
+#                      the control-plane; workers join later)   ng-workers-notready  the workers never turn Ready
 #   ng-rolling-keeps   RollingUpdate replaces nothing             ng-ondelete-replaces  OnDelete replaces like RollingUpdate
 #   ng-no-recreate     a deleted pod does not come back           ng-default-left     disableDefault keeps the default DaemonSet
 #   ng-catchall-left   the catch-all DaemonSet stays after the group is removed     ng-upgrade-fail  node-group upgrade fails
@@ -367,7 +369,9 @@ tool)
     case "$1 ${2:-}" in
       "get nodes")
         if [ -d "$C/nodes" ]; then
-          v=$(cat "$D/node-version" 2>/dev/null || cat "$C/version"); for n in $(ls "$C/nodes"); do echo "$(basename "$C")-$n   Ready   x   1m   $v   $(cat "$C/nodes/$n")"; done; exit 0
+          v=$(cat "$D/node-version" 2>/dev/null || cat "$C/version"); k=$(( $(cat "$C/nodes-calls" 2>/dev/null || echo 0) + 1 )); echo "$k" > "$C/nodes-calls"
+          ws=Ready; { [ -f "$D/ng-workers-notready" ] || { [ -f "$D/ng-workers-ready-after" ] && [ "$k" -le "$(cat "$D/ng-workers-ready-after")" ]; }; } && ws=NotReady
+          for n in $(ls "$C/nodes"); do st=Ready; [ "$n" = control-plane ] || st=$ws; echo "$(basename "$C")-$n   $st   x   1m   $v   $(cat "$C/nodes/$n")"; done; exit 0
         fi
         st=Ready; [ -f "$D/node-notready" ] && st=NotReady
         v=$(cat "$D/node-version" 2>/dev/null || cat "$C/version")

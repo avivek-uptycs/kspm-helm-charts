@@ -252,6 +252,14 @@ brk "cluster: missing node not noticed" "a worker is missing" \
     '  elif [ "$got" != "$NG_NODES" ]; then' '  elif false; then'
 brk "cluster failure does not stop the node-group steps" "kind cannot make the 3-node cluster" \
     '  if [ "$rc" != 0 ] || [ "$got" != "$NG_NODES" ]; then' '  if false; then'
+brk "cluster: nodes checked once, workers not waited for (Jenkins #48)" "workers NotReady for the first 3 checks" \
+    '    [ "$rc" != 0 ] || [ "$got" = "$NG_NODES" ] || [ "$SECONDS" -ge "$deadline" ] && break' '    break'
+brk "cluster: NotReady workers accepted" "workers never turn Ready" \
+    '$2 == "Ready" && $5 == v {' '$5 == v {'
+brk "cluster: keeps waiting after all nodes are Ready" "all 3 nodes Ready at the first check" \
+    '    [ "$rc" != 0 ] || [ "$got" = "$NG_NODES" ] || [ "$SECONDS" -ge "$deadline" ] && break' '    [ "$rc" != 0 ] || [ "$SECONDS" -ge "$deadline" ] && break'
+brk "cluster: node wait has no time limit" "workers never turn Ready" \
+    '    [ "$rc" != 0 ] || [ "$got" = "$NG_NODES" ] || [ "$SECONDS" -ge "$deadline" ] && break' '    [ "$rc" != 0 ] || [ "$got" = "$NG_NODES" ] && break'
 brk "values: group large without the list value" "fake values" \
     'nodeSelector: {node-type: [large, xlarge]}' 'nodeSelector: {node-type: large}'
 brk "values: group large without its own tags" "fake values" \

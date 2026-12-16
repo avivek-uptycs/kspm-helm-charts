@@ -46,6 +46,7 @@
 #                                version -> the CA must reach the node. Today it does not (KNOWN BUG, red when fixed)
 # Plan step 15 piece 2 – node groups and update strategy: per Kubernetes version ONE more cluster with 3 nodes
 # (control-plane: no node-type label, worker: node-type=medium, worker2: node-type=xlarge), k8sosquery only, Helm 4:
+#   (cluster created = all 3 nodes Ready within FRESH_NG_WAIT_SECONDS; kind --wait only waits for the control-plane)
 #   node groups: install …            groups medium (one value) and large ([large, xlarge] -> node affinity In)
 #   node groups: one osquery pod per node …   every node runs exactly one pod, from the right DaemonSet (control-plane
 #                                the default one), group pods with the group's cpu/memory limits
@@ -73,7 +74,7 @@
 #   TOOL_IMAGE      CI tool image 1.1+ (helm, helm4, kubectl)       DOCKER_RUN_ARGS  extra "docker run" options
 #   RUN_ID          part of the cluster names (default b$BUILD_NUMBER, or l<pid> on a laptop)
 #   FRESH_NODEGROUPS=0   skip the node-group cluster (its checks are reported as skipped)
-#   FRESH_NG_WAIT_SECONDS (240) pods settle after each node-group step   FRESH_NG_HOLD_SECONDS (40) OnDelete hold
+#   FRESH_NG_WAIT_SECONDS (240) all 3 nodes Ready, and pods settle after each node-group step   FRESH_NG_HOLD_SECONDS (40) OnDelete hold
 #   FRESH_NG_DIAG_SECONDS (30) limit for each failure-diagnostic call (events, crictl, ps, kubelet log, docker stats)
 #   FRESH_KEEP=1    keep the clusters for debugging (delete later: kind delete clusters --all … see the log)
 #   RESULTS_DIR     ci-results – report: $RESULTS_DIR/junit-fresh-install.xml
@@ -779,11 +780,18 @@ ng_run() {      # ng_run <k8s minor>
     > "$WORK/kind-ng.yaml"
   CLUSTERS+=("$N")
   out=$("$KIND" create cluster --name "$N" --image "$IMG" --config "$WORK/kind-ng.yaml" --kubeconfig "$KC" --wait 300s 2>&1); rc=$?
-  got=$(tool kubectl get nodes -L node-type --no-headers 2>/dev/null | awk -v v="v$want" -v p="$N-" '$2 == "Ready" && $5 == v { sub(p, "", $1); print $1 "=" $6 }' | sort -t= -k1,1 | paste -sd' ')
+  # kind --wait only waits for the control-plane: the workers join later and stay NotReady until their pod network
+  # is up (Jenkins #48: workers NotReady 34 s after joining). So wait for all 3 nodes, at most NG_WAIT seconds.
+  local deadline=$((SECONDS + NG_WAIT))
+  while :; do
+    got=$(tool kubectl get nodes -L node-type --no-headers 2>/dev/null | awk -v v="v$want" -v p="$N-" '$2 == "Ready" && $5 == v { sub(p, "", $1); print $1 "=" $6 }' | sort -t= -k1,1 | paste -sd' ')
+    [ "$rc" != 0 ] || [ "$got" = "$NG_NODES" ] || [ "$SECONDS" -ge "$deadline" ] && break
+    sleep "$POLL"
+  done
   if [ "$rc" != 0 ]; then
     fail "$C" "$G0" "kind create cluster failed (exit $rc) – agent problem, not the chart" "$(printf '%s' "$out" | tail -15)"
   elif [ "$got" != "$NG_NODES" ]; then
-    fail "$C" "$G0" "want 3 Ready nodes with Kubernetes v$want: control-plane (no node-type), worker (medium), worker2 (xlarge); got '${got:-none}'" "$(tool kubectl get nodes -L node-type 2>&1 | tail -5)"
+    fail "$C" "$G0" "want 3 Ready nodes with Kubernetes v$want within $NG_WAIT s: control-plane (no node-type), worker (medium), worker2 (xlarge); got '${got:-none}'" "$(tool kubectl get nodes -L node-type 2>&1 | tail -5)"
   else
     pass "$C" "$G0"
   fi
