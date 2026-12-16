@@ -237,6 +237,26 @@ brk "fake values: no tags/proxy set for osquery" "fake values" \
     ' --set configmap.data.tags=${TAGS_FAKE//,/\\,} --set configmap.data.local_proxy=$PROXY_FAKE" ;;' '" ;;'
 
 # ---- step 15 piece 2: node groups + update strategy
+brk "control experiment never runs after a failed relabel" "relabel step fails -> control experiment" \
+    'else bad+=$'\''\n'\''"$(ng_control)"; fail' 'else fail'
+brk "control experiment also runs when the relabel passes" "relabel passes, or is skipped" \
+    'then pass "$C" "$G4"; NGD[move]=1;' 'then ng_control >/dev/null; pass "$C" "$G4"; NGD[move]=1;'
+brk "control pod removed at once, not FRESH_NG_CTL_AGE_SECONDS after ready" "relabel step fails -> control experiment" \
+    't0=$SECONDS; sleep "$NG_CTL_AGE"' 't0=$SECONDS'
+brk "control pod without hostPID (not the osquery pod's setup)" "relabel step fails -> control experiment" \
+    ''\''      hostPID: true'\'' ' ''\''      hostPID: false'\'' '
+brk "unreadable control pod counted as removed" "control experiment cannot run" \
+    '|| { echo "ERR $(tail -1 <<<"$out")"; return; }' '|| return'
+brk "control pod that is still there reported as removed" "control pod is not removed either" \
+    '  if [ -z "$st" ]; then
+    echo "  RESULT: removed' '  if true; then
+    echo "  RESULT: removed'
+brk "control removal not waited for" "control pod goes away a few reads" \
+    'while st=$(ng_ctl_pod); [ -n "$st" ] && [ "$SECONDS" -lt "$deadline" ]; do sleep "$POLL"; done' 'st=$(ng_ctl_pod)'
+brk "control removal wait has no time limit" "control pod is not removed either" \
+    'while st=$(ng_ctl_pod); [ -n "$st" ] && [ "$SECONDS" -lt "$deadline" ]; do' 'while st=$(ng_ctl_pod); [ -n "$st" ]; do'
+brk "control pod not waited for to be ready" "control experiment cannot run" \
+    'until st=$(ng_ctl_pod); [[ "$st" == *"|Running|true|" ]]; do' 'until st=$(ng_ctl_pod); true; do'
 brk "diag: pods' start/delete times not shown" "pod sandbox cannot be stopped" \
     '  tool kubectl -n "$ns" get pods -o custom-columns=' '  : tool kubectl -n "$ns" get pods -o custom-columns='
 brk "diag: pod sandboxes (crictl pods) not shown" "pod sandbox cannot be stopped" \

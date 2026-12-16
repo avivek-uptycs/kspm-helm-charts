@@ -67,6 +67,11 @@
 #   ng-sandbox-stuck   failure diagnostics as in Jenkins #50/#52: the pod sandbox cannot be stopped (containerd
 #                      StopPodSandbox deadline exceeded), the pause process left in the pod's cgroup in state D
 #   ng-bad-uid         worker2's pod uid as shown with ng-pod-state (e.g. shell characters: must never reach a node's sh)
+#   control experiment (after a failed relabel; state c/<cluster>/ctl-ds, ctl-pod = phase|ready|deletionTimestamp):
+#   ng-ctl-stuck       the control pod is not removed either (stays Running with a deletionTimestamp, FailedKillPod)
+#   ng-ctl-apply-fail  kubectl apply of the control DaemonSet fails      ng-ctl-notready  the control pod never gets ready
+#   ng-ctl-unreadable  reading the control pod fails once it is being removed
+#   ng-ctl-gone-after  the control pod is still there (being deleted) for this many reads after its label is removed
 #   ng-cgroup          what "stat -fc %T /sys/fs/cgroup" prints on a node (default cgroup2fs)
 #   ng-workers-ready-after  the workers are NotReady for this many "get nodes" calls (kind --wait only waits for
 #                      the control-plane; workers join later)   ng-workers-notready  the workers never turn Ready
@@ -395,6 +400,13 @@ tool)
         v=$(cat "$D/node-version" 2>/dev/null || cat "$C/version")
         echo "$(basename "$C")-control-plane   $st   control-plane   1m   $v" ;;
       "get pods")
+        if [ "$ns" = helm-e2-control ]; then
+          [ -f "$C/ctl-pod" ] && [ -f "$D/ng-ctl-unreadable" ] && [[ "$(cat "$C/ctl-pod")" == *Z ]] && { echo "Unable to connect to the server: EOF" >&2; exit 1; }
+          if [ -f "$C/ctl-left" ]; then   # being deleted for a few more reads
+            k=$(( $(cat "$C/ctl-left") - 1 )); echo "$k" > "$C/ctl-left"; [ "$k" -lt 0 ] && rm -f "$C/ctl-pod" "$C/ctl-left"
+          fi
+          [ -f "$C/ctl-pod" ] && echo "control-x7k2p|$(cat "$C/ctl-pod")"; exit 0
+        fi
         if [ -d "$C/pods" ]; then
           if [[ " $* " == *" --watch "* ]]; then
             rm -f "$D/watch-stop"; for _ in $(seq 1 600); do [ -f "$D/watch-stop" ] && break; sleep 0.05; done
@@ -433,6 +445,11 @@ tool)
         elif [ -f "$D/pods-$rel" ]; then cat "$D/pods-$rel"
         else echo "$rel-x   1/1   Running   0   1m"; fi ;;
       "get events") echo "LAST SEEN  TYPE  REASON  OBJECT  MESSAGE"
+        if [ "$ns" = helm-e2-control ]; then
+          echo "2m  Normal  Killing  pod/control-x7k2p  Stopping container pause"
+          [ -f "$D/ng-ctl-stuck" ] && echo '1m  Warning  FailedKillPod  pod/control-x7k2p  error killing pod: failed to "KillPodSandbox" with KillPodSandboxError: "rpc error: code = DeadlineExceeded"'
+          exit 0
+        fi
         [ -f "$D/ng-proc-stuck" ] && echo "1m  Warning  FailedKillPod  pod/uptycs-osquery-medium-x  error killing pod: context deadline exceeded"
         echo "2m  Normal  Killing  pod/uptycs-osquery-medium-x  Stopping container uptycs-osquery"; exit 0 ;;
       "describe pods") printf 'Name: x\nEvents:\n  Warning  BackOff  fake back-off restarting failed container\n' ;;
@@ -457,7 +474,12 @@ tool)
         [ -f "$D/no-swdir" ] || printf /opt/uptycs/osquery ;;
       "label node")
         n=${3#"$(basename "$C")-"}; [ -f "$C/nodes/$n" ] || { echo "Error from server (NotFound): nodes \"$3\" not found" >&2; exit 1; }
-        case $4 in node-type-) : > "$C/nodes/$n" ;; node-type=*) echo "${4#node-type=}" > "$C/nodes/$n" ;; esac
+        case $4 in node-type-) : > "$C/nodes/$n" ;; node-type=*) echo "${4#node-type=}" > "$C/nodes/$n" ;;
+          helm-e2-control=on) [ -f "$C/ctl-ds" ] && { [ -f "$D/ng-ctl-notready" ] && echo "Pending||" > "$C/ctl-pod" || echo "Running|true|" > "$C/ctl-pod"; } ;;
+          helm-e2-control-) if [ -f "$D/ng-ctl-stuck" ] || [ -f "$D/ng-ctl-unreadable" ]; then echo "Running|false|2026-12-16T08:56:10Z" > "$C/ctl-pod"
+            elif [ -f "$D/ng-ctl-gone-after" ]; then echo "Running|false|2026-12-16T08:56:10Z" > "$C/ctl-pod"; cp "$D/ng-ctl-gone-after" "$C/ctl-left"
+            else rm -f "$C/ctl-pod"; fi ;;
+        esac
         ng_reconcile label; echo "node/$3 labeled" ;;
       "delete pod/"*) [ -f "$C/pods/${2#pod/}" ] || exit 1; ng_stop "${2#pod/}"; ng_reconcile delete ;;
       "get deploy") printf kubequery-sa ;;
@@ -491,6 +513,13 @@ tool)
             [ -f "$D/ct-apply-fail" ] && { echo "error: fake apply failure" >&2; exit 1; }
             [ -f "$C/crd/$GK" ] || { echo "error: resource mapping not found for kind \"ConstraintTemplate\"" >&2; exit 1; }
             mkdir -p "$C/ct"; touch "$C/ct/helm-e4-demo"; echo "constrainttemplate.templates.gatekeeper.sh/helm-e4-demo created" ;;
+          *ctl.yaml)
+            [ -f "$D/ng-ctl-apply-fail" ] && { echo "error: fake apply failure (control)" >&2; exit 1; }
+            for w in "hostPID: true" "hostNetwork: true" "terminationGracePeriodSeconds: 30" 'nodeSelector: {helm-e2-control: "on"}' \
+                'image: "registry.k8s.io/pause:3.10", imagePullPolicy: IfNotPresent' "name: helm-e2-control"; do
+              grep -qF "$w" "$3" || { echo "fake apply: control manifest lacks '$w'" >&2; exit 1; }
+            done
+            : > "$C/ctl-ds"; echo "daemonset.apps/control created" ;;
           *gk-crd.yaml) grep -q "kind: CustomResourceDefinition" "$3" || { echo "error: no objects passed to apply" >&2; exit 1; }
             : > "$C/crd/$GK"; echo "customresourcedefinition.apiextensions.k8s.io/$GK created" ;;
           *) echo "fake kubectl apply: unknown file $3" >&2; exit 9 ;;

@@ -29,7 +29,7 @@ new_world() {
   for who in kind docker tool; do printf '#!/usr/bin/env bash\nexec "%s" %s "$@"\n' "$FAKE" "$who" > "$W/bin/$who"; chmod +x "$W/bin/$who"; done
   export STUB=$W KIND="$W/bin/kind" DOCKER="$W/bin/docker" FRESH_TOOL_RUNNER="$W/bin/tool"
   export RESULTS_DIR="$W/res" FRESH_WORK="$W/work" KIND_CACHE_DIR="$W/cache" RUN_ID=t1
-  export FRESH_WAIT_SECONDS=3 FRESH_SETTLE_SECONDS=0 FRESH_NS_WAIT_SECONDS=2 FRESH_POLL_SECONDS=0.1 FRESH_NG_WAIT_SECONDS=1 FRESH_NG_HOLD_SECONDS=0
+  export FRESH_WAIT_SECONDS=3 FRESH_SETTLE_SECONDS=0 FRESH_NS_WAIT_SECONDS=2 FRESH_POLL_SECONDS=0.1 FRESH_NG_WAIT_SECONDS=1 FRESH_NG_HOLD_SECONDS=0 FRESH_NG_CTL_AGE_SECONDS=0 FRESH_NG_CTL_WAIT_SECONDS=1
   unset FRESH_K8S FRESH_HELM FRESH_KEEP FRESH_NODEGROUPS BUILD_NUMBER KIND_URL KIND_SHA256 FRESH_OSQUERY_IMAGE FRESH_KUBEQUERY_IMAGE
 }
 frun()  { (cd "${RUN_DIR:-$REPO}" && "$RUN" "$@") > "$W/out" 2>&1; RC=$?; OUT=$(cat "$W/out"); }
@@ -859,6 +859,62 @@ test_ng_relabel() {
   ng_rest_skip 5 "earlier node-group check failed"; want_no_call "label node helm-e2-t1-130-ng-worker node-type-"
 }
 t "[nodegroups] a relabelled node keeps its old group's pod -> FAILS at the first relabel, later steps skipped" "$NGR" test_ng_relabel
+
+CTL_ON="tool kubectl label node helm-e2-t1-130-ng-worker2 helm-e2-control=on --overwrite"
+CTL_OFF="tool kubectl label node helm-e2-t1-130-ng-worker2 helm-e2-control-"
+test_ng_ctl_removed() {
+  touch "$W/ng-relabel-stuck"; FRESH_NG_CTL_AGE_SECONDS=2 FRESH_HELM=4 frun; want_rc 1
+  want_case $CN "$G4" fail
+  want_msg $CN "$G4" "control experiment – a plain pod with the same hostPID, hostNetwork and 30 s grace period (image pause, no osquery) on worker2"
+  want_msg $CN "$G4" "RESULT: removed"; want_msg $CN "$G4" "the bare runtime stops such a pod fine: the sandbox hang needs the osquery pod"
+  grep -qE "it had been ready [23] s\)" <<<"$(case_msg $CN "$G4")" || fail_if "the control pod must be removed FRESH_NG_CTL_AGE_SECONDS (2) after it was ready, as the osquery pod was"
+  want_call "tool kubectl apply -f $W/work/ctl.yaml"; want_call "$CTL_ON"; want_call "$CTL_OFF"
+  # order: the failed relabel, then the control placed, then removed
+  local l1 l2 l3 l4
+  l1=$(calls | grep -nF "node-type=large" | head -1 | cut -d: -f1); l2=$(calls | grep -nF "apply -f $W/work/ctl.yaml" | cut -d: -f1)
+  l3=$(calls | grep -nF "$CTL_ON" | cut -d: -f1); l4=$(calls | grep -nF "$CTL_OFF" | cut -d: -f1)
+  [ -n "$l1" ] && [ -n "$l4" ] && [ "$l1" -lt "$l2" ] && [ "$l2" -lt "$l3" ] && [ "$l3" -lt "$l4" ] \
+    || fail_if "order must be: relabel worker ($l1) < apply control ($l2) < label worker2 on ($l3) < label off ($l4)"
+  ng_rest_skip 5 "earlier node-group check failed"
+}
+t "[nodegroups] relabel step fails -> control experiment: a plain hostPID/hostNetwork pause pod is placed on worker2, removed FRESH_NG_CTL_AGE_SECONDS after ready, gone -> 'the hang needs the osquery pod'" "$NGR" test_ng_ctl_removed
+
+test_ng_ctl_stuck() {
+  touch "$W/ng-relabel-stuck" "$W/ng-ctl-stuck"; FRESH_HELM=4 frun; want_rc 1
+  want_case $CN "$G4" fail
+  want_msg $CN "$G4" "RESULT: NOT removed within 1 s (still: control-x7k2p|Running|false|2026-12-16T08:56:10Z)"
+  want_msg $CN "$G4" "the sandbox hang happens WITHOUT osquery: the agent's runtime"; want_msg $CN "$G4" "FailedKillPod  pod/control-x7k2p"
+  grep -qF "RESULT: removed" <<<"$(case_msg $CN "$G4")" && fail_if "a control pod that is still there must not be reported as removed"
+  ng_rest_skip 5 "earlier node-group check failed"
+}
+t "[nodegroups] control pod is not removed either -> 'NOT removed … the hang happens WITHOUT osquery: the agent's runtime', its FailedKillPod event shown" "$NGR" test_ng_ctl_stuck
+
+test_ng_ctl_slow() {
+  touch "$W/ng-relabel-stuck"; echo 3 > "$W/ng-ctl-gone-after"; FRESH_NG_CTL_WAIT_SECONDS=5 FRESH_HELM=4 frun; want_rc 1
+  want_msg $CN "$G4" "RESULT: removed"; grep -qF "NOT removed" <<<"$(case_msg $CN "$G4")" && fail_if "a pod that goes away a few reads later is removed, not 'NOT removed'"
+  local n; n=$(calls | grep -c "^tool kubectl -n helm-e2-control get pods")
+  [ "$n" -ge 5 ] || fail_if "must keep reading the control pod until it is gone (ready read + 3 while deleting + gone = 5+), got $n"
+}
+t "[nodegroups] control pod goes away a few reads after its label is removed -> waited for, 'RESULT: removed'" "$NGR" test_ng_ctl_slow
+
+test_ng_ctl_cannot_run() {
+  touch "$W/ng-relabel-stuck" "$W/ng-ctl-apply-fail"; FRESH_HELM=4 frun; want_rc 1
+  want_msg $CN "$G4" "could not run: kubectl apply failed: error: fake apply failure (control)"; want_no_call "$CTL_ON"
+  grep -qF "RESULT:" <<<"$(case_msg $CN "$G4")" && fail_if "no RESULT when the control experiment could not run"
+  new_world; touch "$W/ng-relabel-stuck" "$W/ng-ctl-notready"; FRESH_HELM=4 frun; want_rc 1
+  want_msg $CN "$G4" "could not run: the control pod was not Running + ready within 1 s (control-x7k2p|Pending||)"; want_no_call "$CTL_OFF"
+  grep -qF "RESULT:" <<<"$(case_msg $CN "$G4")" && fail_if "no RESULT when the control pod never got ready"
+  new_world; touch "$W/ng-relabel-stuck" "$W/ng-ctl-unreadable"; FRESH_HELM=4 frun; want_rc 1
+  want_msg $CN "$G4" "could not tell: the control pod could not be read (Unable to connect to the server: EOF)"
+  grep -qF "RESULT: removed" <<<"$(case_msg $CN "$G4")" && fail_if "an unreadable pod list must not count as 'removed'"
+}
+t "[nodegroups] control experiment cannot run (apply fails / pod never ready / pods unreadable) -> said so, no RESULT, never a false 'removed'" "$NGR" test_ng_ctl_cannot_run
+
+test_ng_ctl_only_on_relabel_fail() {
+  FRESH_HELM=4 frun; want_rc 0; want_no_call "ctl.yaml"; want_no_call "helm-e2-control"
+  new_world; touch "$W/ng-wrong-ds"; FRESH_HELM=4 frun; want_rc 1; want_case $CN "$G4" skip; want_no_call "ctl.yaml"
+}
+t "[nodegroups] relabel passes, or is skipped -> no control experiment (it only explains a failed relabel)" "$NGR" test_ng_ctl_only_on_relabel_fail
 
 test_ng_rolling() {
   touch "$W/ng-rolling-keeps"; FRESH_HELM=4 frun; want_rc 1

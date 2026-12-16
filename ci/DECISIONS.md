@@ -814,3 +814,18 @@ Built in `fresh-install.sh` (`ng_run`): per Kubernetes version ONE more cluster,
   "(no pod uid known)"), and the kind nodes' cgroup version. Fake pod uids are now uuid-shaped. Tests 124 -> 126,
   breaks 153 -> 161. Next: rerun Jenkins, read what containerd waits for, then decide (agent limitation -> record +
   ask for a cgroup v2 agent; image start script -> ticket).
+- **Jenkins #53 (f77a425): the new diagnostics narrow it down.** Medium pod started 08:54:53, worker relabelled
+  08:55:18 (pod killed 25 s after start); containerd stopped the osquery container cleanly in 10 s (08:55:19-29,
+  inside the 30 s grace), then `StopPodSandbox` hung 2 min (08:55:29 -> 08:57:29 deadline exceeded) and again on
+  retry. Left in the pod's cgroup: only `/pause`, state S in sys_pause (idle, not stuck). Kind nodes on the agent:
+  cgroup v1 (`tmpfs`) – confirmed. osquery is ruled out as the process that hangs; what hangs is containerd tearing
+  down an empty hostPID + hostNetwork sandbox. Open question: who owns it – the agent's runtime (kind/containerd on
+  cgroup v1) or our pod setup with the osquery image. Decision (user, option 1 of 3): a **control experiment**, run
+  only when the relabel step fails, its result appended to that failure (a finding, not a check of its own, so the
+  case counts stay): a plain DaemonSet with the same hostPID, hostNetwork, 30 s grace, image
+  registry.k8s.io/pause:3.10 (the kind node's own sandbox image – no download), placed on worker2 by a node label,
+  removed FRESH_NG_CTL_AGE_SECONDS (20) after ready by taking the label away, waited for up to
+  FRESH_NG_CTL_WAIT_SECONDS (150; containerd gives up at 120). Gone -> the hang needs the osquery pod; still there ->
+  the agent's runtime, not the chart or image; apply fails / never ready / unreadable -> said so, never a false
+  "removed". The real manifest was run on a laptop kind node: started offline, removed 1 s after the label went
+  (cgroup v2). The relabel check stays red until this is decided. Tests 126 -> 131, breaks 161 -> 170.
