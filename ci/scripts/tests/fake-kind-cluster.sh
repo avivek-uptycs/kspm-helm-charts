@@ -64,6 +64,10 @@
 #   ng-proc-stuck      failure diagnostics: osqueryd in state D, its container still Running, a FailedKillPod event
 #   ng-diag-broken     the failure diagnostics' docker calls (stats, exec crictl/ps/journalctl/sh) fail
 #   ng-diag-hang       crictl on a node answers only after 3 s (the tests set the diagnostics' limit to 1 s)
+#   ng-sandbox-stuck   failure diagnostics as in Jenkins #50/#52: the pod sandbox cannot be stopped (containerd
+#                      StopPodSandbox deadline exceeded), the pause process left in the pod's cgroup in state D
+#   ng-bad-uid         worker2's pod uid as shown with ng-pod-state (e.g. shell characters: must never reach a node's sh)
+#   ng-cgroup          what "stat -fc %T /sys/fs/cgroup" prints on a node (default cgroup2fs)
 #   ng-workers-ready-after  the workers are NotReady for this many "get nodes" calls (kind --wait only waits for
 #                      the control-plane; workers join later)   ng-workers-notready  the workers never turn Ready
 #   ng-rolling-keeps   RollingUpdate replaces nothing             ng-ondelete-replaces  OnDelete replaces like RollingUpdate
@@ -118,7 +122,7 @@ ng_start() {  # ng_start <node> <ds>: a new pod
   local n=$1 ds=$2 u p res tags E
   u=$(( $(cat "$C/uid" 2>/dev/null || echo 0) + 1 )); echo "$u" > "$C/uid"; p="$ds-p$u"
   case $ds in *-medium) res="500m|500Mi"; [ -f "$D/ng-res-wrong" ] && res="900m|900Mi" ;; *-large) res="900m|900Mi" ;; *) res="1|1Gi" ;; esac
-  echo "$n|$ds|uid-$u|$(sed -n 's/^rev=//p' "$C/ngcfg")|Running||true|$res" > "$C/pods/$p"
+  echo "$n|$ds|$(printf "00000000-0000-4000-8000-%012d" "$u")|$(sed -n 's/^rev=//p' "$C/ngcfg")|Running||true|$res" > "$C/pods/$p"
   ng_ev ADDED "$p" "$n" Pending ""; ng_ev MODIFIED "$p" "$n" Running ""
   tags=$(sed -n 's/^tags=//p' "$C/ngcfg"); { [ "$ds" = uptycs-osquery-large ] && [ ! -f "$D/ng-tags-shared" ]; } && tags=team/large-nodes
   E=$C/nodefs-$n/opt/uptycs/osquery/etc; [ "$n" = control-plane ] && E=$C/nodefs/opt/uptycs/osquery/etc; mkdir -p "$E"; tr ',' '\n' <<<"$tags" | sed 's#/#=#' > "$E/uptycs_tags"
@@ -208,7 +212,7 @@ kind)
 # ---------------------------------------------------------------- docker ---
 docker)
   if [ -f "$D/ng-diag-broken" ]; then   # the failure diagnostics' own calls fail
-    case "$1 ${3:-} ${4:-}" in "stats "*|"exec crictl ps"|"exec sh -c"|"exec journalctl -u") echo "Error response from daemon: container is not running" >&2; exit 1 ;; esac
+    case "$1 ${3:-} ${4:-}" in "stats "*|"exec crictl ps"|"exec crictl pods"|"exec sh -c"|"exec journalctl -u"|"exec stat -fc") echo "Error response from daemon: container is not running" >&2; exit 1 ;; esac
     [ "$1 ${3:-} ${5:-}" = "exec ps pid,stat,etime,wchan:24,args" ] && { echo "Error response from daemon: container is not running" >&2; exit 1; }
   fi
   case $1 in
@@ -235,6 +239,11 @@ docker)
       shift 2
       case $1 in
         journalctl)
+          if [ "$2 ${3:-}" = "-u containerd" ]; then   # containerd's log (failure diagnostics)
+            echo 'containerd: level=info msg="StopPodSandbox for p1"'
+            [ -f "$D/ng-sandbox-stuck" ] && echo 'containerd: level=error msg="StopPodSandbox for \"p1\" failed" error="failed to stop sandbox container p1 in SANDBOX_READY state: context deadline exceeded"'
+            exit 0
+          fi
           if [ "$2" = -u ]; then   # the kubelet's log (failure diagnostics)
             echo "kubelet: I1215 SyncLoop (probe) pod=uptycs/uptycs-osquery-medium-x"
             [ -f "$D/ng-proc-stuck" ] && echo 'kubelet: E1215 "KillContainer from runtime service failed" err="rpc error: code = DeadlineExceeded" containerName="uptycs-osquery"'
@@ -246,9 +255,17 @@ docker)
         test) [ -s "$C/$NF$3" ] ;;
         rm) rm -rf "${C:?}/$NF$3" ;;
         crictl) [ -f "$D/ng-diag-hang" ] && sleep 3
+                if [ "$2" = pods ]; then
+                  printf 'POD ID  CREATED  STATE  NAME  NAMESPACE  ATTEMPT\np1  5m  %s  uptycs-osquery-medium-x  uptycs  0\n' \
+                    "$([ -f "$D/ng-sandbox-stuck" ] && echo Ready || echo NotReady)"; exit 0
+                fi
                 printf 'CONTAINER  IMAGE  CREATED  STATE  NAME  ATTEMPT  POD ID  POD\nabc123  x  5m  %s  uptycs-osquery  0  p1  uptycs-osquery-medium-x\n' \
                   "$([ -f "$D/ng-proc-stuck" ] && echo Running || echo Exited)" ;;
         sh)   # only what the command asks for
+          if [[ "$3" == *"cgroup.procs"* ]]; then   # processes in the stuck pods' cgroups: the pause process when stuck
+            [ -f "$D/ng-sandbox-stuck" ] && echo "812 D (disk sleep) cgroup_freeze /pause"
+            exit 0
+          fi
           [[ "$3" == *"cat /proc/loadavg"* ]] && echo "0.42 0.30 0.20 1/300 99"
           [[ "$3" == *'grep -E "^(MemTotal|MemAvailable|SwapFree):" /proc/meminfo'* ]] && printf 'MemTotal: 8000000 kB\nMemAvailable: 5000000 kB\nSwapFree: 0 kB\n'
           exit 0 ;;
@@ -262,6 +279,7 @@ docker)
           E=/opt/uptycs/osquery/etc; certs="--tls_server_certs=$E/ca.crt "; [ -f "$D/osqueryd-no-certs" ] && certs=""
           echo "/opt/uptycs/osquery/bin/osqueryd --flagfile=$E/osquery.flags --software_update=false ${certs}--enroll_secret_path=$E/uptycs.secret"
           echo "/opt/uptycs/osquery/bin/osqueryd" ;;
+        stat) cat "$D/ng-cgroup" 2>/dev/null || echo cgroup2fs ;;
         ctr) [ -f "$D/ctr-tag-fail" ] && { echo "ctr: image \"$7\": not found" >&2; exit 1; }; echo "$8" ;;
         *) echo "fake docker exec: unknown: $*" >&2; exit 9 ;;
       esac ;;
@@ -388,9 +406,14 @@ tool)
             for p in "$C"/pods/*; do
               [ -f "$p" ] || continue
               if [ -f "$D/ng-pod-state" ] && grep -q '^worker2|' "$p"; then
-                IFS='|' read -r a b c d _ _ _ h i < "$p"; echo "$(basename "$C")-$a|$b|$c|$d|$(cat "$D/ng-pod-state")|$h|$i"
+                IFS='|' read -r a b c d _ _ _ h i < "$p"; [ -f "$D/ng-bad-uid" ] && c=$(cat "$D/ng-bad-uid")
+                echo "$(basename "$C")-$a|$b|$c|$d|$(cat "$D/ng-pod-state")|$h|$i"
               else sed "s#^#$(basename "$C")-#" "$p"; fi
             done; exit 0
+          fi
+          if [[ " $* " == *custom-columns=POD* ]]; then   # failure diagnostics: start and delete times
+            echo "POD   NODE   STARTED   DELETING"
+            for p in "$C"/pods/*; do [ -f "$p" ] || continue; IFS='|' read -r a _ _ _ _ f _ < "$p"; echo "$(basename "$p")   $(basename "$C")-$a   2026-12-16T06:43:50Z   ${f:-<none>}"; done; exit 0
           fi
           # -o name: reverse name order, so "the first pod" is not by chance the one a check wants
           if [[ " $* " == *" -o name "* ]]; then for p in $(ls -r "$C/pods"); do echo "pod/$p"; done; exit 0; fi

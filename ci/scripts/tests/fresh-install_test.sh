@@ -770,6 +770,8 @@ test_ng_diag_healthy() {
   echo "Running|2026-12-15T13:12:32Z|false" > "$W/ng-pod-state"; FRESH_HELM=4 frun; want_rc 1
   want_msg $CN "$G2" "   4242 Sl        05:00 futex_wait_queue"; want_msg $CN "$G2" "5m  Exited  uptycs-osquery"
   grep -qF "KillContainer" <<<"$(case_msg $CN "$G2")" && fail_if "no kubelet error line expected when nothing is stuck"
+  want_msg $CN "$G2" "(no process left in the pod cgroups)"; want_msg $CN "$G2" "p1  5m  NotReady"; want_msg $CN "$G2" "cgroup2fs"
+  grep -qF 'StopPodSandbox for \"p1\" failed' <<<"$(case_msg $CN "$G2")" && fail_if "no containerd error line expected when nothing is stuck"
 }
 t "[nodegroups] pods do not settle, nothing stuck -> diagnostics show the processes as they are (no false D, no false kubelet error)" "$NGR" test_ng_diag_healthy
 
@@ -788,7 +790,7 @@ test_ng_diag_broken() {
   want_case $CN "$G2" fail; want_msg $CN "$G2" "worker2|uptycs-osquery-large|"; want_msg $CN "$G2" "Error response from daemon: container is not running"
   want_case $CN "$G3" skip; want_case $CN "$G8" pass
   local n; n=$(grep -c "Error response from daemon: container is not running" <<<"$(case_msg $CN "$G2")")
-  [ "$n" = 5 ] || fail_if "each of the 5 failing diagnostics must show its error (crictl, ps, kubelet, stats, host), seen $n"
+  [ "$n" = 9 ] || fail_if "each of the 9 failing diagnostics must show its error (crictl ps, ps, kubelet, crictl pods, containerd, cgroup processes, stats, host, cgroup version), seen $n"
 }
 t "[nodegroups] the diagnostics themselves fail (node gone) -> the error is shown, the check still FAILS with the pod list, the run goes on" "$NGR" test_ng_diag_broken
 
@@ -800,6 +802,36 @@ test_ng_diag_hang() {
   grep -qF "abc123" <<<"$(case_msg $CN "$G2")" && fail_if "crictl's late answer must not be shown (it was stopped at the limit)"
 }
 t "[nodegroups] a diagnostic hangs -> stopped at FRESH_NG_DIAG_SECONDS, '(no answer within …)' shown, the other diagnostics still run" "$NGR" test_ng_diag_hang
+
+test_ng_diag_sandbox() {
+  echo "Running|2026-12-16T06:44:28Z|false" > "$W/ng-pod-state"; touch "$W/ng-sandbox-stuck"; echo tmpfs > "$W/ng-cgroup"
+  FRESH_HELM=4 frun; want_rc 1; want_case $CN "$G2" fail
+  local m msg uid; msg=$(case_msg $CN "$G2")
+  for m in "-- pods: start and delete times (how long a pod ran before it was killed):" "2026-12-16T06:43:50Z" "2026-12-16T06:44:28Z" \
+      "-- node worker2: pod sandboxes (crictl pods;" "p1  5m  Ready" \
+      "-- node worker2: containerd (last stop/kill/error lines):" 'StopPodSandbox for \"p1\" failed' "context deadline exceeded" \
+      "-- node worker2: processes still in the stuck pods' cgroups (pid, state, kernel wait, command):" "812 D (disk sleep) cgroup_freeze /pause" \
+      "-- kind node cgroup version (cgroup2fs = v2, tmpfs = v1):" "tmpfs"; do want_msg $CN "$G2" "$m"; done
+  want_call "tool kubectl -n uptycs get pods -o custom-columns=POD:.metadata.name,NODE:.spec.nodeName,STARTED:.status.startTime,DELETING:.metadata.deletionTimestamp"
+  want_call "docker exec helm-e2-t1-130-ng-worker2 crictl pods --namespace uptycs"
+  want_call "docker exec helm-e2-t1-130-ng-worker2 journalctl -u containerd --no-pager -n 400"
+  want_call "docker exec helm-e2-t1-130-ng-control-plane stat -fc %T /sys/fs/cgroup"
+  # the cgroup search names exactly the stuck pod's uid, in both spellings (cgroupfs: dashes, systemd: underscores)
+  uid=$(sed -n 's/^worker2|uptycs-osquery-large|\([^|]*\)|.*/\1/p' <<<"$msg" | head -1)
+  [ -n "$uid" ] || fail_if "worker2's pod uid not found in the pod list"
+  want_call "docker exec helm-e2-t1-130-ng-worker2 sh -c find /sys/fs/cgroup \\(  -path '*pod$uid*' -o -path '*pod${uid//-/_}*' \\) -name cgroup.procs"
+  [ "$(calls | grep -c "cgroup.procs")" = 1 ] || fail_if "only the one unsettled pod's cgroups are searched, got $(calls | grep -c cgroup.procs) searches"
+  want_no_call "docker exec helm-e2-t1-130-ng-worker crictl pods"; want_no_call "docker exec helm-e2-t1-130-ng-worker journalctl -u containerd"
+}
+t "[nodegroups] pod sandbox cannot be stopped (Jenkins #50/#52) -> failure shows pod start/delete times, sandboxes, containerd errors, processes left in the pod cgroup (state D), cgroup version" "$NGR" test_ng_diag_sandbox
+
+test_ng_diag_bad_uid() {
+  echo "Running|2026-12-16T06:44:28Z|false" > "$W/ng-pod-state"; echo "x';touch /hacked;'" > "$W/ng-bad-uid"
+  FRESH_HELM=4 frun; want_rc 1; want_case $CN "$G2" fail
+  want_msg $CN "$G2" "(no pod uid known)"; want_no_call "cgroup.procs"; want_no_call "hacked"
+  want_msg $CN "$G2" "-- node worker2: containerd (last stop/kill/error lines):"   # the other diagnostics still run
+}
+t "[nodegroups] a pod uid that is not a uuid (shell characters) -> never put into the node's shell command, '(no pod uid known)', other diagnostics still run" "$NGR" test_ng_diag_bad_uid
 
 test_ng_deleted_running() {
   touch "$W/ng-deleted-running"; FRESH_HELM=4 frun; want_rc 0; want_case $CN "$G8" pass
@@ -822,6 +854,8 @@ t "[nodegroups] group large's node gets the shared tags -> tags FAIL, the other 
 test_ng_relabel() {
   touch "$W/ng-relabel-stuck"; FRESH_HELM=4 frun; want_rc 1
   want_case $CN "$G4" fail; want_msg $CN "$G4" "worker labelled node-type=large: want its pod from uptycs-osquery-large"
+  grep -qE "within 1 s \(labelled at [0-2][0-9]:[0-5][0-9]:[0-5][0-9] UTC\)" <<<"$(case_msg $CN "$G4")" \
+    || fail_if "the failure must say when the node was relabelled (HH:MM:SS UTC), to compare with the pods' start times"
   ng_rest_skip 5 "earlier node-group check failed"; want_no_call "label node helm-e2-t1-130-ng-worker node-type-"
 }
 t "[nodegroups] a relabelled node keeps its old group's pod -> FAILS at the first relabel, later steps skipped" "$NGR" test_ng_relabel

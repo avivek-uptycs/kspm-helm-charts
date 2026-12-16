@@ -796,3 +796,21 @@ Built in `fresh-install.sh` (`ng_run`): per Kubernetes version ONE more cluster,
   (bash SECONDS counts whole seconds, so on a busy machine the limit can end after one check) – it now uses 3 s.
   The tests need yq: run them in the tool image (on the laptop host they all fail with
   "yq: command not found" – that was the "pre-existing" node-group test failure noted on 2026-12-15).
+- **Jenkins #50 (d583699, push had not reached the fork) and #52 (9a7e3ac): the 3-node check passes (#52 with the
+  wait), the relabel step fails exactly as in #46 – 3 of 3 runs, reproducible.** The #46 diagnostics answer most of
+  it: the old medium pod's container is `Exited`, no osquery process is left (not STAT D), the nodes use 2-37 % CPU and
+  ~200-600 MiB, the host has 27 GB free – the agent is not starved. What hangs is containerd: `StopPodSandbox ...
+  DeadlineExceeded` / `FailedKillPod ... KillPodSandboxError`, so the pod stays `Running` with a deletionTimestamp and
+  the new large pod stays Pending (podAntiAffinity – no overlap, as designed). Two differences to the laptop (passes):
+  the agent's kind nodes use **cgroup v1** (kubelet log `/sys/fs/cgroup/devices/...`; laptop cgroup v2), and the
+  medium pod was killed **11-16 s after it started** (in the normal clusters, pods that ran for minutes are removed fine
+  on the same agent). #52 also shows kubelet could not read the pod's secrets at mount (`failed to sync secret
+  cache`). Likely the agent's runtime (kind + containerd on cgroup v1), not the chart – not proven yet; the customer
+  impact is real either way (a sandbox that cannot be stopped leaves the node without osquery, by the one-pod-per-node
+  rule). The check is NOT loosened. More diagnostics, failure text only: the pods' start and delete times, the time
+  the node was relabelled, per stuck node the pod sandboxes (`crictl pods`), containerd's last stop/kill/error lines,
+  every process still in a stuck pod's cgroup with its state and kernel wait channel (found by pod uid in both cgroup
+  spellings; only uuid characters reach the node's shell – a uid with other characters is refused and shown as
+  "(no pod uid known)"), and the kind nodes' cgroup version. Fake pod uids are now uuid-shaped. Tests 124 -> 126,
+  breaks 153 -> 161. Next: rerun Jenkins, read what containerd waits for, then decide (agent limitation -> record +
+  ask for a cgroup v2 agent; image start script -> ticket).

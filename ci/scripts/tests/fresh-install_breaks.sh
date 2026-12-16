@@ -237,6 +237,22 @@ brk "fake values: no tags/proxy set for osquery" "fake values" \
     ' --set configmap.data.tags=${TAGS_FAKE//,/\\,} --set configmap.data.local_proxy=$PROXY_FAKE" ;;' '" ;;'
 
 # ---- step 15 piece 2: node groups + update strategy
+brk "diag: pods' start/delete times not shown" "pod sandbox cannot be stopped" \
+    '  tool kubectl -n "$ns" get pods -o custom-columns=' '  : tool kubectl -n "$ns" get pods -o custom-columns='
+brk "diag: pod sandboxes (crictl pods) not shown" "pod sandbox cannot be stopped" \
+    'ng_dx "tail -6" "$DOCKER" exec "$N-$n" crictl pods --namespace "$ns"' ':'
+brk "diag: containerd log not shown" "pod sandbox cannot be stopped" \
+    '"$DOCKER" exec "$N-$n" journalctl -u containerd --no-pager -n 400' 'true'
+brk "diag: pod uid put into the node's shell unchecked" "not a uuid" \
+    ' && $3 ~ /^[0-9a-f-]+$/ { print $3 }' ' { print $3 }'
+brk "diag: cgroup search misses the systemd spelling (underscores)" "pod sandbox cannot be stopped" \
+    ' -o -path '\''*pod${u//-/_}*'\'' -o"; done' ' -o"; done'
+brk "diag: empty cgroup shows nothing (no 'no process left')" "nothing stuck" \
+    'awk '\''NF { print; n++ } END { if (!n) print' 'awk '\''NF { print; n++ } END { if (0) print'
+brk "diag: cgroup version not shown" "pod sandbox cannot be stopped" \
+    '"$DOCKER" exec "$N-control-plane" stat -fc %T /sys/fs/cgroup' 'true'
+brk "relabel failure does not say when the node was relabelled" "relabelled node keeps its old group" \
+    ' (labelled at $at UTC)"' ' "'
 NG="[nodegroups]"
 brk "node groups never run" "$NG normal flow" \
     '  else ng_run "$v"; fi' '  else :; fi'
@@ -345,7 +361,7 @@ brk "diag: no events" "$DG" \
 brk "diag: settled pods count as stuck (every node examined)" "$DG" \
     '$1 != "" && !($5 == "Running" && $6 == "" && $7 == "true") { print $1 }' '$1 != "" { print $1 }'
 brk "diag: a pod being deleted is not examined" "$DG" \
-    '!($5 == "Running" && $6 == "" && $7 == "true")' '!($5 == "Running" && $7 == "true")'
+    '$1 != "" && !($5 == "Running" && $6 == "" && $7 == "true")' '$1 != "" && !($5 == "Running" && $7 == "true")'
 brk "diag: no containers (crictl)" "$DG" \
     'ng_dx "tail -6" "$DOCKER" exec "$N-$n" crictl ps -a --name osquery' ':'
 brk "diag: no process state (STAT D)" "$DG" \

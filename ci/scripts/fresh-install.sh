@@ -723,6 +723,11 @@ ng_show() { printf 'want: %s\nseen (node|DaemonSet|uid|rev|phase|deleting|ready|
 # even a kill cannot stop it), the kubelet's last kill/error lines; then CPU/memory of the kind nodes and the host's
 # load and free memory (a node too short of memory is slow to stop pods). Found in Jenkins #46: a pod stayed Running
 # 3.5 min past its 30 s grace period, on the laptop the same step takes 1 min.
+# Jenkins #50/#52: container Exited, no osquery process left, node not short of CPU/memory – but containerd's
+# StopPodSandbox times out (KillPodSandbox DeadlineExceeded). So also shown: the pods' start/delete times (how long
+# a pod ran before it was killed), per node the pod sandboxes (crictl pods), containerd's last stop/kill/error lines and
+# every process still in a stuck pod's cgroup (its state and kernel wait channel), and the node's cgroup version (the
+# agent: v1, the laptop: v2).
 NG_DIAG=${FRESH_NG_DIAG_SECONDS:-30}                # limit for each diagnostic call
 # ng_dx <filter> <command…>: one diagnostic – the command's output and errors through the filter (a fixed text of this
 # script, e.g. "tail -6"), then a note when it did not answer within NG_DIAG s (a node that hangs is a finding too).
@@ -732,12 +737,14 @@ ng_dx() {
   case $rc in 124|143) echo "(no answer within $NG_DIAG s: ${*:3:3})" ;; esac   # 124 GNU timeout (Jenkins agent), 143 busybox (tool image)
 }
 ng_diag() {
-  local ns n nodes
+  local ns n nodes uids u pat
   ns=$(ns_of k8sosquery)
   nodes=$(awk -F'|' '$1 != "" && !($5 == "Running" && $6 == "" && $7 == "true") { print $1 }' <<<"${NG_STATE:-}" | sort -u)
   echo "diagnostics:"
   echo "-- events in $ns (last 15):"
   tool kubectl -n "$ns" get events --sort-by=.lastTimestamp --request-timeout=30s 2>&1 | tail -15
+  echo "-- pods: start and delete times (how long a pod ran before it was killed):"
+  tool kubectl -n "$ns" get pods -o custom-columns=POD:.metadata.name,NODE:.spec.nodeName,STARTED:.status.startTime,DELETING:.metadata.deletionTimestamp --request-timeout=30s 2>&1 | tail -8
   for n in $nodes; do
     echo "-- node $n: osquery containers (crictl ps -a):"
     ng_dx "tail -6" "$DOCKER" exec "$N-$n" crictl ps -a --name osquery
@@ -745,7 +752,21 @@ ng_diag() {
     ng_dx "awk 'NR == 1 || /osquery|Error/' | cut -c1-160 | tail -8" "$DOCKER" exec "$N-$n" ps -eo pid,stat,etime,wchan:24,args
     echo "-- node $n: kubelet (last kill/error lines):"
     ng_dx "grep -iE 'kill|error|fail|timeout' | cut -c1-220 | tail -12" "$DOCKER" exec "$N-$n" journalctl -u kubelet --no-pager -n 400
+    echo "-- node $n: pod sandboxes (crictl pods; a stuck one stays Ready or NotReady without going away):"
+    ng_dx "tail -6" "$DOCKER" exec "$N-$n" crictl pods --namespace "$ns"
+    echo "-- node $n: containerd (last stop/kill/error lines):"
+    ng_dx "grep -iE 'stop|kill|error|fail|timeout|deadline' | cut -c1-220 | tail -12" "$DOCKER" exec "$N-$n" journalctl -u containerd --no-pager -n 400
+    # pod uids of the unsettled pods on this node; only uuid characters go into the node's shell command
+    uids=$(awk -F'|' -v n="$n" '$1 == n && !($5 == "Running" && $6 == "" && $7 == "true") && $3 ~ /^[0-9a-f-]+$/ { print $3 }' <<<"${NG_STATE:-}")
+    pat=""; for u in $uids; do pat+=" -path '*pod$u*' -o -path '*pod${u//-/_}*' -o"; done
+    echo "-- node $n: processes still in the stuck pods' cgroups (pid, state, kernel wait, command):"
+    if [ -n "$pat" ]; then
+      ng_dx "cut -c1-200 | tail -10 | awk 'NF { print; n++ } END { if (!n) print \"(no process left in the pod cgroups)\" }'" "$DOCKER" exec "$N-$n" sh -c \
+        "find /sys/fs/cgroup \\( ${pat% -o} \\) -name cgroup.procs 2>/dev/null | xargs -r cat | sort -un | while read p; do [ -r /proc/\$p/status ] || continue; echo \"\$p \$(sed -n 's/^State:\t//p' /proc/\$p/status 2>/dev/null) \$(cat /proc/\$p/wchan 2>/dev/null) \$(tr '\\0\\n' '  ' < /proc/\$p/cmdline 2>/dev/null)\"; done"
+    else echo "(no pod uid known)"; fi
   done
+  echo "-- kind node cgroup version (cgroup2fs = v2, tmpfs = v1):"
+  ng_dx "tail -1" "$DOCKER" exec "$N-control-plane" stat -fc %T /sys/fs/cgroup
   echo "-- kind nodes (docker stats):"
   ng_dx "tail -3" "$DOCKER" stats --no-stream --format '{{.Name}} cpu={{.CPUPerc}} mem={{.MemUsage}}' "$N-control-plane" "$N-worker" "$N-worker2"
   echo "-- host: load and memory:"
@@ -838,13 +859,13 @@ ng_run() {      # ng_run <k8s minor>
   else skip "$C" "$G3" "pods not placed as expected above"; fi
   # G4 a node changes group: medium -> large (list value), -> no label (default), -> medium again
   if [ -n "${NGD[place]:-}" ]; then
-    local step bad="" lab exp
+    local step bad="" lab exp at
     for step in "large:uptycs-osquery-large" "-:uptycs-osquery" "medium:uptycs-osquery-medium"; do
-      lab=${step%%:*}; exp=${step#*:}
+      lab=${step%%:*}; exp=${step#*:}; at=$(date -u +%T)
       if [ "$lab" = - ]; then tool kubectl label node "$N-worker" node-type- >/dev/null 2>&1
       else tool kubectl label node "$N-worker" "node-type=$lab" --overwrite >/dev/null 2>&1; fi
       ng_settle "control-plane=uptycs-osquery worker=$exp worker2=uptycs-osquery-large" \
-        || { bad="worker labelled node-type=${lab/#-/(none)}: want its pod from $exp within $NG_WAIT s"$'\n'"$(ng_show "worker=$exp")"; break; }
+        || { bad="worker labelled node-type=${lab/#-/(none)}: want its pod from $exp within $NG_WAIT s (labelled at $at UTC)"$'\n'"$(ng_show "worker=$exp")"; break; }
     done
     if [ -z "$bad" ]; then pass "$C" "$G4"; NGD[move]=1; else fail "$C" "$G4" "${bad%%$'\n'*}" "$bad"; fi
   else skip "$C" "$G4" "pods not placed as expected above"; fi
