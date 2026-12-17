@@ -20,7 +20,10 @@
 #
 # Writes the summary also to $RESULTS_DIR/chart-under-test.txt (default ci-results/).
 # Exit codes: 0 = charts replaced, 1 = branch conflicts with main (developer must update it),
-#             2 = usage error / branch, PR, main or chart not found / fetch failed / pr/<N> also exists as a branch.
+#             2 = usage error / branch, PR, main or chart not found / fetch failed / pr/<N> also exists as a branch,
+#             4 = SUPERSEDED: EXPECT_SHA is set and the branch / PR is no longer at that commit (nothing tested).
+# Env: EXPECT_SHA (set by the PR watcher, piece 2): the 40-hex commit this run was started for. If the PR has moved on
+#      since, the run stops (exit 4): only the newest commit of a PR is tested, by the run the watcher starts for it.
 # =============================================================================
 set -euo pipefail
 
@@ -37,6 +40,9 @@ g() { git -c safe.directory="$PWD" -c user.name=ci -c user.email=ci@localhost "$
 g check-ref-format --branch "$BRANCH" > /dev/null 2>&1 || {
   echo "ERROR: '$BRANCH' is not a valid branch name (check for spaces or special characters)." >&2; exit 2; }
 case "$REPO_URL" in -*) echo "ERROR: repo URL must not start with '-'" >&2; exit 2 ;; esac
+EXPECT_SHA=${EXPECT_SHA:-}
+[ -z "$EXPECT_SHA" ] || [[ "$EXPECT_SHA" =~ ^[0-9a-f]{40}$ ]] || {
+  echo "ERROR: EXPECT_SHA must be a full 40-character lowercase commit id, got '$EXPECT_SHA'." >&2; exit 2; }
 
 # pr/<number> = a pull request (its head commit); anything else = a branch.
 PR=""; SRCREF="refs/heads/$BRANCH"; WHAT="branch '$BRANCH'"; ON=$BRANCH
@@ -72,6 +78,15 @@ fetch refs/heads/main "$MAINREF" "branch 'main'" "Check that the repo URL is rig
 SHA=$(g rev-parse "$REF");      SUBJECT=$(g log -1 --format=%s "$REF")
 MAINSHA=$(g rev-parse "$MAINREF")
 BEHIND=$(g rev-list --count "$REF..$MAINREF")
+
+if [ -n "$EXPECT_SHA" ] && [ "$SHA" != "$EXPECT_SHA" ]; then
+  {
+    echo "SUPERSEDED: $WHAT has moved on – this run was started for ${EXPECT_SHA:0:7}, it is now at ${SHA:0:7} (\"$SUBJECT\")."
+    echo "  Only the newest commit is tested: the PR watcher starts (or has started) a run for ${SHA:0:7}."
+    echo "  Nothing was tested in this run."
+  } | tee "$SUMMARY"
+  exit 4
+fi
 
 {
   echo "Testing charts from: $REPO_URL"

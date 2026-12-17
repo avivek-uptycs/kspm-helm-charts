@@ -1,7 +1,7 @@
 # Automatic PR testing for the Helm charts – full plan
 
-Status: **plan agreed 2026-12-17.** Built: piece 1 (`CHART_BRANCH=pr/<N>`, 2026-12-17). Pieces are built one at a
-time, each checked before the next.
+Status: **plan agreed 2026-12-17.** Built: piece 1 (`CHART_BRANCH=pr/<N>`), missing spec = yellow INCOMPLETE, piece 2
+(PR watcher, job Helm-PR-watch) – all 2026-12-17. Pieces are built one at a time, each checked before the next.
 
 ---
 
@@ -246,7 +246,7 @@ Each piece: built with tests + breaks as usual, checked for real, shown before t
 | # | Piece | What it does | Done when | AI? | Needs | Estimate |
 |---|---|---|---|---|---|---|
 | 1 ✅ | PR in Jenkins | `CHART_BRANCH=pr/N` fetches `refs/pull/N/head`, combines with main, build title `PR #N @ sha` | tests + breaks pass; a real PR (e.g. #66) runs through the chart stages | no | – | ½ day |
-| 2 | Watcher | job `Helm-PR-watch`: new PR / newest commit / merge; each commit once; older runs stop themselves | fake-GitHub tests; dry run on the real repo lists the right PRs | no | – | 1–2 days |
+| 2 ✅ | Watcher | job `Helm-PR-watch`: new PR / newest commit / merge; each commit once; older runs stop themselves | fake-GitHub tests; dry run on the real repo lists the right PRs | no | – | 1–2 days |
 | 3 | Benchmark | 53 old PRs with known specs + known bugs; scores whatever generator we have | today's rule generator scored; numbers in this file | no | – | 2 days |
 | 4 | Analyzer | diff + values keys + templates + catalog + known bugs → impact report | correct report for all 53 benchmark PRs (charts, keys: 100 %) | no | – | 2–3 days |
 | 5 | Validator | passes on PR / fails on main / block coverage / mutation with "which test caught it" / claims ↔ scenarios / no weakening / duplicates | catches every planted bad test in its own break suite | no | – | 3–4 days |

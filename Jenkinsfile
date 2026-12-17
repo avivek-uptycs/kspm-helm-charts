@@ -46,6 +46,8 @@ pipeline {
            description: 'Developer branch whose charts to test (e.g. add-priority-class), or a pull request as pr/<number> (e.g. pr/66: its newest commit, open, closed or merged, also from forks). Empty = the charts on helm-automation itself')
     string(name: 'CHART_REPO', defaultValue: 'https://github.com/uptycslabs/kspm-helm-charts.git',
            description: 'Repository that holds CHART_BRANCH and main (a developer fork is fine)')
+    string(name: 'PR_SHA', defaultValue: '',
+           description: 'Set by the job Helm-PR-watch: the exact commit of the PR to test. If the PR has moved on since, this run stops as NOT_BUILT (superseded: only the newest commit is tested). Empty = test whatever the branch / PR is at now')
     string(name: 'SPEC_FILE', defaultValue: '',
            description: 'PR spec to check, e.g. ci/specs/pr-70.yaml (written by QA on helm-automation, see ci/specs/README.md). Empty = no spec check')
     string(name: 'K8S_VERSIONS', defaultValue: '1.29.0 1.33.0',
@@ -79,6 +81,7 @@ pipeline {
     CHART_BRANCH    = "${(params.CHART_BRANCH ?: '').trim()}"
     CHART_REPO      = "${(params.CHART_REPO ?: 'https://github.com/uptycslabs/kspm-helm-charts.git').trim()}"
     SPEC_FILE       = "${(params.SPEC_FILE ?: '').trim()}"
+    PR_SHA          = "${(params.PR_SHA ?: '').trim()}"
     // params are empty on the very first build of a new job; fall back to the defaults
     K8S_VERSIONS    = "${params.K8S_VERSIONS ?: '1.29.0 1.33.0'}"
     TOOL_IMAGE      = "${params.TOOL_IMAGE ?: 'bparekhuptycs/kspm:helm-ci-tools-1.1'}"
@@ -109,11 +112,22 @@ pipeline {
       steps {
         // No catchError: if the branch cannot be fetched or conflicts with main, testing it makes no sense.
         timeout(time: 30, unit: 'MINUTES') {
-          sh """
-            docker run --rm \$DOCKER_RUN_ARGS -u "\$(id -u):\$(id -g)" \\
-              -v "\$WORKSPACE":/workspace -w /workspace \\
-              "\$TOOL_IMAGE" ci/scripts/use-chart-branch.sh "\$CHART_REPO" "\$CHART_BRANCH"
-          """
+          script {
+            int rc = sh(returnStatus: true, script: """
+              docker run --rm \$DOCKER_RUN_ARGS -u "\$(id -u):\$(id -g)" -e EXPECT_SHA="\$PR_SHA" \\
+                -v "\$WORKSPACE":/workspace -w /workspace \\
+                "\$TOOL_IMAGE" ci/scripts/use-chart-branch.sh "\$CHART_REPO" "\$CHART_BRANCH"
+            """)
+            if (rc == 4) {
+              // P2: the PR moved on after the watcher started this run; the run for the newer commit tests it.
+              // NOT_BUILT (grey) is worse than FAILURE in Jenkins' order, so the error below cannot turn it red.
+              currentBuild.description = (currentBuild.description ?: '') + ' – superseded by a newer commit, not tested'
+              currentBuild.result = 'NOT_BUILT'
+              error('SUPERSEDED: the PR has a newer commit; only the newest commit is tested (see the log above)')
+            } else if (rc != 0) {
+              error("ci/scripts/use-chart-branch.sh exited ${rc} (see the log above)")
+            }
+          }
         }
         // P1: the build title also names the exact commit tested (a PR or branch moves on; the commit does not).
         script {
@@ -127,7 +141,9 @@ pipeline {
     // charts: must be exactly the charts the branch changes.
     stage('Spec') {
       when { expression { return (env.SPEC_FILE ?: '') != '' || (env.CHART_BRANCH ?: '') != '' } }
-      steps { prCheck('spec') }
+      // Missing spec (exit 3) = yellow INCOMPLETE: the change's new behaviour is untested, the change itself is not
+      // broken (decision 2026-12-17). A rejected spec or one for the wrong charts stays red.
+      steps { prCheck('spec', 'FAILURE', 30, true) }
     }
     // D4: draft tests from the spec (needs the branch's charts -> after Chart branch). Yellow = QA must review + commit.
     stage('Generate') {
@@ -203,7 +219,7 @@ pipeline {
       echo 'PR checks FAILED – open the red stage(s); each ends with "STAGE <name>: FAILED" (or the branch problem) and a Repro command. Spec stage red = fix ci/specs/pr-<N>.yaml (lines marked -). Cluster stage red = Test Result page, cluster.* cases (preflight, lock, checks, upgrade); ci-results/cluster/ in Build Artifacts (baseline.json, upgrade-<release>-<phase>.json/.log). Lock BROKEN = a release is not back at its baseline: see JENKINS_SETUP section 9. Fresh install stage red = Test Result page, fresh.* cases (each with the reason and a Repro).'
     }
     unstable {
-      echo 'UNSTABLE: draft tests were generated (Generate stage – review and commit them) and/or snapshots differ (chart output of this branch changed – expected for an intended change, review the diff in the Snapshots stage) and/or the feature catalog on helm-automation needs updating (Catalog stage – not the branch\'s fault).'
+      echo 'UNSTABLE: INCOMPLETE in the build title = the change\'s NEW behaviour is not tested yet (Spec stage: no spec) – not a failure of the change, but not a full pass either; and/or draft tests were generated (Generate stage – review and commit them) and/or snapshots differ (chart output of this branch changed – expected for an intended change, review the diff in the Snapshots stage) and/or the feature catalog on helm-automation needs updating (Catalog stage – not the branch\'s fault).'
     }
   }
 }
@@ -212,14 +228,21 @@ pipeline {
 // onFail (FAILURE = red, UNSTABLE = yellow), pipeline continues with the next stage. Over `minutes` the stage is
 // stopped and counts as failed (catchError catches the timeout too), the next stages still run. The schema cache (.cache/kubeconform) stays in the workspace,
 // so later builds on the same agent need no schema downloads.
-def prCheck(String stage, String onFail = 'FAILURE', int minutes = 30) {
+def prCheck(String stage, String onFail = 'FAILURE', int minutes = 30, boolean incompleteYellow = false) {
   catchError(buildResult: onFail, stageResult: onFail) {
     timeout(time: minutes, unit: 'MINUTES') {
-      sh """
+      int rc = sh(returnStatus: true, script: """
         docker run --rm \$DOCKER_RUN_ARGS -u "\$(id -u):\$(id -g)" \\
           -v "\$WORKSPACE":/workspace -w /workspace -e K8S_VERSIONS -e CHART_BRANCH -e SPEC_FILE -e MUTATION -e COVERAGE_GATE=${params.COVERAGE_GATE == false ? '0' : '1'} \\
           "\$TOOL_IMAGE" ci/scripts/pr-checks.sh ${stage}
-      """
+      """)
+      if (rc == 3 && incompleteYellow) {
+        // INCOMPLETE is never green: stage + build yellow, and the build title says why.
+        currentBuild.description = (currentBuild.description ?: '') + ' – INCOMPLETE: new behaviour not tested (no spec)'
+        unstable("INCOMPLETE: ${stage} – the change's new behaviour is not tested yet; not a failure of the change (see the stage log)")
+      } else if (rc != 0) {
+        error("ci/scripts/pr-checks.sh ${stage} exited ${rc}")
+      }
     }
   }
 }

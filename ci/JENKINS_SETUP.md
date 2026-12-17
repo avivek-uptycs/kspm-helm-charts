@@ -30,7 +30,8 @@ the same result as running the script on a laptop.
 
 - `SPEC_FILE`    = the PR spec on helm-automation, e.g. `ci/specs/pr-70.yaml` (D3, see `ci/specs/README.md`).
   Commit + push the spec to helm-automation first. **Required when the branch changes chart files** (D6): with
-  `CHART_BRANCH` set and `SPEC_FILE` empty the **Spec** stage is red unless the branch changes only docs (`*.md`).
+  `CHART_BRANCH` set and `SPEC_FILE` empty the **Spec** stage is **yellow INCOMPLETE** (the change's new behaviour is
+  not tested yet; never a full pass) unless the branch changes only docs (`*.md`).
   Its `charts:` list must be exactly the charts the branch changes. Empty without `CHART_BRANCH` = no spec check.
 - `COVERAGE_GATE` = ticked (default): a values key, template branch side or template line no test checks turns
   **Coverage** / **Mutation** red. Untick only to see a report without failing (D5b).
@@ -41,7 +42,7 @@ Jenkins combines the branch with the latest `main` of that repo inside the works
 |---|---|---|
 | Red at stage **Chart branch**: `has NOT pulled the latest changes from main` | Branch conflicts with main, nothing was tested | Developer: `git pull origin main`, resolve, push, re-run |
 | Red at stage **Chart branch**: `could not fetch branch` / `not a valid branch name` | Typo in the branch name or repo URL | Whoever started the build |
-| Red at stage **Spec**: `the branch changes charts/ (...) but SPEC_FILE is empty` | A chart change without a spec (D6) | Us: write `ci/specs/pr-<N>.yaml` from the PR (TEMPLATE.yaml), push, re-run with `SPEC_FILE` |
+| **Yellow INCOMPLETE** at stage **Spec** (build title `– INCOMPLETE: new behaviour not tested (no spec)`; Test Result: `chart change has a spec` skipped): `the branch changes charts/ (...) but SPEC_FILE is empty` | A chart change without a spec (D6): nothing is broken by this, but nothing tests what the change adds – not a full pass. A red stage next to it is a real failure and wins | Us: write `ci/specs/pr-<N>.yaml` from the PR (TEMPLATE.yaml), push, re-run with `SPEC_FILE` (later drafted automatically, plan piece 4) |
 | Red at stage **Spec**: `charts: match the charts the branch changes` | The spec names a chart the branch does not change, or misses one it does | Us: fix `charts:` in the spec; if the PR should change that chart too, ask the developer (branch incomplete?) |
 | Red at stage **Coverage** / **Mutation** (gate) | The branch adds a setting, a branch side or a template line no test checks (the log names file:line and a Repro) | Us: add the test (generated drafts from the spec cover most); a real "can't be tested offline" case goes to `ci/coverage/exceptions.yaml` with a reason |
 | Red at stage **Spec**: lines marked `-` | The spec is incomplete/wrong (typo, missing list, placeholder, values key not in the branch's values.yaml) | Us: fix `ci/specs/pr-<N>.yaml`, push, re-run. A key "not in values.yaml" may also mean the developer forgot to add it there – ask |
@@ -72,7 +73,7 @@ skipped with the bug number; features nothing tests show as skipped too. Click a
 trend graph over the last builds.
 
 ## 4b. Make it a required check on main (D6 – needs a repo admin of uptycslabs/kspm-helm-charts)
-The pipeline already turns red for a chart change without a spec, a spec for the wrong chart, and an untested change
+The pipeline already turns yellow INCOMPLETE for a chart change without a spec (red before 2026-12-17), red for a spec for the wrong chart, and an untested change
 (gate). What is missing is only that GitHub BLOCKS the merge until this job is green. We cannot do that ourselves
 (no admin rights on the repo); hand these steps to the admin. Not tried yet – check plugin names on our Jenkins.
 1. **helm-automation must be reachable by the job.** Today the job builds the fork `avivek-uptycs/kspm-helm-charts`;
@@ -295,3 +296,32 @@ ci/scripts/cluster-lock.sh clear                                                
 ```
 `--force-conflicts` is needed on the rollback: without it Helm 4 stops at the kubequery agent's rule (bug #12) – proven on kind.
 
+## 10. PR watcher: test every PR automatically (Helm-PR-watch, plan piece 2)
+Every 10 minutes the job **Helm-PR-watch** looks at the open PRs into uptycslabs `main` and starts **Helm-automation**
+for the newest commit of each PR that changes chart files (`CHART_BRANCH=pr/<N>`, `PR_SHA=<commit>`), each commit once.
+Read-only on GitHub, no credentials, runs no PR code (`ci/scripts/pr-watch.sh`, `ci/jenkins/pr-watch.Jenkinsfile`).
+
+Create it once:
+1. In the folder that holds Helm-automation: **New Item** -> name `Helm-PR-watch` -> **Pipeline** -> OK.
+2. Pipeline -> Definition **Pipeline script from SCM** -> Git, repo `https://github.com/avivek-uptycs/kspm-helm-charts.git`,
+   branch `*/helm-automation`, **Script Path `ci/jenkins/pr-watch.Jenkinsfile`** -> Save.
+3. **Build Now** once (it fails or shows no parameters the very first time – Jenkins reads the Jenkinsfile then).
+   Then **Build with Parameters** with **DRY_RUN** ticked: the log lists `START pr/<N> …` / `DRY RUN – would start …`
+   and starts nothing. Untick DRY_RUN to go live; from then on the 10-minute trigger runs it.
+
+What you see:
+| Where | Meaning |
+|---|---|
+| Watcher build title `2 started` | 2 Helm-automation runs queued (one per PR commit); the log names each PR and commit |
+| Watcher log `# PR #66 @ 9249e0c: started before – nothing to do` | that commit already has its run (no duplicates) |
+| Watcher log `changes no chart file – remembered, not started` | docs / tests-only commit, nothing to test |
+| Watcher log `waits for the next run` | more than MAX_START (5) PRs need a run; the rest start in 10 minutes |
+| **Watcher red** (`could not list open PRs` / `the PR list is not what GitHub returns` / `could not fetch main`) | GitHub or the network failed; nothing was started and nothing remembered, the next run tries again |
+| Helm-automation title `charts: PR #66 @ 9249e0c` | a run the watcher started; colours as in sections 3 and 6 (no spec yet = yellow INCOMPLETE) |
+| Helm-automation **grey NOT_BUILT**, title `– superseded by a newer commit, not tested` | the developer pushed again before this run fetched the PR; the run for the newer commit tests it. Never cancels another run |
+
+Rules: one watcher run at a time, pinned to the node `WATCH_NODE` (default `built-in`; its workspace holds the list
+of started commits – keep it fixed, a new node would start each open PR's newest commit once more). A commit is
+remembered only after its run was queued, so a failed start is retried, never lost. Closed or merged PRs are
+forgotten (adding a merged PR's tests to the suite is plan piece 9). GitHub allows 60 API calls an hour without login;
+the watcher uses 6.

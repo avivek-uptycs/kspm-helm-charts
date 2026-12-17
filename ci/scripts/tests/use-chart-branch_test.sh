@@ -62,6 +62,7 @@ dev_pr() {
       && git push -q -f origin "HEAD:refs/pull/$1/head" ) || fail_if "test setup: could not create PR $1"
 }
 run_script() { OUT=$(cd "$WS" && "$SCRIPT" "$@" 2>&1); RC=$?; }
+run_script_expect() { local e=$1; shift; OUT=$(cd "$WS" && EXPECT_SHA=$e "$SCRIPT" "$@" 2>&1); RC=$?; }   # as started by the PR watcher
 want_rc()        { [ "$RC" = "$1" ] || ERR+="  - exit code: expected $1, got $RC"$'\n'; }
 want_text()      { grep -qF -- "$1" <<<"$OUT" || ERR+="  - message should contain: $1"$'\n'; }
 want_no_text()   { ! grep -qF -- "$1" <<<"$OUT" || ERR+="  - message must NOT contain: $1"$'\n'; }
@@ -410,19 +411,25 @@ t "[e2e] branch changes existing value grace 10->30 -> unit FAILS naming the gua
 # ================================================ D6: a chart change needs a spec ===
 
 # Situation: branch changes a kubequery template (grace 10 -> 30); Jenkins runs with CHART_BRANCH and NO SPEC_FILE.
-# Expect:    Spec stage FAILED (exit 1) naming the chart and the changed file, how to fix it, a JUnit failure –
-#            a chart change cannot go through without a spec (D6).
+# Expect:    Spec stage INCOMPLETE (exit 3, Jenkins yellow) naming the chart and the changed file, saying it is not a
+#            failure of the change and not a full pass, how to fix it; JUnit lists it as skipped with the reason, never
+#            as passed or failed (D6, changed from FAILED on 2026-12-17).
 test_d6_no_spec() {
   dev_branch grace main grace_30
   run_script "$(U)" grace; want_rc 0
   spec_check CHART_BRANCH=grace
-  [ "$RC2" = 1 ] || fail_if "spec stage should FAIL (exit 1) for a chart change without a spec, got $RC2"
+  [ "$RC2" = 3 ] || fail_if "spec stage should be INCOMPLETE (exit 3) for a chart change without a spec, got $RC2"
   want2 "chart branch grace changes: kubequery"; want2 "  charts/kubequery/templates/deployment.yaml"
-  want2 "FAIL  the branch changes charts/ (kubequery) but SPEC_FILE is empty – every chart change needs a spec"
+  want2 "INCOMPLETE  the branch changes charts/ (kubequery) but SPEC_FILE is empty – its NEW behaviour is not tested yet"
+  want2 "This is NOT a failure of the change"; want2 "It is also NOT a full pass"
   want2 "fix: write ci/specs/pr-<PR number>.yaml"
-  grep -qF 'name="chart change has a spec"><failure' "$WS/ci-results/junit-spec.xml" 2>/dev/null || fail_if "junit-spec.xml must have the failure 'chart change has a spec'"
+  want2 "STAGE spec: INCOMPLETE – the change's new behaviour is not tested yet (no spec)"
+  no_want2 "STAGE spec: FAILED"; no_want2 "STAGE spec: PASSED"
+  grep -qF 'name="chart change has a spec"><skipped message="INCOMPLETE: the change to charts/ (kubequery) has no spec' "$WS/ci-results/junit-spec.xml" 2>/dev/null \
+    || fail_if "junit-spec.xml must list 'chart change has a spec' as skipped with the INCOMPLETE reason (not a failure, not a pass)"
+  grep -qF '<failure' "$WS/ci-results/junit-spec.xml" 2>/dev/null && fail_if "junit-spec.xml must not count a missing spec as a failure"
 }
-t "[d6] branch changes a kubequery template, no SPEC_FILE -> spec stage FAILED naming the file" \
+t "[d6] branch changes a kubequery template, no SPEC_FILE -> spec stage INCOMPLETE (exit 3, JUnit skipped, not failed) naming the file" \
   "branch with grace 10->30, run the script, then CHART_BRANCH=grace ci/scripts/pr-checks.sh spec" test_d6_no_spec
 
 # Situation: branch changes only docs (charts/kubequery/README.md); no SPEC_FILE.
@@ -469,7 +476,7 @@ test_d6_new_file_both_charts() {
   ( cd "$DEV" && git checkout -q two && add_template && git add -A && git commit -qm "dev: new template" && git push -q -f origin two ) || fail_if "setup"
   run_script "$(U)" two; want_rc 0
   spec_check CHART_BRANCH=two
-  [ "$RC2" = 1 ] || fail_if "two charts changed, no spec -> FAIL, got $RC2"
+  [ "$RC2" = 3 ] || fail_if "two charts changed, no spec -> INCOMPLETE (exit 3), got $RC2"
   want2 "chart branch two changes: k8sosquery kubequery"
   want2 "  charts/kubequery/templates/dev-new.yaml"; want2 "  charts/k8sosquery/Chart.yaml"
   spec_check SPEC_FILE=ci/specs/pr-21.yaml
@@ -597,16 +604,60 @@ t "[pr] branch named pr/7 and PR #7 both exist -> exit 2 'ambiguous', nothing te
   "create branch pr/7 and refs/pull/7/head, run the script with pr/7" test_pr_ambiguous
 
 # Situation: PR changes a template, no SPEC_FILE (today's state until specs are drafted automatically).
-# Expect:    the D6 spec stage works the same with a PR: FAILED, names the PR's changed chart file.
+# Expect:    the D6 spec stage works the same with a PR: INCOMPLETE (exit 3), names the PR's changed chart file.
 test_pr_d6() {
   dev_pr 7 main grace_30
   run_script "$(U)" pr/7; want_rc 0
   spec_check CHART_BRANCH=pr/7
-  [ "$RC2" = 1 ] || fail_if "spec stage should FAIL (exit 1) for a PR changing charts without a spec, got $RC2"
+  [ "$RC2" = 3 ] || fail_if "spec stage should be INCOMPLETE (exit 3) for a PR changing charts without a spec, got $RC2"
   want2 "chart branch pr/7 changes: kubequery"; want2 "  charts/kubequery/templates/deployment.yaml"
+  want2 "STAGE spec: INCOMPLETE"
 }
-t "[pr][d6] PR changes a kubequery template, no SPEC_FILE -> spec stage FAILED naming the file" \
+t "[pr][d6] PR changes a kubequery template, no SPEC_FILE -> spec stage INCOMPLETE naming the file" \
   "run the script with pr/<N>, then CHART_BRANCH=pr/<N> ci/scripts/pr-checks.sh spec" test_pr_d6
+
+# ================================================ SUPERSEDED (P2: EXPECT_SHA from the PR watcher) ===
+
+# Situation: the watcher started this run for PR #7 at its newest commit, and the PR is still there.
+# Expect:    tested normally (exit 0).
+test_expect_sha_same() {
+  dev_pr 7 main grace_30
+  run_script_expect "$(git -C "$UP" rev-parse refs/pull/7/head)" "$(U)" pr/7
+  want_rc 0; want_no_text "SUPERSEDED"
+  want_in_file charts/kubequery/templates/deployment.yaml "terminationGracePeriodSeconds: 30"
+}
+t "[superseded] EXPECT_SHA = PR #7's current commit -> exit 0, tested" \
+  "EXPECT_SHA=<refs/pull/7/head> ci/scripts/use-chart-branch.sh <repo> pr/7" test_expect_sha_same
+
+# Situation: run started for PR #7 at commit A; the developer pushed commit B before the run fetched the PR.
+# Expect:    exit 4 'SUPERSEDED' naming both commits, says the newer run tests it, nothing tested (workspace
+#            unchanged), the reason in the summary file.
+test_expect_sha_moved() {
+  dev_pr 7 main grace_30
+  local old; old=$(git -C "$UP" rev-parse refs/pull/7/head)
+  dev_pr 7 main grace_60
+  local new; new=$(git -C "$UP" rev-parse refs/pull/7/head)
+  run_script_expect "$old" "$(U)" pr/7
+  want_rc 4; want_text "SUPERSEDED: PR #7 has moved on – this run was started for ${old:0:7}, it is now at ${new:0:7}"
+  want_text "Nothing was tested in this run."; want_ws_unchanged
+  want_in_file ci-results/chart-under-test.txt "SUPERSEDED: PR #7 has moved on"
+}
+t "[superseded] EXPECT_SHA = an older commit of PR #7 -> exit 4 'SUPERSEDED', both commits named, nothing tested" \
+  "push two commits to refs/pull/7/head, EXPECT_SHA=<first> ci/scripts/use-chart-branch.sh <repo> pr/7" test_expect_sha_moved
+
+# Situation: EXPECT_SHA is not a full commit id (short, upper case, text).
+# Expect:    exit 2 before anything is fetched – a short id could match the wrong commit.
+test_expect_sha_bad() {
+  dev_pr 7 main grace_30
+  local e
+  for e in abc1234 "$(git -C "$UP" rev-parse refs/pull/7/head | tr a-f A-F)" "not-a-sha"; do
+    run_script_expect "$e" "$(U)" pr/7
+    want_rc 2; want_text "ERROR: EXPECT_SHA must be a full 40-character lowercase commit id"; want_no_text "Fetching"
+  done
+  want_ws_unchanged
+}
+t "[superseded] EXPECT_SHA short / upper case / text -> exit 2 before fetching" \
+  "EXPECT_SHA=abc1234 ci/scripts/use-chart-branch.sh <repo> pr/7" test_expect_sha_bad
 
 # ================================================================ JENKINSFILE ===
 
@@ -621,6 +672,15 @@ test_jenkinsfile() {
   grep -qF "ci-results/chart-under-test.txt | head -1''').trim()" "$J" || fail_if "build title does not get the tested commit from chart-under-test.txt"
   grep -qF 'currentBuild.description += " @ ${sha}"' "$J"           || fail_if "tested commit not added to the build title"
   grep -qF 'or a pull request as pr/<number>' "$J"                  || fail_if "CHART_BRANCH help does not mention pr/<number>"
+  grep -qF "string(name: 'PR_SHA', defaultValue: ''," "$J"           || fail_if "no PR_SHA parameter (set by the PR watcher)"
+  grep -qF "PR_SHA          = \"\${(params.PR_SHA ?: '').trim()}\"" "$J" || fail_if "PR_SHA not trimmed into the environment"
+  local cb; cb=$(sed -n "/stage('Chart branch')/,/^    }/p" "$J")
+  grep -qF -- '-e EXPECT_SHA="\$PR_SHA"' <<<"$cb"                   || fail_if "PR_SHA not passed to use-chart-branch.sh as EXPECT_SHA"
+  grep -qF 'if (rc == 4) {' <<<"$cb"                               || fail_if "exit 4 (superseded) not handled"
+  grep -qF "currentBuild.result = 'NOT_BUILT'" <<<"$cb"            || fail_if "a superseded run must be NOT_BUILT (grey), not red"
+  grep -qF "error('SUPERSEDED: " <<<"$cb"                          || fail_if "a superseded run must stop (no stage may test the old commit)"
+  grep -qF "' – superseded by a newer commit, not tested'" <<<"$cb" || fail_if "superseded not in the build title"
+  grep -qF '} else if (rc != 0) {' <<<"$cb"                        || fail_if "other exit codes of use-chart-branch.sh must still stop the build"
 }
 t "[jenkinsfile] workspace cleaned, branch stage stops build on conflict, snapshots UNSTABLE for branches, summary archived" \
   "grep -n 'git clean\\|use-chart-branch\\|UNSTABLE\\|ci-results' Jenkinsfile" test_jenkinsfile

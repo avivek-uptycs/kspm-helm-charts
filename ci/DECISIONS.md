@@ -900,3 +900,41 @@ Built in `fresh-install.sh` (`ng_run`): per Kubernetes version ONE more cluster,
   "no chart difference"); stages on PR #66: lint, unit, schemas, coverage PASSED, mutation (changed lines) 10/10
   killed, snapshots "output changed" (yellow, as designed), spec red (no spec yet – D6, until specs are drafted
   automatically).
+- **Decision (user, 2026-12-17): a chart change without a spec is yellow INCOMPLETE, not red.** Red must mean "the
+  change breaks something"; a missing spec means "its NEW behaviour is not tested yet" (the Jenkins run on PR #66, build of 44d44d9, was red
+  only for that, every other check passed). Rule kept: it is never a full pass. How: `pr-checks.sh spec` exits 3 with
+  `INCOMPLETE` (stage line `STAGE spec: INCOMPLETE – … NOT a failure of the change, NOT a full pass`), JUnit case
+  `chart change has a spec` = skipped with the reason (not passed, not failed); `pr-checks.sh all` prints
+  `PR CHECKS INCOMPLETE` and exits 3 when nothing failed, and a real failure always wins (exit 1). Jenkins `prCheck`
+  reads the exit code: 3 = yellow + `– INCOMPLETE: new behaviour not tested (no spec)` in the build title, only for the
+  Spec stage; any other non-zero exit stays red (a rejected spec or one for the wrong charts too). Checked: chart-branch
+  tests 41 (D6 tests now expect INCOMPLETE), pr-checks tests +1 (missing spec + broken unit test = FAILED), Jenkinsfile
+  tests, Jenkinsfile parses (Groovy); 12/12 deliberate breaks caught (exit 1 or 0 again, JUnit pass or fail, stage line
+  FAILED, `all` = full pass / hides a failure / exit 0, exit 3 yellow for every stage, Spec stage red again, title
+  without INCOMPLETE, other exit codes no longer red).
+- **Piece 2 (P2): PR watcher – job Helm-PR-watch (`ci/jenkins/pr-watch.Jenkinsfile`, `ci/scripts/pr-watch.sh`).** Every
+  10 min: 1 GitHub API call (open PRs into main, no login; 6 of the 60 calls/hour) + one git fetch of the new PR refs;
+  starts Helm-automation with `CHART_BRANCH=pr/<N>`, `PR_SHA=<commit>` (queued, never waited for, never cancelling).
+  User requirements (2026-12-17) and how they are met:
+  - **Only the newest commit per PR:** the commit is read from `refs/pull/<N>/head` itself (GitHub's list may lag –
+    then the newer one is used); an older commit is never started. A run whose PR moved on before it fetched the PR
+    stops itself: `use-chart-branch.sh` with `EXPECT_SHA` exits 4 `SUPERSEDED`, Jenkins marks it NOT_BUILT (grey,
+    title `– superseded by a newer commit, not tested`) and runs no further stage.
+  - **No duplicate builds:** a commit is remembered (`mark`, `.cache/pr-watch/state` in the watcher's workspace) only
+    after its run was queued; seen again = "started before". One watcher run at a time (`disableConcurrentBuilds`),
+    pinned to one node (`WATCH_NODE`, default `built-in`). Limit: wiping that workspace or moving the job starts each
+    open PR's newest commit once more (documented).
+  - **One PR's build never cancels another's:** no abort/cancel anywhere (test checks the code); superseded runs stop
+    only themselves.
+  - Not started: PRs into other branches, commits that change no chart file (same rule as the Spec stage: tests/,
+    .helmignore, *.md do not count; compared from the merge base, so main's own later changes never count) – these
+    are remembered as `nochart`. At most `MAX_START` (5) starts per run, the rest next time.
+  - Errors never look like "no PRs": an API answer that is not a JSON list (rate-limit message, HTML, empty) or a git
+    failure = exit 2, watcher red, nothing started, state unchanged. A single PR ref that cannot be fetched = warning,
+    the other PRs still start.
+  Found by the tests while building (fixed): an empty PR list crashed the script (bash unset associative array); an
+  EMPTY answer from GitHub was read as "no open PRs" and would have forgotten every PR.
+  Checked: pr-watch tests 24, breaks 21/21 (+1 missing test found by a break: docs-only PR behind main); chart-branch
+  tests 44 (+3 superseded), breaks 18/18; 12/12 deliberate breaks of both Jenkinsfiles caught; both Jenkinsfiles
+  parse (Groovy); dry run against the real uptycslabs repo (read-only): `START pr/66 9249e0c… branch CON-7487: …` and
+  `START pr/63 e3d5299… fork feat(k8sosquery): …`; after `mark 66` the next run starts only #63.

@@ -10,8 +10,10 @@
 #   spec       ci/scripts/check-spec.sh $SPEC_FILE – D3: the PR spec (ci/specs/pr-<N>.yaml) is complete.
 #              SPEC_FILE empty -> nothing to check: "spec" alone passes, "all" lists it as SKIPPED.
 #              D6, CHART_BRANCH set: the branch's changed chart files (vs refs/chart-under-test/main; not tests/,
-#              .helmignore, *.md) need a spec: none + SPEC_FILE empty -> FAILED; with SPEC_FILE its charts: must be
-#              exactly the changed charts; no chart file changed -> passes without a spec.
+#              .helmignore, *.md) need a spec: none + SPEC_FILE empty -> INCOMPLETE (exit 3, Jenkins yellow: the
+#              change's NEW behaviour is not tested yet – not a failure of the PR, but never a full pass; decision
+#              2026-12-17, was FAILED); with SPEC_FILE its charts: must be exactly the changed charts (else FAILED);
+#              no chart file changed -> passes without a spec.
 #   generate   D4: with SPEC_FILE and no committed ci/generated/pr-<N>/ yet -> ci/scripts/generate-tests.sh writes a
 #              DRAFT to $RESULTS_DIR/generated/pr-<N>/ (+ marker file NEEDS_REVIEW: Jenkins turns yellow) for QA to
 #              review and commit. Already committed -> nothing to do. SPEC_FILE empty -> SKIPPED like spec.
@@ -38,7 +40,8 @@
 # $RESULTS_DIR/junit-<stage>*.xml (C4) – Jenkins archives the logs and shows the reports as "Test Result".
 # A stage that fails without producing a report (crash) gets a report with one failing test, so the
 # failure is never missing from the Test Result page.
-# Exit codes: 0 = passed, 1 = a check failed, 2 = usage error.
+# Exit codes: 0 = passed, 1 = a check failed, 2 = usage error, 3 = INCOMPLETE (only spec: chart change without a spec;
+#             "all": nothing failed but spec is INCOMPLETE – not a full pass).
 # =============================================================================
 set -uo pipefail
 
@@ -143,7 +146,8 @@ changed_chart_files() {
     | grep -Ev '^charts/[^/]+/(tests/|\.helmignore$)|\.md$' | sort -u
   return "${PIPESTATUS[0]}"
 }
-# D6: a chart change needs a spec. CHART_BRANCH that changes chart files + no SPEC_FILE = red; with SPEC_FILE the
+# D6: a chart change needs a spec. CHART_BRANCH that changes chart files + no SPEC_FILE = INCOMPLETE (exit 3, yellow:
+# new behaviour untested, not a failure of the PR); with SPEC_FILE the
 # spec's charts: must be exactly the charts the branch changes (check-spec.sh, CHANGED_CHARTS).
 stage_spec() {
   local files="" changed="" c
@@ -163,13 +167,15 @@ stage_spec() {
       echo "ok    no chart file changed (only tests/docs) – no spec needed"
       junit_pass "spec.branch" "no chart file changed – no spec needed"; junit_close; return 0
     fi
-    local msg="the branch changes charts/ (${changed% }) but SPEC_FILE is empty – every chart change needs a spec"
-    echo "FAIL  $msg"
+    local msg="INCOMPLETE: the change to charts/ (${changed% }) has no spec – its NEW behaviour is not tested yet (no tests were written for it)"
+    echo "INCOMPLETE  the branch changes charts/ (${changed% }) but SPEC_FILE is empty – its NEW behaviour is not tested yet"
+    echo "  This is NOT a failure of the change: the other stages show whether it breaks anything that works today."
+    echo "  It is also NOT a full pass: nothing checks what the change adds until a spec exists and tests are written from it."
     echo "  fix: write ci/specs/pr-<PR number>.yaml (copy ci/specs/TEMPLATE.yaml, rules in ci/specs/README.md), commit it on"
     echo "       helm-automation and run again with SPEC_FILE=ci/specs/pr-<PR number>.yaml"
-    junit_fail "spec.branch" "chart change has a spec" "$msg" "$files"; junit_close
-    echo; echo "FAILED: chart change without a spec."
-    return 1
+    junit_skip "spec.branch" "chart change has a spec" "$msg"; junit_close
+    echo; echo "INCOMPLETE: chart change without a spec."
+    return 3
   fi
   if [ -n "${CHART_BRANCH:-}" ]; then
     CHANGED_CHARTS="$changed" CHANGED_FILES="$files" JUNIT_FILE="$RESULTS_DIR/junit-spec.xml" ci/scripts/check-spec.sh "$SPEC_FILE"
@@ -268,6 +274,9 @@ run_stage() {   # run_stage <stage> – prints and logs, returns the stage resul
     junit_close
   fi
   if [ "$rc" = 0 ]; then echo "STAGE $s: PASSED"
+  elif [ "$rc" = 3 ] && [ "$s" = spec ]; then
+    echo "STAGE $s: INCOMPLETE – the change's new behaviour is not tested yet (no spec); NOT a failure of the change, NOT a full pass (Jenkins: UNSTABLE)"
+    echo "  Repro: $(repro "$s")"
   elif [ "$s" = snapshots ] && [ -n "${CHART_BRANCH:-}" ]; then
     echo "STAGE $s: OUTPUT CHANGED by branch '$CHART_BRANCH' – review the diff above (Jenkins: UNSTABLE)"; echo "  Repro: $(repro "$s")"
   elif [ "$s" = catalog ] && [ -n "${CHART_BRANCH:-}" ]; then
@@ -279,16 +288,22 @@ run_stage() {   # run_stage <stage> – prints and logs, returns the stage resul
 
 if [ "$1" != all ]; then run_stage "$1"; exit $?; fi
 
-declare -A RESULT; failed=0
+declare -A RESULT; failed=0; incomplete=0
 for s in $STAGES; do
-  # spec runs with CHART_BRANCH even without SPEC_FILE (D6: a chart change without a spec is red)
+  # spec runs with CHART_BRANCH even without SPEC_FILE (D6: a chart change without a spec is INCOMPLETE)
   if [ "$s" = spec ] && [ -z "${SPEC_FILE:-}" ] && [ -z "${CHART_BRANCH:-}" ]; then RESULT[$s]="SKIPPED (SPEC_FILE not set)"; continue; fi
   if [ "$s" = generate ] && [ -z "${SPEC_FILE:-}" ]; then RESULT[$s]="SKIPPED (SPEC_FILE not set)"; continue; fi
-  if run_stage "$s"; then RESULT[$s]=PASSED; else RESULT[$s]=FAILED; failed=1; fi
+  if run_stage "$s"; then RESULT[$s]=PASSED
+  elif [ "$?" = 3 ] && [ "$s" = spec ]; then RESULT[$s]="INCOMPLETE (new behaviour not tested yet: no spec)"; incomplete=1
+  else RESULT[$s]=FAILED; failed=1; fi
 done
 echo
 echo "================================================================ summary"
 for s in $STAGES; do printf '  %-10s %s\n' "$s" "${RESULT[$s]}"; done
-if [ "$failed" = 0 ]; then echo "ALL PR CHECKS PASSED"; exit 0; fi
+if [ "$failed" = 0 ] && [ "$incomplete" = 0 ]; then echo "ALL PR CHECKS PASSED"; exit 0; fi
+if [ "$failed" = 0 ]; then
+  echo "PR CHECKS INCOMPLETE – nothing failed, but the change's new behaviour is not tested yet (spec missing): NOT a full pass"
+  exit 3
+fi
 echo "PR CHECKS FAILED – fix the FAILED stages above; repro one stage with: $(repro '<stage>')"
 exit 1

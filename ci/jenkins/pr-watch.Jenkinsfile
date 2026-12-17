@@ -1,0 +1,75 @@
+// =============================================================================
+// Helm-PR-watch – PR automation plan, piece 2 (ci/PR_AUTOMATION_PLAN.md).
+//
+// Every 10 minutes: start the job Helm-automation for the NEWEST commit of every open PR into uptycslabs main that
+// changes chart files – each commit exactly once (CHART_BRANCH=pr/<N>, PR_SHA=<commit>).
+//   - Only the newest commit: an older commit is never started; a run whose PR moved on before it fetched the PR
+//     stops itself as NOT_BUILT (superseded) – no run cancels another, no PR's run touches another PR's run.
+//   - No duplicates: a commit is remembered (ci/scripts/pr-watch.sh mark) only after its run was queued, in
+//     .cache/pr-watch/state of THIS job's workspace – so the job is pinned to one node (WATCH_NODE).
+//   - Read-only on GitHub (1 API call + git fetch of PR refs per run), no credentials, runs no PR code (only compares
+//     file names) – safe on the built-in node.
+//
+// Jenkins setup (once): New Item -> Pipeline, name Helm-PR-watch, in the same folder as Helm-automation;
+// Pipeline script from SCM: repo https://github.com/avivek-uptycs/kspm-helm-charts.git, branch helm-automation,
+// Script Path ci/jenkins/pr-watch.Jenkinsfile. Run it once by hand (DRY_RUN ticked to see what it would start);
+// the 10-minute trigger is active after the first run. See ci/JENKINS_SETUP.md section 10.
+// =============================================================================
+pipeline {
+  agent { label "${params.WATCH_NODE ?: 'built-in'}" }
+
+  parameters {
+    booleanParam(name: 'DRY_RUN', defaultValue: false,
+                 description: 'Only show which PR commits would be started; start nothing, remember nothing')
+    string(name: 'TARGET_JOB', defaultValue: 'Helm-automation',
+           description: 'Job to start for each PR commit (same folder as this job)')
+    string(name: 'MAX_START', defaultValue: '5',
+           description: 'At most this many runs started per watcher run (the rest on the next run)')
+    string(name: 'WATCH_NODE', defaultValue: 'built-in',
+           description: 'Node this job runs on. Keep it fixed: the list of started commits lives in its workspace')
+    string(name: 'TOOL_IMAGE', defaultValue: 'bparekhuptycs/kspm:helm-ci-tools-1.1', description: 'CI tool image')
+  }
+
+  triggers { cron('H/10 * * * *') }
+
+  options {
+    disableConcurrentBuilds()           // two watcher runs at once could both start the same commit
+    timeout(time: 15, unit: 'MINUTES')
+    buildDiscarder(logRotator(numToKeepStr: '300'))
+  }
+
+  stages {
+    stage('Watch PRs') {
+      steps {
+        script {
+          String image = params.TOOL_IMAGE ?: 'bparekhuptycs/kspm:helm-ci-tools-1.1'
+          String max = (params.MAX_START ?: '5').trim()
+          if (!(max ==~ /[1-9][0-9]?/)) { error("MAX_START must be 1-99, got '${max}'") }
+          // max is checked to be digits above, image comes from this job's own parameter: safe in the shell line.
+          String run = "docker run --rm -u \"\$(id -u):\$(id -g)\" -e MAX_START=${max} -v \"\$WORKSPACE\":/workspace -w /workspace ${image} ci/scripts/pr-watch.sh"
+          // Red when GitHub or git cannot be read: nothing is started and nothing remembered then.
+          String out = sh(returnStdout: true, script: "${run} plan").trim()
+          echo out
+          List starts = []
+          for (String l in out.split('\n')) { if (l.startsWith('START ')) { starts.add(l) } }
+          int started = 0
+          for (String line in starts) {
+            String[] f = line.split(' ', 5)               // START pr/<N> <sha> <branch|fork> <title>
+            if (f.length < 4) { error("unexpected line from pr-watch.sh: ${line}") }
+            String ref = f[1], sha = f[2], from = f[3]
+            if (!(ref ==~ /pr\/[1-9][0-9]*/) || !(sha ==~ /[0-9a-f]{40}/)) { error("unexpected line from pr-watch.sh: ${line}") }
+            String n = ref.substring(3), short7 = sha.substring(0, 7)
+            if (params.DRY_RUN) { echo "DRY RUN – would start ${params.TARGET_JOB} for PR #${n} @ ${short7} (${from})"; continue }
+            // Queue the run first, remember the commit only after that: a failed start is retried next time.
+            build job: params.TARGET_JOB, wait: false,
+                  parameters: [string(name: 'CHART_BRANCH', value: ref), string(name: 'PR_SHA', value: sha)]
+            sh "${run} mark ${n} ${sha}"
+            echo "started ${params.TARGET_JOB} for PR #${n} @ ${short7} (${from})"
+            started++
+          }
+          currentBuild.description = params.DRY_RUN ? "dry run: ${starts.size()} would start" : "${started} started"
+        }
+      }
+    }
+  }
+}

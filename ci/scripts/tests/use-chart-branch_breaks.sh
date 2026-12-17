@@ -57,6 +57,15 @@ brk "PR conflict help uses pr/7 as a git branch" "[pr][conflict]" \
     $'if [ -n "$PR" ]; then\n      echo "  Developer: update the PR' $'if false; then\n      echo "  Developer: update the PR'
 brk "main not fetched (PR compared with itself)" "PR 1 commit behind" \
     'fetch refs/heads/main "$MAINREF"' 'fetch "$SRCREF" "$MAINREF"'
+# ---- superseded (P2): EXPECT_SHA from the PR watcher
+brk "moved-on PR tested anyway (superseded check gone)" "[superseded]" \
+    'if [ -n "$EXPECT_SHA" ] && [ "$SHA" != "$EXPECT_SHA" ]; then' 'if false; then'
+brk "superseded run exits 1 (red) instead of 4" "[superseded]" \
+    $'  } | tee "$SUMMARY"\n  exit 4' $'  } | tee "$SUMMARY"\n  exit 1'
+brk "superseded reason not in the summary file" "[superseded]" \
+    $'  } | tee "$SUMMARY"\n  exit 4' $'  }\n  exit 4'
+brk "short / upper-case EXPECT_SHA accepted" "[superseded]" \
+    '[ -z "$EXPECT_SHA" ] || [[ "$EXPECT_SHA" =~ ^[0-9a-f]{40}$ ]] ||' 'true ||'
 # ---- branches still work as before
 brk "conflict does not stop the build (exit 0)" "[branch][conflict] branch and main" \
     $'  exit 1\nelif [ "$mrc" != 0 ]' $'  exit 0\nelif [ "$mrc" != 0 ]'

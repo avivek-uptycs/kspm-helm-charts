@@ -1,0 +1,361 @@
+#!/usr/bin/env bash
+# =============================================================================
+# Tests for ci/scripts/pr-watch.sh (P2 – which PR commits need a Helm-automation run)
+#
+# Never touches GitHub: a local fake "uptycslabs" repo (bare git repo whose main = this checkout incl. uncommitted
+# changes) gets PRs pushed as refs/pull/<N>/head, and the PR list GitHub would return is written as a JSON file
+# (PULLS_JSON). The script runs in a fresh clone (= the watcher's Jenkins workspace).
+#
+# Run (repo root):
+#   docker run --rm -u $(id -u):$(id -g) -v $PWD:/workspace -w /workspace <tool image 1.1> ci/scripts/tests/pr-watch_test.sh
+# One test: add a part of its name, e.g.  ... pr-watch_test.sh "fork"
+# =============================================================================
+set -uo pipefail
+REPO=$(pwd)
+[ -f "$REPO/ci/scripts/pr-watch.sh" ] || { echo "ERROR: run from the repo root" >&2; exit 2; }
+FILTER=${1:-}
+SCRIPT=${RUN_SCRIPT:-ci/scripts/pr-watch.sh}   # RUN_SCRIPT: a broken copy (pr-watch_breaks.sh)
+PASS=0; FAILN=0; FAILED=()
+TMPROOT=$(mktemp -d); trap 'rm -rf "$TMPROOT"' EXIT
+export HOME="$TMPROOT/home"; mkdir -p "$HOME"
+git config --global user.name "Fake Developer"; git config --global user.email dev@example.com
+git config --global safe.directory '*'; git config --global init.defaultBranch main
+git config --global advice.detachedHead false
+
+SRC="$TMPROOT/src"; mkdir -p "$SRC"
+tar -C "$REPO" --exclude=./.debug --exclude=./ci-results --exclude=./.cache -cf - . | tar -C "$SRC" -xf -
+( cd "$SRC" && git add -A && { git diff --cached --quiet || git commit -qm "test base"; } )
+git clone -q --bare "$SRC" "$TMPROOT/upstream0.git"
+git -C "$TMPROOT/upstream0.git" update-ref refs/heads/main "$(git -C "$SRC" rev-parse HEAD)"
+git -C "$TMPROOT/upstream0.git" symbolic-ref HEAD refs/heads/main
+
+SLUG=uptycslabs/kspm-helm-charts
+new_world() {
+  UP="$TMPROOT/up-$RANDOM$RANDOM.git"; cp -r "$TMPROOT/upstream0.git" "$UP"
+  WS="$TMPROOT/ws-$RANDOM$RANDOM"; git clone -q --branch main "file://$UP" "$WS"
+  DEV="$TMPROOT/dev-$RANDOM$RANDOM"; git clone -q "file://$UP" "$DEV"
+  PULLS="$TMPROOT/pulls-$RANDOM.json"; echo '[]' > "$PULLS"
+  STATEF="$WS/.cache/pr-watch/state"
+}
+# pr <N> <function>: developer pushes a new commit (main + <function>) as refs/pull/<N>/head; prints its sha
+pr() {
+  ( cd "$DEV" && git fetch -q origin && git checkout -q -B "w$1" origin/main && "$2" && git add -A \
+      && git commit -q --allow-empty -m "PR $1 $RANDOM" && git push -q -f origin "HEAD:refs/pull/$1/head" ) >/dev/null 2>&1 \
+    || { fail_if "test setup: could not push PR $1"; return; }
+  git -C "$UP" rev-parse "refs/pull/$1/head"
+}
+# list "<N> <sha> [fork|branch|nullrepo] [base] [title]" ...: writes the JSON GitHub would return for these open PRs
+list() {
+  local e out="[" sep="" n sha from base title repo
+  for e in "$@"; do
+    read -r n sha from base title <<<"$e"
+    case "${from:-branch}" in fork) repo='"someone/kspm-helm-charts"' ;; nullrepo) repo=null ;; *) repo="\"$SLUG\"" ;; esac
+    out+="$sep{\"number\":$n,\"state\":\"open\",\"title\":\"${title:-PR $n title}\",\"base\":{\"ref\":\"${base:-main}\"},\"head\":{\"sha\":\"$sha\",\"repo\":$( [ "$repo" = null ] && echo null || echo "{\"full_name\":$repo}")}}"
+    sep=","
+  done
+  echo "$out]" > "$PULLS"
+}
+run() { OUT=$(cd "$WS" && env REPO_URL="file://$UP" REPO_SLUG=$SLUG PULLS_JSON="$PULLS" ${MAXS:+MAX_START=$MAXS} "$SCRIPT" "$@" 2>&1); RC=$?; }
+mark() { (cd "$WS" && "$SCRIPT" mark "$@") > /dev/null 2>&1 || fail_if "mark $* failed"; }
+starts() { grep -c '^START ' <<<"$OUT"; }
+want_rc()      { [ "$RC" = "$1" ] || ERR+="  - exit code: expected $1, got $RC"$'\n'; }
+want_text()    { grep -qF -- "$1" <<<"$OUT" || ERR+="  - output should contain: $1"$'\n'; }
+want_no_text() { ! grep -qF -- "$1" <<<"$OUT" || ERR+="  - output must NOT contain: $1"$'\n'; }
+want_starts()  { [ "$(starts)" = "$1" ] || ERR+="  - expected $1 START line(s), got $(starts)"$'\n'; }
+want_state()   { grep -qxF -- "$1" "$STATEF" 2>/dev/null || ERR+="  - state should have the line: $1 (has: $(tr '\n' ';' < "$STATEF" 2>/dev/null))"$'\n'; }
+want_no_state(){ ! grep -q -- "^$1 " "$STATEF" 2>/dev/null || ERR+="  - state must not have PR $1"$'\n'; }
+fail_if()      { ERR+="  - $1"$'\n'; }
+
+t() {
+  local name=$1 repro=$2 fn=$3
+  [ -n "$FILTER" ] && [[ "$name" != *"$FILTER"* ]] && return
+  ERR=""; OUT=""; RC=""; MAXS=""
+  new_world; "$fn"
+  if [ -z "$ERR" ]; then PASS=$((PASS + 1)); echo "PASS  $name"
+  else FAILN=$((FAILN + 1)); FAILED+=("$name"); echo "FAIL  $name"; printf '%s' "$ERR"; echo "  Repro: $repro"
+       echo "  Output (last 15 lines):"; tail -15 <<<"$OUT" | sed 's/^/    | /'; fi
+  rm -rf "$UP" "$WS" "$DEV" "$PULLS"
+}
+
+grace()   { sed -i 's/terminationGracePeriodSeconds: 10/terminationGracePeriodSeconds: 30/' charts/kubequery/templates/deployment.yaml; }
+grace2()  { sed -i 's/terminationGracePeriodSeconds: 10/terminationGracePeriodSeconds: 40/' charts/kubequery/templates/deployment.yaml; }
+newtpl()  { printf 'apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: x\n' > charts/k8sosquery/templates/new.yaml; }
+docs()    { echo note >> charts/kubequery/README.md; echo note >> README.md; }
+tests()   { echo "# x" >> charts/k8sosquery/tests/daemonset_test.yaml; echo "*.bak" >> charts/k8sosquery/.helmignore; }
+nothing() { true; }
+
+# ================================================================ starting runs
+
+# Situation: one new PR that changes a kubequery template; first watcher run.
+# Expect:    exactly one START line: pr/<N>, the full commit, 'branch', the title; not remembered until 'mark'.
+test_new_pr() {
+  local a; a=$(pr 7 grace); list "7 $a branch main Add grace"
+  run plan
+  want_rc 0; want_starts 1; want_text "START pr/7 $a branch Add grace"; want_text "# 1 run(s) to start, 1 open PR(s) into main"
+  want_no_state 7
+}
+t "[start] new PR #7 changing a template -> 'START pr/7 <sha> branch <title>', not remembered before mark" \
+  "push refs/pull/7/head, PULLS_JSON with PR 7, ci/scripts/pr-watch.sh plan" test_new_pr
+
+# Situation: the run for PR #7 was started (mark), the watcher runs again, PR unchanged.
+# Expect:    no START (no duplicate build); says started before.
+test_no_duplicate() {
+  local a; a=$(pr 7 grace); list "7 $a"
+  run plan; mark 7 "$a"; run plan
+  want_rc 0; want_starts 0; want_text "# PR #7 @ ${a:0:7}: started before – nothing to do"; want_state "7 $a started"
+}
+t "[start] PR #7 marked as started, next watcher run -> no START (no duplicate build)" \
+  "plan, mark 7 <sha>, plan again" test_no_duplicate
+
+# Situation: START printed but Jenkins could not start the build (no mark); next watcher run.
+# Expect:    START again – a commit is never lost.
+test_not_marked_again() {
+  local a; a=$(pr 7 grace); list "7 $a"
+  run plan; run plan
+  want_starts 1; want_text "START pr/7 $a"
+}
+t "[start] START printed but never marked (Jenkins failed to start it) -> START again next time" \
+  "plan twice without mark" test_not_marked_again
+
+# Situation: PR #7 was started at commit A; the developer pushes commit B.
+# Expect:    START for B only; after mark the state holds B.
+test_new_commit() {
+  local a b; a=$(pr 7 grace); list "7 $a"; run plan; mark 7 "$a"
+  b=$(pr 7 grace2); list "7 $b"; run plan
+  want_starts 1; want_text "START pr/7 $b"; want_no_text "START pr/7 $a"
+  mark 7 "$b"; want_state "7 $b started"
+}
+t "[start] new commit on an already started PR -> START for the new commit only" \
+  "plan, mark 7 A, push B, plan" test_new_commit
+
+# Situation: GitHub's list still shows commit A, but refs/pull/7/head is already at B (pushed in between).
+# Expect:    START for B (the newest), never for A.
+test_list_behind_ref() {
+  local a b; a=$(pr 7 grace); b=$(pr 7 grace2); list "7 $a"
+  run plan
+  want_starts 1; want_text "START pr/7 $b"; want_text "GitHub listed ${a:0:7}, its ref is already at ${b:0:7}"
+}
+t "[start] GitHub list shows an older commit than refs/pull/7/head -> START for the newest only" \
+  "push A and B to refs/pull/7/head, list A, plan" test_list_behind_ref
+
+# Situation: same as above, but B was already started.
+# Expect:    no START.
+test_list_behind_ref_started() {
+  local a b; a=$(pr 7 grace); b=$(pr 7 grace2); list "7 $a"; mark 7 "$b"
+  run plan
+  want_starts 0; want_text "# PR #7 @ ${b:0:7}: started before – nothing to do"
+}
+t "[start] GitHub list behind the ref, the newest already started -> no START" \
+  "push A and B, mark 7 B, list A, plan" test_list_behind_ref_started
+
+# Situation: PR from a fork (head repo is someone else's), and one whose fork was deleted (head repo null).
+# Expect:    both started, marked 'fork'.
+test_fork() {
+  local a b; a=$(pr 7 grace); b=$(pr 8 newtpl); list "7 $a fork" "8 $b nullrepo"
+  run plan
+  want_starts 2; want_text "START pr/7 $a fork"; want_text "START pr/8 $b fork"
+}
+t "[start] PR from a fork / from a deleted fork -> START marked 'fork'" \
+  "list PR 7 with head.repo someone/..., PR 8 with head.repo null, plan" test_fork
+
+# Situation: PR adds a new template file (not changed, added).
+# Expect:    started.
+test_new_file() {
+  local a; a=$(pr 9 newtpl); list "9 $a"; run plan
+  want_starts 1; want_text "START pr/9 $a"
+}
+t "[start] PR adds a new template file -> START" "PR adds charts/k8sosquery/templates/new.yaml, plan" test_new_file
+
+# ================================================================ not started
+
+# Situation: PRs that change no chart file: docs (README.md, charts/*/README.md), our tests/ + .helmignore, nothing.
+# Expect:    no START; each remembered as 'nochart' (not looked at again).
+test_no_chart_change() {
+  local a b c; a=$(pr 7 docs); b=$(pr 8 tests); c=$(pr 9 nothing); list "7 $a" "8 $b" "9 $c"
+  run plan
+  want_rc 0; want_starts 0
+  want_text "# PR #7 @ ${a:0:7}: changes no chart file – remembered, not started"
+  want_state "7 $a nochart"; want_state "8 $b nochart"; want_state "9 $c nochart"
+  run plan; want_text "# PR #7 @ ${a:0:7}: nochart before – nothing to do"
+}
+t "[skip] PRs changing only docs / tests/ + .helmignore / nothing -> no START, remembered as nochart" \
+  "PRs 7 (README), 8 (tests/), 9 (empty), plan twice" test_no_chart_change
+
+# Situation: a docs-only PR made from an older main; since then main changed a template (someone else's PR merged).
+# Expect:    not started – only the PR's OWN changes count (compared from where it branched off), not main's.
+test_behind_main_docs() {
+  local a; a=$(pr 7 docs)
+  ( cd "$DEV" && git checkout -q -B main origin/main && grace && git commit -qam "main moved on" && git push -q origin main ) >/dev/null 2>&1 \
+    || fail_if "test setup: could not advance main"
+  list "7 $a"; run plan
+  want_starts 0; want_text "# PR #7 @ ${a:0:7}: changes no chart file"
+}
+t "[skip] docs-only PR behind main, main changed a template since -> not started (only the PR's own changes count)" \
+  "PR 7 docs, then push a template change to main, plan" test_behind_main_docs
+
+# Situation: a docs-only PR gets a new commit that changes a template.
+# Expect:    START for the new commit (nochart is per commit, not per PR).
+test_nochart_then_chart() {
+  local a b; a=$(pr 7 docs); list "7 $a"; run plan
+  b=$(pr 7 grace); list "7 $b"; run plan
+  want_starts 1; want_text "START pr/7 $b"
+}
+t "[skip] docs-only PR later changes a template -> START for the new commit" "PR 7 docs, plan, push grace, plan" test_nochart_then_chart
+
+# Situation: an open PR into another base branch (e.g. release-1.x).
+# Expect:    ignored (no START, not in the state).
+test_other_base() {
+  local a; a=$(pr 7 grace); list "7 $a branch release-1.x"; run plan
+  want_starts 0; want_no_state 7; want_text "# 0 run(s) to start, 0 open PR(s) into main"
+}
+t "[skip] PR into another base branch -> ignored" "list PR 7 with base release-1.x, plan" test_other_base
+
+# Situation: 3 PRs need a run, MAX_START=2.
+# Expect:    2 STARTs, the third waits; after marking the two, the next run starts the third.
+test_max_start() {
+  local a b c; a=$(pr 7 grace); b=$(pr 8 newtpl); c=$(pr 9 grace2); list "7 $a" "8 $b" "9 $c"
+  MAXS=2; run plan
+  want_starts 2; want_text "waits for the next run (at most 2 starts per run)"
+  local s; for s in $(grep '^START ' <<<"$OUT" | awk '{print $2 "/" $3}'); do mark "$(cut -d/ -f2 <<<"$s")" "$(cut -d/ -f3 <<<"$s")"; done
+  run plan; want_starts 1
+}
+t "[limit] 3 PRs, MAX_START=2 -> 2 started now, the third on the next run" "MAX_START=2 plan, mark both, plan" test_max_start
+
+# Situation: MAX_START=0 / abc.
+# Expect:    exit 2, nothing started.
+test_max_start_bad() {
+  MAXS=0; run plan; want_rc 2; want_text "MAX_START must be 1-99"; want_starts 0
+  MAXS=abc; run plan; want_rc 2
+}
+t "[limit] MAX_START=0 or abc -> exit 2" "MAX_START=0 ci/scripts/pr-watch.sh plan" test_max_start_bad
+
+# ================================================================ closed / merged
+
+# Situation: PR #7 was started, then closed or merged (no longer in the open list).
+# Expect:    forgotten (state shrinks), said in the output.
+test_closed() {
+  local a b; a=$(pr 7 grace); b=$(pr 8 newtpl); list "7 $a" "8 $b"; run plan; mark 7 "$a"; mark 8 "$b"
+  list "8 $b"; run plan
+  want_text "# PR #7 is no longer open (closed or merged) – forgotten"; want_no_state 7; want_state "8 $b started"
+}
+t "[closed] started PR no longer open -> forgotten, the others kept" "mark 7 and 8, list only 8, plan" test_closed
+
+# ================================================================ errors: nothing started, state unchanged
+
+# Situation: the GitHub API cannot be reached.
+# Expect:    exit 2 'could not list open PRs', no START, state file unchanged.
+test_api_down() {
+  local a; a=$(pr 7 grace); mark 7 "$a"; local before; before=$(cat "$STATEF")
+  OUT=$(cd "$WS" && env REPO_URL="file://$UP" GITHUB_API=http://127.0.0.1:9 "$SCRIPT" plan 2>&1); RC=$?
+  want_rc 2; want_text "could not list open PRs from http://127.0.0.1:9/repos/uptycslabs/kspm-helm-charts/pulls?state=open&base=main&per_page=100"
+  want_starts 0; [ "$(cat "$STATEF")" = "$before" ] || fail_if "state changed after an API error"
+}
+t "[error] GitHub API unreachable -> exit 2, nothing started, state unchanged" \
+  "GITHUB_API=http://127.0.0.1:9 ci/scripts/pr-watch.sh plan" test_api_down
+
+# Situation: the API answers something else than a list (rate-limit message object, HTML, empty).
+# Expect:    exit 2, no START, state unchanged (an error message is never read as "no open PRs").
+test_api_garbage() {
+  local a; a=$(pr 7 grace); mark 7 "$a"; local before body; before=$(cat "$STATEF")
+  for body in '{"message":"API rate limit exceeded"}' '<html>oops</html>' ''; do
+    printf '%s' "$body" > "$PULLS"; run plan
+    want_rc 2; want_starts 0
+    [ "$(cat "$STATEF")" = "$before" ] || fail_if "state changed after a bad answer: $body"
+  done
+  want_text "the PR list is not what GitHub returns"
+}
+t "[error] API answer is a rate-limit object / HTML / empty -> exit 2, nothing started, state unchanged (not read as 'no PRs')" \
+  "PULLS_JSON with {\"message\":...}, plan" test_api_garbage
+
+# Situation: the list names PR #7, but refs/pull/7/head does not exist (yet); PR #8 is fine.
+# Expect:    WARNING for #7 (tried again next time, not remembered), #8 started.
+test_ref_missing() {
+  local b; b=$(pr 8 grace); list "7 $(printf 'a%.0s' {1..40})" "8 $b"
+  run plan
+  want_rc 0; want_text "# WARNING: PR #7: refs/pull/7/head could not be fetched – tried again next time"
+  want_starts 1; want_text "START pr/8 $b"; want_no_state 7
+}
+t "[error] PR listed but its ref missing -> warning, not remembered; the other PR still started" \
+  "list PR 7 (no ref) and PR 8, plan" test_ref_missing
+
+# Situation: the repo URL is wrong (main cannot be fetched).
+# Expect:    exit 2, no START, state unchanged.
+test_repo_wrong() {
+  local a; a=$(pr 7 grace); list "7 $a"
+  OUT=$(cd "$WS" && env REPO_URL="file://$TMPROOT/nope.git" PULLS_JSON="$PULLS" "$SCRIPT" plan 2>&1); RC=$?
+  want_rc 2; want_text "could not fetch main"; want_starts 0
+}
+t "[error] repo URL wrong -> exit 2 'could not fetch main', nothing started" "REPO_URL=file:///nope.git plan" test_repo_wrong
+
+# Situation: the state file has broken lines (half written, edited by hand).
+# Expect:    WARNING per broken line, good lines kept, broken ones dropped on save.
+test_state_broken() {
+  local a; a=$(pr 7 grace); list "7 $a"
+  mkdir -p "$(dirname "$STATEF")"; printf '7 %s started\ngarbage\n8 abc started\n' "$a" > "$STATEF"
+  run plan
+  want_rc 0; want_text "# WARNING: ignored a broken line in"; want_text "garbage"; want_starts 0
+  ! grep -q garbage "$STATEF" || fail_if "broken line kept in the state"
+}
+t "[state] broken lines in the state file -> warned, dropped; good lines kept" "write garbage into .cache/pr-watch/state, plan" test_state_broken
+
+# Situation: mark with wrong arguments.
+# Expect:    exit 2, state unchanged.
+test_mark_bad() {
+  local e
+  for e in "7" "07 $(printf 'a%.0s' {1..40})" "7 abc" "x $(printf 'a%.0s' {1..40})" "7 $(printf 'A%.0s' {1..40})"; do
+    OUT=$(cd "$WS" && "$SCRIPT" mark $e 2>&1); RC=$?
+    want_rc 2
+  done
+  want_no_state 7
+}
+t "[state] mark with missing / non-digit / leading-zero PR or short / upper-case commit -> exit 2" "ci/scripts/pr-watch.sh mark 7 abc" test_mark_bad
+
+# Situation: plan / mark called wrongly (no mode, unknown mode, extra argument).
+# Expect:    exit 2 with the usage line.
+test_usage() {
+  OUT=$(cd "$WS" && "$SCRIPT" 2>&1); RC=$?; want_rc 2; want_text "Usage:"
+  OUT=$(cd "$WS" && "$SCRIPT" start 2>&1); RC=$?; want_rc 2
+  OUT=$(cd "$WS" && "$SCRIPT" plan x 2>&1); RC=$?; want_rc 2
+}
+t "[usage] no mode / unknown mode / plan with an argument -> exit 2 'Usage:'" "ci/scripts/pr-watch.sh" test_usage
+
+# Situation: a title with tabs and newlines.
+# Expect:    one START line, title on it.
+test_title_tabs() {
+  local a; a=$(pr 7 grace); list "7 $a"
+  sed -i 's/"title":"PR 7 title"/"title":"Line1\\tTab\\nLine2"/' "$PULLS"; run plan
+  want_starts 1; [ "$(grep -c . <<<"$(grep -A1 '^START' <<<"$OUT" | grep -v '^#')")" = 1 ] || fail_if "title broke the START line"
+  want_text "START pr/7 $a branch Line1 Tab Line2"
+}
+t "[start] title with tab and newline -> still one START line" "title \"Line1\\tTab\\nLine2\", plan" test_title_tabs
+
+# ================================================================ JENKINSFILE (Helm-PR-watch)
+
+# Situation: someone edits ci/jenkins/pr-watch.Jenkinsfile.
+# Expect:    every 10 min, one run at a time, pinned node, plan in the tool image, every START validated, the run
+#            queued (no waiting, no cancelling) BEFORE the commit is marked, DRY_RUN starts and marks nothing,
+#            no credentials used, CHART_BRANCH=pr/<N> + PR_SHA passed.
+test_watch_jenkinsfile() {
+  local J="$REPO/ci/jenkins/pr-watch.Jenkinsfile"
+  [ -f "$J" ] || { fail_if "ci/jenkins/pr-watch.Jenkinsfile missing"; return; }
+  grep -qF "triggers { cron('H/10 * * * *') }" "$J"                 || fail_if "not triggered every 10 minutes"
+  grep -qF "disableConcurrentBuilds()" "$J"                          || fail_if "two watcher runs at once could start the same commit twice"
+  grep -qF "agent { label \"\${params.WATCH_NODE ?: 'built-in'}\" }" "$J" || fail_if "watcher not pinned to one node (its state lives in the workspace)"
+  grep -qF 'ci/scripts/pr-watch.sh' "$J" && grep -qF 'sh(returnStdout: true, script: "${run} plan")' "$J" || fail_if "plan not read from pr-watch.sh"
+  grep -qF "if (!(ref ==~ /pr\/[1-9][0-9]*/) || !(sha ==~ /[0-9a-f]{40}/))" "$J" || fail_if "START lines not validated before use"
+  grep -qF "build job: params.TARGET_JOB, wait: false," "$J"         || fail_if "run not queued without waiting"
+  grep -qF "parameters: [string(name: 'CHART_BRANCH', value: ref), string(name: 'PR_SHA', value: sha)]" "$J" || fail_if "CHART_BRANCH / PR_SHA not passed"
+  local b m; b=$(grep -n "build job: params.TARGET_JOB" "$J" | cut -d: -f1); m=$(grep -n 'sh "${run} mark ${n} ${sha}"' "$J" | cut -d: -f1)
+  [ -n "$b" ] && [ -n "$m" ] && [ "$b" -lt "$m" ] || fail_if "the commit must be marked AFTER its run was queued (else a failed start is lost)"
+  grep -qF 'if (params.DRY_RUN) { echo "DRY RUN' "$J" && grep -A0 'if (params.DRY_RUN)' "$J" | grep -qF 'continue }' || fail_if "DRY_RUN must start and mark nothing"
+  local code; code=$(sed 's|//.*$||' "$J")                         # code only, not the comments
+  ! grep -qE 'withCredentials|credentials\(' <<<"$code"             || fail_if "the watcher must use no credentials"
+  ! grep -qiE 'abort|cancel|stop\(|interrupt' <<<"$code"            || fail_if "the watcher must never cancel or abort another build"
+  grep -qF "if (!(max ==~ /[1-9][0-9]?/))" "$J"                     || fail_if "MAX_START not checked before it goes into the shell line"
+}
+t "[jenkinsfile] Helm-PR-watch: every 10 min, one at a time, pinned node, validated START, queued before marked, DRY_RUN inert, no credentials, never cancels" \
+  "grep -n 'cron\|disableConcurrentBuilds\|build job\|mark\|DRY_RUN' ci/jenkins/pr-watch.Jenkinsfile" test_watch_jenkinsfile
+
+echo
+echo "PR watch tests: $PASS passed, $FAILN failed, $((PASS + FAILN)) total"
+if [ "$FAILN" -gt 0 ]; then printf '  failed: %s\n' "${FAILED[@]}"; exit 1; fi

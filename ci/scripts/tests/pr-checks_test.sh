@@ -499,18 +499,36 @@ t "[pr][mutation] survivor -> PASSED (report only, skipped case); no main ref or
 
 # Situation: "all" with CHART_BRANCH set, no SPEC_FILE, and the branch changed one chart line (hostNetwork + trailing
 #            space: same output, every other stage stays green).
-# Expect:    spec is NOT skipped like before D6: STAGE spec FAILED (chart change without a spec), so "all" exits 1.
+# Expect:    spec is NOT skipped: STAGE spec INCOMPLETE (chart change without a spec); every other stage passed, so
+#            "all" says PR CHECKS INCOMPLETE and exits 3 – never "ALL PR CHECKS PASSED" (new behaviour untested).
 test_all_branch_without_spec() {
   chart_main_ref
   sed -i '63s/hostNetwork: true$/hostNetwork: true /' charts/k8sosquery/templates/daemonset.yaml
   ENVV+=(CHART_BRANCH=dev-x MUTATION=off); run_check all
-  want_rc 1; want_text "STAGE spec: FAILED"; ! grep -qE '^  spec +SKIPPED' <<<"$OUT" || fail_if "spec must not be SKIPPED when CHART_BRANCH is set"
+  want_rc 3; want_text "STAGE spec: INCOMPLETE"; ! grep -qE '^  spec +SKIPPED' <<<"$OUT" || fail_if "spec must not be SKIPPED when CHART_BRANCH is set"
   want_text "the branch changes charts/ (k8sosquery) but SPEC_FILE is empty"
+  grep -qE '^  spec +INCOMPLETE \(new behaviour not tested yet: no spec\)' <<<"$OUT" || fail_if "summary must list spec as INCOMPLETE"
+  want_text "PR CHECKS INCOMPLETE – nothing failed"
+  ! grep -q "ALL PR CHECKS PASSED" <<<"$OUT" || fail_if "a change with untested new behaviour must never be ALL PR CHECKS PASSED"
   want_text "STAGE unit: PASSED"
 }
-t "[pr][spec] all + CHART_BRANCH changing a chart line, no SPEC_FILE -> spec FAILED (not skipped), exit 1" \
+t "[pr][spec] all + CHART_BRANCH changing a chart line, no SPEC_FILE -> spec INCOMPLETE (not skipped), 'PR CHECKS INCOMPLETE', exit 3" \
   "commit charts, git update-ref refs/chart-under-test/main HEAD, change daemonset.yaml:63, CHART_BRANCH=dev-x ci/scripts/pr-checks.sh all" \
   test_all_branch_without_spec
+
+# Situation: "all" with CHART_BRANCH, no SPEC_FILE, and the change ALSO breaks an existing feature (kubequery label).
+# Expect:    a real failure always wins over INCOMPLETE: spec INCOMPLETE, unit FAILED, "PR CHECKS FAILED", exit 1 –
+#            never exit 3 or "INCOMPLETE" as the overall result.
+test_all_branch_without_spec_and_failure() {
+  chart_main_ref
+  sed -i 's/app: kubequery/app: kq/' charts/kubequery/templates/deployment.yaml
+  ENVV+=(CHART_BRANCH=dev-x MUTATION=off); run_check all
+  want_rc 1; want_text "STAGE spec: INCOMPLETE"; want_text "STAGE unit: FAILED"; want_text "PR CHECKS FAILED"
+  ! grep -q "PR CHECKS INCOMPLETE" <<<"$OUT" || fail_if "a failed stage must make the overall result FAILED, not INCOMPLETE"
+}
+t "[pr][spec] all + CHART_BRANCH, no SPEC_FILE, change also breaks a unit test -> spec INCOMPLETE, unit FAILED, overall FAILED exit 1" \
+  "commit charts, git update-ref refs/chart-under-test/main HEAD, change 'app: kubequery' to 'app: kq', CHART_BRANCH=dev-x ci/scripts/pr-checks.sh all" \
+  test_all_branch_without_spec_and_failure
 
 # ================================================================ JENKINSFILE ===
 
@@ -527,11 +545,20 @@ t "[pr][jenkinsfile] Jenkinsfile runs exactly the stages pr-checks.sh defines (s
 # Situation: a failing stage must not stop the build before the other checks ran.
 # Expect:    every prCheck runs inside catchError, and logs are archived even on failure (post always).
 test_jenkinsfile_keeps_going() {
-  grep -q "def prCheck(String stage, String onFail = 'FAILURE', int minutes = 30)" Jenkinsfile || fail_if "prCheck does not default to FAILURE and 30 minutes"
+  grep -q "def prCheck(String stage, String onFail = 'FAILURE', int minutes = 30, boolean incompleteYellow = false)" Jenkinsfile || fail_if "prCheck does not default to FAILURE, 30 minutes and INCOMPLETE not allowed"
+  local pc; pc=$(sed -n '/^def prCheck/,/^}/p' Jenkinsfile)
+  grep -qF 'int rc = sh(returnStatus: true, script:' <<<"$pc" || fail_if "prCheck must read the exit code (returnStatus) to tell INCOMPLETE (3) from a failure"
+  grep -qF 'if (rc == 3 && incompleteYellow) {' <<<"$pc" || fail_if "prCheck: exit 3 is yellow only where allowed (incompleteYellow)"
+  grep -qF "unstable(\"INCOMPLETE: \${stage}" <<<"$pc" || fail_if "prCheck: INCOMPLETE must mark stage + build UNSTABLE with the word INCOMPLETE"
+  grep -qF "currentBuild.description = (currentBuild.description ?: '') + ' – INCOMPLETE: new behaviour not tested (no spec)'" <<<"$pc" \
+    || fail_if "prCheck: INCOMPLETE must be in the build title"
+  grep -qF '} else if (rc != 0) {' <<<"$pc" && grep -qF 'error("ci/scripts/pr-checks.sh ${stage} exited ${rc}")' <<<"$pc" \
+    || fail_if "prCheck: any other non-zero exit (incl. 3 where INCOMPLETE is not allowed) must fail the stage (onFail)"
   grep -A1 "catchError(buildResult: onFail, stageResult: onFail)" Jenkinsfile | grep -q "timeout(time: minutes, unit: 'MINUTES')" \
     || fail_if "prCheck must be: catchError, then its own timeout inside (a timed-out stage is red, the next stages still run)"
   grep -q "timeout(time: 30, unit: 'MINUTES') { sh 'docker pull" Jenkinsfile || fail_if "docker pull has no 30-min limit (a hung download blocks the agent)"
-  grep -A4 "timeout(time: 30, unit: 'MINUTES') {$" Jenkinsfile | grep -q "use-chart-branch.sh" || fail_if "Chart branch step has no 30-min limit"
+  sed -n "/stage('Chart branch')/,/^    }/p" Jenkinsfile | sed -n "/timeout(time: 30, unit: 'MINUTES') {$/,/^        }$/p" | grep -q "use-chart-branch.sh" \
+    || fail_if "Chart branch step has no 30-min limit"
   grep -A2 "always {" Jenkinsfile | grep -q "archiveArtifacts artifacts: 'ci-results/\*.log" || fail_if "logs not archived in post { always }"
   grep -q -- '-e K8S_VERSIONS' Jenkinsfile || fail_if "K8S_VERSIONS parameter not passed into the tool container"
   grep -q "timeout(time:" Jenkinsfile || fail_if "no build timeout – a hung download could block the agent"
@@ -541,19 +568,20 @@ t "[pr][jenkinsfile] failing stage -> marked red, later stages still run, logs a
   "grep -n 'catchError\\|archiveArtifacts\\|K8S_VERSIONS\\|timeout' Jenkinsfile" test_jenkinsfile_keeps_going
 
 # Situation: QA sets SPEC_FILE in Jenkins.
-# Expect:    Spec stage runs when SPEC_FILE or CHART_BRANCH is set (D6: a chart branch without a spec is red), AFTER Chart branch (so the branch's new values keys
+# Expect:    Spec stage runs when SPEC_FILE or CHART_BRANCH is set (D6: a chart branch without a spec is INCOMPLETE/yellow), AFTER Chart branch (so the branch's new values keys
 #            exist) and BEFORE Lint; SPEC_FILE reaches the container; a rejected spec is red (default FAILURE).
 test_jenkinsfile_spec() {
   grep -q "string(name: 'SPEC_FILE'" Jenkinsfile || fail_if "no SPEC_FILE parameter"
   grep -q -- '-e SPEC_FILE' Jenkinsfile || fail_if "SPEC_FILE not passed into the tool container"
-  grep -q "steps { prCheck('spec') }" Jenkinsfile || fail_if "Spec stage must use prCheck('spec') with the default FAILURE (red)"
+  grep -q "steps { prCheck('spec', 'FAILURE', 30, true) }" Jenkinsfile || fail_if "Spec stage must be red on a failure and yellow on INCOMPLETE: prCheck('spec', 'FAILURE', 30, true)"
+  [ "$(grep -c ', true) }' Jenkinsfile)" = 1 ] || fail_if "only the Spec stage may turn exit 3 into yellow INCOMPLETE"
   grep -A1 "stage('Spec')" Jenkinsfile | grep -qF "return (env.SPEC_FILE ?: '') != '' || (env.CHART_BRANCH ?: '') != ''" \
     || fail_if "Spec stage must run when SPEC_FILE or CHART_BRANCH is set"
   local order; order=$(grep -o "stage('[A-Za-z ]*')" Jenkinsfile | tr '\n' ' ')
   local want="stage('Tool image') stage('Chart branch') stage('Spec') stage('Generate') stage('Lint') stage('Unit tests') stage('Snapshots') stage('Schemas') stage('Catalog') stage('Coverage') stage('Mutation') stage('Fresh install') stage('Cluster') "
   [ "$order" = "$want" ] || fail_if "stages must be exactly (each once, in this order): $want – got: $order"
 }
-t "[pr][jenkinsfile] Spec stage: with SPEC_FILE or CHART_BRANCH, after Chart branch, before Lint, red on reject" \
+t "[pr][jenkinsfile] Spec stage: with SPEC_FILE or CHART_BRANCH, after Chart branch, before Lint, red on reject, yellow INCOMPLETE without a spec" \
   "grep -n \"SPEC_FILE\\|stage('\" Jenkinsfile" test_jenkinsfile_spec
 
 # Situation: Generate wrote a draft.
