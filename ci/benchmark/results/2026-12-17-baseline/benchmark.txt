@@ -1,0 +1,126 @@
+BENCHMARK (plan piece 3)
+  answer key 727d617d39af  upstream main bb0a745  53 PRs  13 known bugs
+  analyzer   ci/benchmark/analyzers/baseline.sh (d15587389ade)
+  generator  ci/scripts/generate-tests.sh (9d6f7ccb8e65)   helm v3.22.1+gd6c1a0e, unittest 1.2.1
+
+Each measure on its own, with its denominator – there is no overall score.
+ANSWER-KEY NOTE: 3 spec(s) name values keys missing from the values files of that PR (the spec describes
+  later code, or the PR reads the key without declaring it) – the generator cannot work from those keys on that code:
+  PR 43 (k8sosquery:secrets.createNginxSecret, kubequery:secrets.createNginxSecret); PR 6 (k8sosquery:daemonset.containers.livenessProbe); PR 7 (k8sosquery:daemonset.tolerations)
+
+1a charts right                    52/53 (98.1%)
+     wrong: PR 20 (spec kubequery, found k8sosquery,kubequery)
+     metadata-only (recorded, not behaviour): PR 20 k8sosquery (icon, version)
+1b values keys: PRs exactly right  32/53 (60.4%)
+     keys found 34/53 (64.2%)  extra keys reported 98  PRs whose spec lists no key: 16 (right only if none is reported)
+2  feature right                   0/53 (0%)
+3  spec lines with a test          0/203 (0%)
+     positive 0/75  negative 0/67  edge 0/61   (a test counts when its name says [spec <kind> <n>])
+     generator ran ok on 44/53 PRs; not ok: PR 43 failed, PR 48 failed, PR 58 failed, PR 59 failed, PR 6 failed, PR 60 failed, PR 61 failed, PR 7 failed, PR 8 failed
+4  known bugs caught               0/13 (0%)
+     bug  1 (PR 1): missed – no test generated
+     bug  2 (PR 29): missed – 6 generated tests, none fails on the bug and passes on the fix
+     bug  3 (PR 37): missed – 2 generated tests, none fails on the bug and passes on the fix
+     bug  4 (PR 48): missed – 38 generated tests (generator failed), none fails on the bug and passes on the fix; 2 fail on both (broken tests)
+     bug  5 (PR 48): missed – 38 generated tests (generator failed), none fails on the bug and passes on the fix; 2 fail on both (broken tests)
+     bug  6 (PR 1): missed – no test generated
+     bug  7 (PR 11): missed – no test generated
+     bug  8 (PR 1): missed – no test generated
+     bug 10 (PR 48): missed – 38 generated tests (generator failed), none fails on the bug and passes on the fix; 2 fail on both (broken tests)
+     bug 11 (PR 48): missed – 38 generated tests (generator failed), none fails on the bug and passes on the fix; 2 fail on both (broken tests)
+     bug 13 (PR 20): missed – no test generated
+     bug 14 (PR 21): missed – 4 generated tests, none fails on the bug and passes on the fix
+     bug 16 (PR 18): missed – 2 generated tests, none fails on the bug and passes on the fix; 1 generated test(s) FAIL on the fixed chart and PASS with the bug (they lock the bug in)
+     N/A (no unit test): bug 9, bug 12, bug 15
+5  changed-code mutations caught   157/1663 (9.4%)
+     by the snapshot check only 1224, survived 282; PRs measured 40 (20 with no generated test: their breaks all count as survived)
+     not measured 13: ERROR: cannot read the templates of k8sosquery (PR 12, 14, 4, 9); generator failed – no tests to measure (PR 43, 48, 58, 59, 6, 60, 61, 7, 8)
+6  bad tests rejected              N/A – no validator yet (piece 5); no planted bad tests yet
+7  wrong PASS on live PRs          N/A – measured in the live dry run (piece 10)
+
+Per PR (charts / keys / feature: + right, - wrong; spec lines covered/total; generator):
+  PR  1 feature     charts +  keys -  feature -  lines 0/4  generator ok (0 tests)
+         keys extra:   k8sosquery:configmap.data.osquery, k8sosquery:configmap.name, k8sosquery:daemonset.containers.env, k8sosquery:daemonset.containers.image_name, k8sosquery:daemonset.containers.name, k8sosquery:daemonset.containers.pullPolicy, k8sosquery:daemonset.containers.resources.limits.cpu, k8sosquery:daemonset.containers.resources.limits.memory, k8sosquery:daemonset.containers.resources.requests.cpu, k8sosquery:daemonset.containers.resources.requests.memory, k8sosquery:daemonset.containers.volumeMounts, k8sosquery:daemonset.hostIPC, k8sosquery:daemonset.hostNetwork, k8sosquery:daemonset.hostPID, k8sosquery:daemonset.name, k8sosquery:daemonset.terminationGracePeriodSeconds, k8sosquery:daemonset.volumes, k8sosquery:fullnameOverride, k8sosquery:ingress.annotations, k8sosquery:ingress.className, k8sosquery:ingress.enabled, k8sosquery:ingress.hosts, k8sosquery:ingress.tls, k8sosquery:nameOverride, k8sosquery:namespace.name, k8sosquery:secrets.enroll_secret, k8sosquery:secrets.nginx_secret, k8sosquery:service.port, k8sosquery:service.type, k8sosquery:serviceAccount.annotations, k8sosquery:serviceAccount.create, k8sosquery:serviceAccount.name, kubequery:admissionControllerParameters.disable_gatekeeper_controller, kubequery:admissionControllerParameters.disable_gatekeeper_controller_psp, kubequery:admissionControllerParameters.disable_image_admission_controller, kubequery:auditLogDetections.aks.aks_conn_string, kubequery:auditLogDetections.aks.aks_eventhub_keyname, kubequery:auditLogDetections.aks.aks_eventhub_name, kubequery:auditLogDetections.aks.aks_eventhub_ns, kubequery:auditLogDetections.aks.aks_eventhub_secret, kubequery:auditLogDetections.aks.disable_audit, kubequery:auditLogDetections.eks.disable_audit, kubequery:auditLogDetections.eks.eks_log_group, kubequery:auditLogDetections.eks.eks_log_region, kubequery:auditLogDetections.eks.eks_log_stream, kubequery:auditLogDetections.gke.disable_audit, kubequery:auditLogDetections.gke.gke_cluster_name, kubequery:auditLogDetections.gke.gke_poll_interval, kubequery:auditLogDetections.gke.gke_project_id, kubequery:auditLogDetections.gke.gke_secret, kubequery:auditLogDetections.unmanaged_cluster.disable_audit, kubequery:configmap.data.kubequeryConf, kubequery:configmap.data.kubequeryFlags, kubequery:deployment.spec.containers.image_name, kubequery:deployment.spec.containers.pullPolicy, kubequery:deployment.spec.containers.resources.limits.cpu, kubequery:deployment.spec.containers.resources.limits.memory, kubequery:deployment.spec.containers.resources.requests.cpu, kubequery:deployment.spec.containers.resources.requests.memory, kubequery:deployment.spec.hostNetwork, kubequery:deployment.spec.hostname, kubequery:namespace.name, kubequery:openshift.namespace.name, kubequery:secrets.enroll_secret, kubequery:secrets.nginx_secret, kubequery:uptycsCloud, kubequery:uptycsProtectDisabled, kubequery:webhook.caBundle, kubequery:webhookServerTLS.crt, kubequery:webhookServerTLS.key
+  PR  4 feature     charts +  keys +  feature -  lines 0/4  generator ok (2 tests)
+  PR  6 feature     charts +  keys -  feature -  lines 0/4  generator failed (0 tests)
+         keys missing: k8sosquery:daemonset.containers.livenessProbe
+         generator: FAILED: spec ci/specs/pr-6.yaml is rejected – fix every line marked '-' above (format: ci/specs/README.md).
+  PR  7 feature     charts +  keys -  feature -  lines 0/3  generator failed (0 tests)
+         keys missing: k8sosquery:daemonset.tolerations
+         generator: FAILED: spec ci/specs/pr-7.yaml is rejected – fix every line marked '-' above (format: ci/specs/README.md).
+  PR  8 refactor    charts +  keys +  feature -  lines 0/3  generator failed (0 tests)
+         generator: ERROR: k8sosquery profile gke does not render on these charts: coalesce.go:237: warning: skipped value for k8sosquery.namespace: Not a table.
+  PR  9 regression  charts +  keys +  feature -  lines 0/1  generator ok (4 tests)
+  PR 10 feature     charts +  keys +  feature -  lines 0/4  generator ok (2 tests)
+  PR 11 bugfix      charts +  keys +  feature -  lines 0/3  generator ok (0 tests)
+  PR 12 bugfix      charts +  keys +  feature -  lines 0/3  generator ok (0 tests)
+  PR 13 feature     charts +  keys -  feature -  lines 0/3  generator ok (0 tests)
+         keys extra:   k8sosquery:configmap.data.osquery
+  PR 14 regression  charts +  keys -  feature -  lines 0/4  generator ok (0 tests)
+         keys extra:   k8sosquery:configmap.data.osquery
+  PR 15 feature     charts +  keys +  feature -  lines 0/5  generator ok (0 tests)
+  PR 16 feature     charts +  keys +  feature -  lines 0/4  generator ok (0 tests)
+  PR 18 feature     charts +  keys +  feature -  lines 0/3  generator ok (2 tests)
+  PR 19 refactor    charts +  keys -  feature -  lines 0/3  generator ok (4 tests)
+         keys missing: k8sosquery:configmap.name
+         keys extra:   k8sosquery:configmap.data.osquery, k8sosquery:daemonset.hostIPC, k8sosquery:daemonset.hostNetwork, k8sosquery:daemonset.hostPID, k8sosquery:daemonset.terminationGracePeriodSeconds, k8sosquery:ingress.annotations, k8sosquery:ingress.className, k8sosquery:ingress.enabled, k8sosquery:ingress.hosts, k8sosquery:ingress.tls, k8sosquery:service.port, k8sosquery:service.type, k8sosquery:uptycsCloud, kubequery:admissionControllerParameters.gatekeeper_audit_interval, kubequery:configmap.data.kubequeryConf, kubequery:configmap.data.kubequeryFlags
+  PR 20 feature     charts -  keys +  feature -  lines 0/3  generator ok (0 tests)
+  PR 21 feature     charts +  keys -  feature -  lines 0/5  generator ok (4 tests)
+         keys missing: kubequery:admissionControllerParameters.disable_gatekeeper_controller, kubequery:admissionControllerParameters.gatekeeper_audit_interval
+  PR 23 feature     charts +  keys +  feature -  lines 0/4  generator ok (0 tests)
+  PR 24 bugfix      charts +  keys +  feature -  lines 0/3  generator ok (0 tests)
+  PR 25 bugfix      charts +  keys +  feature -  lines 0/4  generator ok (0 tests)
+  PR 26 feature     charts +  keys +  feature -  lines 0/3  generator ok (0 tests)
+  PR 27 refactor    charts +  keys +  feature -  lines 0/2  generator ok (0 tests)
+  PR 28 feature     charts +  keys -  feature -  lines 0/3  generator ok (2 tests)
+         keys missing: kubequery:openshift.namespace.name
+  PR 29 feature     charts +  keys -  feature -  lines 0/4  generator ok (2 tests)
+         keys missing: k8sosquery:daemonset.containers.image_name
+         keys extra:   k8sosquery:daemonset.containers.volumeMounts
+  PR 30 feature     charts +  keys +  feature -  lines 0/4  generator ok (4 tests)
+  PR 31 feature     charts +  keys -  feature -  lines 0/3  generator ok (2 tests)
+         keys missing: kubequery:deployment.spec.hostname
+  PR 32 bugfix      charts +  keys -  feature -  lines 0/5  generator ok (2 tests)
+         keys missing: k8sosquery:daemonset.containers.image_name
+  PR 33 feature     charts +  keys +  feature -  lines 0/3  generator ok (2 tests)
+  PR 34 feature     charts +  keys -  feature -  lines 0/3  generator ok (0 tests)
+         keys extra:   k8sosquery:isGKEAutopilot
+  PR 35 feature     charts +  keys +  feature -  lines 0/3  generator ok (0 tests)
+  PR 36 feature     charts +  keys +  feature -  lines 0/3  generator ok (0 tests)
+  PR 37 feature     charts +  keys -  feature -  lines 0/4  generator ok (2 tests)
+         keys missing: kubequery:deployment.spec.containers.image_name
+  PR 38 feature     charts +  keys +  feature -  lines 0/3  generator ok (0 tests)
+  PR 39 bugfix      charts +  keys -  feature -  lines 0/4  generator ok (2 tests)
+         keys missing: kubequery:deployment.spec.containers.image_name
+  PR 40 feature     charts +  keys +  feature -  lines 0/3  generator ok (0 tests)
+  PR 41 bugfix      charts +  keys -  feature -  lines 0/4  generator ok (0 tests)
+         keys missing: kubequery:disableTables
+  PR 42 feature     charts +  keys +  feature -  lines 0/3  generator ok (0 tests)
+  PR 43 feature     charts +  keys -  feature -  lines 0/3  generator failed (0 tests)
+         keys missing: k8sosquery:secrets.createNginxSecret, kubequery:secrets.createNginxSecret
+         generator: FAILED: spec ci/specs/pr-43.yaml is rejected – fix every line marked '-' above (format: ci/specs/README.md).
+  PR 44 feature     charts +  keys +  feature -  lines 0/3  generator ok (4 tests)
+  PR 45 feature     charts +  keys +  feature -  lines 0/4  generator ok (4 tests)
+  PR 46 feature     charts +  keys +  feature -  lines 0/3  generator ok (2 tests)
+  PR 48 feature     charts +  keys +  feature -  lines 0/4  generator failed (30 tests)
+         generator: ERROR: kubequery: some generated tests FAIL because the chart renders a duplicate YAML key for that profile (CHART bug, not a generator bug – see known_bugs_test.yaml). Remove those tests from the draft; the known-bug test covers the case
+  PR 49 feature     charts +  keys +  feature -  lines 0/4  generator ok (2 tests)
+  PR 50 feature     charts +  keys +  feature -  lines 0/4  generator ok (2 tests)
+  PR 52 feature     charts +  keys +  feature -  lines 0/4  generator ok (2 tests)
+  PR 54 bugfix      charts +  keys +  feature -  lines 0/5  generator ok (6 tests)
+  PR 55 bugfix      charts +  keys -  feature -  lines 0/5  generator ok (0 tests)
+         keys missing: k8sosquery:daemonset.containers.resources, kubequery:deployment.spec.containers.resources
+  PR 58 feature     charts +  keys +  feature -  lines 0/7  generator failed (0 tests)
+         generator: ERROR: k8sosquery profile nodegroups-no-default does not render on these charts: Error: template: k8sosquery/templates/daemonset-nodegroups.yaml:9:11: executing "k8sosquery/templates/daemonset-nodegroups.yaml" at <len $group.nodeSelector>: 
+  PR 59 feature     charts +  keys -  feature -  lines 0/4  generator failed (0 tests)
+         keys missing: k8sosquery:daemonset.nodeGroups.groups
+         generator: ERROR: k8sosquery profile nodegroups-no-default does not render on these charts: Error: template: k8sosquery/templates/daemonset-nodegroups.yaml:9:11: executing "k8sosquery/templates/daemonset-nodegroups.yaml" at <len $group.nodeSelector>: 
+  PR 60 bugfix      charts +  keys -  feature -  lines 0/5  generator failed (0 tests)
+         keys missing: k8sosquery:daemonset.volumes
+         generator: ERROR: k8sosquery profile nodegroups-no-default does not render on these charts: Error: template: k8sosquery/templates/daemonset-nodegroups.yaml:9:11: executing "k8sosquery/templates/daemonset-nodegroups.yaml" at <len $group.nodeSelector>: 
+  PR 61 feature     charts +  keys +  feature -  lines 0/4  generator failed (0 tests)
+         generator: ERROR: k8sosquery profile nodegroups-no-default does not render on these charts: Error: template: k8sosquery/templates/daemonset-nodegroups.yaml:9:11: executing "k8sosquery/templates/daemonset-nodegroups.yaml" at <len $group.nodeSelector>: 
+  PR 62 feature     charts +  keys -  feature -  lines 0/8  generator ok (2 tests)
+         keys missing: k8sosquery:daemonset.nodeGroups.groups
+  PR 64 feature     charts +  keys -  feature -  lines 0/9  generator ok (2 tests)
+         keys extra:   k8sosquery:daemonset.protectInspector.args, k8sosquery:daemonset.protectInspector.command, k8sosquery:daemonset.protectInspector.name, k8sosquery:daemonset.protectInspector.resources.limits.cpu, k8sosquery:daemonset.protectInspector.resources.limits.memory, k8sosquery:daemonset.protectInspector.resources.requests.cpu, k8sosquery:daemonset.protectInspector.resources.requests.memory, k8sosquery:daemonset.protectInspector.volumeMounts

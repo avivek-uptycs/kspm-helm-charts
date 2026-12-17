@@ -1,0 +1,19 @@
+--- a/charts/kubequery/templates/serviceaccount.yaml	2026-12-17 18:22:16.418858463 +0530
++++ b/charts/kubequery/templates/serviceaccount.yaml	2026-12-17 18:22:16.537844526 +0530
+@@ -3,9 +3,14 @@
+ metadata:
+   name: kubequery-sa
+   {{- include "kubequery.namespace" . }}
+-  {{- include "kubequery.sa.irsa" . }}
+   {{- include "kubequery.commonLabels" . }}
+-  {{- include "kubequery.commonAnnotations" . }}
++  {{- $ann := dict }}
++  {{- if and (eq .Values.cloudProvider "EKS") (not (empty .Values.IRSA)) }}{{- $_ := set $ann "eks.amazonaws.com/role-arn" .Values.IRSA }}{{- end }}
++  {{- with .Values.commonAnnotations }}{{- $ann = merge $ann . }}{{- end }}
++  {{- with $ann }}
++  annotations:
++    {{- toYaml . | nindent 4 }}
++  {{- end }}
+ secrets:
+   - name: webhook-server-tls
+ {{- if .Values.deployment.spec.imagePullSecrets }}

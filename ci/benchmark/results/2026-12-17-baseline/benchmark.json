@@ -1,0 +1,3979 @@
+{
+  "schema": 1,
+  "partial": false,
+  "inputs": {
+    "answer_key": "727d617d39afa8435ff63e7bc65dd3a556bacfadf80f6c85f9d623674578bf95",
+    "upstream_main": "bb0a745fe2185f92c15e77fba69c8c17cb2f3df8",
+    "analyzer": "ci/benchmark/analyzers/baseline.sh",
+    "analyzer_sha256": "d15587389adef7c154d9e2c39c4ea436fb5c03d56d99d588eee057011e06329a",
+    "generator": "ci/scripts/generate-tests.sh",
+    "generator_sha256": "9d6f7ccb8e658c7dd2d627b763a0d52dce448a91bec22fd30c7547318f9ddec4",
+    "helm": "v3.22.1+gd6c1a0e",
+    "helm_unittest": "1.2.1"
+  },
+  "measures": {
+    "1a charts": {
+      "status": "measured",
+      "value": 52,
+      "of": 53,
+      "wrong": [
+        20
+      ],
+      "metadata_only_recorded": [
+        {
+          "pr": 20,
+          "charts": {
+            "k8sosquery": [
+              "icon",
+              "version"
+            ]
+          }
+        }
+      ]
+    },
+    "1b values keys (PRs exactly right)": {
+      "status": "measured",
+      "value": 32,
+      "of": 53,
+      "keys_found": 34,
+      "keys_expected": 53,
+      "extra_keys": 98,
+      "prs_without_keys_in_spec": [
+        1,
+        11,
+        13,
+        14,
+        16,
+        20,
+        23,
+        24,
+        25,
+        26,
+        27,
+        34,
+        35,
+        36,
+        38,
+        42
+      ]
+    },
+    "2 feature": {
+      "status": "measured",
+      "value": 0,
+      "of": 53
+    },
+    "3 spec lines with a test": {
+      "status": "measured",
+      "value": 0,
+      "of": 203,
+      "by_kind": {
+        "positive": {
+          "covered": 0,
+          "total": 75
+        },
+        "negative": {
+          "covered": 0,
+          "total": 67
+        },
+        "edge": {
+          "covered": 0,
+          "total": 61
+        }
+      },
+      "generator_ok": 44,
+      "generator_not_ok": [
+        {
+          "pr": 43,
+          "status": "failed",
+          "error": "FAILED: spec ci/specs/pr-43.yaml is rejected – fix every line marked '-' above (format: ci/specs/README.md)."
+        },
+        {
+          "pr": 48,
+          "status": "failed",
+          "error": "ERROR: kubequery: some generated tests FAIL because the chart renders a duplicate YAML key for that profile (CHART bug, not a generator bug – see known_bugs_test.yaml). Remove those tests from the draft; the known-bug test covers the case"
+        },
+        {
+          "pr": 58,
+          "status": "failed",
+          "error": "ERROR: k8sosquery profile nodegroups-no-default does not render on these charts: Error: template: k8sosquery/templates/daemonset-nodegroups.yaml:9:11: executing \"k8sosquery/templates/daemonset-nodegroups.yaml\" at <len $group.nodeSelector>: "
+        },
+        {
+          "pr": 59,
+          "status": "failed",
+          "error": "ERROR: k8sosquery profile nodegroups-no-default does not render on these charts: Error: template: k8sosquery/templates/daemonset-nodegroups.yaml:9:11: executing \"k8sosquery/templates/daemonset-nodegroups.yaml\" at <len $group.nodeSelector>: "
+        },
+        {
+          "pr": 6,
+          "status": "failed",
+          "error": "FAILED: spec ci/specs/pr-6.yaml is rejected – fix every line marked '-' above (format: ci/specs/README.md)."
+        },
+        {
+          "pr": 60,
+          "status": "failed",
+          "error": "ERROR: k8sosquery profile nodegroups-no-default does not render on these charts: Error: template: k8sosquery/templates/daemonset-nodegroups.yaml:9:11: executing \"k8sosquery/templates/daemonset-nodegroups.yaml\" at <len $group.nodeSelector>: "
+        },
+        {
+          "pr": 61,
+          "status": "failed",
+          "error": "ERROR: k8sosquery profile nodegroups-no-default does not render on these charts: Error: template: k8sosquery/templates/daemonset-nodegroups.yaml:9:11: executing \"k8sosquery/templates/daemonset-nodegroups.yaml\" at <len $group.nodeSelector>: "
+        },
+        {
+          "pr": 7,
+          "status": "failed",
+          "error": "FAILED: spec ci/specs/pr-7.yaml is rejected – fix every line marked '-' above (format: ci/specs/README.md)."
+        },
+        {
+          "pr": 8,
+          "status": "failed",
+          "error": "ERROR: k8sosquery profile gke does not render on these charts: coalesce.go:237: warning: skipped value for k8sosquery.namespace: Not a table."
+        }
+      ]
+    },
+    "4 known bugs caught": {
+      "status": "measured",
+      "value": 0,
+      "of": 13,
+      "not_testable": [
+        {
+          "id": 9,
+          "reason": "OpenShift SecurityContextConstraints miss required fields – needs a real OpenShift cluster (schema check lists it)"
+        },
+        {
+          "id": 12,
+          "reason": "Helm 4 upgrade conflict with the agent's own rule text – needs a real tenant agent (QA cluster)"
+        },
+        {
+          "id": 15,
+          "reason": "image tag without a version (latest) – expected result not decided yet (open question Q8), no unit test"
+        }
+      ],
+      "lock_in_tests": 1,
+      "broken_tests": 8
+    },
+    "5 changed-code mutations caught by generated tests": {
+      "status": "measured",
+      "value": 157,
+      "of": 1663,
+      "snapshot_only": 1224,
+      "survived": 282,
+      "prs_measured": 40,
+      "prs_without_generated_tests": [
+        1,
+        11,
+        13,
+        15,
+        16,
+        19,
+        20,
+        23,
+        24,
+        25,
+        26,
+        27,
+        34,
+        35,
+        36,
+        38,
+        40,
+        41,
+        42,
+        55
+      ],
+      "prs_not_measured": [
+        {
+          "pr": 12,
+          "why": "ERROR: cannot read the templates of k8sosquery"
+        },
+        {
+          "pr": 14,
+          "why": "ERROR: cannot read the templates of k8sosquery"
+        },
+        {
+          "pr": 4,
+          "why": "ERROR: cannot read the templates of k8sosquery"
+        },
+        {
+          "pr": 43,
+          "why": "generator failed – no tests to measure"
+        },
+        {
+          "pr": 48,
+          "why": "generator failed – no tests to measure"
+        },
+        {
+          "pr": 58,
+          "why": "generator failed – no tests to measure"
+        },
+        {
+          "pr": 59,
+          "why": "generator failed – no tests to measure"
+        },
+        {
+          "pr": 6,
+          "why": "generator failed – no tests to measure"
+        },
+        {
+          "pr": 60,
+          "why": "generator failed – no tests to measure"
+        },
+        {
+          "pr": 61,
+          "why": "generator failed – no tests to measure"
+        },
+        {
+          "pr": 7,
+          "why": "generator failed – no tests to measure"
+        },
+        {
+          "pr": 8,
+          "why": "generator failed – no tests to measure"
+        },
+        {
+          "pr": 9,
+          "why": "ERROR: cannot read the templates of k8sosquery"
+        }
+      ]
+    },
+    "6 bad tests rejected by the validator": {
+      "status": "n/a",
+      "why": "no validator yet (piece 5); no planted bad tests yet"
+    },
+    "7 wrong PASS on live PRs": {
+      "status": "n/a",
+      "why": "measured in the live dry run (piece 10)"
+    }
+  },
+  "answer_key_notes": {
+    "spec_keys_not_in_pr_values": [
+      {
+        "pr": 43,
+        "keys": [
+          "k8sosquery:secrets.createNginxSecret",
+          "kubequery:secrets.createNginxSecret"
+        ]
+      },
+      {
+        "pr": 6,
+        "keys": [
+          "k8sosquery:daemonset.containers.livenessProbe"
+        ]
+      },
+      {
+        "pr": 7,
+        "keys": [
+          "k8sosquery:daemonset.tolerations"
+        ]
+      }
+    ]
+  },
+  "prs": [
+    {
+      "pr": 1,
+      "type": "feature",
+      "charts": {
+        "expected": [
+          "k8sosquery",
+          "kubequery"
+        ],
+        "found": [
+          "k8sosquery",
+          "kubequery"
+        ],
+        "changed_in_code": [
+          "k8sosquery",
+          "kubequery"
+        ],
+        "metadata_only": {},
+        "ok": true
+      },
+      "keys": {
+        "expected": [],
+        "found": [
+          "k8sosquery:configmap.data.osquery",
+          "k8sosquery:configmap.name",
+          "k8sosquery:daemonset.containers.env",
+          "k8sosquery:daemonset.containers.image_name",
+          "k8sosquery:daemonset.containers.name",
+          "k8sosquery:daemonset.containers.pullPolicy",
+          "k8sosquery:daemonset.containers.resources.limits.cpu",
+          "k8sosquery:daemonset.containers.resources.limits.memory",
+          "k8sosquery:daemonset.containers.resources.requests.cpu",
+          "k8sosquery:daemonset.containers.resources.requests.memory",
+          "k8sosquery:daemonset.containers.volumeMounts",
+          "k8sosquery:daemonset.hostIPC",
+          "k8sosquery:daemonset.hostNetwork",
+          "k8sosquery:daemonset.hostPID",
+          "k8sosquery:daemonset.name",
+          "k8sosquery:daemonset.terminationGracePeriodSeconds",
+          "k8sosquery:daemonset.volumes",
+          "k8sosquery:fullnameOverride",
+          "k8sosquery:ingress.annotations",
+          "k8sosquery:ingress.className",
+          "k8sosquery:ingress.enabled",
+          "k8sosquery:ingress.hosts",
+          "k8sosquery:ingress.tls",
+          "k8sosquery:nameOverride",
+          "k8sosquery:namespace.name",
+          "k8sosquery:secrets.enroll_secret",
+          "k8sosquery:secrets.nginx_secret",
+          "k8sosquery:service.port",
+          "k8sosquery:service.type",
+          "k8sosquery:serviceAccount.annotations",
+          "k8sosquery:serviceAccount.create",
+          "k8sosquery:serviceAccount.name",
+          "kubequery:admissionControllerParameters.disable_gatekeeper_controller",
+          "kubequery:admissionControllerParameters.disable_gatekeeper_controller_psp",
+          "kubequery:admissionControllerParameters.disable_image_admission_controller",
+          "kubequery:auditLogDetections.aks.aks_conn_string",
+          "kubequery:auditLogDetections.aks.aks_eventhub_keyname",
+          "kubequery:auditLogDetections.aks.aks_eventhub_name",
+          "kubequery:auditLogDetections.aks.aks_eventhub_ns",
+          "kubequery:auditLogDetections.aks.aks_eventhub_secret",
+          "kubequery:auditLogDetections.aks.disable_audit",
+          "kubequery:auditLogDetections.eks.disable_audit",
+          "kubequery:auditLogDetections.eks.eks_log_group",
+          "kubequery:auditLogDetections.eks.eks_log_region",
+          "kubequery:auditLogDetections.eks.eks_log_stream",
+          "kubequery:auditLogDetections.gke.disable_audit",
+          "kubequery:auditLogDetections.gke.gke_cluster_name",
+          "kubequery:auditLogDetections.gke.gke_poll_interval",
+          "kubequery:auditLogDetections.gke.gke_project_id",
+          "kubequery:auditLogDetections.gke.gke_secret",
+          "kubequery:auditLogDetections.unmanaged_cluster.disable_audit",
+          "kubequery:configmap.data.kubequeryConf",
+          "kubequery:configmap.data.kubequeryFlags",
+          "kubequery:deployment.spec.containers.image_name",
+          "kubequery:deployment.spec.containers.pullPolicy",
+          "kubequery:deployment.spec.containers.resources.limits.cpu",
+          "kubequery:deployment.spec.containers.resources.limits.memory",
+          "kubequery:deployment.spec.containers.resources.requests.cpu",
+          "kubequery:deployment.spec.containers.resources.requests.memory",
+          "kubequery:deployment.spec.hostNetwork",
+          "kubequery:deployment.spec.hostname",
+          "kubequery:namespace.name",
+          "kubequery:openshift.namespace.name",
+          "kubequery:secrets.enroll_secret",
+          "kubequery:secrets.nginx_secret",
+          "kubequery:uptycsCloud",
+          "kubequery:uptycsProtectDisabled",
+          "kubequery:webhook.caBundle",
+          "kubequery:webhookServerTLS.crt",
+          "kubequery:webhookServerTLS.key"
+        ],
+        "missing": [],
+        "extra": [
+          "k8sosquery:configmap.data.osquery",
+          "k8sosquery:configmap.name",
+          "k8sosquery:daemonset.containers.env",
+          "k8sosquery:daemonset.containers.image_name",
+          "k8sosquery:daemonset.containers.name",
+          "k8sosquery:daemonset.containers.pullPolicy",
+          "k8sosquery:daemonset.containers.resources.limits.cpu",
+          "k8sosquery:daemonset.containers.resources.limits.memory",
+          "k8sosquery:daemonset.containers.resources.requests.cpu",
+          "k8sosquery:daemonset.containers.resources.requests.memory",
+          "k8sosquery:daemonset.containers.volumeMounts",
+          "k8sosquery:daemonset.hostIPC",
+          "k8sosquery:daemonset.hostNetwork",
+          "k8sosquery:daemonset.hostPID",
+          "k8sosquery:daemonset.name",
+          "k8sosquery:daemonset.terminationGracePeriodSeconds",
+          "k8sosquery:daemonset.volumes",
+          "k8sosquery:fullnameOverride",
+          "k8sosquery:ingress.annotations",
+          "k8sosquery:ingress.className",
+          "k8sosquery:ingress.enabled",
+          "k8sosquery:ingress.hosts",
+          "k8sosquery:ingress.tls",
+          "k8sosquery:nameOverride",
+          "k8sosquery:namespace.name",
+          "k8sosquery:secrets.enroll_secret",
+          "k8sosquery:secrets.nginx_secret",
+          "k8sosquery:service.port",
+          "k8sosquery:service.type",
+          "k8sosquery:serviceAccount.annotations",
+          "k8sosquery:serviceAccount.create",
+          "k8sosquery:serviceAccount.name",
+          "kubequery:admissionControllerParameters.disable_gatekeeper_controller",
+          "kubequery:admissionControllerParameters.disable_gatekeeper_controller_psp",
+          "kubequery:admissionControllerParameters.disable_image_admission_controller",
+          "kubequery:auditLogDetections.aks.aks_conn_string",
+          "kubequery:auditLogDetections.aks.aks_eventhub_keyname",
+          "kubequery:auditLogDetections.aks.aks_eventhub_name",
+          "kubequery:auditLogDetections.aks.aks_eventhub_ns",
+          "kubequery:auditLogDetections.aks.aks_eventhub_secret",
+          "kubequery:auditLogDetections.aks.disable_audit",
+          "kubequery:auditLogDetections.eks.disable_audit",
+          "kubequery:auditLogDetections.eks.eks_log_group",
+          "kubequery:auditLogDetections.eks.eks_log_region",
+          "kubequery:auditLogDetections.eks.eks_log_stream",
+          "kubequery:auditLogDetections.gke.disable_audit",
+          "kubequery:auditLogDetections.gke.gke_cluster_name",
+          "kubequery:auditLogDetections.gke.gke_poll_interval",
+          "kubequery:auditLogDetections.gke.gke_project_id",
+          "kubequery:auditLogDetections.gke.gke_secret",
+          "kubequery:auditLogDetections.unmanaged_cluster.disable_audit",
+          "kubequery:configmap.data.kubequeryConf",
+          "kubequery:configmap.data.kubequeryFlags",
+          "kubequery:deployment.spec.containers.image_name",
+          "kubequery:deployment.spec.containers.pullPolicy",
+          "kubequery:deployment.spec.containers.resources.limits.cpu",
+          "kubequery:deployment.spec.containers.resources.limits.memory",
+          "kubequery:deployment.spec.containers.resources.requests.cpu",
+          "kubequery:deployment.spec.containers.resources.requests.memory",
+          "kubequery:deployment.spec.hostNetwork",
+          "kubequery:deployment.spec.hostname",
+          "kubequery:namespace.name",
+          "kubequery:openshift.namespace.name",
+          "kubequery:secrets.enroll_secret",
+          "kubequery:secrets.nginx_secret",
+          "kubequery:uptycsCloud",
+          "kubequery:uptycsProtectDisabled",
+          "kubequery:webhook.caBundle",
+          "kubequery:webhookServerTLS.crt",
+          "kubequery:webhookServerTLS.key"
+        ],
+        "ok": false
+      },
+      "feature": {
+        "expected": "k8sosquery.daemonset",
+        "found": "",
+        "ok": false
+      },
+      "analyzer_error": null,
+      "generator": {
+        "status": "ok",
+        "tests": 0,
+        "error": null
+      },
+      "spec_lines": {
+        "positive": {
+          "total": 2,
+          "covered": 0
+        },
+        "negative": {
+          "total": 1,
+          "covered": 0
+        },
+        "edge": {
+          "total": 1,
+          "covered": 0
+        }
+      },
+      "mutations": {
+        "unit": 15,
+        "snapshot_only": 538,
+        "survived": 28,
+        "summary": [
+          "k8sosquery mutations: NOT MEASURED (see the error above)",
+          "kubequery mutations: 553/581 killed (95.2%) – 617 mutants, 15 by a unit test, 538 by the snapshot check only (538 YAML, 0 formatting), 28 survived, 0 exceptions, 0 stale, 36 invalid (not scored), 0 timeout"
+        ],
+        "charts_without_generated_tests": [
+          "k8sosquery",
+          "kubequery"
+        ]
+      },
+      "spec_keys_not_in_pr_code": []
+    },
+    {
+      "pr": 4,
+      "type": "feature",
+      "charts": {
+        "expected": [
+          "k8sosquery"
+        ],
+        "found": [
+          "k8sosquery"
+        ],
+        "changed_in_code": [
+          "k8sosquery"
+        ],
+        "metadata_only": {},
+        "ok": true
+      },
+      "keys": {
+        "expected": [
+          "k8sosquery:configmap.data.tags"
+        ],
+        "found": [
+          "k8sosquery:configmap.data.tags"
+        ],
+        "missing": [],
+        "extra": [],
+        "ok": true
+      },
+      "feature": {
+        "expected": "k8sosquery.tags",
+        "found": "",
+        "ok": false
+      },
+      "analyzer_error": null,
+      "generator": {
+        "status": "ok",
+        "tests": 2,
+        "error": null
+      },
+      "spec_lines": {
+        "positive": {
+          "total": 1,
+          "covered": 0
+        },
+        "negative": {
+          "total": 1,
+          "covered": 0
+        },
+        "edge": {
+          "total": 2,
+          "covered": 0
+        }
+      },
+      "mutations": {
+        "error": "ERROR: cannot read the templates of k8sosquery\nk8sosquery mutations: NOT MEASURED (see the error above)"
+      },
+      "spec_keys_not_in_pr_code": []
+    },
+    {
+      "pr": 6,
+      "type": "feature",
+      "charts": {
+        "expected": [
+          "k8sosquery",
+          "kubequery"
+        ],
+        "found": [
+          "k8sosquery",
+          "kubequery"
+        ],
+        "changed_in_code": [
+          "k8sosquery",
+          "kubequery"
+        ],
+        "metadata_only": {},
+        "ok": true
+      },
+      "keys": {
+        "expected": [
+          "k8sosquery:daemonset.containers.livenessProbe"
+        ],
+        "found": [],
+        "missing": [
+          "k8sosquery:daemonset.containers.livenessProbe"
+        ],
+        "extra": [],
+        "ok": false
+      },
+      "feature": {
+        "expected": "k8sosquery.probes",
+        "found": "",
+        "ok": false
+      },
+      "analyzer_error": null,
+      "generator": {
+        "status": "failed",
+        "tests": 0,
+        "error": "FAILED: spec ci/specs/pr-6.yaml is rejected – fix every line marked '-' above (format: ci/specs/README.md)."
+      },
+      "spec_lines": {
+        "positive": {
+          "total": 2,
+          "covered": 0
+        },
+        "negative": {
+          "total": 1,
+          "covered": 0
+        },
+        "edge": {
+          "total": 1,
+          "covered": 0
+        }
+      },
+      "mutations": null,
+      "spec_keys_not_in_pr_code": [
+        "k8sosquery:daemonset.containers.livenessProbe"
+      ]
+    },
+    {
+      "pr": 7,
+      "type": "feature",
+      "charts": {
+        "expected": [
+          "k8sosquery"
+        ],
+        "found": [
+          "k8sosquery"
+        ],
+        "changed_in_code": [
+          "k8sosquery"
+        ],
+        "metadata_only": {},
+        "ok": true
+      },
+      "keys": {
+        "expected": [
+          "k8sosquery:daemonset.tolerations"
+        ],
+        "found": [],
+        "missing": [
+          "k8sosquery:daemonset.tolerations"
+        ],
+        "extra": [],
+        "ok": false
+      },
+      "feature": {
+        "expected": "k8sosquery.tolerations",
+        "found": "",
+        "ok": false
+      },
+      "analyzer_error": null,
+      "generator": {
+        "status": "failed",
+        "tests": 0,
+        "error": "FAILED: spec ci/specs/pr-7.yaml is rejected – fix every line marked '-' above (format: ci/specs/README.md)."
+      },
+      "spec_lines": {
+        "positive": {
+          "total": 1,
+          "covered": 0
+        },
+        "negative": {
+          "total": 1,
+          "covered": 0
+        },
+        "edge": {
+          "total": 1,
+          "covered": 0
+        }
+      },
+      "mutations": null,
+      "spec_keys_not_in_pr_code": [
+        "k8sosquery:daemonset.tolerations"
+      ]
+    },
+    {
+      "pr": 8,
+      "type": "refactor",
+      "charts": {
+        "expected": [
+          "k8sosquery",
+          "kubequery"
+        ],
+        "found": [
+          "k8sosquery",
+          "kubequery"
+        ],
+        "changed_in_code": [
+          "k8sosquery",
+          "kubequery"
+        ],
+        "metadata_only": {},
+        "ok": true
+      },
+      "keys": {
+        "expected": [
+          "k8sosquery:namespace",
+          "kubequery:namespace"
+        ],
+        "found": [
+          "k8sosquery:namespace",
+          "k8sosquery:namespace.name",
+          "kubequery:namespace",
+          "kubequery:namespace.name"
+        ],
+        "missing": [],
+        "extra": [],
+        "ok": true
+      },
+      "feature": {
+        "expected": "k8sosquery.namespace",
+        "found": "",
+        "ok": false
+      },
+      "analyzer_error": null,
+      "generator": {
+        "status": "failed",
+        "tests": 0,
+        "error": "ERROR: k8sosquery profile gke does not render on these charts: coalesce.go:237: warning: skipped value for k8sosquery.namespace: Not a table."
+      },
+      "spec_lines": {
+        "positive": {
+          "total": 2,
+          "covered": 0
+        },
+        "negative": {
+          "total": 1,
+          "covered": 0
+        },
+        "edge": {
+          "total": 0,
+          "covered": 0
+        }
+      },
+      "mutations": null,
+      "spec_keys_not_in_pr_code": []
+    },
+    {
+      "pr": 9,
+      "type": "regression",
+      "charts": {
+        "expected": [
+          "k8sosquery"
+        ],
+        "found": [
+          "k8sosquery"
+        ],
+        "changed_in_code": [
+          "k8sosquery"
+        ],
+        "metadata_only": {},
+        "ok": true
+      },
+      "keys": {
+        "expected": [
+          "k8sosquery:namespace"
+        ],
+        "found": [
+          "k8sosquery:namespace",
+          "k8sosquery:namespace.name"
+        ],
+        "missing": [],
+        "extra": [],
+        "ok": true
+      },
+      "feature": {
+        "expected": "k8sosquery.gke",
+        "found": "",
+        "ok": false
+      },
+      "analyzer_error": null,
+      "generator": {
+        "status": "ok",
+        "tests": 4,
+        "error": null
+      },
+      "spec_lines": {
+        "positive": {
+          "total": 1,
+          "covered": 0
+        },
+        "negative": {
+          "total": 0,
+          "covered": 0
+        },
+        "edge": {
+          "total": 0,
+          "covered": 0
+        }
+      },
+      "mutations": {
+        "error": "ERROR: cannot read the templates of k8sosquery\nk8sosquery mutations: NOT MEASURED (see the error above)"
+      },
+      "spec_keys_not_in_pr_code": []
+    },
+    {
+      "pr": 10,
+      "type": "feature",
+      "charts": {
+        "expected": [
+          "kubequery"
+        ],
+        "found": [
+          "kubequery"
+        ],
+        "changed_in_code": [
+          "kubequery"
+        ],
+        "metadata_only": {},
+        "ok": true
+      },
+      "keys": {
+        "expected": [
+          "kubequery:admissionControllerParameters.image_security_policy"
+        ],
+        "found": [
+          "kubequery:admissionControllerParameters.image_security_policy"
+        ],
+        "missing": [],
+        "extra": [],
+        "ok": true
+      },
+      "feature": {
+        "expected": "kubequery.admission-controllers",
+        "found": "",
+        "ok": false
+      },
+      "analyzer_error": null,
+      "generator": {
+        "status": "ok",
+        "tests": 2,
+        "error": null
+      },
+      "spec_lines": {
+        "positive": {
+          "total": 2,
+          "covered": 0
+        },
+        "negative": {
+          "total": 1,
+          "covered": 0
+        },
+        "edge": {
+          "total": 1,
+          "covered": 0
+        }
+      },
+      "mutations": {
+        "unit": 0,
+        "snapshot_only": 0,
+        "survived": 6,
+        "summary": [
+          "kubequery mutations: 0/6 killed (0.0%) – 6 mutants, 0 by a unit test, 0 by the snapshot check only (0 YAML, 0 formatting), 6 survived, 0 exceptions, 0 stale, 0 invalid (not scored), 0 timeout"
+        ],
+        "charts_without_generated_tests": []
+      },
+      "spec_keys_not_in_pr_code": []
+    },
+    {
+      "pr": 11,
+      "type": "bugfix",
+      "charts": {
+        "expected": [
+          "k8sosquery",
+          "kubequery"
+        ],
+        "found": [
+          "k8sosquery",
+          "kubequery"
+        ],
+        "changed_in_code": [
+          "k8sosquery",
+          "kubequery"
+        ],
+        "metadata_only": {},
+        "ok": true
+      },
+      "keys": {
+        "expected": [],
+        "found": [],
+        "missing": [],
+        "extra": [],
+        "ok": true
+      },
+      "feature": {
+        "expected": "k8sosquery.namespace",
+        "found": "",
+        "ok": false
+      },
+      "analyzer_error": null,
+      "generator": {
+        "status": "ok",
+        "tests": 0,
+        "error": null
+      },
+      "spec_lines": {
+        "positive": {
+          "total": 1,
+          "covered": 0
+        },
+        "negative": {
+          "total": 1,
+          "covered": 0
+        },
+        "edge": {
+          "total": 1,
+          "covered": 0
+        }
+      },
+      "mutations": {
+        "unit": 0,
+        "snapshot_only": 2,
+        "survived": 5,
+        "summary": [
+          "k8sosquery mutations: NOT MEASURED (see the error above)",
+          "kubequery mutations: 2/7 killed (28.6%) – 7 mutants, 0 by a unit test, 2 by the snapshot check only (2 YAML, 0 formatting), 5 survived, 0 exceptions, 0 stale, 0 invalid (not scored), 0 timeout"
+        ],
+        "charts_without_generated_tests": [
+          "k8sosquery",
+          "kubequery"
+        ]
+      },
+      "spec_keys_not_in_pr_code": []
+    },
+    {
+      "pr": 12,
+      "type": "bugfix",
+      "charts": {
+        "expected": [
+          "k8sosquery"
+        ],
+        "found": [
+          "k8sosquery"
+        ],
+        "changed_in_code": [
+          "k8sosquery"
+        ],
+        "metadata_only": {},
+        "ok": true
+      },
+      "keys": {
+        "expected": [
+          "k8sosquery:daemonset.containers.volumeMounts"
+        ],
+        "found": [
+          "k8sosquery:daemonset.containers.volumeMounts"
+        ],
+        "missing": [],
+        "extra": [],
+        "ok": true
+      },
+      "feature": {
+        "expected": "k8sosquery.volumes",
+        "found": "",
+        "ok": false
+      },
+      "analyzer_error": null,
+      "generator": {
+        "status": "ok",
+        "tests": 0,
+        "error": null
+      },
+      "spec_lines": {
+        "positive": {
+          "total": 1,
+          "covered": 0
+        },
+        "negative": {
+          "total": 1,
+          "covered": 0
+        },
+        "edge": {
+          "total": 1,
+          "covered": 0
+        }
+      },
+      "mutations": {
+        "error": "ERROR: cannot read the templates of k8sosquery\nk8sosquery mutations: NOT MEASURED (see the error above)"
+      },
+      "spec_keys_not_in_pr_code": []
+    },
+    {
+      "pr": 13,
+      "type": "feature",
+      "charts": {
+        "expected": [
+          "k8sosquery",
+          "kubequery"
+        ],
+        "found": [
+          "k8sosquery",
+          "kubequery"
+        ],
+        "changed_in_code": [
+          "k8sosquery",
+          "kubequery"
+        ],
+        "metadata_only": {},
+        "ok": true
+      },
+      "keys": {
+        "expected": [],
+        "found": [
+          "k8sosquery:configmap.data.osquery"
+        ],
+        "missing": [],
+        "extra": [
+          "k8sosquery:configmap.data.osquery"
+        ],
+        "ok": false
+      },
+      "feature": {
+        "expected": "kubequery.notes",
+        "found": "",
+        "ok": false
+      },
+      "analyzer_error": null,
+      "generator": {
+        "status": "ok",
+        "tests": 0,
+        "error": null
+      },
+      "spec_lines": {
+        "positive": {
+          "total": 1,
+          "covered": 0
+        },
+        "negative": {
+          "total": 1,
+          "covered": 0
+        },
+        "edge": {
+          "total": 1,
+          "covered": 0
+        }
+      },
+      "mutations": {
+        "unit": 0,
+        "snapshot_only": 0,
+        "survived": 8,
+        "summary": [
+          "k8sosquery mutations: NOT MEASURED (see the error above)",
+          "kubequery mutations: 0/8 killed (0.0%) – 8 mutants, 0 by a unit test, 0 by the snapshot check only (0 YAML, 0 formatting), 8 survived, 0 exceptions, 0 stale, 0 invalid (not scored), 0 timeout"
+        ],
+        "charts_without_generated_tests": [
+          "k8sosquery",
+          "kubequery"
+        ]
+      },
+      "spec_keys_not_in_pr_code": []
+    },
+    {
+      "pr": 14,
+      "type": "regression",
+      "charts": {
+        "expected": [
+          "k8sosquery"
+        ],
+        "found": [
+          "k8sosquery"
+        ],
+        "changed_in_code": [
+          "k8sosquery"
+        ],
+        "metadata_only": {},
+        "ok": true
+      },
+      "keys": {
+        "expected": [],
+        "found": [
+          "k8sosquery:configmap.data.osquery"
+        ],
+        "missing": [],
+        "extra": [
+          "k8sosquery:configmap.data.osquery"
+        ],
+        "ok": false
+      },
+      "feature": {
+        "expected": "k8sosquery.osquery-flags",
+        "found": "",
+        "ok": false
+      },
+      "analyzer_error": null,
+      "generator": {
+        "status": "ok",
+        "tests": 0,
+        "error": null
+      },
+      "spec_lines": {
+        "positive": {
+          "total": 2,
+          "covered": 0
+        },
+        "negative": {
+          "total": 1,
+          "covered": 0
+        },
+        "edge": {
+          "total": 1,
+          "covered": 0
+        }
+      },
+      "mutations": {
+        "error": "ERROR: cannot read the templates of k8sosquery\nk8sosquery mutations: NOT MEASURED (see the error above)"
+      },
+      "spec_keys_not_in_pr_code": []
+    },
+    {
+      "pr": 15,
+      "type": "feature",
+      "charts": {
+        "expected": [
+          "k8sosquery",
+          "kubequery"
+        ],
+        "found": [
+          "k8sosquery",
+          "kubequery"
+        ],
+        "changed_in_code": [
+          "k8sosquery",
+          "kubequery"
+        ],
+        "metadata_only": {},
+        "ok": true
+      },
+      "keys": {
+        "expected": [
+          "k8sosquery:daemonset.tolerations",
+          "kubequery:deployment.spec.tolerations"
+        ],
+        "found": [
+          "k8sosquery:daemonset.tolerations",
+          "kubequery:deployment.spec.tolerations"
+        ],
+        "missing": [],
+        "extra": [],
+        "ok": true
+      },
+      "feature": {
+        "expected": "k8sosquery.tolerations",
+        "found": "",
+        "ok": false
+      },
+      "analyzer_error": null,
+      "generator": {
+        "status": "ok",
+        "tests": 0,
+        "error": null
+      },
+      "spec_lines": {
+        "positive": {
+          "total": 2,
+          "covered": 0
+        },
+        "negative": {
+          "total": 2,
+          "covered": 0
+        },
+        "edge": {
+          "total": 1,
+          "covered": 0
+        }
+      },
+      "mutations": {
+        "unit": 0,
+        "snapshot_only": 4,
+        "survived": 0,
+        "summary": [
+          "k8sosquery mutations: NOT MEASURED (see the error above)",
+          "kubequery mutations: 4/4 killed (100.0%) – 4 mutants, 0 by a unit test, 4 by the snapshot check only (3 YAML, 1 formatting), 0 survived, 0 exceptions, 0 stale, 0 invalid (not scored), 0 timeout"
+        ],
+        "charts_without_generated_tests": [
+          "k8sosquery",
+          "kubequery"
+        ]
+      },
+      "spec_keys_not_in_pr_code": []
+    },
+    {
+      "pr": 16,
+      "type": "feature",
+      "charts": {
+        "expected": [
+          "k8sosquery",
+          "kubequery"
+        ],
+        "found": [
+          "k8sosquery",
+          "kubequery"
+        ],
+        "changed_in_code": [
+          "k8sosquery",
+          "kubequery"
+        ],
+        "metadata_only": {},
+        "ok": true
+      },
+      "keys": {
+        "expected": [],
+        "found": [],
+        "missing": [],
+        "extra": [],
+        "ok": true
+      },
+      "feature": {
+        "expected": "k8sosquery.namespace",
+        "found": "",
+        "ok": false
+      },
+      "analyzer_error": null,
+      "generator": {
+        "status": "ok",
+        "tests": 0,
+        "error": null
+      },
+      "spec_lines": {
+        "positive": {
+          "total": 2,
+          "covered": 0
+        },
+        "negative": {
+          "total": 1,
+          "covered": 0
+        },
+        "edge": {
+          "total": 1,
+          "covered": 0
+        }
+      },
+      "mutations": {
+        "unit": 0,
+        "snapshot_only": 147,
+        "survived": 39,
+        "summary": [
+          "k8sosquery mutations: NOT MEASURED (see the error above)",
+          "kubequery mutations: 147/186 killed (79.0%) – 189 mutants, 0 by a unit test, 147 by the snapshot check only (141 YAML, 6 formatting), 39 survived, 0 exceptions, 0 stale, 3 invalid (not scored), 0 timeout"
+        ],
+        "charts_without_generated_tests": [
+          "k8sosquery",
+          "kubequery"
+        ]
+      },
+      "spec_keys_not_in_pr_code": []
+    },
+    {
+      "pr": 18,
+      "type": "feature",
+      "charts": {
+        "expected": [
+          "k8sosquery"
+        ],
+        "found": [
+          "k8sosquery"
+        ],
+        "changed_in_code": [
+          "k8sosquery"
+        ],
+        "metadata_only": {},
+        "ok": true
+      },
+      "keys": {
+        "expected": [
+          "k8sosquery:configmap.data.local_proxy"
+        ],
+        "found": [
+          "k8sosquery:configmap.data.local_proxy"
+        ],
+        "missing": [],
+        "extra": [],
+        "ok": true
+      },
+      "feature": {
+        "expected": "k8sosquery.proxy",
+        "found": "",
+        "ok": false
+      },
+      "analyzer_error": null,
+      "generator": {
+        "status": "ok",
+        "tests": 2,
+        "error": null
+      },
+      "spec_lines": {
+        "positive": {
+          "total": 1,
+          "covered": 0
+        },
+        "negative": {
+          "total": 1,
+          "covered": 0
+        },
+        "edge": {
+          "total": 1,
+          "covered": 0
+        }
+      },
+      "mutations": {
+        "unit": 3,
+        "snapshot_only": 5,
+        "survived": 8,
+        "summary": [
+          "k8sosquery mutations: 8/16 killed (50.0%) – 17 mutants, 3 by a unit test, 5 by the snapshot check only (3 YAML, 2 formatting), 8 survived, 0 exceptions, 0 stale, 1 invalid (not scored), 0 timeout"
+        ],
+        "charts_without_generated_tests": []
+      },
+      "spec_keys_not_in_pr_code": []
+    },
+    {
+      "pr": 19,
+      "type": "refactor",
+      "charts": {
+        "expected": [
+          "k8sosquery",
+          "kubequery"
+        ],
+        "found": [
+          "k8sosquery",
+          "kubequery"
+        ],
+        "changed_in_code": [
+          "k8sosquery",
+          "kubequery"
+        ],
+        "metadata_only": {},
+        "ok": true
+      },
+      "keys": {
+        "expected": [
+          "k8sosquery:configmap.name"
+        ],
+        "found": [
+          "k8sosquery:configmap.data.osquery",
+          "k8sosquery:daemonset.hostIPC",
+          "k8sosquery:daemonset.hostNetwork",
+          "k8sosquery:daemonset.hostPID",
+          "k8sosquery:daemonset.terminationGracePeriodSeconds",
+          "k8sosquery:ingress.annotations",
+          "k8sosquery:ingress.className",
+          "k8sosquery:ingress.enabled",
+          "k8sosquery:ingress.hosts",
+          "k8sosquery:ingress.tls",
+          "k8sosquery:service.port",
+          "k8sosquery:service.type",
+          "k8sosquery:uptycsCloud",
+          "kubequery:admissionControllerParameters.gatekeeper_audit_interval",
+          "kubequery:configmap.data.kubequeryConf",
+          "kubequery:configmap.data.kubequeryFlags"
+        ],
+        "missing": [
+          "k8sosquery:configmap.name"
+        ],
+        "extra": [
+          "k8sosquery:configmap.data.osquery",
+          "k8sosquery:daemonset.hostIPC",
+          "k8sosquery:daemonset.hostNetwork",
+          "k8sosquery:daemonset.hostPID",
+          "k8sosquery:daemonset.terminationGracePeriodSeconds",
+          "k8sosquery:ingress.annotations",
+          "k8sosquery:ingress.className",
+          "k8sosquery:ingress.enabled",
+          "k8sosquery:ingress.hosts",
+          "k8sosquery:ingress.tls",
+          "k8sosquery:service.port",
+          "k8sosquery:service.type",
+          "k8sosquery:uptycsCloud",
+          "kubequery:admissionControllerParameters.gatekeeper_audit_interval",
+          "kubequery:configmap.data.kubequeryConf",
+          "kubequery:configmap.data.kubequeryFlags"
+        ],
+        "ok": false
+      },
+      "feature": {
+        "expected": "k8sosquery.configmap-name",
+        "found": "",
+        "ok": false
+      },
+      "analyzer_error": null,
+      "generator": {
+        "status": "ok",
+        "tests": 4,
+        "error": null
+      },
+      "spec_lines": {
+        "positive": {
+          "total": 3,
+          "covered": 0
+        },
+        "negative": {
+          "total": 0,
+          "covered": 0
+        },
+        "edge": {
+          "total": 0,
+          "covered": 0
+        }
+      },
+      "mutations": {
+        "unit": 0,
+        "snapshot_only": 224,
+        "survived": 0,
+        "summary": [
+          "k8sosquery mutations: 203/203 killed (100.0%) – 203 mutants, 0 by a unit test, 203 by the snapshot check only (203 YAML, 0 formatting), 0 survived, 0 exceptions, 0 stale, 0 invalid (not scored), 0 timeout",
+          "kubequery mutations: 21/21 killed (100.0%) – 21 mutants, 0 by a unit test, 21 by the snapshot check only (21 YAML, 0 formatting), 0 survived, 0 exceptions, 0 stale, 0 invalid (not scored), 0 timeout"
+        ],
+        "charts_without_generated_tests": [
+          "kubequery"
+        ]
+      },
+      "spec_keys_not_in_pr_code": []
+    },
+    {
+      "pr": 20,
+      "type": "feature",
+      "charts": {
+        "expected": [
+          "kubequery"
+        ],
+        "found": [
+          "k8sosquery",
+          "kubequery"
+        ],
+        "changed_in_code": [
+          "k8sosquery",
+          "kubequery"
+        ],
+        "metadata_only": {
+          "k8sosquery": [
+            "icon",
+            "version"
+          ]
+        },
+        "ok": false
+      },
+      "keys": {
+        "expected": [],
+        "found": [],
+        "missing": [],
+        "extra": [],
+        "ok": true
+      },
+      "feature": {
+        "expected": "kubequery.compliance-rules",
+        "found": "",
+        "ok": false
+      },
+      "analyzer_error": null,
+      "generator": {
+        "status": "ok",
+        "tests": 0,
+        "error": null
+      },
+      "spec_lines": {
+        "positive": {
+          "total": 1,
+          "covered": 0
+        },
+        "negative": {
+          "total": 1,
+          "covered": 0
+        },
+        "edge": {
+          "total": 1,
+          "covered": 0
+        }
+      },
+      "mutations": {
+        "unit": 0,
+        "snapshot_only": 0,
+        "survived": 0,
+        "summary": [
+          "kubequery mutations: nothing to measure – no break on a line changed vs HEAD"
+        ],
+        "charts_without_generated_tests": [
+          "kubequery"
+        ]
+      },
+      "spec_keys_not_in_pr_code": []
+    },
+    {
+      "pr": 21,
+      "type": "feature",
+      "charts": {
+        "expected": [
+          "kubequery"
+        ],
+        "found": [
+          "kubequery"
+        ],
+        "changed_in_code": [
+          "kubequery"
+        ],
+        "metadata_only": {},
+        "ok": true
+      },
+      "keys": {
+        "expected": [
+          "kubequery:admissionControllerParameters.disable_gatekeeper_controller",
+          "kubequery:admissionControllerParameters.gatekeeper_audit_interval"
+        ],
+        "found": [],
+        "missing": [
+          "kubequery:admissionControllerParameters.disable_gatekeeper_controller",
+          "kubequery:admissionControllerParameters.gatekeeper_audit_interval"
+        ],
+        "extra": [],
+        "ok": false
+      },
+      "feature": {
+        "expected": "kubequery.admission-controllers",
+        "found": "",
+        "ok": false
+      },
+      "analyzer_error": null,
+      "generator": {
+        "status": "ok",
+        "tests": 4,
+        "error": null
+      },
+      "spec_lines": {
+        "positive": {
+          "total": 2,
+          "covered": 0
+        },
+        "negative": {
+          "total": 2,
+          "covered": 0
+        },
+        "edge": {
+          "total": 1,
+          "covered": 0
+        }
+      },
+      "mutations": {
+        "unit": 10,
+        "snapshot_only": 1,
+        "survived": 5,
+        "summary": [
+          "kubequery mutations: 11/16 killed (68.8%) – 16 mutants, 10 by a unit test, 1 by the snapshot check only (1 YAML, 0 formatting), 5 survived, 0 exceptions, 0 stale, 0 invalid (not scored), 0 timeout"
+        ],
+        "charts_without_generated_tests": []
+      },
+      "spec_keys_not_in_pr_code": []
+    },
+    {
+      "pr": 23,
+      "type": "feature",
+      "charts": {
+        "expected": [
+          "kubequery"
+        ],
+        "found": [
+          "kubequery"
+        ],
+        "changed_in_code": [
+          "kubequery"
+        ],
+        "metadata_only": {},
+        "ok": true
+      },
+      "keys": {
+        "expected": [],
+        "found": [],
+        "missing": [],
+        "extra": [],
+        "ok": true
+      },
+      "feature": {
+        "expected": "kubequery.irsa",
+        "found": "",
+        "ok": false
+      },
+      "analyzer_error": null,
+      "generator": {
+        "status": "ok",
+        "tests": 0,
+        "error": null
+      },
+      "spec_lines": {
+        "positive": {
+          "total": 1,
+          "covered": 0
+        },
+        "negative": {
+          "total": 2,
+          "covered": 0
+        },
+        "edge": {
+          "total": 1,
+          "covered": 0
+        }
+      },
+      "mutations": {
+        "unit": 0,
+        "snapshot_only": 8,
+        "survived": 2,
+        "summary": [
+          "kubequery mutations: 8/10 killed (80.0%) – 10 mutants, 0 by a unit test, 8 by the snapshot check only (8 YAML, 0 formatting), 2 survived, 0 exceptions, 0 stale, 0 invalid (not scored), 0 timeout"
+        ],
+        "charts_without_generated_tests": [
+          "kubequery"
+        ]
+      },
+      "spec_keys_not_in_pr_code": []
+    },
+    {
+      "pr": 24,
+      "type": "bugfix",
+      "charts": {
+        "expected": [
+          "k8sosquery"
+        ],
+        "found": [
+          "k8sosquery"
+        ],
+        "changed_in_code": [
+          "k8sosquery"
+        ],
+        "metadata_only": {},
+        "ok": true
+      },
+      "keys": {
+        "expected": [],
+        "found": [],
+        "missing": [],
+        "extra": [],
+        "ok": true
+      },
+      "feature": {
+        "expected": "k8sosquery.osquery-flags",
+        "found": "",
+        "ok": false
+      },
+      "analyzer_error": null,
+      "generator": {
+        "status": "ok",
+        "tests": 0,
+        "error": null
+      },
+      "spec_lines": {
+        "positive": {
+          "total": 1,
+          "covered": 0
+        },
+        "negative": {
+          "total": 1,
+          "covered": 0
+        },
+        "edge": {
+          "total": 1,
+          "covered": 0
+        }
+      },
+      "mutations": {
+        "unit": 0,
+        "snapshot_only": 1,
+        "survived": 0,
+        "summary": [
+          "k8sosquery mutations: 1/1 killed (100.0%) – 1 mutants, 0 by a unit test, 1 by the snapshot check only (1 YAML, 0 formatting), 0 survived, 0 exceptions, 0 stale, 0 invalid (not scored), 0 timeout"
+        ],
+        "charts_without_generated_tests": [
+          "k8sosquery"
+        ]
+      },
+      "spec_keys_not_in_pr_code": []
+    },
+    {
+      "pr": 25,
+      "type": "bugfix",
+      "charts": {
+        "expected": [
+          "kubequery"
+        ],
+        "found": [
+          "kubequery"
+        ],
+        "changed_in_code": [
+          "kubequery"
+        ],
+        "metadata_only": {},
+        "ok": true
+      },
+      "keys": {
+        "expected": [],
+        "found": [],
+        "missing": [],
+        "extra": [],
+        "ok": true
+      },
+      "feature": {
+        "expected": "kubequery.compliance-rules",
+        "found": "",
+        "ok": false
+      },
+      "analyzer_error": null,
+      "generator": {
+        "status": "ok",
+        "tests": 0,
+        "error": null
+      },
+      "spec_lines": {
+        "positive": {
+          "total": 1,
+          "covered": 0
+        },
+        "negative": {
+          "total": 2,
+          "covered": 0
+        },
+        "edge": {
+          "total": 1,
+          "covered": 0
+        }
+      },
+      "mutations": {
+        "unit": 0,
+        "snapshot_only": 0,
+        "survived": 0,
+        "summary": [
+          "kubequery mutations: nothing to measure – no break on a line changed vs HEAD"
+        ],
+        "charts_without_generated_tests": [
+          "kubequery"
+        ]
+      },
+      "spec_keys_not_in_pr_code": []
+    },
+    {
+      "pr": 26,
+      "type": "feature",
+      "charts": {
+        "expected": [
+          "k8sosquery"
+        ],
+        "found": [
+          "k8sosquery"
+        ],
+        "changed_in_code": [
+          "k8sosquery"
+        ],
+        "metadata_only": {},
+        "ok": true
+      },
+      "keys": {
+        "expected": [],
+        "found": [],
+        "missing": [],
+        "extra": [],
+        "ok": true
+      },
+      "feature": {
+        "expected": "k8sosquery.osquery-flags",
+        "found": "",
+        "ok": false
+      },
+      "analyzer_error": null,
+      "generator": {
+        "status": "ok",
+        "tests": 0,
+        "error": null
+      },
+      "spec_lines": {
+        "positive": {
+          "total": 1,
+          "covered": 0
+        },
+        "negative": {
+          "total": 1,
+          "covered": 0
+        },
+        "edge": {
+          "total": 1,
+          "covered": 0
+        }
+      },
+      "mutations": {
+        "unit": 0,
+        "snapshot_only": 1,
+        "survived": 0,
+        "summary": [
+          "k8sosquery mutations: 1/1 killed (100.0%) – 1 mutants, 0 by a unit test, 1 by the snapshot check only (1 YAML, 0 formatting), 0 survived, 0 exceptions, 0 stale, 0 invalid (not scored), 0 timeout"
+        ],
+        "charts_without_generated_tests": [
+          "k8sosquery"
+        ]
+      },
+      "spec_keys_not_in_pr_code": []
+    },
+    {
+      "pr": 27,
+      "type": "refactor",
+      "charts": {
+        "expected": [
+          "kubequery"
+        ],
+        "found": [
+          "kubequery"
+        ],
+        "changed_in_code": [
+          "kubequery"
+        ],
+        "metadata_only": {},
+        "ok": true
+      },
+      "keys": {
+        "expected": [],
+        "found": [],
+        "missing": [],
+        "extra": [],
+        "ok": true
+      },
+      "feature": {
+        "expected": "kubequery.compliance-rules",
+        "found": "",
+        "ok": false
+      },
+      "analyzer_error": null,
+      "generator": {
+        "status": "ok",
+        "tests": 0,
+        "error": null
+      },
+      "spec_lines": {
+        "positive": {
+          "total": 2,
+          "covered": 0
+        },
+        "negative": {
+          "total": 0,
+          "covered": 0
+        },
+        "edge": {
+          "total": 0,
+          "covered": 0
+        }
+      },
+      "mutations": {
+        "unit": 0,
+        "snapshot_only": 57,
+        "survived": 0,
+        "summary": [
+          "kubequery mutations: 57/57 killed (100.0%) – 57 mutants, 0 by a unit test, 57 by the snapshot check only (57 YAML, 0 formatting), 0 survived, 0 exceptions, 0 stale, 0 invalid (not scored), 0 timeout"
+        ],
+        "charts_without_generated_tests": [
+          "kubequery"
+        ]
+      },
+      "spec_keys_not_in_pr_code": []
+    },
+    {
+      "pr": 28,
+      "type": "feature",
+      "charts": {
+        "expected": [
+          "kubequery"
+        ],
+        "found": [
+          "kubequery"
+        ],
+        "changed_in_code": [
+          "kubequery"
+        ],
+        "metadata_only": {},
+        "ok": true
+      },
+      "keys": {
+        "expected": [
+          "kubequery:openshift.namespace.name"
+        ],
+        "found": [],
+        "missing": [
+          "kubequery:openshift.namespace.name"
+        ],
+        "extra": [],
+        "ok": false
+      },
+      "feature": {
+        "expected": "kubequery.openshift",
+        "found": "",
+        "ok": false
+      },
+      "analyzer_error": null,
+      "generator": {
+        "status": "ok",
+        "tests": 2,
+        "error": null
+      },
+      "spec_lines": {
+        "positive": {
+          "total": 1,
+          "covered": 0
+        },
+        "negative": {
+          "total": 1,
+          "covered": 0
+        },
+        "edge": {
+          "total": 1,
+          "covered": 0
+        }
+      },
+      "mutations": {
+        "unit": 12,
+        "snapshot_only": 7,
+        "survived": 26,
+        "summary": [
+          "kubequery mutations: 19/45 killed (42.2%) – 46 mutants, 12 by a unit test, 7 by the snapshot check only (7 YAML, 0 formatting), 26 survived, 0 exceptions, 0 stale, 1 invalid (not scored), 0 timeout"
+        ],
+        "charts_without_generated_tests": []
+      },
+      "spec_keys_not_in_pr_code": []
+    },
+    {
+      "pr": 29,
+      "type": "feature",
+      "charts": {
+        "expected": [
+          "k8sosquery"
+        ],
+        "found": [
+          "k8sosquery"
+        ],
+        "changed_in_code": [
+          "k8sosquery"
+        ],
+        "metadata_only": {},
+        "ok": true
+      },
+      "keys": {
+        "expected": [
+          "k8sosquery:daemonset.containers.image_name"
+        ],
+        "found": [
+          "k8sosquery:daemonset.containers.volumeMounts"
+        ],
+        "missing": [
+          "k8sosquery:daemonset.containers.image_name"
+        ],
+        "extra": [
+          "k8sosquery:daemonset.containers.volumeMounts"
+        ],
+        "ok": false
+      },
+      "feature": {
+        "expected": "k8sosquery.nginx-cert-path",
+        "found": "",
+        "ok": false
+      },
+      "analyzer_error": null,
+      "generator": {
+        "status": "ok",
+        "tests": 2,
+        "error": null
+      },
+      "spec_lines": {
+        "positive": {
+          "total": 1,
+          "covered": 0
+        },
+        "negative": {
+          "total": 1,
+          "covered": 0
+        },
+        "edge": {
+          "total": 2,
+          "covered": 0
+        }
+      },
+      "mutations": {
+        "unit": 1,
+        "snapshot_only": 12,
+        "survived": 22,
+        "summary": [
+          "k8sosquery mutations: 13/35 killed (37.1%) – 37 mutants, 1 by a unit test, 12 by the snapshot check only (12 YAML, 0 formatting), 22 survived, 0 exceptions, 0 stale, 2 invalid (not scored), 0 timeout"
+        ],
+        "charts_without_generated_tests": []
+      },
+      "spec_keys_not_in_pr_code": []
+    },
+    {
+      "pr": 30,
+      "type": "feature",
+      "charts": {
+        "expected": [
+          "k8sosquery",
+          "kubequery"
+        ],
+        "found": [
+          "k8sosquery",
+          "kubequery"
+        ],
+        "changed_in_code": [
+          "k8sosquery",
+          "kubequery"
+        ],
+        "metadata_only": {},
+        "ok": true
+      },
+      "keys": {
+        "expected": [
+          "k8sosquery:daemonset.imagePullSecrets",
+          "kubequery:deployment.spec.imagePullSecrets"
+        ],
+        "found": [
+          "k8sosquery:daemonset.imagePullSecrets",
+          "kubequery:deployment.spec.imagePullSecrets"
+        ],
+        "missing": [],
+        "extra": [],
+        "ok": true
+      },
+      "feature": {
+        "expected": "k8sosquery.image-pull-secret",
+        "found": "",
+        "ok": false
+      },
+      "analyzer_error": null,
+      "generator": {
+        "status": "ok",
+        "tests": 4,
+        "error": null
+      },
+      "spec_lines": {
+        "positive": {
+          "total": 2,
+          "covered": 0
+        },
+        "negative": {
+          "total": 1,
+          "covered": 0
+        },
+        "edge": {
+          "total": 1,
+          "covered": 0
+        }
+      },
+      "mutations": {
+        "unit": 8,
+        "snapshot_only": 1,
+        "survived": 0,
+        "summary": [
+          "k8sosquery mutations: 5/5 killed (100.0%) – 5 mutants, 4 by a unit test, 1 by the snapshot check only (1 YAML, 0 formatting), 0 survived, 0 exceptions, 0 stale, 0 invalid (not scored), 0 timeout",
+          "kubequery mutations: 4/4 killed (100.0%) – 4 mutants, 4 by a unit test, 0 by the snapshot check only (0 YAML, 0 formatting), 0 survived, 0 exceptions, 0 stale, 0 invalid (not scored), 0 timeout"
+        ],
+        "charts_without_generated_tests": []
+      },
+      "spec_keys_not_in_pr_code": []
+    },
+    {
+      "pr": 31,
+      "type": "feature",
+      "charts": {
+        "expected": [
+          "kubequery"
+        ],
+        "found": [
+          "kubequery"
+        ],
+        "changed_in_code": [
+          "kubequery"
+        ],
+        "metadata_only": {},
+        "ok": true
+      },
+      "keys": {
+        "expected": [
+          "kubequery:deployment.spec.hostname"
+        ],
+        "found": [],
+        "missing": [
+          "kubequery:deployment.spec.hostname"
+        ],
+        "extra": [],
+        "ok": false
+      },
+      "feature": {
+        "expected": "kubequery.cluster-name",
+        "found": "",
+        "ok": false
+      },
+      "analyzer_error": null,
+      "generator": {
+        "status": "ok",
+        "tests": 2,
+        "error": null
+      },
+      "spec_lines": {
+        "positive": {
+          "total": 1,
+          "covered": 0
+        },
+        "negative": {
+          "total": 1,
+          "covered": 0
+        },
+        "edge": {
+          "total": 1,
+          "covered": 0
+        }
+      },
+      "mutations": {
+        "unit": 4,
+        "snapshot_only": 0,
+        "survived": 8,
+        "summary": [
+          "kubequery mutations: 4/12 killed (33.3%) – 12 mutants, 4 by a unit test, 0 by the snapshot check only (0 YAML, 0 formatting), 8 survived, 0 exceptions, 0 stale, 0 invalid (not scored), 0 timeout"
+        ],
+        "charts_without_generated_tests": []
+      },
+      "spec_keys_not_in_pr_code": []
+    },
+    {
+      "pr": 32,
+      "type": "bugfix",
+      "charts": {
+        "expected": [
+          "k8sosquery"
+        ],
+        "found": [
+          "k8sosquery"
+        ],
+        "changed_in_code": [
+          "k8sosquery"
+        ],
+        "metadata_only": {},
+        "ok": true
+      },
+      "keys": {
+        "expected": [
+          "k8sosquery:daemonset.containers.image_name"
+        ],
+        "found": [],
+        "missing": [
+          "k8sosquery:daemonset.containers.image_name"
+        ],
+        "extra": [],
+        "ok": false
+      },
+      "feature": {
+        "expected": "k8sosquery.nginx-cert-path",
+        "found": "",
+        "ok": false
+      },
+      "analyzer_error": null,
+      "generator": {
+        "status": "ok",
+        "tests": 2,
+        "error": null
+      },
+      "spec_lines": {
+        "positive": {
+          "total": 2,
+          "covered": 0
+        },
+        "negative": {
+          "total": 2,
+          "covered": 0
+        },
+        "edge": {
+          "total": 1,
+          "covered": 0
+        }
+      },
+      "mutations": {
+        "unit": 0,
+        "snapshot_only": 10,
+        "survived": 19,
+        "summary": [
+          "k8sosquery mutations: 10/29 killed (34.5%) – 33 mutants, 0 by a unit test, 10 by the snapshot check only (10 YAML, 0 formatting), 19 survived, 0 exceptions, 0 stale, 4 invalid (not scored), 0 timeout"
+        ],
+        "charts_without_generated_tests": []
+      },
+      "spec_keys_not_in_pr_code": []
+    },
+    {
+      "pr": 33,
+      "type": "feature",
+      "charts": {
+        "expected": [
+          "kubequery"
+        ],
+        "found": [
+          "kubequery"
+        ],
+        "changed_in_code": [
+          "kubequery"
+        ],
+        "metadata_only": {},
+        "ok": true
+      },
+      "keys": {
+        "expected": [
+          "kubequery:isAgentless"
+        ],
+        "found": [
+          "kubequery:isAgentless"
+        ],
+        "missing": [],
+        "extra": [],
+        "ok": true
+      },
+      "feature": {
+        "expected": "kubequery.agentless",
+        "found": "",
+        "ok": false
+      },
+      "analyzer_error": null,
+      "generator": {
+        "status": "ok",
+        "tests": 2,
+        "error": null
+      },
+      "spec_lines": {
+        "positive": {
+          "total": 1,
+          "covered": 0
+        },
+        "negative": {
+          "total": 1,
+          "covered": 0
+        },
+        "edge": {
+          "total": 1,
+          "covered": 0
+        }
+      },
+      "mutations": {
+        "unit": 1,
+        "snapshot_only": 0,
+        "survived": 0,
+        "summary": [
+          "kubequery mutations: 1/1 killed (100.0%) – 1 mutants, 1 by a unit test, 0 by the snapshot check only (0 YAML, 0 formatting), 0 survived, 0 exceptions, 0 stale, 0 invalid (not scored), 0 timeout"
+        ],
+        "charts_without_generated_tests": []
+      },
+      "spec_keys_not_in_pr_code": []
+    },
+    {
+      "pr": 34,
+      "type": "feature",
+      "charts": {
+        "expected": [
+          "k8sosquery"
+        ],
+        "found": [
+          "k8sosquery"
+        ],
+        "changed_in_code": [
+          "k8sosquery"
+        ],
+        "metadata_only": {},
+        "ok": true
+      },
+      "keys": {
+        "expected": [],
+        "found": [
+          "k8sosquery:isGKEAutopilot"
+        ],
+        "missing": [],
+        "extra": [
+          "k8sosquery:isGKEAutopilot"
+        ],
+        "ok": false
+      },
+      "feature": {
+        "expected": "k8sosquery.gke-autopilot",
+        "found": "",
+        "ok": false
+      },
+      "analyzer_error": null,
+      "generator": {
+        "status": "ok",
+        "tests": 0,
+        "error": null
+      },
+      "spec_lines": {
+        "positive": {
+          "total": 1,
+          "covered": 0
+        },
+        "negative": {
+          "total": 1,
+          "covered": 0
+        },
+        "edge": {
+          "total": 1,
+          "covered": 0
+        }
+      },
+      "mutations": {
+        "unit": 0,
+        "snapshot_only": 16,
+        "survived": 0,
+        "summary": [
+          "k8sosquery mutations: 16/16 killed (100.0%) – 16 mutants, 0 by a unit test, 16 by the snapshot check only (16 YAML, 0 formatting), 0 survived, 0 exceptions, 0 stale, 0 invalid (not scored), 0 timeout"
+        ],
+        "charts_without_generated_tests": [
+          "k8sosquery"
+        ]
+      },
+      "spec_keys_not_in_pr_code": []
+    },
+    {
+      "pr": 35,
+      "type": "feature",
+      "charts": {
+        "expected": [
+          "kubequery"
+        ],
+        "found": [
+          "kubequery"
+        ],
+        "changed_in_code": [
+          "kubequery"
+        ],
+        "metadata_only": {},
+        "ok": true
+      },
+      "keys": {
+        "expected": [],
+        "found": [],
+        "missing": [],
+        "extra": [],
+        "ok": true
+      },
+      "feature": {
+        "expected": "kubequery.cloud-provider",
+        "found": "",
+        "ok": false
+      },
+      "analyzer_error": null,
+      "generator": {
+        "status": "ok",
+        "tests": 0,
+        "error": null
+      },
+      "spec_lines": {
+        "positive": {
+          "total": 1,
+          "covered": 0
+        },
+        "negative": {
+          "total": 1,
+          "covered": 0
+        },
+        "edge": {
+          "total": 1,
+          "covered": 0
+        }
+      },
+      "mutations": {
+        "unit": 0,
+        "snapshot_only": 3,
+        "survived": 0,
+        "summary": [
+          "kubequery mutations: 3/3 killed (100.0%) – 3 mutants, 0 by a unit test, 3 by the snapshot check only (3 YAML, 0 formatting), 0 survived, 0 exceptions, 0 stale, 0 invalid (not scored), 0 timeout"
+        ],
+        "charts_without_generated_tests": [
+          "kubequery"
+        ]
+      },
+      "spec_keys_not_in_pr_code": []
+    },
+    {
+      "pr": 36,
+      "type": "feature",
+      "charts": {
+        "expected": [
+          "k8sosquery"
+        ],
+        "found": [
+          "k8sosquery"
+        ],
+        "changed_in_code": [
+          "k8sosquery"
+        ],
+        "metadata_only": {},
+        "ok": true
+      },
+      "keys": {
+        "expected": [],
+        "found": [],
+        "missing": [],
+        "extra": [],
+        "ok": true
+      },
+      "feature": {
+        "expected": "k8sosquery.gke-autopilot",
+        "found": "",
+        "ok": false
+      },
+      "analyzer_error": null,
+      "generator": {
+        "status": "ok",
+        "tests": 0,
+        "error": null
+      },
+      "spec_lines": {
+        "positive": {
+          "total": 1,
+          "covered": 0
+        },
+        "negative": {
+          "total": 1,
+          "covered": 0
+        },
+        "edge": {
+          "total": 1,
+          "covered": 0
+        }
+      },
+      "mutations": {
+        "unit": 0,
+        "snapshot_only": 19,
+        "survived": 0,
+        "summary": [
+          "k8sosquery mutations: 19/19 killed (100.0%) – 19 mutants, 0 by a unit test, 19 by the snapshot check only (19 YAML, 0 formatting), 0 survived, 0 exceptions, 0 stale, 0 invalid (not scored), 0 timeout"
+        ],
+        "charts_without_generated_tests": [
+          "k8sosquery"
+        ]
+      },
+      "spec_keys_not_in_pr_code": []
+    },
+    {
+      "pr": 37,
+      "type": "feature",
+      "charts": {
+        "expected": [
+          "kubequery"
+        ],
+        "found": [
+          "kubequery"
+        ],
+        "changed_in_code": [
+          "kubequery"
+        ],
+        "metadata_only": {},
+        "ok": true
+      },
+      "keys": {
+        "expected": [
+          "kubequery:deployment.spec.containers.image_name"
+        ],
+        "found": [],
+        "missing": [
+          "kubequery:deployment.spec.containers.image_name"
+        ],
+        "extra": [],
+        "ok": false
+      },
+      "feature": {
+        "expected": "kubequery.go-memory",
+        "found": "",
+        "ok": false
+      },
+      "analyzer_error": null,
+      "generator": {
+        "status": "ok",
+        "tests": 2,
+        "error": null
+      },
+      "spec_lines": {
+        "positive": {
+          "total": 1,
+          "covered": 0
+        },
+        "negative": {
+          "total": 1,
+          "covered": 0
+        },
+        "edge": {
+          "total": 2,
+          "covered": 0
+        }
+      },
+      "mutations": {
+        "unit": 0,
+        "snapshot_only": 21,
+        "survived": 16,
+        "summary": [
+          "kubequery mutations: 21/37 killed (56.8%) – 41 mutants, 0 by a unit test, 21 by the snapshot check only (21 YAML, 0 formatting), 16 survived, 0 exceptions, 0 stale, 4 invalid (not scored), 0 timeout"
+        ],
+        "charts_without_generated_tests": []
+      },
+      "spec_keys_not_in_pr_code": []
+    },
+    {
+      "pr": 38,
+      "type": "feature",
+      "charts": {
+        "expected": [
+          "kubequery"
+        ],
+        "found": [
+          "kubequery"
+        ],
+        "changed_in_code": [
+          "kubequery"
+        ],
+        "metadata_only": {},
+        "ok": true
+      },
+      "keys": {
+        "expected": [],
+        "found": [],
+        "missing": [],
+        "extra": [],
+        "ok": true
+      },
+      "feature": {
+        "expected": "kubequery.disable-tables",
+        "found": "",
+        "ok": false
+      },
+      "analyzer_error": null,
+      "generator": {
+        "status": "ok",
+        "tests": 0,
+        "error": null
+      },
+      "spec_lines": {
+        "positive": {
+          "total": 1,
+          "covered": 0
+        },
+        "negative": {
+          "total": 1,
+          "covered": 0
+        },
+        "edge": {
+          "total": 1,
+          "covered": 0
+        }
+      },
+      "mutations": {
+        "unit": 0,
+        "snapshot_only": 5,
+        "survived": 0,
+        "summary": [
+          "kubequery mutations: 5/5 killed (100.0%) – 5 mutants, 0 by a unit test, 5 by the snapshot check only (5 YAML, 0 formatting), 0 survived, 0 exceptions, 0 stale, 0 invalid (not scored), 0 timeout"
+        ],
+        "charts_without_generated_tests": [
+          "kubequery"
+        ]
+      },
+      "spec_keys_not_in_pr_code": []
+    },
+    {
+      "pr": 39,
+      "type": "bugfix",
+      "charts": {
+        "expected": [
+          "kubequery"
+        ],
+        "found": [
+          "kubequery"
+        ],
+        "changed_in_code": [
+          "kubequery"
+        ],
+        "metadata_only": {},
+        "ok": true
+      },
+      "keys": {
+        "expected": [
+          "kubequery:deployment.spec.containers.image_name"
+        ],
+        "found": [],
+        "missing": [
+          "kubequery:deployment.spec.containers.image_name"
+        ],
+        "extra": [],
+        "ok": false
+      },
+      "feature": {
+        "expected": "kubequery.go-memory",
+        "found": "",
+        "ok": false
+      },
+      "analyzer_error": null,
+      "generator": {
+        "status": "ok",
+        "tests": 2,
+        "error": null
+      },
+      "spec_lines": {
+        "positive": {
+          "total": 1,
+          "covered": 0
+        },
+        "negative": {
+          "total": 2,
+          "covered": 0
+        },
+        "edge": {
+          "total": 1,
+          "covered": 0
+        }
+      },
+      "mutations": {
+        "unit": 0,
+        "snapshot_only": 2,
+        "survived": 0,
+        "summary": [
+          "kubequery mutations: 2/2 killed (100.0%) – 2 mutants, 0 by a unit test, 2 by the snapshot check only (2 YAML, 0 formatting), 0 survived, 0 exceptions, 0 stale, 0 invalid (not scored), 0 timeout"
+        ],
+        "charts_without_generated_tests": []
+      },
+      "spec_keys_not_in_pr_code": []
+    },
+    {
+      "pr": 40,
+      "type": "feature",
+      "charts": {
+        "expected": [
+          "kubequery"
+        ],
+        "found": [
+          "kubequery"
+        ],
+        "changed_in_code": [
+          "kubequery"
+        ],
+        "metadata_only": {},
+        "ok": true
+      },
+      "keys": {
+        "expected": [
+          "kubequery:disableTables"
+        ],
+        "found": [
+          "kubequery:disableTables"
+        ],
+        "missing": [],
+        "extra": [],
+        "ok": true
+      },
+      "feature": {
+        "expected": "kubequery.disable-tables",
+        "found": "",
+        "ok": false
+      },
+      "analyzer_error": null,
+      "generator": {
+        "status": "ok",
+        "tests": 0,
+        "error": null
+      },
+      "spec_lines": {
+        "positive": {
+          "total": 1,
+          "covered": 0
+        },
+        "negative": {
+          "total": 1,
+          "covered": 0
+        },
+        "edge": {
+          "total": 1,
+          "covered": 0
+        }
+      },
+      "mutations": {
+        "unit": 0,
+        "snapshot_only": 1,
+        "survived": 1,
+        "summary": [
+          "kubequery mutations: 1/2 killed (50.0%) – 2 mutants, 0 by a unit test, 1 by the snapshot check only (1 YAML, 0 formatting), 1 survived, 0 exceptions, 0 stale, 0 invalid (not scored), 0 timeout"
+        ],
+        "charts_without_generated_tests": [
+          "kubequery"
+        ]
+      },
+      "spec_keys_not_in_pr_code": []
+    },
+    {
+      "pr": 41,
+      "type": "bugfix",
+      "charts": {
+        "expected": [
+          "kubequery"
+        ],
+        "found": [
+          "kubequery"
+        ],
+        "changed_in_code": [
+          "kubequery"
+        ],
+        "metadata_only": {},
+        "ok": true
+      },
+      "keys": {
+        "expected": [
+          "kubequery:disableTables"
+        ],
+        "found": [],
+        "missing": [
+          "kubequery:disableTables"
+        ],
+        "extra": [],
+        "ok": false
+      },
+      "feature": {
+        "expected": "kubequery.disable-tables",
+        "found": "",
+        "ok": false
+      },
+      "analyzer_error": null,
+      "generator": {
+        "status": "ok",
+        "tests": 0,
+        "error": null
+      },
+      "spec_lines": {
+        "positive": {
+          "total": 1,
+          "covered": 0
+        },
+        "negative": {
+          "total": 2,
+          "covered": 0
+        },
+        "edge": {
+          "total": 1,
+          "covered": 0
+        }
+      },
+      "mutations": {
+        "unit": 0,
+        "snapshot_only": 1,
+        "survived": 1,
+        "summary": [
+          "kubequery mutations: 1/2 killed (50.0%) – 2 mutants, 0 by a unit test, 1 by the snapshot check only (1 YAML, 0 formatting), 1 survived, 0 exceptions, 0 stale, 0 invalid (not scored), 0 timeout"
+        ],
+        "charts_without_generated_tests": [
+          "kubequery"
+        ]
+      },
+      "spec_keys_not_in_pr_code": []
+    },
+    {
+      "pr": 42,
+      "type": "feature",
+      "charts": {
+        "expected": [
+          "kubequery"
+        ],
+        "found": [
+          "kubequery"
+        ],
+        "changed_in_code": [
+          "kubequery"
+        ],
+        "metadata_only": {},
+        "ok": true
+      },
+      "keys": {
+        "expected": [],
+        "found": [],
+        "missing": [],
+        "extra": [],
+        "ok": true
+      },
+      "feature": {
+        "expected": "kubequery.deployment",
+        "found": "",
+        "ok": false
+      },
+      "analyzer_error": null,
+      "generator": {
+        "status": "ok",
+        "tests": 0,
+        "error": null
+      },
+      "spec_lines": {
+        "positive": {
+          "total": 1,
+          "covered": 0
+        },
+        "negative": {
+          "total": 1,
+          "covered": 0
+        },
+        "edge": {
+          "total": 1,
+          "covered": 0
+        }
+      },
+      "mutations": {
+        "unit": 0,
+        "snapshot_only": 2,
+        "survived": 0,
+        "summary": [
+          "kubequery mutations: 2/2 killed (100.0%) – 3 mutants, 0 by a unit test, 2 by the snapshot check only (2 YAML, 0 formatting), 0 survived, 0 exceptions, 0 stale, 1 invalid (not scored), 0 timeout"
+        ],
+        "charts_without_generated_tests": [
+          "kubequery"
+        ]
+      },
+      "spec_keys_not_in_pr_code": []
+    },
+    {
+      "pr": 43,
+      "type": "feature",
+      "charts": {
+        "expected": [
+          "k8sosquery",
+          "kubequery"
+        ],
+        "found": [
+          "k8sosquery",
+          "kubequery"
+        ],
+        "changed_in_code": [
+          "k8sosquery",
+          "kubequery"
+        ],
+        "metadata_only": {},
+        "ok": true
+      },
+      "keys": {
+        "expected": [
+          "k8sosquery:secrets.createNginxSecret",
+          "kubequery:secrets.createNginxSecret"
+        ],
+        "found": [],
+        "missing": [
+          "k8sosquery:secrets.createNginxSecret",
+          "kubequery:secrets.createNginxSecret"
+        ],
+        "extra": [],
+        "ok": false
+      },
+      "feature": {
+        "expected": "k8sosquery.secrets",
+        "found": "",
+        "ok": false
+      },
+      "analyzer_error": null,
+      "generator": {
+        "status": "failed",
+        "tests": 0,
+        "error": "FAILED: spec ci/specs/pr-43.yaml is rejected – fix every line marked '-' above (format: ci/specs/README.md)."
+      },
+      "spec_lines": {
+        "positive": {
+          "total": 1,
+          "covered": 0
+        },
+        "negative": {
+          "total": 1,
+          "covered": 0
+        },
+        "edge": {
+          "total": 1,
+          "covered": 0
+        }
+      },
+      "mutations": null,
+      "spec_keys_not_in_pr_code": [
+        "k8sosquery:secrets.createNginxSecret",
+        "kubequery:secrets.createNginxSecret"
+      ]
+    },
+    {
+      "pr": 44,
+      "type": "feature",
+      "charts": {
+        "expected": [
+          "k8sosquery",
+          "kubequery"
+        ],
+        "found": [
+          "k8sosquery",
+          "kubequery"
+        ],
+        "changed_in_code": [
+          "k8sosquery",
+          "kubequery"
+        ],
+        "metadata_only": {},
+        "ok": true
+      },
+      "keys": {
+        "expected": [
+          "k8sosquery:secrets.createNginxSecret",
+          "kubequery:secrets.createNginxSecret"
+        ],
+        "found": [
+          "k8sosquery:secrets.createNginxSecret",
+          "kubequery:secrets.createNginxSecret"
+        ],
+        "missing": [],
+        "extra": [],
+        "ok": true
+      },
+      "feature": {
+        "expected": "kubequery.secrets",
+        "found": "",
+        "ok": false
+      },
+      "analyzer_error": null,
+      "generator": {
+        "status": "ok",
+        "tests": 4,
+        "error": null
+      },
+      "spec_lines": {
+        "positive": {
+          "total": 1,
+          "covered": 0
+        },
+        "negative": {
+          "total": 1,
+          "covered": 0
+        },
+        "edge": {
+          "total": 1,
+          "covered": 0
+        }
+      },
+      "mutations": {
+        "unit": 4,
+        "snapshot_only": 0,
+        "survived": 0,
+        "summary": [
+          "k8sosquery mutations: 2/2 killed (100.0%) – 2 mutants, 2 by a unit test, 0 by the snapshot check only (0 YAML, 0 formatting), 0 survived, 0 exceptions, 0 stale, 0 invalid (not scored), 0 timeout",
+          "kubequery mutations: 2/2 killed (100.0%) – 2 mutants, 2 by a unit test, 0 by the snapshot check only (0 YAML, 0 formatting), 0 survived, 0 exceptions, 0 stale, 0 invalid (not scored), 0 timeout"
+        ],
+        "charts_without_generated_tests": []
+      },
+      "spec_keys_not_in_pr_code": []
+    },
+    {
+      "pr": 45,
+      "type": "feature",
+      "charts": {
+        "expected": [
+          "k8sosquery",
+          "kubequery"
+        ],
+        "found": [
+          "k8sosquery",
+          "kubequery"
+        ],
+        "changed_in_code": [
+          "k8sosquery",
+          "kubequery"
+        ],
+        "metadata_only": {},
+        "ok": true
+      },
+      "keys": {
+        "expected": [
+          "k8sosquery:daemonset.priorityClassName",
+          "kubequery:deployment.spec.priorityClassName"
+        ],
+        "found": [
+          "k8sosquery:daemonset.priorityClassName",
+          "kubequery:deployment.spec.priorityClassName"
+        ],
+        "missing": [],
+        "extra": [],
+        "ok": true
+      },
+      "feature": {
+        "expected": "k8sosquery.priority-class",
+        "found": "",
+        "ok": false
+      },
+      "analyzer_error": null,
+      "generator": {
+        "status": "ok",
+        "tests": 4,
+        "error": null
+      },
+      "spec_lines": {
+        "positive": {
+          "total": 2,
+          "covered": 0
+        },
+        "negative": {
+          "total": 1,
+          "covered": 0
+        },
+        "edge": {
+          "total": 1,
+          "covered": 0
+        }
+      },
+      "mutations": {
+        "unit": 6,
+        "snapshot_only": 0,
+        "survived": 0,
+        "summary": [
+          "k8sosquery mutations: 3/3 killed (100.0%) – 3 mutants, 3 by a unit test, 0 by the snapshot check only (0 YAML, 0 formatting), 0 survived, 0 exceptions, 0 stale, 0 invalid (not scored), 0 timeout",
+          "kubequery mutations: 3/3 killed (100.0%) – 3 mutants, 3 by a unit test, 0 by the snapshot check only (0 YAML, 0 formatting), 0 survived, 0 exceptions, 0 stale, 0 invalid (not scored), 0 timeout"
+        ],
+        "charts_without_generated_tests": []
+      },
+      "spec_keys_not_in_pr_code": []
+    },
+    {
+      "pr": 46,
+      "type": "feature",
+      "charts": {
+        "expected": [
+          "kubequery"
+        ],
+        "found": [
+          "kubequery"
+        ],
+        "changed_in_code": [
+          "kubequery"
+        ],
+        "metadata_only": {},
+        "ok": true
+      },
+      "keys": {
+        "expected": [
+          "kubequery:complianceTag"
+        ],
+        "found": [
+          "kubequery:complianceTag"
+        ],
+        "missing": [],
+        "extra": [],
+        "ok": true
+      },
+      "feature": {
+        "expected": "kubequery.compliance-tag",
+        "found": "",
+        "ok": false
+      },
+      "analyzer_error": null,
+      "generator": {
+        "status": "ok",
+        "tests": 2,
+        "error": null
+      },
+      "spec_lines": {
+        "positive": {
+          "total": 1,
+          "covered": 0
+        },
+        "negative": {
+          "total": 1,
+          "covered": 0
+        },
+        "edge": {
+          "total": 1,
+          "covered": 0
+        }
+      },
+      "mutations": {
+        "unit": 2,
+        "snapshot_only": 1,
+        "survived": 0,
+        "summary": [
+          "kubequery mutations: 3/3 killed (100.0%) – 3 mutants, 2 by a unit test, 1 by the snapshot check only (1 YAML, 0 formatting), 0 survived, 0 exceptions, 0 stale, 0 invalid (not scored), 0 timeout"
+        ],
+        "charts_without_generated_tests": []
+      },
+      "spec_keys_not_in_pr_code": []
+    },
+    {
+      "pr": 48,
+      "type": "feature",
+      "charts": {
+        "expected": [
+          "k8sosquery",
+          "kubequery"
+        ],
+        "found": [
+          "k8sosquery",
+          "kubequery"
+        ],
+        "changed_in_code": [
+          "k8sosquery",
+          "kubequery"
+        ],
+        "metadata_only": {},
+        "ok": true
+      },
+      "keys": {
+        "expected": [
+          "k8sosquery:commonAnnotations",
+          "k8sosquery:commonLabels",
+          "kubequery:commonAnnotations",
+          "kubequery:commonLabels"
+        ],
+        "found": [
+          "k8sosquery:commonAnnotations",
+          "k8sosquery:commonLabels",
+          "kubequery:commonAnnotations",
+          "kubequery:commonLabels"
+        ],
+        "missing": [],
+        "extra": [],
+        "ok": true
+      },
+      "feature": {
+        "expected": "k8sosquery.common-metadata",
+        "found": "",
+        "ok": false
+      },
+      "analyzer_error": null,
+      "generator": {
+        "status": "failed",
+        "tests": 30,
+        "error": "ERROR: kubequery: some generated tests FAIL because the chart renders a duplicate YAML key for that profile (CHART bug, not a generator bug – see known_bugs_test.yaml). Remove those tests from the draft; the known-bug test covers the case"
+      },
+      "spec_lines": {
+        "positive": {
+          "total": 1,
+          "covered": 0
+        },
+        "negative": {
+          "total": 1,
+          "covered": 0
+        },
+        "edge": {
+          "total": 2,
+          "covered": 0
+        }
+      },
+      "mutations": null,
+      "spec_keys_not_in_pr_code": []
+    },
+    {
+      "pr": 49,
+      "type": "feature",
+      "charts": {
+        "expected": [
+          "k8sosquery"
+        ],
+        "found": [
+          "k8sosquery"
+        ],
+        "changed_in_code": [
+          "k8sosquery"
+        ],
+        "metadata_only": {},
+        "ok": true
+      },
+      "keys": {
+        "expected": [
+          "k8sosquery:daemonset.affinity"
+        ],
+        "found": [
+          "k8sosquery:daemonset.affinity"
+        ],
+        "missing": [],
+        "extra": [],
+        "ok": true
+      },
+      "feature": {
+        "expected": "k8sosquery.affinity",
+        "found": "",
+        "ok": false
+      },
+      "analyzer_error": null,
+      "generator": {
+        "status": "ok",
+        "tests": 2,
+        "error": null
+      },
+      "spec_lines": {
+        "positive": {
+          "total": 1,
+          "covered": 0
+        },
+        "negative": {
+          "total": 1,
+          "covered": 0
+        },
+        "edge": {
+          "total": 2,
+          "covered": 0
+        }
+      },
+      "mutations": {
+        "unit": 3,
+        "snapshot_only": 1,
+        "survived": 0,
+        "summary": [
+          "k8sosquery mutations: 4/4 killed (100.0%) – 4 mutants, 3 by a unit test, 1 by the snapshot check only (0 YAML, 1 formatting), 0 survived, 0 exceptions, 0 stale, 0 invalid (not scored), 0 timeout"
+        ],
+        "charts_without_generated_tests": []
+      },
+      "spec_keys_not_in_pr_code": []
+    },
+    {
+      "pr": 50,
+      "type": "feature",
+      "charts": {
+        "expected": [
+          "k8sosquery"
+        ],
+        "found": [
+          "k8sosquery"
+        ],
+        "changed_in_code": [
+          "k8sosquery"
+        ],
+        "metadata_only": {},
+        "ok": true
+      },
+      "keys": {
+        "expected": [
+          "k8sosquery:daemonset.updateStrategy"
+        ],
+        "found": [
+          "k8sosquery:daemonset.updateStrategy"
+        ],
+        "missing": [],
+        "extra": [],
+        "ok": true
+      },
+      "feature": {
+        "expected": "k8sosquery.update-strategy",
+        "found": "",
+        "ok": false
+      },
+      "analyzer_error": null,
+      "generator": {
+        "status": "ok",
+        "tests": 2,
+        "error": null
+      },
+      "spec_lines": {
+        "positive": {
+          "total": 2,
+          "covered": 0
+        },
+        "negative": {
+          "total": 1,
+          "covered": 0
+        },
+        "edge": {
+          "total": 1,
+          "covered": 0
+        }
+      },
+      "mutations": {
+        "unit": 3,
+        "snapshot_only": 1,
+        "survived": 0,
+        "summary": [
+          "k8sosquery mutations: 4/4 killed (100.0%) – 4 mutants, 3 by a unit test, 1 by the snapshot check only (0 YAML, 1 formatting), 0 survived, 0 exceptions, 0 stale, 0 invalid (not scored), 0 timeout"
+        ],
+        "charts_without_generated_tests": []
+      },
+      "spec_keys_not_in_pr_code": []
+    },
+    {
+      "pr": 52,
+      "type": "feature",
+      "charts": {
+        "expected": [
+          "k8sosquery"
+        ],
+        "found": [
+          "k8sosquery"
+        ],
+        "changed_in_code": [
+          "k8sosquery"
+        ],
+        "metadata_only": {},
+        "ok": true
+      },
+      "keys": {
+        "expected": [
+          "k8sosquery:daemonset.podAnnotations"
+        ],
+        "found": [
+          "k8sosquery:daemonset.podAnnotations"
+        ],
+        "missing": [],
+        "extra": [],
+        "ok": true
+      },
+      "feature": {
+        "expected": "k8sosquery.pod-annotations",
+        "found": "",
+        "ok": false
+      },
+      "analyzer_error": null,
+      "generator": {
+        "status": "ok",
+        "tests": 2,
+        "error": null
+      },
+      "spec_lines": {
+        "positive": {
+          "total": 1,
+          "covered": 0
+        },
+        "negative": {
+          "total": 1,
+          "covered": 0
+        },
+        "edge": {
+          "total": 2,
+          "covered": 0
+        }
+      },
+      "mutations": {
+        "unit": 3,
+        "snapshot_only": 1,
+        "survived": 0,
+        "summary": [
+          "k8sosquery mutations: 4/4 killed (100.0%) – 4 mutants, 3 by a unit test, 1 by the snapshot check only (0 YAML, 1 formatting), 0 survived, 0 exceptions, 0 stale, 0 invalid (not scored), 0 timeout"
+        ],
+        "charts_without_generated_tests": []
+      },
+      "spec_keys_not_in_pr_code": []
+    },
+    {
+      "pr": 54,
+      "type": "bugfix",
+      "charts": {
+        "expected": [
+          "k8sosquery"
+        ],
+        "found": [
+          "k8sosquery"
+        ],
+        "changed_in_code": [
+          "k8sosquery"
+        ],
+        "metadata_only": {},
+        "ok": true
+      },
+      "keys": {
+        "expected": [
+          "k8sosquery:daemonset.containers.livenessProbe",
+          "k8sosquery:daemonset.containers.readinessProbe",
+          "k8sosquery:daemonset.containers.startupProbe"
+        ],
+        "found": [
+          "k8sosquery:daemonset.containers.livenessProbe",
+          "k8sosquery:daemonset.containers.readinessProbe",
+          "k8sosquery:daemonset.containers.startupProbe"
+        ],
+        "missing": [],
+        "extra": [],
+        "ok": true
+      },
+      "feature": {
+        "expected": "k8sosquery.probes",
+        "found": "",
+        "ok": false
+      },
+      "analyzer_error": null,
+      "generator": {
+        "status": "ok",
+        "tests": 6,
+        "error": null
+      },
+      "spec_lines": {
+        "positive": {
+          "total": 2,
+          "covered": 0
+        },
+        "negative": {
+          "total": 2,
+          "covered": 0
+        },
+        "edge": {
+          "total": 1,
+          "covered": 0
+        }
+      },
+      "mutations": {
+        "unit": 8,
+        "snapshot_only": 1,
+        "survived": 2,
+        "summary": [
+          "k8sosquery mutations: 9/11 killed (81.8%) – 11 mutants, 8 by a unit test, 1 by the snapshot check only (0 YAML, 1 formatting), 2 survived, 0 exceptions, 0 stale, 0 invalid (not scored), 0 timeout"
+        ],
+        "charts_without_generated_tests": []
+      },
+      "spec_keys_not_in_pr_code": []
+    },
+    {
+      "pr": 55,
+      "type": "bugfix",
+      "charts": {
+        "expected": [
+          "k8sosquery",
+          "kubequery"
+        ],
+        "found": [
+          "k8sosquery",
+          "kubequery"
+        ],
+        "changed_in_code": [
+          "k8sosquery",
+          "kubequery"
+        ],
+        "metadata_only": {},
+        "ok": true
+      },
+      "keys": {
+        "expected": [
+          "k8sosquery:daemonset.containers.resources",
+          "kubequery:deployment.spec.containers.resources"
+        ],
+        "found": [],
+        "missing": [
+          "k8sosquery:daemonset.containers.resources",
+          "kubequery:deployment.spec.containers.resources"
+        ],
+        "extra": [],
+        "ok": false
+      },
+      "feature": {
+        "expected": "k8sosquery.resources",
+        "found": "",
+        "ok": false
+      },
+      "analyzer_error": null,
+      "generator": {
+        "status": "ok",
+        "tests": 0,
+        "error": null
+      },
+      "spec_lines": {
+        "positive": {
+          "total": 1,
+          "covered": 0
+        },
+        "negative": {
+          "total": 3,
+          "covered": 0
+        },
+        "edge": {
+          "total": 1,
+          "covered": 0
+        }
+      },
+      "mutations": {
+        "unit": 0,
+        "snapshot_only": 6,
+        "survived": 0,
+        "summary": [
+          "k8sosquery mutations: 3/3 killed (100.0%) – 3 mutants, 0 by a unit test, 3 by the snapshot check only (2 YAML, 1 formatting), 0 survived, 0 exceptions, 0 stale, 0 invalid (not scored), 0 timeout",
+          "kubequery mutations: 3/3 killed (100.0%) – 3 mutants, 0 by a unit test, 3 by the snapshot check only (2 YAML, 1 formatting), 0 survived, 0 exceptions, 0 stale, 0 invalid (not scored), 0 timeout"
+        ],
+        "charts_without_generated_tests": [
+          "k8sosquery",
+          "kubequery"
+        ]
+      },
+      "spec_keys_not_in_pr_code": []
+    },
+    {
+      "pr": 58,
+      "type": "feature",
+      "charts": {
+        "expected": [
+          "k8sosquery"
+        ],
+        "found": [
+          "k8sosquery"
+        ],
+        "changed_in_code": [
+          "k8sosquery"
+        ],
+        "metadata_only": {},
+        "ok": true
+      },
+      "keys": {
+        "expected": [
+          "k8sosquery:daemonset.nodeGroups.enabled",
+          "k8sosquery:daemonset.nodeGroups.groups"
+        ],
+        "found": [
+          "k8sosquery:daemonset.nodeGroups.enabled",
+          "k8sosquery:daemonset.nodeGroups.groups"
+        ],
+        "missing": [],
+        "extra": [],
+        "ok": true
+      },
+      "feature": {
+        "expected": "k8sosquery.node-groups",
+        "found": "",
+        "ok": false
+      },
+      "analyzer_error": null,
+      "generator": {
+        "status": "failed",
+        "tests": 0,
+        "error": "ERROR: k8sosquery profile nodegroups-no-default does not render on these charts: Error: template: k8sosquery/templates/daemonset-nodegroups.yaml:9:11: executing \"k8sosquery/templates/daemonset-nodegroups.yaml\" at <len $group.nodeSelector>: "
+      },
+      "spec_lines": {
+        "positive": {
+          "total": 3,
+          "covered": 0
+        },
+        "negative": {
+          "total": 2,
+          "covered": 0
+        },
+        "edge": {
+          "total": 2,
+          "covered": 0
+        }
+      },
+      "mutations": null,
+      "spec_keys_not_in_pr_code": []
+    },
+    {
+      "pr": 59,
+      "type": "feature",
+      "charts": {
+        "expected": [
+          "k8sosquery"
+        ],
+        "found": [
+          "k8sosquery"
+        ],
+        "changed_in_code": [
+          "k8sosquery"
+        ],
+        "metadata_only": {},
+        "ok": true
+      },
+      "keys": {
+        "expected": [
+          "k8sosquery:daemonset.nodeGroups.groups"
+        ],
+        "found": [],
+        "missing": [
+          "k8sosquery:daemonset.nodeGroups.groups"
+        ],
+        "extra": [],
+        "ok": false
+      },
+      "feature": {
+        "expected": "k8sosquery.node-groups",
+        "found": "",
+        "ok": false
+      },
+      "analyzer_error": null,
+      "generator": {
+        "status": "failed",
+        "tests": 0,
+        "error": "ERROR: k8sosquery profile nodegroups-no-default does not render on these charts: Error: template: k8sosquery/templates/daemonset-nodegroups.yaml:9:11: executing \"k8sosquery/templates/daemonset-nodegroups.yaml\" at <len $group.nodeSelector>: "
+      },
+      "spec_lines": {
+        "positive": {
+          "total": 1,
+          "covered": 0
+        },
+        "negative": {
+          "total": 1,
+          "covered": 0
+        },
+        "edge": {
+          "total": 2,
+          "covered": 0
+        }
+      },
+      "mutations": null,
+      "spec_keys_not_in_pr_code": []
+    },
+    {
+      "pr": 60,
+      "type": "bugfix",
+      "charts": {
+        "expected": [
+          "k8sosquery"
+        ],
+        "found": [
+          "k8sosquery"
+        ],
+        "changed_in_code": [
+          "k8sosquery"
+        ],
+        "metadata_only": {},
+        "ok": true
+      },
+      "keys": {
+        "expected": [
+          "k8sosquery:daemonset.volumes"
+        ],
+        "found": [],
+        "missing": [
+          "k8sosquery:daemonset.volumes"
+        ],
+        "extra": [],
+        "ok": false
+      },
+      "feature": {
+        "expected": "k8sosquery.volumes",
+        "found": "",
+        "ok": false
+      },
+      "analyzer_error": null,
+      "generator": {
+        "status": "failed",
+        "tests": 0,
+        "error": "ERROR: k8sosquery profile nodegroups-no-default does not render on these charts: Error: template: k8sosquery/templates/daemonset-nodegroups.yaml:9:11: executing \"k8sosquery/templates/daemonset-nodegroups.yaml\" at <len $group.nodeSelector>: "
+      },
+      "spec_lines": {
+        "positive": {
+          "total": 2,
+          "covered": 0
+        },
+        "negative": {
+          "total": 2,
+          "covered": 0
+        },
+        "edge": {
+          "total": 1,
+          "covered": 0
+        }
+      },
+      "mutations": null,
+      "spec_keys_not_in_pr_code": []
+    },
+    {
+      "pr": 61,
+      "type": "feature",
+      "charts": {
+        "expected": [
+          "k8sosquery"
+        ],
+        "found": [
+          "k8sosquery"
+        ],
+        "changed_in_code": [
+          "k8sosquery"
+        ],
+        "metadata_only": {},
+        "ok": true
+      },
+      "keys": {
+        "expected": [
+          "k8sosquery:daemonset.containers.args",
+          "k8sosquery:daemonset.containers.command"
+        ],
+        "found": [
+          "k8sosquery:daemonset.containers.args",
+          "k8sosquery:daemonset.containers.command"
+        ],
+        "missing": [],
+        "extra": [],
+        "ok": true
+      },
+      "feature": {
+        "expected": "k8sosquery.command-args",
+        "found": "",
+        "ok": false
+      },
+      "analyzer_error": null,
+      "generator": {
+        "status": "failed",
+        "tests": 0,
+        "error": "ERROR: k8sosquery profile nodegroups-no-default does not render on these charts: Error: template: k8sosquery/templates/daemonset-nodegroups.yaml:9:11: executing \"k8sosquery/templates/daemonset-nodegroups.yaml\" at <len $group.nodeSelector>: "
+      },
+      "spec_lines": {
+        "positive": {
+          "total": 1,
+          "covered": 0
+        },
+        "negative": {
+          "total": 1,
+          "covered": 0
+        },
+        "edge": {
+          "total": 2,
+          "covered": 0
+        }
+      },
+      "mutations": null,
+      "spec_keys_not_in_pr_code": []
+    },
+    {
+      "pr": 62,
+      "type": "feature",
+      "charts": {
+        "expected": [
+          "k8sosquery"
+        ],
+        "found": [
+          "k8sosquery"
+        ],
+        "changed_in_code": [
+          "k8sosquery"
+        ],
+        "metadata_only": {},
+        "ok": true
+      },
+      "keys": {
+        "expected": [
+          "k8sosquery:daemonset.nodeGroups.disableDefault",
+          "k8sosquery:daemonset.nodeGroups.groups"
+        ],
+        "found": [
+          "k8sosquery:daemonset.nodeGroups.disableDefault"
+        ],
+        "missing": [
+          "k8sosquery:daemonset.nodeGroups.groups"
+        ],
+        "extra": [],
+        "ok": false
+      },
+      "feature": {
+        "expected": "k8sosquery.node-groups",
+        "found": "",
+        "ok": false
+      },
+      "analyzer_error": null,
+      "generator": {
+        "status": "ok",
+        "tests": 2,
+        "error": null
+      },
+      "spec_lines": {
+        "positive": {
+          "total": 3,
+          "covered": 0
+        },
+        "negative": {
+          "total": 3,
+          "covered": 0
+        },
+        "edge": {
+          "total": 2,
+          "covered": 0
+        }
+      },
+      "mutations": {
+        "unit": 23,
+        "snapshot_only": 82,
+        "survived": 41,
+        "summary": [
+          "k8sosquery mutations: 105/146 killed (71.9%) – 148 mutants, 23 by a unit test, 82 by the snapshot check only (79 YAML, 3 formatting), 41 survived, 0 exceptions, 0 stale, 2 invalid (not scored), 0 timeout"
+        ],
+        "charts_without_generated_tests": []
+      },
+      "spec_keys_not_in_pr_code": []
+    },
+    {
+      "pr": 64,
+      "type": "feature",
+      "charts": {
+        "expected": [
+          "k8sosquery"
+        ],
+        "found": [
+          "k8sosquery"
+        ],
+        "changed_in_code": [
+          "k8sosquery"
+        ],
+        "metadata_only": {},
+        "ok": true
+      },
+      "keys": {
+        "expected": [
+          "k8sosquery:daemonset.protectInspector.enabled"
+        ],
+        "found": [
+          "k8sosquery:daemonset.protectInspector.args",
+          "k8sosquery:daemonset.protectInspector.command",
+          "k8sosquery:daemonset.protectInspector.enabled",
+          "k8sosquery:daemonset.protectInspector.name",
+          "k8sosquery:daemonset.protectInspector.resources.limits.cpu",
+          "k8sosquery:daemonset.protectInspector.resources.limits.memory",
+          "k8sosquery:daemonset.protectInspector.resources.requests.cpu",
+          "k8sosquery:daemonset.protectInspector.resources.requests.memory",
+          "k8sosquery:daemonset.protectInspector.volumeMounts"
+        ],
+        "missing": [],
+        "extra": [
+          "k8sosquery:daemonset.protectInspector.args",
+          "k8sosquery:daemonset.protectInspector.command",
+          "k8sosquery:daemonset.protectInspector.name",
+          "k8sosquery:daemonset.protectInspector.resources.limits.cpu",
+          "k8sosquery:daemonset.protectInspector.resources.limits.memory",
+          "k8sosquery:daemonset.protectInspector.resources.requests.cpu",
+          "k8sosquery:daemonset.protectInspector.resources.requests.memory",
+          "k8sosquery:daemonset.protectInspector.volumeMounts"
+        ],
+        "ok": false
+      },
+      "feature": {
+        "expected": "k8sosquery.protect-inspector",
+        "found": "",
+        "ok": false
+      },
+      "analyzer_error": null,
+      "generator": {
+        "status": "ok",
+        "tests": 2,
+        "error": null
+      },
+      "spec_lines": {
+        "positive": {
+          "total": 2,
+          "covered": 0
+        },
+        "negative": {
+          "total": 4,
+          "covered": 0
+        },
+        "edge": {
+          "total": 3,
+          "covered": 0
+        }
+      },
+      "mutations": {
+        "unit": 51,
+        "snapshot_only": 43,
+        "survived": 45,
+        "summary": [
+          "k8sosquery mutations: 94/139 killed (67.6%) – 143 mutants, 51 by a unit test, 43 by the snapshot check only (31 YAML, 12 formatting), 45 survived, 0 exceptions, 0 stale, 4 invalid (not scored), 0 timeout"
+        ],
+        "charts_without_generated_tests": []
+      },
+      "spec_keys_not_in_pr_code": []
+    }
+  ],
+  "bugs": [
+    {
+      "id": 1,
+      "pr": 1,
+      "title": "AKS/GKE audit on -> Event Hub key, connection string and GKE key copied into ConfigMap kubequery-config (plain text)",
+      "generator": "ok",
+      "generator_error": null,
+      "tests": 0,
+      "catching": [],
+      "lock_in": [],
+      "fail_both": [],
+      "caught": false
+    },
+    {
+      "id": 2,
+      "pr": 29,
+      "title": "image from a registry with a port (host:5000/...) read as version 0 -> nginx CA at the old path",
+      "generator": "ok",
+      "generator_error": null,
+      "tests": 6,
+      "catching": [],
+      "lock_in": [],
+      "fail_both": [],
+      "caught": false
+    },
+    {
+      "id": 3,
+      "pr": 37,
+      "title": "same registry-port parsing in kubequery -> GOMEMLIMIT/GOGC not set",
+      "generator": "ok",
+      "generator_error": null,
+      "tests": 2,
+      "catching": [],
+      "lock_in": [],
+      "fail_both": [],
+      "caught": false
+    },
+    {
+      "id": 4,
+      "pr": 48,
+      "title": "EKS + IRSA + commonAnnotations -> ServiceAccount has two annotations keys",
+      "generator": "failed",
+      "generator_error": "ERROR: kubequery: some generated tests FAIL because the chart renders a duplicate YAML key for that profile (CHART bug, not a generator bug – see known_bugs_test.yaml). Remove those tests from the draft; the known-bug test covers the case",
+      "tests": 38,
+      "catching": [],
+      "lock_in": [],
+      "fail_both": [
+        "kubequery: [gen pr-48] commonLabels set (profile protect-admission) -> rendered in ClusterRole kubequery-cluster-role, ClusterRoleBinding kube-sa-clusterrolebinding, ConfigMap kubequery-config (+6 more)",
+        "kubequery: [gen pr-48] commonAnnotations set (profile eks-irsa-audit) -> rendered in ClusterRole kubequery-cluster-role, ClusterRoleBinding kube-sa-clusterrolebinding, ConfigMap kubequery-config (+4 more)"
+      ],
+      "caught": false
+    },
+    {
+      "id": 5,
+      "pr": 48,
+      "title": "Gatekeeper on + commonLabels -> gatekeeper Service has two labels keys",
+      "generator": "failed",
+      "generator_error": "ERROR: kubequery: some generated tests FAIL because the chart renders a duplicate YAML key for that profile (CHART bug, not a generator bug – see known_bugs_test.yaml). Remove those tests from the draft; the known-bug test covers the case",
+      "tests": 38,
+      "catching": [],
+      "lock_in": [],
+      "fail_both": [
+        "kubequery: [gen pr-48] commonLabels set (profile protect-admission) -> rendered in ClusterRole kubequery-cluster-role, ClusterRoleBinding kube-sa-clusterrolebinding, ConfigMap kubequery-config (+6 more)",
+        "kubequery: [gen pr-48] commonAnnotations set (profile eks-irsa-audit) -> rendered in ClusterRole kubequery-cluster-role, ClusterRoleBinding kube-sa-clusterrolebinding, ConfigMap kubequery-config (+4 more)"
+      ],
+      "caught": false
+    },
+    {
+      "id": 6,
+      "pr": 1,
+      "title": "env values not quoted -> \"4\" becomes the number 4",
+      "generator": "ok",
+      "generator_error": null,
+      "tests": 0,
+      "catching": [],
+      "lock_in": [],
+      "fail_both": [],
+      "caught": false
+    },
+    {
+      "id": 7,
+      "pr": 11,
+      "title": "namespace.yaml looks up the literal string \".Values.namespace\" -> install into default fails when the namespace exists",
+      "generator": "ok",
+      "generator_error": null,
+      "tests": 0,
+      "catching": [],
+      "lock_in": [],
+      "fail_both": [],
+      "caught": false
+    },
+    {
+      "id": 8,
+      "pr": 1,
+      "title": "NOTES.txt prints admission controllers Enabled when Protect is off",
+      "generator": "ok",
+      "generator_error": null,
+      "tests": 0,
+      "catching": [],
+      "lock_in": [],
+      "fail_both": [],
+      "caught": false
+    },
+    {
+      "id": 10,
+      "pr": 48,
+      "title": "the 19 default ComplianceRules get no commonLabels/commonAnnotations",
+      "generator": "failed",
+      "generator_error": "ERROR: kubequery: some generated tests FAIL because the chart renders a duplicate YAML key for that profile (CHART bug, not a generator bug – see known_bugs_test.yaml). Remove those tests from the draft; the known-bug test covers the case",
+      "tests": 38,
+      "catching": [],
+      "lock_in": [],
+      "fail_both": [
+        "kubequery: [gen pr-48] commonLabels set (profile protect-admission) -> rendered in ClusterRole kubequery-cluster-role, ClusterRoleBinding kube-sa-clusterrolebinding, ConfigMap kubequery-config (+6 more)",
+        "kubequery: [gen pr-48] commonAnnotations set (profile eks-irsa-audit) -> rendered in ClusterRole kubequery-cluster-role, ClusterRoleBinding kube-sa-clusterrolebinding, ConfigMap kubequery-config (+4 more)"
+      ],
+      "caught": false
+    },
+    {
+      "id": 11,
+      "pr": 48,
+      "title": "webhook-server-tls Secret, both ValidatingWebhookConfigurations and the Gatekeeper CRD get no commonLabels/commonAnnotations",
+      "generator": "failed",
+      "generator_error": "ERROR: kubequery: some generated tests FAIL because the chart renders a duplicate YAML key for that profile (CHART bug, not a generator bug – see known_bugs_test.yaml). Remove those tests from the draft; the known-bug test covers the case",
+      "tests": 38,
+      "catching": [],
+      "lock_in": [],
+      "fail_both": [
+        "kubequery: [gen pr-48] commonLabels set (profile protect-admission) -> rendered in ClusterRole kubequery-cluster-role, ClusterRoleBinding kube-sa-clusterrolebinding, ConfigMap kubequery-config (+6 more)",
+        "kubequery: [gen pr-48] commonAnnotations set (profile eks-irsa-audit) -> rendered in ClusterRole kubequery-cluster-role, ClusterRoleBinding kube-sa-clusterrolebinding, ConfigMap kubequery-config (+4 more)"
+      ],
+      "caught": false
+    },
+    {
+      "id": 13,
+      "pr": 20,
+      "title": "rule N032 rego checks == true (inverted) and its reason says the opposite of its title",
+      "generator": "ok",
+      "generator_error": null,
+      "tests": 0,
+      "catching": [],
+      "lock_in": [],
+      "fail_both": [],
+      "caught": false
+    },
+    {
+      "id": 14,
+      "pr": 21,
+      "title": "Gatekeeper CRD rendered only when lookup finds none -> every second helm upgrade deletes the chart own CRD (CON-7594)",
+      "generator": "ok",
+      "generator_error": null,
+      "tests": 4,
+      "catching": [],
+      "lock_in": [],
+      "fail_both": [],
+      "caught": false
+    },
+    {
+      "id": 16,
+      "pr": 18,
+      "title": "proxy written to osquery.local_proxy, the osquery image reads osquery.proxy",
+      "generator": "ok",
+      "generator_error": null,
+      "tests": 2,
+      "catching": [],
+      "lock_in": [
+        "k8sosquery: [gen pr-18] configmap.data.local_proxy set (profile default) -> rendered in ConfigMap uptycs-config"
+      ],
+      "fail_both": [],
+      "caught": false
+    }
+  ]
+}

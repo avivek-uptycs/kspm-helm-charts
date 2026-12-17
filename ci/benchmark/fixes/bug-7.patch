@@ -1,0 +1,18 @@
+--- a/charts/k8sosquery/templates/namespace.yaml	2026-12-17 18:22:16.411859283 +0530
++++ b/charts/k8sosquery/templates/namespace.yaml	2026-12-17 18:22:16.604836679 +0530
+@@ -1,5 +1,5 @@
+ {{- if ne .Release.Namespace "default"}}
+-{{- else if not (lookup "v1" "Namespace" "" ".Values.namespace" ) }}
++{{- else if not (lookup "v1" "Namespace" "" .Values.namespace ) }}
+ apiVersion: v1
+ kind: Namespace
+ metadata:
+--- a/charts/kubequery/templates/namespace.yaml	2026-12-17 18:22:16.418858463 +0530
++++ b/charts/kubequery/templates/namespace.yaml	2026-12-17 18:22:16.604836679 +0530
+@@ -1,5 +1,5 @@
+ {{- if ne .Release.Namespace "default"}}
+-{{- else if not (lookup "v1" "Namespace" "" ".Values.namespace" ) }}
++{{- else if not (lookup "v1" "Namespace" "" .Values.namespace ) }}
+ apiVersion: v1
+ kind: Namespace
+ metadata:

@@ -1,0 +1,11 @@
+--- a/charts/kubequery/templates/_helpers.tpl	2026-12-17 18:22:16.418858463 +0530
++++ b/charts/kubequery/templates/_helpers.tpl	2026-12-17 18:22:16.525845931 +0530
+@@ -139,7 +139,7 @@
+ */}}
+ {{- define "kubequery.version" -}}
+ {{- $kubequeryMinVersion := dict "0" 5 "1" 0 "2" 6 }}
+-{{- $imageTag := (split ":" .Values.deployment.spec.containers.image_name)._1 }}
++{{- $imageTag := (split ":" (last (splitList "/" .Values.deployment.spec.containers.image_name)))._1 }}
+ {{- $versionString := (split "-" $imageTag)._0 }}
+ {{- $versionMap := split "." $versionString }}
+ {{- $isKubeVersionGreaterOrEqual := false }}

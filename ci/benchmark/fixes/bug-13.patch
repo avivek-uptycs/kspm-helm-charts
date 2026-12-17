@@ -1,0 +1,20 @@
+--- a/charts/kubequery/templates/compliance_rule_default_config.yaml	2026-12-17 18:22:16.418858463 +0530
++++ b/charts/kubequery/templates/compliance_rule_default_config.yaml	2026-12-17 18:22:16.732821687 +0530
+@@ -433,7 +433,7 @@
+ standards: nsa
+ title: automountServiceAccountToken should be set to false
+ remediation: ---
+-reason: automountServiceAccountToken should be set to true in the following pods
++reason: automountServiceAccountToken is not set to false in the following pods
+ resources:
+    - apiGroups: ''
+      apiVersions: v1
+@@ -446,7 +446,7 @@
+     package filter
+         allow[result] {
+              input.object.Object.kind == "Pod"
+-             not input.object.Object.spec.automountServiceAccountToken == true
++             not input.object.Object.spec.automountServiceAccountToken == false
+              result := input.object.Object.metadata.name
+              }
+ 

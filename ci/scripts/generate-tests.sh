@@ -296,7 +296,8 @@ for chart in $(yq '.values_keys | keys | .[]' "$SPEC"); do
   # ---- self-check: the draft must pass on the charts it was generated from
   C="$WORK/selfcheck/$chart"; mkdir -p "$WORK/selfcheck"
   cp -r "charts/$chart" "$C"; mkdir -p "$WORK/ci"; cp -r ci/values-profiles "$WORK/ci/"
-  rm -f "$C"/tests/*_test.yaml; cp "$F" "$C/tests/pr${PR}_generated_test.yaml"
+  # tests/ may not exist (a chart without tests yet): create it, else the copy fails and 0 tests "pass"
+  rm -f "$C"/tests/*_test.yaml; mkdir -p "$C/tests"; cp "$F" "$C/tests/pr${PR}_generated_test.yaml"
   if ! sc=$(cd "$WORK/selfcheck" && helm unittest "$chart" 2>&1); then
     if grep -qE 'unmarshal errors|already (defined|set in map)' <<<"$sc"; then
       # helm template accepts duplicate YAML keys, helm-unittest does not: the CHART output is broken
@@ -305,7 +306,13 @@ for chart in $(yq '.values_keys | keys | .[]' "$SPEC"); do
       ERRORS+=("$chart: the generated tests FAIL on the charts they were generated from (generator bug – do not commit):"$'\n'"$(grep -E 'FAIL|Error|- \[' <<<"$sc" | head -10)")
     fi
   else
-    echo "ok    $F passes on the current charts ($(grep -oE 'Tests: +[0-9]+ passed' <<<"$sc"))"
+    # passing is not enough: every written test must have RUN (0 of N run = nothing proven)
+    np=$(grep -oE 'Tests: +[0-9]+ passed' <<<"$sc" | grep -oE '[0-9]+'); np=${np:-0}
+    if [ "$np" -ne "$NT" ]; then
+      ERRORS+=("$chart: the self-check ran $np of the $NT generated tests – nothing proves the draft passes (generator bug – do not commit)")
+    else
+      echo "ok    $F passes on the current charts (Tests: $np passed, all $NT written)"
+    fi
   fi
 done
 

@@ -1,0 +1,11 @@
+--- a/charts/k8sosquery/templates/_helpers.tpl	2026-12-17 18:22:16.410859400 +0530
++++ b/charts/k8sosquery/templates/_helpers.tpl	2026-12-17 18:22:16.574840192 +0530
+@@ -547,7 +547,7 @@
+ {{- define "k8sosquery.env" -}}
+ {{- range $k, $v := .Values.daemonset.containers.env }}
+ - name: {{ $v.name }}
+-  value: {{ $v.value }}
++  value: {{ $v.value | quote }}
+ {{- end }}
+ {{- end }}
+ 

@@ -1,0 +1,43 @@
+--- a/charts/kubequery/templates/templates.gatekeeper.sh_constrainttemplate.yaml	2026-12-17 18:22:16.419858346 +0530
++++ b/charts/kubequery/templates/templates.gatekeeper.sh_constrainttemplate.yaml	2026-12-17 18:22:16.692826372 +0530
+@@ -7,8 +7,10 @@
+ metadata:
+   annotations:
+     controller-gen.kubebuilder.io/version: v0.5.0
++    {{- include "kubequery.appendCommonAnnotations" . }}
+   labels:
+     gatekeeper.sh/system: "yes"
++    {{- include "kubequery.appendCommonLabels" . }}
+   name: constrainttemplates.templates.gatekeeper.sh
+ spec:
+   group: templates.gatekeeper.sh
+--- a/charts/kubequery/templates/validating-webhooks.yaml	2026-12-17 18:22:16.419858346 +0530
++++ b/charts/kubequery/templates/validating-webhooks.yaml	2026-12-17 18:22:16.692826372 +0530
+@@ -24,6 +24,8 @@
+ metadata:
+   name: webhook-server-tls
+   {{- include "kubequery.namespace" . }}
++  {{- include "kubequery.commonLabels" . }}
++  {{- include "kubequery.commonAnnotations" . }}
+ type: kubernetes.io/tls
+ ---
+ {{ if and (not .Values.uptycsProtectDisabled) (not .Values.admissionControllerParameters.disable_gatekeeper_controller) -}}
+@@ -32,7 +34,9 @@
+ metadata:
+   labels:
+     gatekeeper.sh/system: "yes"
++    {{- include "kubequery.appendCommonLabels" . }}
+   name: kubequery-webhook-gatekeeper
++  {{- include "kubequery.commonAnnotations" . }}
+ webhooks:
+   - admissionReviewVersions:
+       - v1
+@@ -69,6 +73,8 @@
+ kind: ValidatingWebhookConfiguration
+ metadata:
+   name: kubequery-webhook
++  {{- include "kubequery.commonLabels" . }}
++  {{- include "kubequery.commonAnnotations" . }}
+ webhooks:
+   - admissionReviewVersions:
+       - v1

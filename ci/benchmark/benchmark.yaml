@@ -1,0 +1,174 @@
+# =============================================================================
+# Benchmark answer key (plan piece 3) – PINNED inputs, written by hand, never by the generator or analyzer.
+# Read by ci/scripts/benchmark.sh; rules and how to change this file: ci/benchmark/README.md.
+#
+# What is right for each PR comes from its hand-written spec ci/specs/pr-<N>.yaml (charts, values_keys,
+# feature, expected_behavior). This file only pins WHICH code is compared and the known bugs:
+#   prs:    before = where the PR branched off main (what the PR's diff on GitHub compares with),
+#           after  = the PR's own last commit (refs/pull/<N>/head); merged = merge-commit | squash-or-rebase.
+#           metadata_only = charts whose ONLY change is Chart.yaml version/icon/description (recorded, not
+#           behaviour – the spec does not list them); the benchmark re-checks this from the code every run.
+#   main:   the upstream main commit that still has every bug below = the BUGGY implementation.
+#   bugs:   each with the PR that introduced it (evidence), its known-bug unit test(s) in
+#           charts/<chart>/tests/known_bugs_test.yaml (test names exactly, "<chart>: <it>") and a hand-written
+#           fix (fixes/bug-<n>.patch, against main). FIXED = main + every fix; "only bug X" = main + every
+#           fix except X's (bugs that hide each other – a duplicate key breaks the whole render – are judged
+#           one at a time). Every run proves the key first: each bug test (skip removed) must FAIL on main and
+#           with only its bug present, and PASS with every fix.
+#   not_testable: known bugs without a unit test, reported as N/A with the reason.
+# =============================================================================
+repo: https://github.com/uptycslabs/kspm-helm-charts.git
+main: bb0a745fe2185f92c15e77fba69c8c17cb2f3df8
+prs:
+  - {pr: 1, before: 0347da73ba9b77aec2bec0cb09d01727b743c1dc, after: ca1116396d21d321861d262490fcc12ff5e9e6da, merged: squash-or-rebase, metadata_only: []}
+  - {pr: 4, before: 7889cb461e5b437c42006643072c08e6247a9e76, after: 9efffd3302e17c761746f35f9fbc4484c4d37aa6, merged: squash-or-rebase, metadata_only: []}
+  - {pr: 6, before: 15788c3af1bc4efaefeaa242379730c81ed2cd30, after: 18784c871a50002ea45849cd92e7de4ae912a240, merged: squash-or-rebase, metadata_only: []}
+  - {pr: 7, before: 86e7848e472026eda899adf19fa9770ba7f12dba, after: 127b03405e4c3d5c51a79ee22e234c3beb842f8c, merged: squash-or-rebase, metadata_only: []}
+  - {pr: 8, before: f6ed53be66c48e7ced77b6e9a4e7919067dd765f, after: 337fb820cc272e44372ad840d024d01c8070ea71, merged: squash-or-rebase, metadata_only: []}
+  - {pr: 9, before: ba02421a9a6b649ea03f52723d240c1ee98e44a3, after: 3abf621320ecc38b851d75e7ee4813cd4f39ed04, merged: merge-commit, metadata_only: []}
+  - {pr: 10, before: ad72a6d1d84cab71cf3b9012d7cb745af7d5bb27, after: d57b8049fad45eb2a2f7cd29fe8edb7cc69b782f, merged: squash-or-rebase, metadata_only: []}
+  - {pr: 11, before: 6634d89b7a7fd6ff0d880ba2c6d3b32a3f28963a, after: 0a44fa9b9a08785ebc09b4553d0b5d348e68813c, merged: squash-or-rebase, metadata_only: []}
+  - {pr: 12, before: e20a7a492d08be67783d268980a9b67f5456b1b4, after: 168abc8e326098b5a43fb38b9d66430329061aa4, merged: squash-or-rebase, metadata_only: []}
+  - {pr: 13, before: 46dfad0ff1098356e720061052a9500df6f1a743, after: 34fa832714ffe85c4a83212606f618dfdfeaaac0, merged: squash-or-rebase, metadata_only: []}
+  - {pr: 14, before: 0e7a0c2d047a8e42b6dccdb7390e27a79cfad48d, after: bbeb0d99f86c9a086b39f40f654890b374a74163, merged: squash-or-rebase, metadata_only: []}
+  - {pr: 15, before: f3224e99da77d793dc2defacfd8fa59018a8c81d, after: 024951a0d66c317465747f98c130a5e05e6c2056, merged: squash-or-rebase, metadata_only: []}
+  - {pr: 16, before: 8730ec0a1e7e428a199028ce37b3c72309afda15, after: 85c3d3307e3084d134aaf6c2edf4a25c55d587e2, merged: merge-commit, metadata_only: []}
+  - {pr: 18, before: da93c867028484efb4060bed0d026b9ee463c5b5, after: 09a27b046f9c962d133670c7b346914dd34ebeef, merged: squash-or-rebase, metadata_only: []}
+  - {pr: 19, before: 9522edb39431d6af23b34c88a1f1dbcd03ae214b, after: fb69b6b05b1b3ad39ccf181649f52b7f23782eeb, merged: squash-or-rebase, metadata_only: []}
+  - {pr: 20, before: f0d93a09ec9a59ca1f2a443efd2b1120158e32e4, after: f364a2ad413617f731df96b2da8cbac46987317b, merged: squash-or-rebase, metadata_only: [k8sosquery]}
+  - {pr: 21, before: a146472d52cee0ba904434ceed2479c9224b819e, after: dab7ce15038f3128bc6ab6c88562a4c0cd11d43a, merged: squash-or-rebase, metadata_only: []}
+  - {pr: 23, before: 4269cb4a507e27562a8f578276e1f1e6831644e2, after: b7fb5ebeb575fc3e21602d10941a2cedc07e416f, merged: merge-commit, metadata_only: []}
+  - {pr: 24, before: f0c745325cbebe25c7ebd1ae49cba4c627c7294c, after: 5616e29bc626d4d793181628a8233effd0c841ee, merged: squash-or-rebase, metadata_only: []}
+  - {pr: 25, before: 78ad2d59e4c3a3d662b7b8678f0a97ad6d60a69a, after: 3cb0bb1f9fae93e0bba90eaded7397b53f174ab7, merged: squash-or-rebase, metadata_only: []}
+  - {pr: 26, before: 35cee75b977789a90b8c3473c37872a75f7033b9, after: bc1e13312f8a76d0363f199eedfa2fcf8a58e98e, merged: squash-or-rebase, metadata_only: []}
+  - {pr: 27, before: 147cf6f76f34bb5045f6722922b5d62998a21fac, after: 8dff39511101d7f624858fcd8ae788a08fdf60db, merged: squash-or-rebase, metadata_only: []}
+  - {pr: 28, before: a138a4a006996e136b9fff1fd2f9704c5cd7c812, after: ad9363c2b83540feb281fec2c908905fc8df953e, merged: squash-or-rebase, metadata_only: []}
+  - {pr: 29, before: f65f449e6308cc47051c8e1620761e926a9f3bc2, after: 2200de935a2b5f58a8dfe932293b08a7157108a7, merged: squash-or-rebase, metadata_only: []}
+  - {pr: 30, before: 9699488fb94c3646dc74c873e9a040484938b1a0, after: 540a49dc382e420be41ce75781bce857f5fe993a, merged: squash-or-rebase, metadata_only: []}
+  - {pr: 31, before: 8dcc2eceae02869e80b2b7e5c972ec61e3cf03e1, after: 1e680cefff90b9c576c561d81414cdbfc06fe03d, merged: squash-or-rebase, metadata_only: []}
+  - {pr: 32, before: e774382ce9c639be13c06986eb278877197947f3, after: fd82fc13e978f1cefd3ccb2e886e757b989faacb, merged: squash-or-rebase, metadata_only: []}
+  - {pr: 33, before: e774382ce9c639be13c06986eb278877197947f3, after: 2d029365d8727fdf969a23f2eb27761212f13e7d, merged: squash-or-rebase, metadata_only: []}
+  - {pr: 34, before: 45c4d3a6f4d021be893fd109c480c72289b4b6f0, after: f059bc2b37cad7648582e818fb4011b320f189b4, merged: squash-or-rebase, metadata_only: []}
+  - {pr: 35, before: 35e7c295f684cad7f83da7a8948c1aa400f90be2, after: 915a00126d7d90bcca4809f0cc79502c26064597, merged: squash-or-rebase, metadata_only: []}
+  - {pr: 36, before: 5906e32beccf12b6ece8c5e81deecebbaf4d9c30, after: 60ef0f05dcc9e05255fd245e425299e6846f8471, merged: squash-or-rebase, metadata_only: []}
+  - {pr: 37, before: 737b2f6fc87393e42a1018ef7e62d9a90c95986c, after: 8faf3c3de5869722608b7785ab90f854b9a062e0, merged: squash-or-rebase, metadata_only: []}
+  - {pr: 38, before: 293e214688a2ffa8a2928edfbf458781526ecfa6, after: 4f097f5ba8e1cedb3bd853d1bfce0717118a24f9, merged: squash-or-rebase, metadata_only: []}
+  - {pr: 39, before: d497d9b2b0097bb5f6e10d37c71495c1f7db3ed5, after: 74da2023357418a44dbc27cfddd04a70983465d7, merged: squash-or-rebase, metadata_only: []}
+  - {pr: 40, before: d6bfc2a1a3bc435be21819afbb08609c5a24685c, after: f97cb3c3e6e3524935b8f0042e83eafea4f3f567, merged: merge-commit, metadata_only: []}
+  - {pr: 41, before: 40c9ce331c3993d587f1b48a2ac6126f5dbf364f, after: 38971a485f616e7773a7ba17f377868f8175e10c, merged: merge-commit, metadata_only: []}
+  - {pr: 42, before: bba2dd85cc7434437376494e1219c0e4fb7966f9, after: 07939d4e0a581757942d313f5d584af62dbc1fd7, merged: merge-commit, metadata_only: []}
+  - {pr: 43, before: 46f5d612f455964b8c0570018fbb5986457543d3, after: 3202a8594906d9beaab93c4857b93a15072f05b2, merged: merge-commit, metadata_only: []}
+  - {pr: 44, before: 7dfb5833797c2d0de36e8b98c9c3ae7b82840308, after: b360019f373675968438e6f3812d900cf7a8ad1e, merged: merge-commit, metadata_only: []}
+  - {pr: 45, before: 176ad2f7b4b45acc93bee0dea41cc8034f34e14d, after: 67df018378e84511c85cbf3f283216de44191aa7, merged: squash-or-rebase, metadata_only: []}
+  - {pr: 46, before: 4a7c93616131685d2abec26104a45f0a1c390c17, after: 74e97c29b52ba5c824e4f577f9e8a3f7f2788ad3, merged: squash-or-rebase, metadata_only: []}
+  - {pr: 48, before: 9bfc8306fea96fa6351be9a47a9ae9d145b3f9a3, after: 42d7928302f3478ce5ee535d896b7a8975a70d2f, merged: merge-commit, metadata_only: []}
+  - {pr: 49, before: 086fc53788eb2168f4687a6d834b6cacd81dc701, after: a786acc4a8e7540e805b13d94c9cc072e9f78c81, merged: merge-commit, metadata_only: []}
+  - {pr: 50, before: e77c3f420ff4724f7c6532895ac4cfbc9e81a64e, after: a62285b68ca97ce004a363bb12507e8fec33258e, merged: merge-commit, metadata_only: []}
+  - {pr: 52, before: 27fd68a117330ef5a25ee69ad218421227e2f43c, after: 53c8ca5baf46e0bf73996f5e166548ed66384170, merged: merge-commit, metadata_only: []}
+  - {pr: 54, before: 98a75ee0b7b952d4631200783daa3daedb951a49, after: d18333a618570293508f2c149146e232eca59028, merged: squash-or-rebase, metadata_only: []}
+  - {pr: 55, before: 7bd9438e3ab313284ed4eed47db0925be98bb91a, after: be23a6ed678969ebdcf62361a8ac95b3c77b4f49, merged: merge-commit, metadata_only: []}
+  - {pr: 58, before: 7b99b0feff3e3e64cf27703bc97826c05cce8bf3, after: 3104d6070703633b5300eefd108512c2b889bda9, merged: merge-commit, metadata_only: []}
+  - {pr: 59, before: e50b7c4909e794eba512f03d473de782cf1330da, after: cb5d1498e3c9a530631422660ac13265c18fbacf, merged: merge-commit, metadata_only: []}
+  - {pr: 60, before: 02ee5aa44a3dcdcbb6a0b4af065cabf7f2d19720, after: 633c0ada14ecd5a7f7a8b63f652ce67df16e6a90, merged: squash-or-rebase, metadata_only: []}
+  - {pr: 61, before: cbe552478023d39a0453e5c6410500453622b48a, after: d5fabbe28cc4947b723e0d1eb9c849367fff64ae, merged: merge-commit, metadata_only: []}
+  - {pr: 62, before: 8eb39611b41b6294cdacd0aab24d129a45d4fd10, after: b598c32bbb044cbeed742f1f410cd71f861961be, merged: merge-commit, metadata_only: []}
+  - {pr: 64, before: 513513d84baa2e8fd8aede47709a8ba522a9e51c, after: c0d3fb4cf384f8e81b341a962201efc81d44e946, merged: merge-commit, metadata_only: []}
+bugs:
+  - id: 1
+    title: "AKS/GKE audit on -> Event Hub key, connection string and GKE key copied into ConfigMap kubequery-config (plain text)"
+    pr: 1
+    evidence: "lines present since the first commit (cc3c74b, PR #1)"
+    fix: fixes/bug-1.patch
+    tests:
+      - "kubequery: [BUG][security] AKS/GKE audit on -> Event Hub key, connection string and GKE key must NOT be in the ConfigMap"
+  - id: 2
+    title: "image from a registry with a port (host:5000/...) read as version 0 -> nginx CA at the old path"
+    pr: 29
+    evidence: 'version parsing (split on ":") added by PR #29 (9699488)'
+    fix: fixes/bug-2.patch
+    tests:
+      - "k8sosquery: [BUG] registry with port (myreg.local:5000/...:5.23.1.28) -> nginx cert must be at /etc/osquery/cert"
+  - id: 3
+    title: "same registry-port parsing in kubequery -> GOMEMLIMIT/GOGC not set"
+    pr: 37
+    evidence: "kubequery.version added with GOMEMLIMIT by PR #37 (293e214)"
+    fix: fixes/bug-3.patch
+    tests:
+      - "kubequery: [BUG] registry with port (myreg.local:5000/...:5.2.6) -> GOMEMLIMIT must still be set"
+  - id: 4
+    title: "EKS + IRSA + commonAnnotations -> ServiceAccount has two annotations keys"
+    pr: 48
+    evidence: "commonAnnotations added next to the IRSA block by PR #48"
+    fix: fixes/bug-4.patch
+    tests:
+      - "kubequery: [BUG] EKS + IRSA + commonAnnotations -> ServiceAccount must have ONE annotations block with both"
+  - id: 5
+    title: "Gatekeeper on + commonLabels -> gatekeeper Service has two labels keys"
+    pr: 48
+    evidence: "commonLabels added next to gatekeeper.sh/system by PR #48"
+    fix: fixes/bug-5.patch
+    tests:
+      - "kubequery: [BUG] Gatekeeper on + commonLabels -> gatekeeper Service must have ONE labels block with both"
+  - id: 6
+    title: 'env values not quoted -> "4" becomes the number 4'
+    pr: 1
+    evidence: "env helper unchanged since the first commit (PR #1)"
+    fix: fixes/bug-6.patch
+    tests:
+      - 'k8sosquery: [BUG] env value "4" (number-like string) -> must stay the string "4"'
+  - id: 7
+    title: 'namespace.yaml looks up the literal string ".Values.namespace" -> install into default fails when the namespace exists'
+    pr: 11
+    evidence: "test sweep: both tests pass before PR #11 and fail after it"
+    fix: fixes/bug-7.patch
+    tests:
+      - "k8sosquery: [BUG] install into 'default', namespace uptycs already in the cluster -> chart must not create it again"
+      - "kubequery: [BUG] install into 'default', namespace kubequery already in the cluster -> chart must not create it again"
+  - id: 8
+    title: "NOTES.txt prints admission controllers Enabled when Protect is off"
+    pr: 1
+    evidence: "NOTES admission lines present since the first commit (cc3c74b, PR #1)"
+    fix: fixes/bug-8.patch
+    tests:
+      - "kubequery: [BUG][notes] Protect off + admission controllers 'on' -> NOTES must say Disabled (webhooks are not created)"
+  - id: 10
+    title: "the 19 default ComplianceRules get no commonLabels/commonAnnotations"
+    pr: 48
+    evidence: "PR #48 added common metadata but not to the rules"
+    fix: fixes/bug-10.patch
+    tests:
+      - "kubequery: [BUG] commonLabels + commonAnnotations -> must also be on the 19 ComplianceRule objects"
+  - id: 11
+    title: "webhook-server-tls Secret, both ValidatingWebhookConfigurations and the Gatekeeper CRD get no commonLabels/commonAnnotations"
+    pr: 48
+    evidence: "PR #48 never touched validating-webhooks.yaml or the CRD template; the third test also fails while bug 5 is present (judged with every other fix applied)"
+    fix: fixes/bug-11.patch
+    tests:
+      - "kubequery: [BUG] commonLabels + commonAnnotations -> must also be on Secret webhook-server-tls and image-admission webhook kubequery-webhook"
+      - "kubequery: [BUG] commonAnnotations + Gatekeeper -> must also be on webhook kubequery-webhook-gatekeeper and the Gatekeeper CRD"
+      - "kubequery: [BUG] commonLabels + Gatekeeper -> must also be on webhook kubequery-webhook-gatekeeper and the Gatekeeper CRD (keeping gatekeeper.sh/system)"
+  - id: 13
+    title: "rule N032 rego checks == true (inverted) and its reason says the opposite of its title"
+    pr: 20
+    evidence: "rule text added by PR #20 (a146472)"
+    fix: fixes/bug-13.patch
+    tests:
+      - "kubequery: [BUG] rule N032 (automount service account token) -> must flag pods whose token is NOT false (title: should be set to false)"
+  - id: 14
+    title: "Gatekeeper CRD rendered only when lookup finds none -> every second helm upgrade deletes the chart own CRD (CON-7594)"
+    pr: 21
+    evidence: "lookup added by PR #21 (4269cb4)"
+    fix: fixes/bug-14.patch
+    tests:
+      - "kubequery: [BUG] Gatekeeper CRD created by this release -> helm upgrade must keep rendering it (else Helm deletes it and every ConstraintTemplate)"
+  - id: 16
+    title: "proxy written to osquery.local_proxy, the osquery image reads osquery.proxy"
+    pr: 18
+    evidence: "first local_proxy: PR #18 (9522edb)"
+    fix: fixes/bug-16.patch
+    tests:
+      - "k8sosquery: [BUG] local_proxy set -> ConfigMap must hold it as osquery.proxy (the file the osquery image reads)"
+not_testable:
+  - {id: 9, reason: "OpenShift SecurityContextConstraints miss required fields – needs a real OpenShift cluster (schema check lists it)"}
+  - {id: 12, reason: "Helm 4 upgrade conflict with the agent's own rule text – needs a real tenant agent (QA cluster)"}
+  - {id: 15, reason: "image tag without a version (latest) – expected result not decided yet (open question Q8), no unit test"}

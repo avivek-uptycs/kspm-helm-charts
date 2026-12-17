@@ -938,3 +938,40 @@ Built in `fresh-install.sh` (`ng_run`): per Kubernetes version ONE more cluster,
   tests 44 (+3 superseded), breaks 18/18; 12/12 deliberate breaks of both Jenkinsfiles caught; both Jenkinsfiles
   parse (Groovy); dry run against the real uptycslabs repo (read-only): `START pr/66 9249e0c… branch CON-7487: …` and
   `START pr/63 e3d5299… fork feat(k8sosquery): …`; after `mark 66` the next run starts only #63.
+- **Piece 3 (P3): benchmark – the independent ruler** (`ci/scripts/benchmark.sh`, `ci/benchmark/`), user requirements
+  2026-12-17 and how they are met:
+  1. *Hand-written specs stay the answer key, never the tools' own logic:* charts, values keys, feature and
+     expected_behavior come only from `ci/specs/pr-<N>.yaml`; before/after commits of the 53 PRs, metadata-only
+     charts and 13 known bugs are pinned by hand in `ci/benchmark/benchmark.yaml`. The key proves itself before
+     anything is scored (exit 2 otherwise): specs exist and match, pins exist, metadata-only charts match the code,
+     every fix applies together with the others, every bug test fails on main and with only its bug present and
+     passes with every fix.
+  2. *Seven measures, each with its denominator, N/A with a reason, no overall score* (report + JSON).
+  3. *Known bugs both ways:* a generated test catches bug X only if it FAILS with only X present (main + every other
+     fix) and PASSES with every fix. Judged one bug at a time because bugs 4/5 (duplicate YAML keys) break the
+     whole render and hid the others. Tests that do the opposite are listed as locking the bug in.
+     Bug → PR links: #7 by a test sweep (the bug test flips at PR 11); the others from the git history of the
+     feature (first commit with the faulty line). Fixes `fixes/bug-<n>.patch` are minimal benchmark fixes;
+     #16's fix breaks 6 existing tests that assert today's wrong file name (incl. generated `pr18_proxy_test.yaml`).
+  4. *Version/icon-only changes = metadata, recorded:* PR 20's k8sosquery change (version 1.2.0 -> 1.2.1 + icon)
+     is pinned and re-checked from the code every run; the spec (kubequery only) stays the answer, so today's
+     analyzer (D6 rule counts any Chart.yaml change) is wrong on PR 20 – piece 4 must learn this.
+  5. *Reproducible baselines:* `ci/benchmark/results/2026-12-17-baseline/` (txt + JSON with digests of answer key,
+     analyzer, generator, helm 3.22.1, helm-unittest 1.2.1); a second full run gave a byte-identical JSON.
+     `benchmark.sh compare` prints every measure and every PR/bug that changed, exit 1 if a measure got worse,
+     exit 3 if not comparable (answer key, PR set, partial run).
+- **Baseline (today's rules):** 1a charts 52/53; 1b keys: PRs exactly right 32/53, keys found 34/53, 98 extra keys;
+  2 feature 0/53; 3 spec lines with a test 0/203; 4 known bugs 0/13 (bug 16: 1 generated test locks the bug in;
+  PR 48: 2 broken tests); 5 changed-code mutations caught by generated tests 157/1663 (9.4 %; 1224 only by the
+  snapshot check, 282 survived; 20 PRs with no generated test count as all survived; 13 PRs not measurable:
+  4 old NOTES.txt with literal "{{" the mutation tool cannot instrument, 9 generator failures); 6/7 N/A.
+- **Found by the benchmark while building it (fixed):** generator self-check false pass – a chart without tests/
+  ran 0 tests and printed "ok" (now creates tests/ and requires every written test to run; new generator test,
+  22/22). Benchmark's own bugs caught by its tests: jq parameter evaluated against the wrong input (deeper keys
+  not matched), BusyBox timeout code 143, JUnit `classname=` read as `name=`, jq context bug in the answer-key
+  note (crashed the real run on PR 4 – the fixture had no empty map; added).
+- **Answer-key note (decision pending with the user):** 51 of 53 specs are D5 backfills written for TODAY's
+  behaviour. For PRs 6, 7 and 43 the spec names keys that are not in that PR's own values files (PR 43's own code
+  used a cluster lookup; createNginxSecret came with PR 44) – shown in every report.
+- Checks: benchmark tests 32/32, breaks 33/33 caught; generator tests 22/22 (+1, break of the fix caught both ways);
+  answer key check OK (13 bugs proven).

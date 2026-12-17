@@ -1,0 +1,11 @@
+--- a/charts/k8sosquery/templates/_helpers.tpl	2026-12-17 18:22:16.410859400 +0530
++++ b/charts/k8sosquery/templates/_helpers.tpl	2026-12-17 18:22:16.514847219 +0530
+@@ -80,7 +80,7 @@
+ */}}
+ {{- define "k8sosquery.version" -}}
+ {{- $osqueryChangeVersion := dict "0" 5 "1" 12 "2" 2 "3" 7 }}
+-{{- $imageTag := (split ":" .Values.daemonset.containers.image_name)._1 }}
++{{- $imageTag := (split ":" (last (splitList "/" .Values.daemonset.containers.image_name)))._1 }}
+ {{- $versionString := (split "-" $imageTag)._0 }}
+ {{- $versionMap := split "." $versionString }}
+ {{- $isVersionGreaterOrEqual := false }}

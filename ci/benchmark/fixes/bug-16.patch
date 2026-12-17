@@ -1,0 +1,11 @@
+--- a/charts/k8sosquery/templates/_helpers.tpl	2026-12-17 18:22:16.410859400 +0530
++++ b/charts/k8sosquery/templates/_helpers.tpl	2026-12-17 18:22:16.839809154 +0530
+@@ -200,7 +200,7 @@
+ {{ .tags | trim | indent 4 }}
+ {{- end }}
+ {{- if .local_proxy }}
+-  osquery.local_proxy: |
++  osquery.proxy: |
+ {{ .local_proxy | trim | indent 4 }}
+ {{- end }}
+   osquery.flags: |

@@ -1,0 +1,173 @@
+--- a/charts/kubequery/templates/compliance_rule_default_config.yaml	2026-12-17 18:22:16.418858463 +0530
++++ b/charts/kubequery/templates/compliance_rule_default_config.yaml	2026-12-17 18:22:16.663829768 +0530
+@@ -10,6 +10,8 @@
+ reason: The following pods were detected with containers with no non-root users configured
+ metadata:
+   name: compliance-rule-non-root-user
++  {{- include "kubequery.commonLabels" $ }}
++  {{- include "kubequery.commonAnnotations" $ }}
+ resources:
+    - apiGroups: ''
+      apiVersions: v1
+@@ -34,6 +36,8 @@
+ reason: The following pods were detected with containers with readwrite file systems
+ metadata:
+   name: compliance-rule-immutable-container
++  {{- include "kubequery.commonLabels" $ }}
++  {{- include "kubequery.commonAnnotations" $ }}
+ resources:
+    - apiGroups: ''
+      apiVersions: v1
+@@ -61,6 +65,8 @@
+ reason: There is no Pod security policy defined
+ metadata:
+   name: compliance-rule-no-psp
++  {{- include "kubequery.commonLabels" $ }}
++  {{- include "kubequery.commonAnnotations" $ }}
+ resnotpresentcheck: true
+ resources:
+    - apiGroups: 'policy'
+@@ -85,6 +91,8 @@
+ reason: The following containers have privilege configuration
+ metadata:
+   name: compliance-rule-priv-container
++  {{- include "kubequery.commonLabels" $ }}
++  {{- include "kubequery.commonAnnotations" $ }}
+ resources:
+    - apiGroups: ''
+      apiVersions: v1
+@@ -109,6 +117,8 @@
+ reason: The following pods were detected with HostPID access
+ metadata:
+   name: compliance-rule-hostpid
++  {{- include "kubequery.commonLabels" $ }}
++  {{- include "kubequery.commonAnnotations" $ }}
+ resources:
+    - apiGroups: ''
+      apiVersions: v1
+@@ -133,6 +143,8 @@
+ reason: The following pods were detected with HostIPC access
+ metadata:
+   name: compliance-rule-hostipc
++  {{- include "kubequery.commonLabels" $ }}
++  {{- include "kubequery.commonAnnotations" $ }}
+ resources:
+    - apiGroups: ''
+      apiVersions: v1
+@@ -157,6 +169,8 @@
+ reason: The following pods were detected with HostNetwork access
+ metadata:
+   name: compliance-rule-hostnetwork
++  {{- include "kubequery.commonLabels" $ }}
++  {{- include "kubequery.commonAnnotations" $ }}
+ resources:
+    - apiGroups: ''
+      apiVersions: v1
+@@ -186,6 +200,8 @@
+       - podsecuritypolicies
+ metadata:
+   name: compliance-rule-psp-allowed-host-path
++  {{- include "kubequery.commonLabels" $ }}
++  {{- include "kubequery.commonAnnotations" $ }}
+ spec:
+   rego: |
+     package filter
+@@ -209,6 +225,8 @@
+       - podsecuritypolicies
+ metadata:
+   name: compliance-rule-psp-allow-priv-escalation
++  {{- include "kubequery.commonLabels" $ }}
++  {{- include "kubequery.commonAnnotations" $ }}
+ spec:
+   rego: |
+     package filter
+@@ -233,6 +251,8 @@
+       - podsecuritypolicies
+ metadata:
+   name: compliance-rule-psp-execute-as-root
++  {{- include "kubequery.commonLabels" $ }}
++  {{- include "kubequery.commonAnnotations" $ }}
+ spec:
+   rego: |
+     package filter
+@@ -256,6 +276,8 @@
+       - podsecuritypolicies
+ metadata:
+   name: compliance-rule-psp-selinux
++  {{- include "kubequery.commonLabels" $ }}
++  {{- include "kubequery.commonAnnotations" $ }}
+ spec:
+   rego: |
+     package filter
+@@ -279,6 +301,8 @@
+       - networkpolicies
+ metadata:
+   name: compliance-rule-network-podselector
++  {{- include "kubequery.commonLabels" $ }}
++  {{- include "kubequery.commonAnnotations" $ }}
+ spec:
+   rego: |
+     package filter
+@@ -306,6 +330,8 @@
+       - networkpolicies
+ metadata:
+   name: compliance-rule-network-ingress
++  {{- include "kubequery.commonLabels" $ }}
++  {{- include "kubequery.commonAnnotations" $ }}
+ spec:
+   rego: |
+     package filter 
+@@ -338,6 +364,8 @@
+       - networkpolicies
+ metadata:
+   name: compliance-rule-network-policy
++  {{- include "kubequery.commonLabels" $ }}
++  {{- include "kubequery.commonAnnotations" $ }}
+ resnotpresentcheck: true
+ spec:
+   rego: |
+@@ -362,6 +390,8 @@
+       - resourcequotas
+ metadata:
+   name: compliance-rule-resource-quota
++  {{- include "kubequery.commonLabels" $ }}
++  {{- include "kubequery.commonAnnotations" $ }}
+ resnotpresentcheck: true
+ spec:
+   rego: |
+@@ -385,6 +415,8 @@
+       - pods
+ metadata:
+   name: compliance-rule-limit-range-pod
++  {{- include "kubequery.commonLabels" $ }}
++  {{- include "kubequery.commonAnnotations" $ }}
+ spec:
+   rego: |
+     package filter
+@@ -418,6 +450,8 @@
+       - limitranges
+ metadata:
+   name: compliance-rule-limitrange
++  {{- include "kubequery.commonLabels" $ }}
++  {{- include "kubequery.commonAnnotations" $ }}
+ resnotpresentcheck: true
+ spec:
+   rego: |
+@@ -441,6 +475,8 @@
+       - pods
+ metadata:
+   name: compliance-rule-automount-service-account-token
++  {{- include "kubequery.commonLabels" $ }}
++  {{- include "kubequery.commonAnnotations" $ }}
+ spec:
+   rego: |
+     package filter
+@@ -478,6 +514,8 @@
+ resnotpresentcheck: true
+ metadata:
+   name: compliance-rule-rbac
++  {{- include "kubequery.commonLabels" $ }}
++  {{- include "kubequery.commonAnnotations" $ }}
+ spec:
+   rego: |
+     package filter

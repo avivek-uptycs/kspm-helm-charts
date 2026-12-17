@@ -1,0 +1,11 @@
+--- a/charts/kubequery/templates/templates.gatekeeper.sh_constrainttemplate.yaml	2026-12-17 18:22:16.419858346 +0530
++++ b/charts/kubequery/templates/templates.gatekeeper.sh_constrainttemplate.yaml	2026-12-17 18:22:16.777816416 +0530
+@@ -1,7 +1,7 @@
+ # Create Gatekeeper ConstraintTemplate CRD only when both Uptycs protect & Gatekeeper admission controller are enabled & the CRD is not already present.
+ {{- if and (not .Values.uptycsProtectDisabled) (not .Values.admissionControllerParameters.disable_gatekeeper_controller) }}
+ {{- $is_gatekeeper_crd := (lookup "apiextensions.k8s.io/v1" "CustomResourceDefinition" "" "constrainttemplates.templates.gatekeeper.sh") -}}
+-{{- if not $is_gatekeeper_crd }}
++{{- if or (not $is_gatekeeper_crd) (eq (dig "metadata" "annotations" "meta.helm.sh/release-name" "" $is_gatekeeper_crd) .Release.Name) }}
+ apiVersion: apiextensions.k8s.io/v1
+ kind: CustomResourceDefinition
+ metadata:

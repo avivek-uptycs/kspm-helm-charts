@@ -397,6 +397,21 @@ test_chart_refuses_on_purpose() {
 t "[gen] chart refuses the default on purpose in one profile -> WARNING 'failedTemplate', other profiles still generated, exit 0" \
   "values_keys.k8sosquery: [daemonset.nodeGroups.disableDefault], generate" test_chart_refuses_on_purpose
 
+# Situation: the chart has NO tests/ folder yet (old charts, a brand-new chart) – found by the benchmark (piece 3) on
+#            PR #45's original code: the self-check copied the draft into a missing folder, ran 0 tests and still
+#            printed "ok ... passes" (a false pass).
+# Expect:    the self-check creates tests/ and runs every written test: "Tests: 6 passed, all 6 written", exit 0.
+test_chart_without_tests_dir() {
+  rm -rf charts/k8sosquery/tests
+  spec 89 feature k8sosquery:daemonset.priorityClassName
+  gen ci/specs/pr-89.yaml
+  local F=ci/generated/pr-89/k8sosquery_test.yaml
+  want_rc 0; want_text "wrote $F (6 tests)"; want_text "ok    $F passes on the current charts (Tests: 6 passed, all 6 written)"
+  want_no_text "can't create"; want_no_text "No such file"
+}
+t "[gen][edge] chart without a tests/ folder -> self-check still runs all 6 written tests (was: 0 run, 'ok')" \
+  "rm -rf charts/k8sosquery/tests; generate for daemonset.priorityClassName" test_chart_without_tests_dir
+
 # ---------------------------------------------------------------- summary ---
 echo
 echo "Generator tests: $PASS passed, $FAILN failed, $((PASS + FAILN)) total"

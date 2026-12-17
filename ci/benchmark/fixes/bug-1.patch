@@ -1,0 +1,20 @@
+--- a/charts/kubequery/templates/configmap.yaml	2026-12-17 18:22:16.418858463 +0530
++++ b/charts/kubequery/templates/configmap.yaml	2026-12-17 18:22:16.490850031 +0530
+@@ -20,7 +20,7 @@
+ {{- else }}
+     --disable_aks_audit={{ .Values.auditLogDetections.aks.disable_audit }}
+   {{- range $key, $value := .Values.auditLogDetections.aks }}
+-    {{- if $value }}
++    {{- if and $value (not (has $key (list "aks_eventhub_secret" "aks_conn_string"))) }}
+     --{{ $key }}={{ $value }}
+     {{- end }}
+   {{- end }}
+@@ -41,7 +41,7 @@
+ {{- else }}
+     --disable_gke_audit={{ .Values.auditLogDetections.gke.disable_audit }}
+   {{- range $key, $value := .Values.auditLogDetections.gke }}
+-    {{- if $value }}
++    {{- if and $value (ne $key "gke_secret") }}
+     --{{ $key }}={{ $value }}
+     {{- end }}
+   {{- end }}

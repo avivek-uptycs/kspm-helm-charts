@@ -1,0 +1,13 @@
+--- a/charts/kubequery/templates/service-webhook-gatekeeper.yaml	2026-12-17 18:22:16.419858346 +0530
++++ b/charts/kubequery/templates/service-webhook-gatekeeper.yaml	2026-12-17 18:22:16.551842886 +0530
+@@ -4,9 +4,9 @@
+ metadata:
+   labels:
+     gatekeeper.sh/system: "yes"
++    {{- include "kubequery.appendCommonLabels" . }}
+   name: kubequery-webhook-gatekeeper
+   {{- include "kubequery.namespace" . }}
+-  {{- include "kubequery.commonLabels" . }}
+   {{- include "kubequery.commonAnnotations" . }}
+ spec:
+   ports:
