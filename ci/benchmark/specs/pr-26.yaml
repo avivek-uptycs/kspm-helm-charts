@@ -1,0 +1,17 @@
+# Backfill (D5) for merged PR #26 "set ignore_network_home_directories flag to true in k8sosquery configmap by default".
+# Intent from: commit message + diff.
+pr: 26
+jira: none                       # no Jira key in the commit
+type: feature
+title: "osquery skips network home directories by default (--ignore_network_home_directories=true)"
+charts: [k8sosquery]
+feature: k8sosquery.osquery-flags
+values_keys:
+  k8sosquery: []
+expected_behavior:
+  positive:
+    - "values.yaml and gke-values.yaml install -> osquery.flags contain --ignore_network_home_directories=true"
+  negative:
+    - "--ignore_network_home_directories=false never rendered"
+  edge:
+    - "node groups -> every group ConfigMap has --ignore_network_home_directories=true"

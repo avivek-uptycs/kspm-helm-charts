@@ -1,0 +1,18 @@
+# Backfill (D5) for merged PR #25 "CON-5644: Change string value to boolean for resnotpresentcheck key in Compliance
+# config yaml". Intent from: commit message + diff (yes -> true in 5 rules). The CRD expects a boolean.
+pr: 25
+jira: CON-5644
+type: bugfix
+title: "Compliance rules use a real boolean for resnotpresentcheck (true, not the string yes)"
+charts: [kubequery]
+feature: kubequery.compliance-rules
+values_keys:
+  kubequery: []
+expected_behavior:
+  positive:
+    - "rules no-psp, network-policy, resource-quota, limitrange, rbac -> resnotpresentcheck is the boolean true"
+  negative:
+    - "resnotpresentcheck never the string yes"
+    - "the other 14 rules have no resnotpresentcheck key"
+  edge:
+    - "rules only rendered when the ComplianceRule CRD is in the cluster"

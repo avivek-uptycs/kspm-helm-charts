@@ -248,7 +248,7 @@ Each piece: built with tests + breaks as usual, checked for real, shown before t
 | 1 ✅ | PR in Jenkins | `CHART_BRANCH=pr/N` fetches `refs/pull/N/head`, combines with main, build title `PR #N @ sha` | tests + breaks pass; a real PR (e.g. #66) runs through the chart stages | no | – | ½ day |
 | 2 ✅ | Watcher | job `Helm-PR-watch`: new PR / newest commit / merge; each commit once; older runs stop themselves | fake-GitHub tests; dry run on the real repo lists the right PRs | no | – | 1–2 days |
 | 3 ✅ | Benchmark | 53 old PRs with known specs + known bugs; scores whatever generator we have | today's rule generator scored; numbers in this file | no | – | 2 days |
-| 4 | Analyzer | diff + values keys + templates + catalog + known bugs → impact report | correct report for all 53 benchmark PRs (charts, keys: 100 %) | no | – | 2–3 days |
+| 4 ✅ | Analyzer | `ci/scripts/analyze-pr.sh`: charts, keys (values / profile / undeclared), feature or new / ambiguous, `changes` (object, condition, lines), every answer explained | charts 53/53, keys found 96/96 + 12/12, 49/53 PRs exactly right (rest explained in section 14); feature 28/53 (rules reach their limit – piece 7) | no | – | 2–3 days |
 | 5 | Validator | passes on PR / fails on main / block coverage / mutation with "which test caught it" / claims ↔ scenarios / no weakening / duplicates | catches every planted bad test in its own break suite | no | – | 3–4 days |
 | 6 | Cluster scenarios as data | YAML scenario → kind runner; one cluster at a time; image allow-list; uptycslabs branches only | sc-12-style scenarios pass and fail correctly on kind | no | – | 3 days |
 | 7 | AI planner + gap filler | matrix from the impact report; tests for open rows; limits; pinned model; everything archived; swappable adapter | benchmark score better than rules alone; limits enforced | **yes** | AI approval + key | 4–5 days |
@@ -385,6 +385,24 @@ Today's rules on the answer key (53 hand-written specs, 13 known bugs; `ci/bench
 | 5 changed-code mutations caught by generated tests | 157/1663 (9.4 %); 13 PRs not measurable | 100 % or listed exception |
 | 6 validator / 7 wrong PASS | N/A (pieces 5 / 10) | 100 % / 0 |
 
-Answer-key note (decision pending): the specs of PRs 6, 7 and 43 name keys that are not in those PRs' own
-values files (51 of 53 specs are D5 backfills describing today's behaviour).
+Answer-key note: resolved 2026-12-17 (Option A) – historical answer key, see section 14.
+
+## 14. Piece 4 analyzer (2026-12-17) – historical answer key v2
+
+| Measure | v2 baseline (today's rules) | Piece 4 analyzer |
+|---|---|---|
+| 1a charts | 52/53 | **53/53** (PR 20 metadata-only recognised) |
+| 1b values keys – PRs exactly right | 33/53 (found 60/96, 73 extra) | **49/53** (found **96/96**, 7 extra) |
+| 1c profile + undeclared keys | 44/53 (found 0/12) | **53/53** (found **12/12**) |
+| 2 feature | 0/53 | **28/53** – new 14/31, existing 14/22; ambiguous 21 (right one among candidates 13); confidently wrong 4 (PRs 9, 20, 28, 32) |
+| explanations missing | 256 items | **0** |
+| 3 / 4 / 5 | 0/203, 0/13, 204/1241 | same (generator unchanged – piece 7) |
+
+v1 → v2 is not comparable (ruler changed; `compare` exit 3, side by side only). v2 reruns byte-identical.
+Remaining key differences: PRs 58, 59, 64 – code moved into helpers with the same output (static reading cannot
+prove "same output"; render probing could); PR 19 `uptycsCloud` – the analyzer reads it on an added line
+(`--tls_hostname={{ .Values.uptycsCloud }}`), so by the agreed rule the answer key looks incomplete; **not changed
+after seeing analyzer results – user decision**. Feature: most misses are new features built on keys an existing
+feature owns (nginx-cert-path and go-memory on image_name) – keys cannot tell; needs understanding (piece 7).
+Caveat: the key rules were developed against these 53 PRs, so they are no longer an unseen test; real PR #66 is.
 

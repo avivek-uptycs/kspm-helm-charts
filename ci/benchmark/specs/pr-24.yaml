@@ -1,0 +1,17 @@
+# Backfill (D5) for merged PR #24 "set --try_audit_based_events_first flag to false in k8sosquery configmap".
+# Intent from: commit message + diff.
+pr: 24
+jira: none                       # no Jira key in the commit
+type: bugfix
+title: "osquery does not try audit-based events first (--try_audit_based_events_first=false)"
+charts: [k8sosquery]
+feature: k8sosquery.osquery-flags
+values_keys:
+  k8sosquery: []
+expected_behavior:
+  positive:
+    - "values.yaml and gke-values.yaml install -> osquery.flags contain --try_audit_based_events_first=false"
+  negative:
+    - "--try_audit_based_events_first=true never rendered"
+  edge:
+    - "node groups -> every group ConfigMap has --try_audit_based_events_first=false"

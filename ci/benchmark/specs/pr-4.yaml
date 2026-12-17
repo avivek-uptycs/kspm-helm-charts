@@ -1,0 +1,19 @@
+# Backfill (D5) for merged PR #4 "CON-4559: Added osquery tags in K8sosquery Helm chart"
+# Intent from: commit message + values.yaml comment "osquery tags are optional & hence empty by default
+# but example usage is: tags: key1/value1,key2/value2,key3/value3"
+pr: 4
+jira: CON-4559
+type: feature
+title: "Customer can give osquery host tags (key1/value1,key2/value2) through the chart"
+charts: [k8sosquery]
+feature: k8sosquery.tags
+values_keys:
+  k8sosquery: [configmap.data.tags]
+expected_behavior:
+  positive:
+    - "configmap.data.tags env/prod,team/sec -> ConfigMap uptycs-config has osquery.tags with that value"
+  negative:
+    - "configmap.data.tags left empty (chart default) -> ConfigMap has no osquery.tags key"
+  edge:
+    - "tags with leading/trailing spaces -> written trimmed"
+    - "node groups enabled without a group configmap -> the shared ConfigMap carries the tags"

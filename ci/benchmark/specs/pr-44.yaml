@@ -1,0 +1,19 @@
+# Backfill (D5) for merged PR #44 "Removed secret check to support gitOps and other environments" (CON-7013)
+# Intent from: merge message + diff: lookup removed (GitOps tools render without cluster access, lookup returns
+# nothing there), new values key secrets.createNginxSecret: true in values.yaml and gke-values.yaml.
+pr: 44
+jira: CON-7013
+type: feature
+title: "nginx-secret creation is a values switch (createNginxSecret), so GitOps renders are predictable"
+charts: [k8sosquery, kubequery]
+feature: kubequery.secrets
+values_keys:
+  k8sosquery: [secrets.createNginxSecret]
+  kubequery: [secrets.createNginxSecret]
+expected_behavior:
+  positive:
+    - "createNginxSecret true (default in values.yaml and gke-values.yaml) -> Secret nginx-secret rendered, also without any cluster"
+  negative:
+    - "createNginxSecret false -> no nginx-secret, whatever is in the cluster"
+  edge:
+    - "OpenShift customer profile (createNginxSecret false) -> no nginx-secret"

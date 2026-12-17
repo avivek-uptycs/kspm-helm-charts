@@ -1,0 +1,21 @@
+# Backfill (D5) for merged PR #15 "CON-5352: Add support to specify Tolerations in K8sosquery & Kubequery Helm charts"
+# Intent from: commit message + values.yaml comments "Tolerations for K8sosquery pods can be defined here in this
+# section" (with the arm64 example) and kubequery "Example toleration for Kubequery". List keys -> hand-written tests.
+pr: 15
+jira: CON-5352
+type: feature
+title: "Customer can set tolerations for the osquery DaemonSet and the kubequery Deployment"
+charts: [k8sosquery, kubequery]
+feature: k8sosquery.tolerations
+values_keys:
+  k8sosquery: [daemonset.tolerations]
+  kubequery: [deployment.spec.tolerations]
+expected_behavior:
+  positive:
+    - "toleration kubernetes.io/arch=arm64 NoSchedule added -> osquery pods tolerate it (and keep the control-plane ones if listed)"
+    - "toleration set for kubequery -> the kubequery Deployment pod spec has it"
+  negative:
+    - "kubequery tolerations not set (chart default) -> no tolerations in the kubequery pod spec"
+    - "k8sosquery tolerations set to an empty list -> no tolerations rendered"
+  edge:
+    - "OpenShift cluster -> osquery also tolerates node-role.kubernetes.io/infra in addition to the customer's list"

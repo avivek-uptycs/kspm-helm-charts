@@ -2,15 +2,23 @@
 # =============================================================================
 # benchmark.sh – plan piece 3: the independent ruler for the PR test automation.
 #
-# Replays the 53 old chart PRs that have a hand-written spec (ci/specs/pr-<N>.yaml) on their real code
-# (before = where the PR branched off main, after = the PR's own commit, pinned in ci/benchmark/benchmark.yaml)
-# and the 13 known bugs that have a unit test, and scores whatever analyzer and test generator we have.
-# The hand-written specs and the pinned bug fixes are the ANSWER KEY: no score uses the analyzer's or the
-# generator's own logic to decide whether their output is right.
+# Replays the 53 old chart PRs that have a hand-written HISTORICAL spec (ci/benchmark/specs/pr-<N>.yaml: what the
+# PR changed in its own code; every difference from the live spec ci/specs/pr-<N>.yaml is listed with its reason
+# in spec_changes) on their real code (before = where the PR branched off main, after = the PR's own commit,
+# pinned in ci/benchmark/benchmark.yaml) and the 13 known bugs that have a unit test, and scores whatever analyzer
+# and test generator we have. The hand-written specs, the feature catalog's PR lists and the pinned bug fixes are
+# the ANSWER KEY: no score uses the analyzer's or the generator's own logic to decide whether their output is right.
 #
 # Seven measures, each with its own denominator, never merged into one number (plan section 9):
-#   1 charts + values keys   analyzer vs spec charts / values_keys (metadata-only charts recorded, not behaviour)
-#   2 feature                analyzer vs spec feature
+#   1 charts + keys          analyzer vs spec charts (metadata-only charts recorded, not behaviour), values_keys
+#                            (1b: declared in values.yaml) and, separately, profile_keys (declared only in a profile
+#                            file such as gke-values.yaml, or changed only there) + undeclared_keys (read by a template,
+#                            declared in no values file) (1c)
+#   2 feature                analyzer vs the spec feature – or "new" when the catalog says this PR created it
+#                            (first PR in its prs: list). The analyzer never sees a feature created by this PR or a
+#                            later one, nor any prs: list (no future information). "ambiguous" (several candidates)
+#                            is never counted right; reported with whether the right one was among the candidates.
+#                            Every reported chart, key and feature needs an explanation: missing ones are counted.
 #   3 spec lines             expected_behavior lines a generated test names ("[spec positive 2]" in its it:)
 #   4 known bugs             tests generated for the PR that introduced a bug FAIL with only that bug present
 #                            (main + every other fix) and PASS on the fixed chart (main + every fix) – both
@@ -20,9 +28,12 @@
 #   6 validator              N/A until piece 5 (bad tests it must reject)
 #   7 wrong PASS on live PRs N/A until piece 10 (dry run on live PRs)
 # Before scoring, the answer key proves itself; if any check fails nothing is scored (exit 2):
-#   every spec exists and matches its PR number, every pinned commit exists, the pinned metadata-only
-#   charts match the code, every fix applies, and every bug test (skip removed) FAILS on main and with only its
-#   bug present, and PASSES with every fix.
+#   every spec exists and matches its PR number, differs from the live spec only when listed in spec_changes
+#   (with a reason), names a catalog feature that existed at that PR (or was created by it), and declares each key
+#   in the right list for the PR's own code (values_keys in values.yaml, profile_keys in a profile values file,
+#   undeclared_keys in none; before or after the PR); every pinned commit exists, the pinned metadata-only charts
+#   match the code, every fix applies, and every bug test (skip removed) FAILS on main and with only its bug
+#   present, and PASSES with every fix.
 #
 # Usage (repo root, inside the CI tool image; network only to fetch the upstream repo once):
 #   ci/scripts/benchmark.sh run                     # full run -> $BENCH_OUT/benchmark.{txt,json}
@@ -30,12 +41,17 @@
 #   ci/scripts/benchmark.sh compare OLD.json NEW.json   # measure by measure, with PRs that changed
 # Env:
 #   BENCH_FILE      answer key (default ci/benchmark/benchmark.yaml; fixes are relative to its folder)
-#   SPEC_DIR        hand-written specs (default ci/specs)
+#   SPEC_DIR        hand-written historical specs (default: specs: in the answer key)
+#   LIVE_SPEC_DIR   the live specs the historical ones must match unless listed (default: live_specs: in the key)
+#   CATALOG         feature catalog (default: catalog: in the answer key)
 #   BENCH_KB_DIR    folder with <chart>/tests/known_bugs_test.yaml (default charts)
 #   BENCH_REPO      local bare copy of the upstream repo (default .cache/benchmark/upstream.git; created
 #                   from the answer key's repo: if missing; pinned commits missing -> fetched once)
-#   ANALYZER        analyzer command: <cmd> <before-dir> <after-dir> -> JSON {charts, values_keys, feature}
-#                   (default ci/benchmark/analyzers/baseline.sh)
+#   ANALYZER        analyzer command: <cmd> <before-dir> <after-dir> -> JSON {charts, values_keys, feature,
+#                   optional profile_keys, undeclared_keys, feature_candidates, explain: {charts: {<chart>: why},
+#                   keys: {"<chart>:<key>": why}, feature: why}}; feature = a catalog id, "new" or "ambiguous".
+#                   It gets ANALYZER_CATALOG (JSON: the catalog features that existed before the PR, without prs)
+#                   and ANALYZER_PR_TEXT (file: the PR's commit messages). (default ci/benchmark/analyzers/baseline.sh)
 #   GENERATOR       generator command, run in a folder with charts/ (the code) and ci/: <cmd> ci/specs/pr-<N>.yaml
 #                   with OUT_DIR -> <OUT_DIR>/<chart>_test.yaml (default ci/scripts/generate-tests.sh)
 #   BENCH_PRS       only these PR numbers (e.g. "45 48"; the result is marked partial, compare refuses it)
@@ -52,7 +68,9 @@ set -uo pipefail
 ROOT=$(pwd)
 MODE=${1:-}
 BENCH_FILE=${BENCH_FILE:-ci/benchmark/benchmark.yaml}
-SPEC_DIR=${SPEC_DIR:-ci/specs}
+SPEC_DIR=${SPEC_DIR:-}
+LIVE_SPEC_DIR=${LIVE_SPEC_DIR:-}
+CATALOG=${CATALOG:-}
 BENCH_KB_DIR=${BENCH_KB_DIR:-charts}
 BENCH_REPO=${BENCH_REPO:-.cache/benchmark/upstream.git}
 ANALYZER=${ANALYZER:-ci/benchmark/analyzers/baseline.sh}
@@ -73,16 +91,22 @@ sha()   { cat "$@" 2>/dev/null | sha256sum | cut -c1-64; }
 # ============================================================== compare =====
 if [ "$MODE" = compare ]; then
   [ $# -eq 3 ] && [ -f "$2" ] && [ -f "$3" ] || usage
-  jq -e '.schema == 1' "$2" > /dev/null 2>&1 && jq -e '.schema == 1' "$3" > /dev/null 2>&1 \
-    || { echo "ERROR: both files must be benchmark.json results (schema 1)" >&2; exit 2; }
+  jq -e '.schema == 1 or .schema == 2' "$2" > /dev/null 2>&1 && jq -e '.schema == 1 or .schema == 2' "$3" > /dev/null 2>&1 \
+    || { echo "ERROR: both files must be benchmark.json results (schema 1 or 2)" >&2; exit 2; }
   OLD=$2 NEW=$3
   echo "Benchmark compare: $OLD -> $NEW"
   why=$(jq -rn --slurpfile a "$OLD" --slurpfile b "$NEW" '
-    [ (if $a[0].inputs.answer_key != $b[0].inputs.answer_key then "the answer key changed (specs, pins, fixes or bug tests)" else empty end),
+    [ (if $a[0].schema != $b[0].schema then "the result format changed (schema \($a[0].schema) -> \($b[0].schema): measures defined differently)" else empty end),
+      (if $a[0].inputs.answer_key != $b[0].inputs.answer_key then "the answer key changed (specs, pins, fixes, catalog or bug tests)" else empty end),
       (if ($a[0].partial or $b[0].partial) then "one run is partial (BENCH_PRS)" else empty end),
       (if ($a[0].prs | map(.pr)) != ($b[0].prs | map(.pr)) then "the PR set differs" else empty end) ] | .[]')
   if [ -n "$why" ]; then
     echo "NOT COMPARABLE:"; sed 's/^/  - /' <<<"$why"
+    echo "Side by side, for information only (no better/worse – the ruler changed):"
+    jq -rn --slurpfile a "$OLD" --slurpfile b "$NEW" '
+      def v(m): if m == null then "-" elif m.status == "measured" then "\(m.value)/\(m.of)" else m.status end;
+      ([$a[0].measures | keys_unsorted[]] + [$b[0].measures | keys_unsorted[]] | unique)[] as $k
+      | "  \($k): \(v($a[0].measures[$k])) | \(v($b[0].measures[$k]))"'
     echo "Re-run the old analyzer/generator on the same answer key to get a baseline that can be compared."; exit 3
   fi
   # one line per measure: value/denominator old -> new; "n/a" stays n/a
@@ -130,6 +154,12 @@ W=$(mktemp -d "${BENCH_WORK:-${TMPDIR:-/tmp}}/bench.XXXXXX") || die "cannot crea
 if [ "${BENCH_KEEP:-0}" = 1 ]; then echo "(BENCH_KEEP=1: work folder kept: $W)"; else trap 'rm -rf "$W"' EXIT; fi
 KEYJ=$W/key.json
 yq -o json '.' "$BENCH_FILE" > "$KEYJ" 2>/dev/null || die "$BENCH_FILE is not valid YAML"
+SPEC_DIR=${SPEC_DIR:-$(jq -r '.specs // "ci/specs"' "$KEYJ")}
+LIVE_SPEC_DIR=${LIVE_SPEC_DIR:-$(jq -r '.live_specs // ""' "$KEYJ")}
+CATALOG=${CATALOG:-$(jq -r '.catalog // ""' "$KEYJ")}
+[ -n "$CATALOG" ] && [ -f "$CATALOG" ] || die "feature catalog ${CATALOG:-<none>} not found (catalog: in $BENCH_FILE or CATALOG=)"
+yq -o json '.features' "$CATALOG" > "$W/catalog.json" 2>/dev/null && jq -e 'type == "array" and length > 0' "$W/catalog.json" > /dev/null \
+  || die "$CATALOG has no features: list"
 
 # ===================================================== answer key: shape =====
 echo "== answer key: $BENCH_FILE"
@@ -147,6 +177,10 @@ problems=$(jq -r --arg prs "$BENCH_PRS" '
        | "bugs: entry \(.id // "?") needs id, pr, fix, tests (non-empty list)"),
     ([.bugs[]?.id] | group_by(.) | map(select(length > 1) | "bugs: id \(.[0]) is listed twice") | .[]),
     ([.prs[]?.pr] as $p | .bugs[]? | select(.pr as $x | $p | index($x) | not) | "bugs: bug \(.id) names PR \(.pr), which is not in prs"),
+    (.spec_changes[]? | select((.pr | type) != "number" or ((.why // "") | type) != "string" or ((.why // "") | length) < 10)
+       | "spec_changes: entry \(.pr // "?") needs pr (number) and why (the reason, in words)"),
+    ([.spec_changes[]?.pr] | group_by(.) | map(select(length > 1) | "spec_changes: PR \(.[0]) is listed twice") | .[]),
+    ([.prs[]?.pr] as $p | .spec_changes[]? | select(.pr as $x | $p | index($x) | not) | "spec_changes: PR \(.pr) is not in prs"),
     (.bugs[]?.tests[]? | select(test("^(k8sosquery|kubequery|[a-z0-9-]+): .") | not) | "bugs: test \"\(.)\" must be \"<chart>: <test name>\""),
     (($prs | split(" ") | map(select(. != "") | tonumber)) as $want | [.prs[]?.pr] as $have
        | $want[] | select(. as $x | $have | index($x) | not) | "BENCH_PRS: PR \(.) is not in the answer key")
@@ -159,14 +193,32 @@ else PARTIAL=false; PRLIST=$(jq -r '.prs[].pr' "$KEYJ" | sort -n); fi
 BUGLIST=$(jq -r --arg p "$(tr '\n' ' ' <<<"$PRLIST")" '($p | split(" ") | map(select(. != "") | tonumber)) as $w
   | .bugs[]? | select(.pr as $x | $w | index($x)) | .id' "$KEYJ" | sort -n)
 
-# every spec: exists, valid YAML, pr matches, has charts / feature / expected_behavior
+# every spec: exists, valid YAML, pr matches, has charts / feature / expected_behavior / key lists; differs from the
+# live spec only when spec_changes lists it; its feature is in the catalog and existed at this PR (or was created by it)
 for n in $PRLIST; do
   s=$SPEC_DIR/pr-$n.yaml
   [ -f "$s" ] || { echo "  spec $s missing" >&2; bad=1; continue; }
   yq -o json '.' "$s" > "$W/spec-$n.json" 2>/dev/null || { echo "  spec $s is not valid YAML" >&2; bad=1; continue; }
-  jq -e --argjson n "$n" '.pr == $n and (.charts | type) == "array" and (.charts | length) > 0 and (.feature | type) == "string"
-     and (.expected_behavior | type) == "object"' "$W/spec-$n.json" > /dev/null \
-    || { echo "  spec $s: needs pr: $n, charts (non-empty list), feature, expected_behavior" >&2; bad=1; }
+  jq -e --argjson n "$n" 'def keymap(k): k == null or (k | type == "object" and all(.[]; type == "array" and all(.[]; type == "string")));
+     .pr == $n and (.charts | type) == "array" and (.charts | length) > 0 and (.feature | type) == "string"
+     and (.expected_behavior | type) == "object" and (.values_keys | type) == "object" and keymap(.values_keys)
+     and keymap(.profile_keys) and keymap(.undeclared_keys)' "$W/spec-$n.json" > /dev/null \
+    || { echo "  spec $s: needs pr: $n, charts (non-empty list), feature, expected_behavior, values_keys (map of lists; profile_keys / undeclared_keys too if given)" >&2; bad=1; continue; }
+  if [ -n "$LIVE_SPEC_DIR" ]; then
+    listed=$(jq --argjson n "$n" '[.spec_changes[]? | select(.pr == $n)] | length' "$KEYJ")
+    if [ ! -f "$LIVE_SPEC_DIR/pr-$n.yaml" ]; then echo "  spec $s: live spec $LIVE_SPEC_DIR/pr-$n.yaml missing" >&2; bad=1
+    elif ! cmp -s "$s" "$LIVE_SPEC_DIR/pr-$n.yaml" && [ "$listed" = 0 ]; then
+      echo "  spec $s differs from the live spec $LIVE_SPEC_DIR/pr-$n.yaml but spec_changes does not list PR $n (every answer-key change needs its reason)" >&2; bad=1
+    elif cmp -s "$s" "$LIVE_SPEC_DIR/pr-$n.yaml" && [ "$listed" != 0 ]; then
+      echo "  spec_changes lists PR $n, but $s is identical to the live spec (stale entry)" >&2; bad=1; fi
+  fi
+  # expected feature: "new" when the catalog's first PR of the spec feature is this PR
+  fe=$(jq -r --slurpfile c "$W/catalog.json" --argjson n "$n" '.feature as $f | ([$c[0][] | select(.id == $f)][0]) as $e
+       | if $e == null then "ERROR the spec feature \($f) is not in the catalog"
+         elif (($e.prs // []) | length) == 0 then "ERROR catalog feature \($f) has no prs: list"
+         elif ($e.prs | min) > $n then "ERROR the spec feature \($f) was created by PR \($e.prs | min), after PR \($n)"
+         elif ($e.prs | min) == $n then "new" else $f end' "$W/spec-$n.json")
+  case $fe in ERROR*) echo "  spec $s: ${fe#ERROR }" >&2; bad=1;; *) echo "$fe" > "$W/featexp-$n";; esac
 done
 [ -z "${bad:-}" ] || die "the answer key is wrong (specs) – nothing scored"
 for f in $(jq -r '.bugs[]?.fix' "$KEYJ"); do [ -f "$KEYDIR/$f" ] || die "fix $KEYDIR/$f not found"; done
@@ -226,18 +278,32 @@ for n in $PRLIST; do
   read -r before after < <(jq -r --argjson n "$n" '.prs[] | select(.pr == $n) | "\(.before) \(.after)"' "$KEYJ")
   export_charts "$before" "$W/pr-$n/before"; export_charts "$after" "$W/pr-$n/after"
   facts "$W/pr-$n/before" "$W/pr-$n/after" > "$W/pr-$n/facts.json"
-  for c in $(ls "$W/pr-$n/after/charts" 2>/dev/null); do for f in values.yaml gke-values.yaml; do
-    # "P <chart>:<path>" for every path, "L <chart>:<path>" for an empty map or a list (the only values that can
-    # hold keys a customer adds below them, e.g. podAnnotations: {} + podAnnotations.x)
-    [ -f "$W/pr-$n/after/charts/$c/$f" ] && yq -r '.. | select((path | length) > 0) | select(path | map(tag == "!!int") | any | not)
-      | (if (tag == "!!seq" or (tag == "!!map" and length == 0)) then "L" else "P" end) + " " + (path | join("."))' \
-      "$W/pr-$n/after/charts/$c/$f" 2>/dev/null | sed "s|^\([LP]\) |\1 $c:|"
-  done; done | LC_ALL=C sort -u > "$W/pr-$n/afterkeys.txt"
+  # declared keys, before or after the PR: "<V|G> <P|L> <chart>:<path>" – V = values.yaml, G = a profile values file
+  # (<name>-values.yaml); P = any path, L = an empty map or a list (the only values that hold keys a customer adds
+  # below them, e.g. podAnnotations: {} + podAnnotations.x)
+  for side in before after; do for d in "$W/pr-$n/$side"/charts/*/; do [ -d "$d" ] || continue; c=$(basename "$d")
+    for f in "$d"values.yaml "$d"*-values.yaml; do [ -f "$f" ] || continue
+      case $(basename "$f") in values.yaml) v=V;; *) v=G;; esac
+      yq -r '.. | select((path | length) > 0) | select(path | map(tag == "!!int") | any | not)
+        | (if (tag == "!!seq" or (tag == "!!map" and length == 0)) then "L" else "P" end) + " " + (path | join("."))' "$f" 2>/dev/null \
+        | sed "s|^\([LP]\) |$v \1 $c:|"
+    done; done; done | LC_ALL=C sort -u > "$W/pr-$n/declared.txt"
+  kbad=$(jq -r --arg d "$(cat "$W/pr-$n/declared.txt")" '
+    ($d | split("\n") | map(select(. != "") | split(" ") | {v: .[0], k: .[1], p: .[2]})) as $have
+    | def q(m): [(m // {}) | to_entries[] | .key as $c | .value[] | sub("\\[\\].*$"; "") | "\($c):\(.)"];
+      def present($e; $v): any($have[] | select(.v == $v); . as $h | $h.p == $e or ($h.p | startswith($e + ".")) or ($h.k == "L" and ($e | startswith($h.p + "."))));
+    (q(.values_keys)[] | select(present(.; "V") | not) | "values_keys \(.): not declared in values.yaml before or after the PR"),
+    (q(.profile_keys)[] | select(present(.; "G") | not) | "profile_keys \(.): not in a profile values file (<name>-values.yaml) before or after the PR"),
+    (q(.undeclared_keys)[] | select(present(.; "V") or present(.; "G")) | "undeclared_keys \(.): it IS declared in a values file – list it under values_keys / profile_keys")
+  ' "$W/spec-$n.json" 2>&1) || kbad="could not check the key lists (fails closed): $(head -2 <<<"$kbad")"
+  [ -z "$kbad" ] || mdbad+=$(sed "s|^|  PR $n: |" <<<"$kbad")$'\n'
+
   pinned=$(jq -c --argjson n "$n" '.prs[] | select(.pr == $n) | .metadata_only | sort' "$KEYJ")
   found=$(jq -c '.metadata_only | keys | sort' "$W/pr-$n/facts.json")
   [ "$pinned" = "$found" ] || mdbad+="  PR $n: pinned metadata_only $pinned, the code says $found"$'\n'
 done
-[ -z "${mdbad:-}" ] || { printf '%s' "$mdbad" >&2; die "the answer key is wrong (metadata-only charts) – nothing scored"; }
+[ -z "${mdbad:-}" ] || { printf '%s' "$mdbad" >&2; die "the answer key is wrong (metadata-only charts or key lists vs the PR code) – nothing scored"; }
+echo "  ok    every spec key is in the right list for its PR's own code (values / profile / undeclared)"
 echo "  ok    metadata-only charts match the code ($(jq -rs '[.[].metadata_only | keys | length] | add // 0' "$W"/pr-*/facts.json) found)"
 
 # ============================================= known bugs: prove the key =====
@@ -301,14 +367,25 @@ if [ "$MODE" = check ]; then echo; echo "ANSWER KEY OK – nothing scored (mode 
 
 # ================================================= per PR: analyze + generate =
 gen_run() {  # gen_run <code dir> <spec> <out dir> -> <out dir>.rc, .log
-  local r=$3.root; mkdir -p "$r"; cp -r "$1/charts" "$r/"; ci_copy "$r"; cp "$2" "$r/ci/specs/"
+  # The generator gets the spec in the live spec format: profile_keys / undeclared_keys exist only in the answer
+  # key (to score measure 1c) – the live spec checker refuses unknown fields, which would fail the generator for a
+  # format reason, not a behaviour one.
+  local r=$3.root; mkdir -p "$r"; cp -r "$1/charts" "$r/"; ci_copy "$r"
+  yq 'del(.profile_keys) | del(.undeclared_keys)' "$2" > "$r/ci/specs/$(basename "$2")" || { echo 2 > "$3.rc"; echo "ERROR: cannot read $2" > "$3.log"; rm -rf "$r"; return; }
   (cd "$r" && OUT_DIR="$3" timeout "$BENCH_TIMEOUT" "$(abs "$GENERATOR")" "ci/specs/$(basename "$2")" > "$3.log" 2>&1); echo $? > "$3.rc"
   rm -rf "$r"
 }
 one_pr() {
   local n=$1 P=$W/pr-$n
-  if ! "$(abs "$ANALYZER")" "$P/before" "$P/after" > "$P/analysis.raw" 2> "$P/analysis.err" \
-     || ! jq -e '(.charts | type) == "array" and (.values_keys | type) == "object" and (.feature | type) == "string"' "$P/analysis.raw" > /dev/null 2>&1; then
+  # no future information: only features created BEFORE this PR, and no prs: lists
+  jq -c --argjson n "$n" '[.[] | select(((.prs // []) | min // 99999) < $n) | {id, chart, title, values: (.values // [])}]' "$W/catalog.json" > "$P/catalog.json"
+  read -r before after < <(jq -r --argjson n "$n" '.prs[] | select(.pr == $n) | "\(.before) \(.after)"' "$KEYJ")
+  git -C "$BENCH_REPO" log --no-merges --format='%s%n%n%b' "$before..$after" > "$P/pr.txt" 2>/dev/null
+  if ! ANALYZER_CATALOG=$P/catalog.json ANALYZER_PR_TEXT=$P/pr.txt "$(abs "$ANALYZER")" "$P/before" "$P/after" > "$P/analysis.raw" 2> "$P/analysis.err" \
+     || ! jq -e 'def keymap(k): k == null or (k | type == "object" and all(.[]; type == "array" and all(.[]; type == "string")));
+           (.charts | type) == "array" and (.values_keys | type) == "object" and keymap(.values_keys) and (.feature | type) == "string"
+           and keymap(.profile_keys) and keymap(.undeclared_keys) and (.feature_candidates == null or (.feature_candidates | type) == "array")
+           and (.explain == null or (.explain | type) == "object")' "$P/analysis.raw" > /dev/null 2>&1; then
     jq -cn --arg e "$(head -c 300 "$P/analysis.err"; head -c 200 "$P/analysis.raw")" '{error: ("analyzer gave no valid result: " + $e)}' > "$P/analysis.json"
   else cp "$P/analysis.raw" "$P/analysis.json"; fi
   gen_run "$P/after" "$SPEC_DIR/pr-$n.yaml" "$P/gen"
@@ -384,15 +461,24 @@ for n in $PRLIST; do
   rc=$(cat "$P/gen.rc"); case $rc in 124|137|143) rc=124; err="timeout after ${BENCH_TIMEOUT}s";; esac   # GNU 124, BusyBox 143/137
   jq -cn --argjson n "$n" --slurpfile s "$W/spec-$n.json" --slurpfile a "$P/analysis.json" --slurpfile f "$P/facts.json" \
      --argjson rc "$rc" --argjson nt "${ntests:-0}" --arg err "$err" --arg tags "$(tagged "$P/gen")" \
-     --slurpfile mut <(cat "$P/mut.json" 2>/dev/null || echo null) --arg ak "$(cat "$P/afterkeys.txt")" '
+     --slurpfile mut <(cat "$P/mut.json" 2>/dev/null || echo null) --arg fe "$(cat "$W/featexp-$n")" '
     # a found key matches a spec key when equal or one lies inside the other (spec a, found a.b / spec a.b, found a)
     def same($e; $f): ($e == $f) or ($f | startswith($e + ".")) or ($e | startswith($f + "."));
     # a spec key with [] (list item, e.g. daemonset.volumes[].hostPath) is the list key itself: one key per list
     def q(m): [m | to_entries[] | .key as $c | (.value // [])[] | sub("\\[\\].*$"; "") | "\($c):\(.)"] | unique;
+    def hits($ek; $fk): [$ek[] | . as $e | select(any($fk[]; (split(":")[0] == ($e | split(":")[0])) and same($e | split(":")[1:] | join(":"); split(":")[1:] | join(":"))))];
+    def extras($ek; $fk): [$fk[] | . as $x | select(any($ek[]; (split(":")[0] == ($x | split(":")[0])) and same(split(":")[1:] | join(":"); $x | split(":")[1:] | join(":"))) | not)];
+    # other keys (1c): "profile:<chart>:<key>" / "undeclared:<chart>:<key>" – a key in the wrong list counts as missed + extra
+    def oq(m): (q(m.profile_keys // {}) | map("profile:" + .)) + (q(m.undeclared_keys // {}) | map("undeclared:" + .));
     $s[0] as $s | $a[0] as $a | $f[0] as $f
     | (q($s.values_keys // {})) as $ek | (if $a.error then [] else q($a.values_keys) end) as $fk
-    | ([$ek[] | . as $e | select(any($fk[]; (split(":")[0] == ($e | split(":")[0])) and same($e | split(":")[1:] | join(":"); split(":")[1:] | join(":"))))]) as $hit
-    | ([$fk[] | . as $x | select(any($ek[]; (split(":")[0] == ($x | split(":")[0])) and same(split(":")[1:] | join(":"); $x | split(":")[1:] | join(":"))) | not)]) as $extra
+    | hits($ek; $fk) as $hit | extras($ek; $fk) as $extra
+    | oq($s) as $eo | (if $a.error then [] else oq($a) end) as $fo | hits($eo; $fo) as $ohit | extras($eo; $fo) as $oextra
+    # explanations: every reported chart, key and the feature
+    | (if $a.error then [] else
+        [($a.charts[] | select((($a.explain.charts // {})[.] // "") == "") | "chart " + .),
+         (($fk + ($fo | map(split(":")[1:] | join(":")))) | unique[] | select((($a.explain.keys // {})[.] // "") == "") | "key " + .),
+         (if (($a.explain.feature // "") == "") then "feature" else empty end)] end) as $unexplained
     | ($tags | split("\n") | map(select(. != "") | capture("\\[spec (?<c>[a-z]+) (?<i>[0-9]+)\\]") | . as $t
         | select(($t.i | tonumber) >= 1 and ((($s.expected_behavior[$t.c] // []) | length) >= ($t.i | tonumber))))) as $cov
     | {pr: $n, type: $s.type,
@@ -401,18 +487,19 @@ for n in $PRLIST; do
                 ok: ($a.error == null and ($a.charts | sort) == ($s.charts | sort))},
        keys: {expected: $ek, found: (if $a.error then null else $fk end), missing: ($ek - $hit), extra: $extra,
               ok: ($a.error == null and ($ek - $hit) == [] and $extra == [])},
-       feature: {expected: $s.feature, found: (if $a.error then null else $a.feature end), ok: ($a.error == null and $a.feature == $s.feature)},
+       other_keys: {expected: $eo, found: (if $a.error then null else $fo end), missing: ($eo - $ohit), extra: $oextra,
+              ok: ($a.error == null and ($eo - $ohit) == [] and $oextra == [])},
+       feature: {expected: $fe, spec_feature: $s.feature, found: (if $a.error then null else $a.feature end),
+                 candidates: (if $a.error then null else ($a.feature_candidates // []) end),
+                 ok: ($a.error == null and $a.feature == $fe),
+                 ambiguous_with_right_candidate: ($a.error == null and $a.feature == "ambiguous" and (($a.feature_candidates // []) | index($fe)) != null)},
+       unexplained: $unexplained,
        analyzer_error: ($a.error // null),
        generator: {status: (if $rc == 0 then "ok" elif $rc == 124 then "timeout" else "failed" end), tests: $nt,
                    error: (if $rc == 0 then null else $err end)},
        spec_lines: ([ "positive", "negative", "edge" ] | map(. as $k | {key: $k, value: {total: (($s.expected_behavior[$k] // []) | length),
                      covered: ([$cov[] | select(.c == $k)] | length)}}) | from_entries),
-       mutations: $mut[0],
-       # answer-key note: spec keys missing from the values files of this PR code (spec describes later code, or undeclared key)
-       # present = the path exists, or a deeper key exists (spec a, file a.b), or an empty map / list holds it
-       # (a: {}, spec a.b) – a parent map or a plain value does not (daemonset.containers exists, .x may not)
-       spec_keys_not_in_pr_code: (($ak | split("\n") | map(select(. != "") | split(" ") | {k: .[0], p: .[1]})) as $have
-         | [$ek[] | . as $e | select(any($have[]; . as $h | $h.p == $e or ($h.p | startswith($e + ".")) or ($h.k == "L" and ($e | startswith($h.p + ".")))) | not)])}' > "$P/result.json" 2> "$P/result.err" || die "PR $n: could not score: $(head -3 "$P/result.err")"
+       mutations: $mut[0]}' > "$P/result.json" 2> "$P/result.err" || die "PR $n: could not score: $(head -3 "$P/result.err")"
 done
 
 for b in $BUGLIST; do
@@ -438,18 +525,19 @@ done
 # ======================================================= the whole result ====
 mkdir -p "$BENCH_OUT"
 hv=$(helm version --short 2>/dev/null); uv=$(helm plugin list 2>/dev/null | awk '$1 == "unittest" {print $2}')
-key_digest=$( { cat "$BENCH_FILE"; for n in $PRLIST; do cat "$SPEC_DIR/pr-$n.yaml"; done
+key_digest=$( { cat "$BENCH_FILE" "$CATALOG"; for n in $PRLIST; do cat "$SPEC_DIR/pr-$n.yaml"; done
                 jq -r '.bugs[].fix' "$KEYJ" | sort -u | while read -r f; do cat "$KEYDIR/$f"; done
                 for c in $(jq -r '.bugs[].tests[]' "$KEYJ" | sed 's/: .*//' | sort -u); do cat "$BENCH_KB_DIR/$c/tests/known_bugs_test.yaml"; done; } | sha256sum | cut -c1-64)
 jq -s --argjson partial "$PARTIAL" --argjson mut "$BENCH_MUTATIONS" --slurpfile k "$KEYJ" \
    --arg key "$key_digest" --arg an "$ANALYZER" --arg ans "$(sha "$(abs "$ANALYZER")")" \
    --arg gen "$GENERATOR" --arg gens "$(sha "$(abs "$GENERATOR")" "$ROOT/ci/scripts/check-spec.sh")" \
-   --arg helm "$hv" --arg ut "$uv" --slurpfile bugs <(cat "$W"/bug-*.json 2>/dev/null) '
+   --arg helm "$hv" --arg ut "$uv" --arg specs "$SPEC_DIR" --arg cat "$CATALOG" --slurpfile bugs <(cat "$W"/bug-*.json 2>/dev/null) '
   . as $prs | ($prs | length) as $np
   | def m(v; of; extra): {status: "measured", value: v, of: of} + extra;
     def na(why): {status: "n/a", why: why};
-  {schema: 1, partial: $partial,
-   inputs: {answer_key: $key, upstream_main: $k[0].main, analyzer: $an, analyzer_sha256: $ans,
+  {schema: 2, partial: $partial,
+   inputs: {answer_key: $key, specs: $specs, catalog: $cat, spec_changes: ([$k[0].spec_changes[]? | .pr] | sort),
+            upstream_main: $k[0].main, analyzer: $an, analyzer_sha256: $ans,
             generator: $gen, generator_sha256: $gens, helm: $helm, helm_unittest: $ut},
    measures: {
      "1a charts": m([$prs[] | select(.charts.ok)] | length; $np;
@@ -460,7 +548,17 @@ jq -s --argjson partial "$PARTIAL" --argjson mut "$BENCH_MUTATIONS" --slurpfile 
          keys_expected: ([$prs[] | .keys.expected | length] | add),
          extra_keys: ([$prs[] | .keys.extra | length] | add),
          prs_without_keys_in_spec: [$prs[] | select(.keys.expected == []) | .pr]}),
-     "2 feature": m([$prs[] | select(.feature.ok)] | length; $np; {}),
+     "1c profile + undeclared keys (PRs exactly right)": m([$prs[] | select(.other_keys.ok)] | length; $np;
+        {keys_found: ([$prs[] | (.other_keys.expected | length) - (.other_keys.missing | length)] | add),
+         keys_expected: ([$prs[] | .other_keys.expected | length] | add),
+         extra_keys: ([$prs[] | .other_keys.extra | length] | add),
+         prs_with_such_keys_in_spec: [$prs[] | select(.other_keys.expected != []) | .pr]}),
+     "2 feature": m([$prs[] | select(.feature.ok)] | length; $np;
+        {new_expected: [$prs[] | select(.feature.expected == "new") | .pr],
+         new_right: ([$prs[] | select(.feature.expected == "new" and .feature.ok)] | length),
+         existing_right: ([$prs[] | select(.feature.expected != "new" and .feature.ok)] | length),
+         ambiguous: [$prs[] | select(.feature.found == "ambiguous") | {pr, right_among_candidates: .feature.ambiguous_with_right_candidate}],
+         unexplained_items: ([$prs[] | .unexplained | length] | add), prs_with_unexplained: [$prs[] | select((.unexplained | length) > 0) | .pr]}),
      "3 spec lines with a test": m([$prs[] | .spec_lines[] | .covered] | add; [$prs[] | .spec_lines[] | .total] | add;
         {by_kind: ([ "positive", "negative", "edge" ] | map(. as $c | {key: $c, value: {covered: ([$prs[] | .spec_lines[$c].covered] | add),
                     total: ([$prs[] | .spec_lines[$c].total] | add)}}) | from_entries),
@@ -480,7 +578,6 @@ jq -s --argjson partial "$PARTIAL" --argjson mut "$BENCH_MUTATIONS" --slurpfile 
                | {pr, why: (if .mutations == null then "generator \(.generator.status) – no tests to measure" else (.mutations.error | split("\n")[0]) end)}]}) end),
      "6 bad tests rejected by the validator": na("no validator yet (piece 5); no planted bad tests yet"),
      "7 wrong PASS on live PRs": na("measured in the live dry run (piece 10)")},
-   answer_key_notes: {spec_keys_not_in_pr_values: [$prs[] | select(.spec_keys_not_in_pr_code | length > 0) | {pr, keys: .spec_keys_not_in_pr_code}]},
    prs: $prs, bugs: ($bugs | sort_by(.id))}' "$W"/pr-*/result.json > "$W/out.json" 2> "$W/out.err" \
   || die "could not build the result: $(head -3 "$W/out.err")"
 # PRs in number order (the glob sorts as text)
@@ -496,12 +593,9 @@ jq -r '
   "  analyzer   \(.inputs.analyzer) (\(.inputs.analyzer_sha256[0:12]))",
   "  generator  \(.inputs.generator) (\(.inputs.generator_sha256[0:12]))   helm \(.inputs.helm), unittest \(.inputs.helm_unittest)",
   "",
+  "  specs      \(.inputs.specs) (\(.inputs.spec_changes | length) differ from the live specs, each with its reason in spec_changes)   catalog \(.inputs.catalog)",
+  "",
   "Each measure on its own, with its denominator – there is no overall score.",
-  (if (.answer_key_notes.spec_keys_not_in_pr_values | length) > 0 then
-    "ANSWER-KEY NOTE: \(.answer_key_notes.spec_keys_not_in_pr_values | length) spec(s) name values keys missing from the values files of that PR (the spec describes",
-    "  later code, or the PR reads the key without declaring it) – the generator cannot work from those keys on that code:",
-    "  " + ([.answer_key_notes.spec_keys_not_in_pr_values[] | "PR \(.pr) (\(.keys | join(", ")))"] | join("; "))
-   else empty end),
   "",
   line("1a charts right                  "; $m["1a charts"]),
   (if ($m["1a charts"].wrong | length) > 0 then "     wrong: " + ([.prs[] | select(.charts.ok | not)
@@ -510,7 +604,12 @@ jq -r '
      | "PR \(.pr) " + ([.charts | to_entries[] | "\(.key) (\(.value | join(", ")))"] | join(", "))] | join("; ")) else empty end),
   line("1b values keys: PRs exactly right"; $m["1b values keys (PRs exactly right)"]),
   "     keys found \($m["1b values keys (PRs exactly right)"].keys_found)/\($m["1b values keys (PRs exactly right)"].keys_expected) (\(pct($m["1b values keys (PRs exactly right)"].keys_found; $m["1b values keys (PRs exactly right)"].keys_expected)))  extra keys reported \($m["1b values keys (PRs exactly right)"].extra_keys)  PRs whose spec lists no key: \($m["1b values keys (PRs exactly right)"].prs_without_keys_in_spec | length) (right only if none is reported)",
+  line("1c profile/undeclared keys right "; $m["1c profile + undeclared keys (PRs exactly right)"]),
+  ($m["1c profile + undeclared keys (PRs exactly right)"] as $x | "     keys found \($x.keys_found)/\($x.keys_expected) (\(pct($x.keys_found; $x.keys_expected)))  extra keys reported \($x.extra_keys)  PRs whose spec has such keys: \($x.prs_with_such_keys_in_spec | length)"),
   line("2  feature right                 "; $m["2 feature"]),
+  ($m["2 feature"] as $x | "     new feature (created by the PR): \($x.new_right)/\($x.new_expected | length) right   existing feature: \($x.existing_right)/\((.prs | length) - ($x.new_expected | length)) right" +
+     "   ambiguous: \($x.ambiguous | length)\(if ($x.ambiguous | length) > 0 then " (right one among the candidates: \([$x.ambiguous[] | select(.right_among_candidates)] | length))" else "" end)"),
+  ($m["2 feature"] as $x | "     explanations missing (charts, keys, feature): \($x.unexplained_items) item(s) in \($x.prs_with_unexplained | length) PR(s)"),
   line("3  spec lines with a test        "; $m["3 spec lines with a test"]),
   "     " + ([$m["3 spec lines with a test"].by_kind | to_entries[] | "\(.key) \(.value.covered)/\(.value.total)"] | join("  ")) + "   (a test counts when its name says [spec <kind> <n>])",
   "     generator ran ok on \($m["3 spec lines with a test"].generator_ok)/\(.prs | length) PRs" +
@@ -526,10 +625,13 @@ jq -r '
   line("6  bad tests rejected            "; $m["6 bad tests rejected by the validator"]),
   line("7  wrong PASS on live PRs        "; $m["7 wrong PASS on live PRs"]),
   "",
-  "Per PR (charts / keys / feature: + right, - wrong; spec lines covered/total; generator):",
-  (.prs[] | "  PR \(.pr | tostring | (" " * (2 - length)) + .) \(.type | . + (" " * (10 - length)))  charts \(if .charts.ok then "+" else "-" end)  keys \(if .keys.ok then "+" else "-" end)  feature \(if .feature.ok then "+" else "-" end)  lines \([.spec_lines[] | .covered] | add)/\([.spec_lines[] | .total] | add)  generator \(.generator.status) (\(.generator.tests) tests)" +
+  "Per PR (charts / keys / other keys / feature: + right, - wrong; spec lines covered/total; generator):",
+  (.prs[] | "  PR \(.pr | tostring | (" " * (2 - length)) + .) \(.type | . + (" " * (10 - length)))  charts \(if .charts.ok then "+" else "-" end)  keys \(if .keys.ok then "+" else "-" end)  other keys \(if .other_keys.ok then "+" else "-" end)  feature \(if .feature.ok then "+" else "-" end)  lines \([.spec_lines[] | .covered] | add)/\([.spec_lines[] | .total] | add)  generator \(.generator.status) (\(.generator.tests) tests)" +
      (if (.keys.missing | length) > 0 then "\n         keys missing: \(.keys.missing | join(", "))" else "" end) +
      (if (.keys.extra | length) > 0 then "\n         keys extra:   \(.keys.extra | join(", "))" else "" end) +
+     (if (.other_keys.missing | length) > 0 then "\n         other keys missing: \(.other_keys.missing | join(", "))" else "" end) +
+     (if (.other_keys.extra | length) > 0 then "\n         other keys extra:   \(.other_keys.extra | join(", "))" else "" end) +
+     (if .feature.ok | not then "\n         feature: expected \(.feature.expected), found \(.feature.found // "analyzer error")\(if (.feature.candidates // []) != [] then " (candidates \(.feature.candidates | join(", ")))" else "" end)" else "" end) +
      (if .generator.error then "\n         generator: \(.generator.error)" else "" end) +
      (if .analyzer_error then "\n         \(.analyzer_error)" else "" end))
 ' "$BENCH_OUT/benchmark.json" > "$BENCH_OUT/benchmark.txt" || die "could not write the report"

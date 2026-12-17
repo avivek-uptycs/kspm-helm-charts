@@ -1,0 +1,21 @@
+# HISTORICAL ANSWER KEY (benchmark) – as of PR #13's own code. Changed from ci/specs/pr-13.yaml (the live spec
+# describes today's behaviour); the reason is in ci/benchmark/benchmark.yaml spec_changes.
+# Backfill (D5) for merged PR #13 "updated kubequery NOTES & updated k8sosquery config_refresh to 900"
+# Intent from: commit message + diff. config_refresh=900 was reverted by #14 (today 60). NOTES: image admission on +
+# no policy -> "uptycs_default_image_security_policy" (values.yaml comment), controller off -> "No Policy Configured".
+pr: 13
+jira: none                       # no Jira key in the commit
+type: feature
+title: "kubequery install message names the image security policy in use; osquery config refresh interval"
+charts: [k8sosquery, kubequery]
+feature: kubequery.notes
+values_keys:
+  k8sosquery: [configmap.data.osquery]
+  kubequery: [admissionControllerParameters.image_security_policy, admissionControllerParameters.disable_image_admission_controller]
+expected_behavior:
+  positive:
+    - "Protect + image admission on, policy placeholder or empty -> NOTES 'Image Security Policy: uptycs_default_image_security_policy'"
+  negative:
+    - "image admission controller off -> NOTES 'Image Security Policy: No Policy Configured'"
+  edge:
+    - "osquery flags --config_refresh is 60 today (PR #14 reverted this PR's 900) in the default and every group ConfigMap"

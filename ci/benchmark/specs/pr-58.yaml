@@ -1,0 +1,25 @@
+# Backfill (D5) for merged PR #58 "add-ng-based-resource-conf" (node groups) – commits: default node support, node
+# label based support, node group specific configurations. Intent from: today's values.yaml nodeGroups comment
+# (extended by #59 ConfigMaps and #62 list values / catch-all / customer affinity). daemonset.dnsPolicy is used by
+# the templates but NOT declared in values.yaml (observation) – covered by the hand-written [dns] tests.
+pr: 58
+jira: none                       # no Jira key in the merge
+type: feature
+title: "Customer can run osquery with different resources per node group; the default DaemonSet covers the rest"
+charts: [k8sosquery]
+feature: k8sosquery.node-groups
+values_keys:
+  k8sosquery:
+    - daemonset.nodeGroups.enabled
+    - daemonset.nodeGroups.groups[]
+expected_behavior:
+  positive:
+    - "nodeGroups enabled with groups medium + large -> DaemonSets uptycs-osquery-medium and uptycs-osquery-large with their nodeSelector and resources"
+    - "default DaemonSet keeps running and excludes every node selected by a group (anti-affinity NotIn)"
+    - "daemonset.dnsPolicy ClusterFirstWithHostNet -> dnsPolicy set on the default and every group DaemonSet"
+  negative:
+    - "nodeGroups disabled (chart default) -> only the default DaemonSet uptycs-osquery, no group DaemonSets"
+    - "group nodeSelector with 2 keys -> rendering fails with 'must have exactly one key'"
+  edge:
+    - "group with partial resources (only limits.cpu) -> other resource fields taken from daemonset.containers.resources"
+    - "every osquery pod gets a required podAntiAffinity against other osquery pods on its node"

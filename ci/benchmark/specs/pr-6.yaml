@@ -1,0 +1,26 @@
+# HISTORICAL ANSWER KEY (benchmark) – as of PR #6's own code. Changed from ci/specs/pr-6.yaml (the live spec
+# describes today's behaviour); the reason is in ci/benchmark/benchmark.yaml spec_changes.
+# Backfill (D5) for merged PR #6 "CON-4627: Added livenessProbe fields in K8sosquery & Kubequery chart templates"
+# Intent from: commit message + values.yaml comment "To enable Liveness Probe ... follow the instructions" (KB article).
+# kubequery: deployment.spec.containers.livenessProbe is NOT declared in kubequery/values.yaml (only the
+# comment), so it cannot be listed under values_keys – its lines are covered by hand-written tests.
+pr: 6
+jira: CON-4627
+type: feature
+title: "Customer can switch on a liveness probe for the osquery and kubequery containers"
+charts: [k8sosquery, kubequery]
+feature: k8sosquery.probes
+values_keys:
+  k8sosquery: []
+  kubequery: []
+undeclared_keys:
+  k8sosquery: [daemonset.containers.livenessProbe]
+  kubequery: [deployment.spec.containers.livenessProbe]
+expected_behavior:
+  positive:
+    - "daemonset.containers.livenessProbe with exec.command, initialDelaySeconds, periodSeconds -> osquery container has a livenessProbe with that exec command, delay and period"
+    - "deployment.spec.containers.livenessProbe with exec.command, initialDelaySeconds, periodSeconds -> kubequery container has a livenessProbe with that exec command, delay and period"
+  negative:
+    - "livenessProbe not set (chart default: only a comment in values.yaml) -> no livenessProbe on the osquery or kubequery container"
+  edge:
+    - "exec.command with several entries -> each entry is its own list item, in the given order"

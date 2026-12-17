@@ -1,0 +1,18 @@
+# Backfill (D5) for merged PR #46 "CON-7037: Support for Compliance Auto-assignment for K8s Clusters"
+# Intent from: commit message + values.yaml comment "Optional: Compliance tag to be applied to the cluster at enroll
+# time ... Should be in "<key>=<value>" format. Example: "kubecompliance=custom"".
+pr: 46
+jira: CON-7037
+type: feature
+title: "Customer can auto-assign compliance config at enroll time (complianceTag -> --compliance_tag flag)"
+charts: [kubequery]
+feature: kubequery.compliance-tag
+values_keys:
+  kubequery: [complianceTag]
+expected_behavior:
+  positive:
+    - "complianceTag kubecompliance=custom -> kubequery flags contain --compliance_tag=kubecompliance=custom"
+  negative:
+    - "complianceTag empty (chart default) -> no --compliance_tag flag"
+  edge:
+    - "default customer profile with a compliance tag -> flag present next to the normal enroll flags"

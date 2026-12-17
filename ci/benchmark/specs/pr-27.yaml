@@ -1,0 +1,17 @@
+# Backfill (D5) for merged PR #27 "CON-5802: Move Compliance CRD to crds dir & Compliance Rules to templates dir".
+# Intent from: commit message + renames: CRD in crds/ (helm installs it first, never templated or upgraded), rules
+# in templates/ (rendered, created only when the CRD exists).
+pr: 27
+jira: CON-5802
+type: refactor
+title: "Compliance CRD lives in crds/, the 19 rules in templates/ (rules created only when the CRD exists)"
+charts: [kubequery]
+feature: kubequery.compliance-rules
+values_keys:
+  kubequery: []
+expected_behavior:
+  positive:
+    - "CRD in the cluster -> the 19 rules come from templates/compliance_rule_default_config.yaml"
+    - "plain helm template (no cluster) -> no ComplianceRule and no CRD in the output (crds/ is not templated)"
+  negative: []
+  edge: []

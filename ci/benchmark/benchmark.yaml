@@ -2,8 +2,21 @@
 # Benchmark answer key (plan piece 3) – PINNED inputs, written by hand, never by the generator or analyzer.
 # Read by ci/scripts/benchmark.sh; rules and how to change this file: ci/benchmark/README.md.
 #
-# What is right for each PR comes from its hand-written spec ci/specs/pr-<N>.yaml (charts, values_keys,
-# feature, expected_behavior). This file only pins WHICH code is compared and the known bugs:
+# What is right for each PR comes from its hand-written HISTORICAL spec (specs: below; charts, values_keys,
+# profile_keys, undeclared_keys, feature, expected_behavior) – what the PR changed in ITS OWN code, by these rules:
+#   - every key the PR adds, removes or changes the default of (a list = one key; the osquery config text
+#     configmap.data.osquery = one key); every key a changed template line reads (directly or through a template
+#     variable); and, for a changed line that reads no key itself (not even through a helper it includes), the
+#     keys of the conditions around it (they must be set to see the change). Not listed: keys of a chart the PR
+#     creates; keys in code moved or reused with the same output for every value (e.g. reused unchanged by new
+#     objects that a listed key creates).
+#   - values_keys = declared in values.yaml; profile_keys = declared only in a profile values file
+#     (gke-values.yaml) or changed only there; undeclared_keys = read by a template, declared in no values file.
+#   - feature = the catalog feature (catalog: below) the PR changes; when the catalog says the PR created it
+#     (first PR of its prs: list) the expected answer is "new".
+# A historical spec equals the live spec ci/specs/pr-<N>.yaml (which describes TODAY's behaviour) unless
+# spec_changes lists the PR with the reason; the benchmark refuses to score otherwise.
+# This file also pins WHICH code is compared and the known bugs:
 #   prs:    before = where the PR branched off main (what the PR's diff on GitHub compares with),
 #           after  = the PR's own last commit (refs/pull/<N>/head); merged = merge-commit | squash-or-rebase.
 #           metadata_only = charts whose ONLY change is Chart.yaml version/icon/description (recorded, not
@@ -19,6 +32,57 @@
 # =============================================================================
 repo: https://github.com/uptycslabs/kspm-helm-charts.git
 main: bb0a745fe2185f92c15e77fba69c8c17cb2f3df8
+specs: ci/benchmark/specs
+live_specs: ci/specs
+catalog: ci/features/catalog.yaml
+# answer-key changes vs the live specs (2026-12-17, user decision: specs as of each PR's own code), one per PR
+spec_changes:
+  - pr: 6
+    why: 'PR 6 also added the kubequery liveness probe (template reads deployment.spec.containers.livenessProbe); both keys are only comments in values.yaml at PR 6, so both are undeclared keys. Expected behaviour rewritten for PR 6''s code: node groups (edge line of the live spec) came with PR 58.'
+  - pr: 7
+    why: 'PR 7 adds a fixed control-plane toleration in the template; daemonset.tolerations (live spec) came with PR 15. Expected behaviour rewritten for PR 7''s code.'
+  - pr: 9
+    why: 'PR 9 changes namespace only in gke-values.yaml (namespace.name -> namespace): a profile key, kept separate.'
+  - pr: 11
+    why: 'PR 11 changes the Namespace lookup that reads .Values.namespace (it quotes it, known bug 7): the namespace key now acts differently.'
+  - pr: 13
+    why: 'k8sosquery: default of configmap.data.osquery changed (config_refresh 60 -> 900, osquery config text = one key). kubequery: NOTES now reads disable_image_admission_controller before image_security_policy.'
+  - pr: 14
+    why: 'default of configmap.data.osquery changed (config_refresh back to 60; osquery config text = one key).'
+  - pr: 16
+    why: 'namespace is now used only for the ''default'' release namespace (helm -n wins) in both charts; kubequery stops reading webhook.caBundle and webhookServerTLS.crt/key (certificates generated at render time).'
+  - pr: 18
+    why: 'besides local_proxy, PR 18 adds daemonset.dnsPolicy (dnsPolicy + resolv.conf postStart) and removes the NOTES ''application URL'' block that read ingress.enabled/hosts/tls, service.type/port and namespace.'
+  - pr: 19
+    why: 'PR 19 does not touch configmap.name (live spec + catalog say so; configmap.name exists unchanged since PR 1). It removes the fixed settings from values.yaml (keys listed) and adds uptycsCloud / gatekeeper_audit_interval. Feature: osquery flags moved into the template (k8sosquery.osquery-flags, refactor).'
+  - pr: 21
+    why: 'the new ConstraintTemplate CRD is also gated by uptycsProtectDisabled.'
+  - pr: 23
+    why: 'the IRSA annotation reads IRSA and is gated by cloudProvider == EKS (both read by the template).'
+  - pr: 29
+    why: 'PR 29 also changes the default daemonset.containers.volumeMounts.'
+  - pr: 31
+    why: 'the generated cluster name is built from uptycsCloud.'
+  - pr: 34
+    why: 'isGKEAutopilot is declared only in gke-values.yaml: a profile key, kept separate.'
+  - pr: 35
+    why: 'template reads cloudProvider (--cloud_provider flag).'
+  - pr: 36
+    why: 'AllowlistSynchronizer is gated by isGKEAutopilot, declared only in gke-values.yaml: a profile key.'
+  - pr: 38
+    why: 'the new flag is gated by cloudProvider == Openshift.'
+  - pr: 40
+    why: 'the template now reads disableTables (list key written as disableTables). cloudProvider is not listed: it only gates the changed line, and that line reads its own key.'
+  - pr: 41
+    why: 'the changed flag line reads disableTables (list key written as disableTables). cloudProvider is not listed: it only gates the changed line, and that line reads its own key.'
+  - pr: 43
+    why: 'PR 43''s code uses a cluster lookup (no values key); secrets.createNginxSecret came with PR 44. Expected behaviour rewritten for PR 43''s code.'
+  - pr: 59
+    why: 'the new per-group ConfigMap block is gated by daemonset.nodeGroups.enabled and ranges over daemonset.nodeGroups.groups (list key; groups[].configmap is inside it). configmap.name / tags / local_proxy are only reused by the new per-group ConfigMaps (default ConfigMap output unchanged), so they are not listed.'
+  - pr: 62
+    why: 'a changed line reads daemonset.nodeGroups.enabled (default DaemonSet skipped when enabled + disableDefault); customer affinity is now merged with the generated group terms (default DaemonSet too), and node groups now reject updateStrategy.rollingUpdate.maxSurge != 0.'
+  - pr: 64
+    why: 'every key the PR adds (not only enabled); the sidecar is gated by the image name (Protect + minimum version) and by isGKEAutopilot (profile key); protectInspector.minImageVersion is read but not declared.'
 prs:
   - {pr: 1, before: 0347da73ba9b77aec2bec0cb09d01727b743c1dc, after: ca1116396d21d321861d262490fcc12ff5e9e6da, merged: squash-or-rebase, metadata_only: []}
   - {pr: 4, before: 7889cb461e5b437c42006643072c08e6247a9e76, after: 9efffd3302e17c761746f35f9fbc4484c4d37aa6, merged: squash-or-rebase, metadata_only: []}

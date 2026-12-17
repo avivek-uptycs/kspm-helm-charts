@@ -35,6 +35,10 @@ brk() {
 }
 
 SCRIPT=ci/scripts/benchmark.sh; VAR=RUN_SCRIPT
+brk "generator gets the answer-key-only fields (live checker refuses them)" "[gen]" \
+    "yq 'del(.profile_keys) | del(.undeclared_keys)' \"\$2\"" "yq '.' \"\$2\""
+brk "generator gets an empty spec" "[gen]" \
+    "yq 'del(.profile_keys) | del(.undeclared_keys)' \"\$2\"" "yq '{}' \"\$2\""
 # ---- the answer key must prove itself, or nothing is scored
 brk "answer-key shape problems ignored" "duplicate PR" \
     '[ -z "$problems" ] ||' 'true ||'
@@ -56,7 +60,7 @@ brk "charts always right" "extra chart" \
 brk "charts judged against the code's changed charts, not the spec" "every measure exact" \
     'ok: ($a.error == null and ($a.charts | sort) == ($s.charts | sort))},' 'ok: ($a.error == null and ($a.charts | sort) == ($f.changed | sort))},'
 brk "feature always right" "[compare] better" \
-    'ok: ($a.error == null and $a.feature == $s.feature)}' 'ok: ($a.error == null)}'
+    'ok: ($a.error == null and $a.feature == $fe),' 'ok: ($a.error == null),'
 brk "extra keys not counted against a PR" "spec lists no key" \
     '($ek - $hit) == [] and $extra == []' '($ek - $hit) == []'
 brk "a deeper key no longer matches the spec key" "[score][keys]" \
@@ -74,22 +78,58 @@ brk "caught without the fixed side (fails with the bug is enough)" "NOT caught" 
 brk "lock-in tests not listed" "every measure exact" \
     'lock_in: [$f | to_entries[] | select(.value == "fail" and $m[.key] == "pass") | .key],' 'lock_in: [],'
 brk "analyzer result of the wrong shape accepted" "wrong shape" \
-    "|| ! jq -e '(.charts | type) == \"array\"" "|| ! jq -e '(.charts | type) != \"null\""
+    '(.charts | type) == "array" and (.values_keys | type) == "object" and keymap(.values_keys) and (.feature | type) == "string"' \
+    '(.charts | type) != "null" and (.values_keys | type) == "object" and keymap(.values_keys) and (.feature | type) == "string"'
 brk "BusyBox timeout (143) not seen as timeout" "hangs" \
     'case $rc in 124|137|143) rc=124; err' 'case $rc in 124) rc=124; err'
 brk "snapshot-only kills credited to the generated tests (denominator)" "mutations" \
     '[$ms[] | .unit + .snapshot_only + .survived]' '[$ms[] | .unit + .survived]'
-brk "answer-key note never raised (spec keys not checked against the PR code)" "[key][note]" \
-    'select(.spec_keys_not_in_pr_code | length > 0)' 'select(false)'
-brk "answer-key note raised for every spec key" "[key][note]" \
-    '$h.k == "L" and ($e | startswith($h.p + ".")))) | not)])}' '$h.k == "L" and ($e | startswith($h.p + ".")))) | not or true)])}'
-brk "answer-key note: a parent map / plain value counts as having the key" "[key][note]" \
-    'or ($h.k == "L" and ($e | startswith($h.p + "."))))' 'or ($e | startswith($h.p + ".")))'
-brk "answer-key note: an empty map no longer holds keys below it" "[key][note]" \
-    'or ($h.k == "L" and ($e | startswith($h.p + "."))))' ')'
-brk "spec key with [] not read as the list key" "[score][keys][list]" \
-    '| sub("\\[\\].*$"; "") |' '|'
+# ---- historical answer key: traceable, keys in the right list for the PR code, features without future
+brk "historical spec may differ from the live spec without a spec_changes entry" "[key][trace]" \
+    '! cmp -s "$s" "$LIVE_SPEC_DIR/pr-$n.yaml" && [ "$listed" = 0 ]' 'false'
+brk "stale spec_changes entry (spec identical to live) accepted" "[key][trace]" \
+    'elif cmp -s "$s" "$LIVE_SPEC_DIR/pr-$n.yaml" && [ "$listed" != 0 ]; then' 'elif false; then'
+brk "spec_changes entry without a reason accepted" "[key][trace]" \
+    'or ((.why // "") | length) < 10)' ')'
+brk "values_keys not checked against values.yaml" "[key][class]" \
+    '(q(.values_keys)[] | select(present(.; "V") | not)' '(q(.values_keys)[] | select(false)'
+brk "undeclared_keys may be declared" "[key][class][neg]" \
+    '(q(.undeclared_keys)[] | select(present(.; "V") or present(.; "G"))' '(q(.undeclared_keys)[] | select(false)'
+brk "profile_keys not checked against the profile values file" "[key][class][neg]" \
+    '(q(.profile_keys)[] | select(present(.; "G") | not)' '(q(.profile_keys)[] | select(false)'
+brk "a parent map / plain value counts as having the key" "[key][class][list]" \
+    'or ($h.k == "L" and ($e | startswith($h.p + "."))));' 'or ($e | startswith($h.p + ".")));'
+brk "an empty map no longer holds keys below it" "[key][class][list]" \
+    'or ($h.k == "L" and ($e | startswith($h.p + "."))));' ');'
+brk "key-list check passes when its jq fails (must fail closed)" "[key][class]" \
+    'def present($e; $v): any($have[] | select(.v == $v); . as $h | $h.p' 'def present($e; $v): any($have[] | select(.v == $v); .p == $e and . as $h | $h.p'
+brk "spec feature missing from the catalog accepted" "[key][feature]" \
+    'if $e == null then "ERROR the spec feature \($f) is not in the catalog"' 'if $e == null then $f'
+brk "spec feature created by a later PR accepted" "[key][feature]" \
+    'elif ($e.prs | min) > $n then' 'elif false then'
+brk "a feature the PR created is expected by its id, not \"new\"" "[score][feature]" \
+    'elif ($e.prs | min) == $n then "new" else $f end' 'else $f end'
+brk "analyzer sees the feature created by this PR (future information)" "[leak]" \
+    'select(((.prs // []) | min // 99999) < $n)' 'select(((.prs // []) | min // 99999) <= $n)'
+brk "analyzer sees the catalog prs: lists" "[leak]" \
+    '| {id, chart, title, values: (.values // [])}]' ']'
+brk "analyzer gets no PR text" "[leak]" \
+    "git -C \"\$BENCH_REPO\" log --no-merges --format='%s%n%n%b' \"\$before..\$after\" > \"\$P/pr.txt\"" ': > "$P/pr.txt"'
+brk "ambiguous counted as right" "[score][feature]" \
+    'ok: ($a.error == null and $a.feature == $fe),' 'ok: ($a.error == null and ($a.feature == $fe or $a.feature == "ambiguous")),'
+brk "1c: a key in the wrong list (profile vs undeclared) not noticed" "[score][1c]" \
+    '(q(m.undeclared_keys // {}) | map("undeclared:" + .))' '(q(m.undeclared_keys // {}) | map("profile:" + .))'
+brk "1c: other keys not scored at all (always right)" "[score][1c]" \
+    'ok: ($a.error == null and ($eo - $ohit) == [] and $oextra == [])},' 'ok: true},'
+brk "missing explanations not counted" "[explain]" \
+    '(if (($a.explain.feature // "") == "") then "feature" else empty end)] end) as $unexplained' '] end) as $unexplained'
+brk "spec key with [] not read as the list key (scoring)" "[key][class][list]" \
+    '(.value // [])[] | sub("\\[\\].*$"; "") |' '(.value // [])[] |'
+brk "spec key with [] not read as the list key (key-list check)" "[key][class][list]" \
+    '.value[] | sub("\\[\\].*$"; "") |' '.value[] |'
 # ---- compare
+brk "compare ignores a changed result format (schema)" "[compare][neg]" \
+    '(if $a[0].schema != $b[0].schema then' '(if false then'
 brk "compare ignores a changed answer key" "[compare][neg]" \
     '$a[0].inputs.answer_key != $b[0].inputs.answer_key' 'false'
 brk "compare ignores a partial run" "[compare][neg]" \

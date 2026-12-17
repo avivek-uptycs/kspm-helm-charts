@@ -1,0 +1,20 @@
+# Backfill (D5) for merged PR #32 "CON-6236: Fixed bug in K8sosquery version comparison helper function". Intent
+# from: commit message + helper comment "Beginning K8sosquery version 5.12.2.7 the nginx cert path has been updated"
+# (the old compare required EVERY part >= 5.12.2.7, so e.g. 5.13.0.0 counted as old).
+pr: 32
+jira: CON-6236
+type: bugfix
+title: "nginx CA cert path chosen by a correct version compare (5.13.0.0 counts as newer than 5.12.2.7)"
+charts: [k8sosquery]
+feature: k8sosquery.nginx-cert-path
+values_keys:
+  k8sosquery: [daemonset.containers.image_name]
+expected_behavior:
+  positive:
+    - "image 5.13.0.0 (higher minor, lower later parts) -> nginx cert mounted at /etc/osquery/cert"
+    - "image exactly 5.12.2.7 -> /etc/osquery/cert (boundary included)"
+  negative:
+    - "image 5.12.2.6 -> old path /etc/osquery"
+    - "image 6.0.0.0 -> new path (the old compare got this wrong too)"
+  edge:
+    - "image 5.12.10.0 (two-digit part) -> new path (numbers compared, not text)"

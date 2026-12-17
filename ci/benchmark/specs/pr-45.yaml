@@ -1,0 +1,20 @@
+# Example spec, written after the fact for a merged PR (D4) – keys the generator can handle, so a Jenkins run
+# with SPEC_FILE=ci/specs/pr-45.yaml shows the Generate stage writing a draft (build yellow).
+# PR #45 "priority class support for k8sosquery & kubequery helm charts"
+pr: 45
+jira: none                       # no Jira key in the PR
+type: feature
+title: "Customer can give the osquery and kubequery pods a Kubernetes PriorityClass"
+charts: [k8sosquery, kubequery]
+feature: k8sosquery.priority-class
+values_keys:
+  k8sosquery: [daemonset.priorityClassName]
+  kubequery: [deployment.spec.priorityClassName]
+expected_behavior:
+  positive:
+    - "daemonset.priorityClassName set -> the osquery DaemonSet pod spec has that priorityClassName"
+    - "deployment.spec.priorityClassName set -> the kubequery Deployment pod spec has that priorityClassName"
+  negative:
+    - "priorityClassName left empty (chart default) -> no priorityClassName field in the pod spec of either chart"
+  edge:
+    - "k8sosquery node groups enabled -> every node-group DaemonSet gets the same priorityClassName"

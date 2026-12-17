@@ -1,0 +1,20 @@
+# HISTORICAL ANSWER KEY (benchmark) – as of PR #7's own code. Changed from ci/specs/pr-7.yaml (the live spec
+# describes today's behaviour); the reason is in ci/benchmark/benchmark.yaml spec_changes.
+# Backfill (D5) for merged PR #7 "added toleration for control-plane/master node in k8sosquery daemonset"
+# Intent from: commit message. The toleration was hard-coded in the template then; today it is the
+# default of daemonset.tolerations in values.yaml (list key -> hand-written tests, no generated ones).
+pr: 7
+jira: none                       # no Jira key in the commit
+type: feature
+title: "osquery also runs on control-plane / master nodes (tolerates their NoSchedule taint by default)"
+charts: [k8sosquery]
+feature: k8sosquery.tolerations
+values_keys:
+  k8sosquery: []
+expected_behavior:
+  positive:
+    - "default install -> DaemonSet tolerates node-role.kubernetes.io/control-plane NoSchedule"
+  negative:
+    - "default install -> the node-role.kubernetes.io/master NoSchedule toleration is still there (added to, not replaced)"
+  edge:
+    - "OpenShift cluster (config.openshift.io/v1 API present) -> control-plane, master and infra NoSchedule tolerations"

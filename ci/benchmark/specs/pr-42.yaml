@@ -1,0 +1,17 @@
+# Backfill (D5) for merged PR #42 "CON-6849: kubequery helm charts changes for running kubequery on linux nodes"
+# Intent from: merge message + diff (nodeSelector kubernetes.io/os: linux, fixed in the template, no values key).
+pr: 42
+jira: CON-6849
+type: feature
+title: "kubequery pod is only scheduled on Linux nodes (clusters with Windows nodes)"
+charts: [kubequery]
+feature: kubequery.deployment
+values_keys:
+  kubequery: []
+expected_behavior:
+  positive:
+    - "default install -> kubequery pod spec has nodeSelector kubernetes.io/os: linux"
+  negative:
+    - "no customer setting removes the Linux nodeSelector (it is fixed in the template)"
+  edge:
+    - "every kubequery values profile (EKS, AKS/GKE, OpenShift, agentless, Protect) -> nodeSelector kubernetes.io/os: linux"

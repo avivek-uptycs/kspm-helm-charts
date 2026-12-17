@@ -1,0 +1,135 @@
+BENCHMARK (plan piece 3)
+  answer key 94ea1423d1b1  upstream main bb0a745  53 PRs  13 known bugs
+  analyzer   ci/scripts/analyze-pr.sh (090d4403f953)
+  generator  ci/scripts/generate-tests.sh (9d6f7ccb8e65)   helm v3.22.1+gd6c1a0e, unittest 1.2.1
+
+  specs      ci/benchmark/specs (23 differ from the live specs, each with its reason in spec_changes)   catalog ci/features/catalog.yaml
+
+Each measure on its own, with its denominator – there is no overall score.
+
+1a charts right                    53/53 (100%)
+     metadata-only (recorded, not behaviour): PR 20 k8sosquery (icon, version)
+1b values keys: PRs exactly right  49/53 (92.5%)
+     keys found 96/96 (100%)  extra keys reported 7  PRs whose spec lists no key: 16 (right only if none is reported)
+1c profile/undeclared keys right   53/53 (100%)
+     keys found 12/12 (100%)  extra keys reported 0  PRs whose spec has such keys: 9
+2  feature right                   28/53 (52.8%)
+     new feature (created by the PR): 14/31 right   existing feature: 14/22 right   ambiguous: 21 (right one among the candidates: 13)
+     explanations missing (charts, keys, feature): 0 item(s) in 0 PR(s)
+3  spec lines with a test          0/203 (0%)
+     positive 0/75  negative 0/67  edge 0/61   (a test counts when its name says [spec <kind> <n>])
+     generator ran ok on 43/53 PRs; not ok: PR 16 failed, PR 18 failed, PR 19 failed, PR 21 failed, PR 48 failed, PR 58 failed, PR 59 failed, PR 60 failed, PR 61 failed, PR 8 failed
+4  known bugs caught               0/13 (0%)
+     bug  1 (PR 1): missed – no test generated
+     bug  2 (PR 29): missed – 6 generated tests, none fails on the bug and passes on the fix
+     bug  3 (PR 37): missed – 2 generated tests, none fails on the bug and passes on the fix
+     bug  4 (PR 48): missed – 38 generated tests (generator failed), none fails on the bug and passes on the fix; 2 fail on both (broken tests)
+     bug  5 (PR 48): missed – 38 generated tests (generator failed), none fails on the bug and passes on the fix; 2 fail on both (broken tests)
+     bug  6 (PR 1): missed – no test generated
+     bug  7 (PR 11): missed – 2 generated tests (generator failed), none fails on the bug and passes on the fix
+     bug  8 (PR 1): missed – no test generated
+     bug 10 (PR 48): missed – 38 generated tests (generator failed), none fails on the bug and passes on the fix; 2 fail on both (broken tests)
+     bug 11 (PR 48): missed – 38 generated tests (generator failed), none fails on the bug and passes on the fix; 2 fail on both (broken tests)
+     bug 13 (PR 20): missed – no test generated
+     bug 14 (PR 21): missed – 4 generated tests (generator failed), none fails on the bug and passes on the fix
+     bug 16 (PR 18): missed – no test generated (generator failed on the buggy code)
+     N/A (no unit test): bug 9, bug 12, bug 15
+5  changed-code mutations caught   204/1241 (16.4%)
+     by the snapshot check only 802, survived 235; PRs measured 38 (18 with no generated test: their breaks all count as survived)
+     not measured 15: ERROR: cannot read the templates of k8sosquery (PR 12, 14, 4, 7, 9); generator failed – no tests to measure (PR 16, 18, 19, 21, 48, 58, 59, 60, 61, 8)
+6  bad tests rejected              N/A – no validator yet (piece 5); no planted bad tests yet
+7  wrong PASS on live PRs          N/A – measured in the live dry run (piece 10)
+
+Per PR (charts / keys / other keys / feature: + right, - wrong; spec lines covered/total; generator):
+  PR  1 feature     charts +  keys +  other keys +  feature +  lines 0/4  generator ok (0 tests)
+  PR  4 feature     charts +  keys +  other keys +  feature +  lines 0/4  generator ok (2 tests)
+  PR  6 feature     charts +  keys +  other keys +  feature +  lines 0/4  generator ok (0 tests)
+  PR  7 feature     charts +  keys +  other keys +  feature -  lines 0/3  generator ok (0 tests)
+         feature: expected new, found ambiguous (candidates k8sosquery.daemonset, k8sosquery.openshift)
+  PR  8 refactor    charts +  keys +  other keys +  feature -  lines 0/3  generator failed (0 tests)
+         feature: expected new, found ambiguous (candidates k8sosquery.daemonset, kubequery.deployment)
+         generator: ERROR: k8sosquery profile gke does not render on these charts: coalesce.go:237: warning: skipped value for k8sosquery.namespace: Not a table.
+  PR  9 regression  charts +  keys +  other keys +  feature -  lines 0/1  generator ok (0 tests)
+         feature: expected new, found k8sosquery.namespace (candidates k8sosquery.daemonset, k8sosquery.namespace)
+  PR 10 feature     charts +  keys +  other keys +  feature +  lines 0/4  generator ok (2 tests)
+  PR 11 bugfix      charts +  keys +  other keys +  feature -  lines 0/3  generator ok (10 tests)
+         feature: expected k8sosquery.namespace, found ambiguous (candidates k8sosquery.daemonset, k8sosquery.namespace, kubequery.deployment, kubequery.namespace)
+  PR 12 bugfix      charts +  keys +  other keys +  feature -  lines 0/3  generator ok (0 tests)
+         feature: expected new, found ambiguous
+  PR 13 feature     charts +  keys +  other keys +  feature -  lines 0/3  generator ok (6 tests)
+         feature: expected new, found ambiguous (candidates kubequery.admission-controllers, new)
+  PR 14 regression  charts +  keys +  other keys +  feature +  lines 0/4  generator ok (2 tests)
+  PR 15 feature     charts +  keys +  other keys +  feature -  lines 0/5  generator ok (0 tests)
+         feature: expected k8sosquery.tolerations, found ambiguous (candidates k8sosquery.tolerations, new)
+  PR 16 feature     charts +  keys +  other keys +  feature -  lines 0/4  generator failed (2 tests)
+         feature: expected k8sosquery.namespace, found ambiguous (candidates k8sosquery.daemonset, k8sosquery.namespace, kubequery.deployment, kubequery.namespace)
+         generator: ERROR: kubequery: 'namespace' changes NOTHING in any profile (7 profiles tried) – the spec says it must render. Typo in the spec, the key only works together with another setting (write that test by hand), or the PR does not use it in a t
+  PR 18 feature     charts +  keys +  other keys +  feature -  lines 0/3  generator failed (4 tests)
+         feature: expected new, found ambiguous (candidates k8sosquery.daemonset, k8sosquery.namespace, new)
+         generator: ERROR: k8sosquery: 'ingress.enabled' changes NOTHING in any profile (8 profiles tried) – the spec says it must render. Typo in the spec, the key only works together with another setting (write that test by hand), or the PR does not use it
+  PR 19 refactor    charts +  keys -  other keys +  feature -  lines 0/3  generator failed (0 tests)
+         keys extra:   kubequery:uptycsCloud
+         feature: expected k8sosquery.osquery-flags, found ambiguous (candidates kubequery.flags, kubequery.admission-controllers, new)
+         generator: FAILED: spec ci/specs/pr-19.yaml is rejected – fix every line marked '-' above (format: ci/specs/README.md).
+  PR 20 feature     charts +  keys +  other keys +  feature -  lines 0/3  generator ok (0 tests)
+         feature: expected new, found kubequery.rbac (candidates kubequery.rbac)
+  PR 21 feature     charts +  keys +  other keys +  feature +  lines 0/5  generator failed (4 tests)
+         generator: ERROR: kubequery: 'uptycsProtectDisabled' changes NOTHING in any profile (7 profiles tried) – the spec says it must render. Typo in the spec, the key only works together with another setting (write that test by hand), or the PR does not u
+  PR 23 feature     charts +  keys +  other keys +  feature +  lines 0/4  generator ok (0 tests)
+  PR 24 bugfix      charts +  keys +  other keys +  feature +  lines 0/3  generator ok (0 tests)
+  PR 25 bugfix      charts +  keys +  other keys +  feature -  lines 0/4  generator ok (0 tests)
+         feature: expected kubequery.compliance-rules, found ambiguous
+  PR 26 feature     charts +  keys +  other keys +  feature +  lines 0/3  generator ok (0 tests)
+  PR 27 refactor    charts +  keys +  other keys +  feature +  lines 0/2  generator ok (0 tests)
+  PR 28 feature     charts +  keys +  other keys +  feature -  lines 0/3  generator ok (2 tests)
+         feature: expected new, found kubequery.compliance-rules (candidates kubequery.compliance-rules)
+  PR 29 feature     charts +  keys +  other keys +  feature -  lines 0/4  generator ok (2 tests)
+         feature: expected new, found ambiguous (candidates k8sosquery.image, k8sosquery.volumes)
+  PR 30 feature     charts +  keys +  other keys +  feature +  lines 0/4  generator ok (4 tests)
+  PR 31 feature     charts +  keys +  other keys +  feature -  lines 0/3  generator ok (4 tests)
+         feature: expected new, found ambiguous (candidates kubequery.flags, new)
+  PR 32 bugfix      charts +  keys +  other keys +  feature -  lines 0/5  generator ok (2 tests)
+         feature: expected k8sosquery.nginx-cert-path, found k8sosquery.image (candidates k8sosquery.image, k8sosquery.nginx-cert-path)
+  PR 33 feature     charts +  keys +  other keys +  feature +  lines 0/3  generator ok (2 tests)
+  PR 34 feature     charts +  keys +  other keys +  feature +  lines 0/3  generator ok (0 tests)
+  PR 35 feature     charts +  keys +  other keys +  feature -  lines 0/3  generator ok (0 tests)
+         feature: expected new, found ambiguous (candidates kubequery.irsa, new)
+  PR 36 feature     charts +  keys +  other keys +  feature +  lines 0/3  generator ok (0 tests)
+  PR 37 feature     charts +  keys +  other keys +  feature -  lines 0/4  generator ok (2 tests)
+         feature: expected new, found ambiguous (candidates kubequery.image, new)
+  PR 38 feature     charts +  keys +  other keys +  feature -  lines 0/3  generator ok (0 tests)
+         feature: expected new, found ambiguous (candidates kubequery.cloud-provider, kubequery.irsa)
+  PR 39 bugfix      charts +  keys +  other keys +  feature +  lines 0/4  generator ok (2 tests)
+  PR 40 feature     charts +  keys +  other keys +  feature +  lines 0/3  generator ok (0 tests)
+  PR 41 bugfix      charts +  keys +  other keys +  feature +  lines 0/4  generator ok (0 tests)
+  PR 42 feature     charts +  keys +  other keys +  feature +  lines 0/3  generator ok (0 tests)
+  PR 43 feature     charts +  keys +  other keys +  feature -  lines 0/3  generator ok (0 tests)
+         feature: expected k8sosquery.secrets, found ambiguous (candidates k8sosquery.secrets, k8sosquery.image-pull-secret, k8sosquery.namespace, kubequery.flags, kubequery.secrets, kubequery.image-pull-secret, kubequery.compliance-rules, kubequery.openshift, kubequery.namespace)
+  PR 44 feature     charts +  keys +  other keys +  feature -  lines 0/3  generator ok (4 tests)
+         feature: expected kubequery.secrets, found ambiguous (candidates k8sosquery.secrets, kubequery.secrets)
+  PR 45 feature     charts +  keys +  other keys +  feature -  lines 0/4  generator ok (4 tests)
+         feature: expected new, found ambiguous (candidates kubequery.scheduling, new)
+  PR 46 feature     charts +  keys +  other keys +  feature +  lines 0/3  generator ok (2 tests)
+  PR 48 feature     charts +  keys +  other keys +  feature +  lines 0/4  generator failed (30 tests)
+         generator: ERROR: kubequery: some generated tests FAIL because the chart renders a duplicate YAML key for that profile (CHART bug, not a generator bug – see known_bugs_test.yaml). Remove those tests from the draft; the known-bug test covers the case
+  PR 49 feature     charts +  keys +  other keys +  feature +  lines 0/4  generator ok (2 tests)
+  PR 50 feature     charts +  keys +  other keys +  feature +  lines 0/4  generator ok (2 tests)
+  PR 52 feature     charts +  keys +  other keys +  feature +  lines 0/4  generator ok (2 tests)
+  PR 54 bugfix      charts +  keys +  other keys +  feature +  lines 0/5  generator ok (6 tests)
+  PR 55 bugfix      charts +  keys +  other keys +  feature -  lines 0/5  generator ok (0 tests)
+         feature: expected new, found ambiguous (candidates k8sosquery.daemonset, k8sosquery.volumes, kubequery.deployment, kubequery.audit-logs, kubequery.notes)
+  PR 58 feature     charts +  keys -  other keys +  feature -  lines 0/7  generator failed (0 tests)
+         keys extra:   k8sosquery:daemonset.affinity, k8sosquery:daemonset.containers.resources
+         feature: expected new, found ambiguous (candidates k8sosquery.resources, k8sosquery.affinity, new)
+         generator: ERROR: k8sosquery profile nodegroups-no-default does not render on these charts: Error: template: k8sosquery/templates/daemonset-nodegroups.yaml:9:11: executing "k8sosquery/templates/daemonset-nodegroups.yaml" at <len $group.nodeSelector>: 
+  PR 59 feature     charts +  keys -  other keys +  feature +  lines 0/4  generator failed (0 tests)
+         keys extra:   k8sosquery:configmap.data.local_proxy, k8sosquery:configmap.data.tags, k8sosquery:configmap.name
+         generator: ERROR: k8sosquery profile nodegroups-no-default does not render on these charts: Error: template: k8sosquery/templates/daemonset-nodegroups.yaml:9:11: executing "k8sosquery/templates/daemonset-nodegroups.yaml" at <len $group.nodeSelector>: 
+  PR 60 bugfix      charts +  keys +  other keys +  feature +  lines 0/5  generator failed (0 tests)
+         generator: ERROR: k8sosquery profile nodegroups-no-default does not render on these charts: Error: template: k8sosquery/templates/daemonset-nodegroups.yaml:9:11: executing "k8sosquery/templates/daemonset-nodegroups.yaml" at <len $group.nodeSelector>: 
+  PR 61 feature     charts +  keys +  other keys +  feature +  lines 0/4  generator failed (0 tests)
+         generator: ERROR: k8sosquery profile nodegroups-no-default does not render on these charts: Error: template: k8sosquery/templates/daemonset-nodegroups.yaml:9:11: executing "k8sosquery/templates/daemonset-nodegroups.yaml" at <len $group.nodeSelector>: 
+  PR 62 feature     charts +  keys +  other keys +  feature +  lines 0/8  generator ok (18 tests)
+  PR 64 feature     charts +  keys -  other keys +  feature -  lines 0/9  generator ok (18 tests)
+         keys extra:   k8sosquery:daemonset.containers.volumeMounts
+         feature: expected new, found ambiguous (candidates k8sosquery.image, k8sosquery.nginx-cert-path, k8sosquery.volumes, k8sosquery.gke-autopilot, new)

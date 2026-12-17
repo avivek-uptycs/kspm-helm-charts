@@ -1,0 +1,21 @@
+# Backfill (D5) for merged PR #8 "Change namespace to string" (external contributor)
+# Intent from: commit message + diff: values key namespace.name became the plain string namespace,
+# every template uses it. Output with the default namespace must not change.
+# Generator: k8sosquery tests from the OpenShift profile (the only profile installing into 'default');
+# kubequery 'namespace' changes nothing in any profile (all use -n kubequery) -> covered by the hand-written
+# [namespace] tests in kubequery openshift_namespace_metadata_test.yaml.
+pr: 8
+jira: none                       # external contributor PR, no Jira ticket
+type: refactor
+title: "values key namespace is a plain string (was namespace.name); resources land in that namespace"
+charts: [k8sosquery, kubequery]
+feature: k8sosquery.namespace
+values_keys:
+  k8sosquery: [namespace]
+  kubequery: [namespace]
+expected_behavior:
+  positive:
+    - "install into 'default' with namespace=acme-sec -> Namespace acme-sec and all namespaced resources in acme-sec"
+    - "install into 'default' with chart default namespace -> osquery in uptycs, kubequery in kubequery"
+  negative:
+    - "helm install -n security -> resources in security, no Namespace object created"

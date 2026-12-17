@@ -1,0 +1,20 @@
+# Backfill (D5) for merged PR #48 "Configuration of common annotations and labels enabled"
+# Intent from: merge message + values.yaml comments "Labels to add to all created Kubernetes resources." /
+# "Annotations to add to all created Kubernetes resources." (values.yaml and gke-values.yaml).
+pr: 48
+jira: none                       # no Jira key in the merge
+type: feature
+title: "Customer can put company labels and annotations on every resource both charts create"
+charts: [k8sosquery, kubequery]
+feature: k8sosquery.common-metadata
+values_keys:
+  k8sosquery: [commonLabels, commonAnnotations]
+  kubequery: [commonLabels, commonAnnotations]
+expected_behavior:
+  positive:
+    - "commonLabels cost-center=sec + commonAnnotations owner=secops -> every resource of both charts carries both"
+  negative:
+    - "commonLabels / commonAnnotations empty (chart default) -> no extra labels or annotations"
+  edge:
+    - "commonLabels set -> chart's own labels kept (Deployment app=kubequery, selectors unchanged)"
+    - "GKE Autopilot + commonAnnotations -> AllowlistSynchronizer keeps its helm hook annotations"

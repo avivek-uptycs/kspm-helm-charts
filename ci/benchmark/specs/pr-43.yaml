@@ -1,0 +1,22 @@
+# HISTORICAL ANSWER KEY (benchmark) – as of PR #43's own code. Changed from ci/specs/pr-43.yaml (the live spec
+# describes today's behaviour); the reason is in ci/benchmark/benchmark.yaml spec_changes.
+# Backfill (D5) for merged PR #43 "Added check for nginx secret to validate if it is already installed" (CON-6891)
+# Intent from: merge message: do not create nginx-secret when the customer already has one. PR #44 replaced the
+# cluster lookup with the createNginxSecret switch (GitOps: no cluster access at render time). The spec describes
+# TODAY's behaviour of the same intent; the old lookup is history, not a bug.
+pr: 43
+jira: CON-6891
+type: feature
+title: "Chart does not create nginx-secret when the cluster already has one (cluster lookup)"
+charts: [k8sosquery, kubequery]
+feature: k8sosquery.secrets
+values_keys:
+  k8sosquery: []
+  kubequery: []
+expected_behavior:
+  positive:
+    - "Secret nginx-secret already in the release namespace (cluster lookup finds it) -> neither chart renders a Secret nginx-secret"
+  negative:
+    - "no nginx-secret in the cluster (or no cluster, helm template) -> both charts render Secret nginx-secret with ca.crt from secrets.nginx_secret"
+  edge:
+    - "nginx-secret exists only in another namespace -> the chart still creates its own nginx-secret"

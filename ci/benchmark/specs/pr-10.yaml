@@ -1,0 +1,20 @@
+# Backfill (D5) for merged PR #10 "added image_security_policy field in admissionControllerParameters"
+# Intent from: commit message + values.yaml comments "In order to use runtime image security policy please
+# ensure that image admission controller is enabled" and "If image admission controller is enabled & no image
+# security policy is specified we will use uptycs_default_image_security_policy".
+pr: 10
+jira: none                       # no Jira key in the commit
+type: feature
+title: "Customer can name the Uptycs image security policy the image admission controller enforces"
+charts: [kubequery]
+feature: kubequery.admission-controllers
+values_keys:
+  kubequery: [admissionControllerParameters.image_security_policy]
+expected_behavior:
+  positive:
+    - "Protect on, image admission controller on, policy acme_policy -> kubequery flag image_security_policy=acme_policy"
+    - "same setup -> NOTES after install show Image Security Policy acme_policy"
+  negative:
+    - "image admission on, policy left at the placeholder or empty -> NOTES show uptycs_default_image_security_policy"
+  edge:
+    - "image admission controller off (chart default) -> NOTES show No Policy Configured"

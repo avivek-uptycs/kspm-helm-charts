@@ -12,7 +12,10 @@
 #   PR 1: adds values key count (template forgets quote = BUG 1), merged with a merge commit
 #   PR 2: template reads .Values.mode without a default (BUG 2, no values.yaml key) + chart "other" gets only
 #         a new Chart.yaml version and icon (metadata only), squash-merged
-#   PR 3: changes the default of greeting
+#   PR 3: changes the default of greeting + adds autopilot to gke-values.yaml only (a profile key)
+# Answer key: historical specs in specs/, identical to the live specs in live/ (spec_changes empty); catalog:
+#   demo.count (PR 1), demo.mode (PR 2), demo.greet (PRs 1, 3) -> expected feature: PR 1 new, PR 2 new,
+#   PR 3 demo.greet. PR 2's mode is an undeclared key, PR 3's autopilot a profile key.
 #
 # Run (from the repo root, inside the CI tool image):
 #   docker run --rm -u $(id -u):$(id -g) -v $PWD:/workspace -w /workspace bparekhuptycs/kspm:helm-ci-tools-1.1 \
@@ -40,6 +43,7 @@ build_fixture() {
   mkdir -p charts/demo/templates charts/other/templates
   printf 'apiVersion: v2\nname: demo\nversion: 0.1.0\n' > charts/demo/Chart.yaml
   printf 'greeting: hello\nlabels: {}\n' > charts/demo/values.yaml
+  printf 'greeting: hello\n' > charts/demo/gke-values.yaml
   printf 'apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: demo\ndata:\n  greeting: {{ .Values.greeting | quote }}\n' > charts/demo/templates/cm.yaml
   printf 'apiVersion: v2\nname: other\nversion: 1.0.0\n' > charts/other/Chart.yaml
   printf 'x: 1\n' > charts/other/values.yaml
@@ -61,7 +65,7 @@ build_fixture() {
   git checkout -q main; git checkout -q pr2 -- charts; git commit -qm "pr2 (squashed)"
   # PR 3: greeting default
   B3=$(git rev-parse HEAD); git checkout -qb pr3; echo 3 > charts/demo/PR.md
-  sed -i 's/greeting: hello/greeting: hi/' charts/demo/values.yaml
+  sed -i 's/greeting: hello/greeting: hi/' charts/demo/values.yaml; printf 'autopilot: true\n' >> charts/demo/gke-values.yaml
   git commit -qam pr3; P3=$(git rev-parse HEAD)
   git checkout -q main; git merge -q --no-ff -m "merge pr3" pr3; MAINC=$(git rev-parse HEAD)
   git clone -q --bare "$w" "$F/upstream.git"
@@ -90,6 +94,9 @@ tests:
 EOF
   cat > "$F/key.yaml" <<EOF
 repo: file://$F/upstream.git
+specs: $F/specs
+live_specs: $F/live
+catalog: $F/catalog.yaml
 main: $MAINC
 prs:
   - {pr: 1, before: $B0, after: $P1, merged: merge-commit, metadata_only: []}
@@ -112,13 +119,23 @@ not_testable:
   - {id: 9, reason: "needs a real cluster"}
 EOF
   spec 1 feature demo.count count    2 1 1
-  spec 2 bugfix  demo.mode  mode     1 1 0
+  spec 2 bugfix  demo.mode  ""       1 1 0
   spec 3 feature demo.greet greeting 1 0 1
+  sed -i 's/^expected_behavior:$/undeclared_keys:\n  demo: [mode]\nexpected_behavior:/' "$F/specs/pr-2.yaml"
+  sed -i 's/^expected_behavior:$/profile_keys:\n  demo: [autopilot]\nexpected_behavior:/' "$F/specs/pr-3.yaml"
+  mkdir -p "$F/live"; cp "$F"/specs/pr-*.yaml "$F/live/"
+  cat > "$F/catalog.yaml" <<'EOF'
+features:
+  - {id: demo.count, chart: demo, title: "count is shown", values: [count], prs: [1]}
+  - {id: demo.greet, chart: demo, title: "greeting is shown", values: [greeting], prs: [1, 3]}
+  - {id: demo.mode, chart: demo, title: "mode is shown", values: [], prs: [2]}
+EOF
   # fake analyzer: answer per PR from fake/analysis-<N>.json (PR number from charts/demo/PR.md, *.md is ignored
   # by every rule); fake/analysis-<N>.crash -> exit 1
   cat > "$F/fake/analyzer.sh" <<'EOF'
 #!/usr/bin/env bash
 n=$(cat "$2/charts/demo/PR.md"); d=$(dirname "$0")
+cp "$ANALYZER_CATALOG" "$d/seen-catalog-$n.json"; cp "$ANALYZER_PR_TEXT" "$d/seen-text-$n.txt"   # what it was given
 [ -f "$d/analysis-$n.crash" ] && { echo "boom" >&2; exit 1; }
 cat "$d/analysis-$n.json"
 EOF
@@ -126,7 +143,7 @@ EOF
   # fake/gen-<N>.sleep = seconds to sleep first (timeout test)
   cat > "$F/fake/generator.sh" <<'EOF'
 #!/usr/bin/env bash
-d=$(dirname "$0"); n=$(yq .pr "$1")
+d=$(dirname "$0"); n=$(yq .pr "$1"); cp "$1" "$d/seen-spec-$n.yaml"
 [ -f "$d/gen-$n.sleep" ] && sleep "$(cat "$d/gen-$n.sleep")"
 mkdir -p "$OUT_DIR"
 for f in "$d"/gen-"$n"-*.yaml; do [ -f "$f" ] || continue; c=${f##*/gen-$n-}; cp "$f" "$OUT_DIR/${c%.yaml}_test.yaml"; done
@@ -135,9 +152,9 @@ echo "DONE"
 EOF
   chmod +x "$F/fake/analyzer.sh" "$F/fake/generator.sh"
   # default: the analyzer is right everywhere
-  echo '{"charts":["demo"],"values_keys":{"demo":["count"]},"feature":"demo.count"}' > "$F/fake/analysis-1.json"
-  echo '{"charts":["demo"],"values_keys":{"demo":["mode"]},"feature":"demo.mode"}' > "$F/fake/analysis-2.json"
-  echo '{"charts":["demo"],"values_keys":{"demo":["greeting"]},"feature":"demo.greet"}' > "$F/fake/analysis-3.json"
+  an1 '{"charts":["demo"],"values_keys":{"demo":["count"]},"feature":"new"}' 1
+  an1 '{"charts":["demo"],"values_keys":{},"undeclared_keys":{"demo":["mode"]},"feature":"new"}' 2
+  an1 '{"charts":["demo"],"values_keys":{"demo":["greeting"]},"profile_keys":{"demo":["autopilot"]},"feature":"demo.greet"}' 3
   # default generated tests: PR 1 -> one catching, one lock-in, one broken, one neutral (all tagged);
   # PR 2 -> one test that passes everywhere (misses bug 2); PR 3 -> none
   cat > "$F/fake/gen-1-demo.yaml" <<'EOF'
@@ -169,6 +186,12 @@ tests:
       - exists: {path: data.greeting}
 EOF
 }
+# an1 <analysis JSON> <N>: fake/analysis-<N>.json = that JSON + an explanation for every chart, key and the feature
+an1() {
+  jq -c '. + {explain: {charts: ([.charts[] | {key: ., value: "changed files"}] | from_entries),
+      keys: ([(.values_keys, .profile_keys // {}, .undeclared_keys // {}) | to_entries[] | .key as $c | .value[] | {key: "\($c):\(.)", value: "why"}] | from_entries),
+      feature: "why"}}' <<<"$1" > "$F/fake/analysis-$2.json"
+}
 # spec <N> <type> <feature> <values key> <#positive> <#negative> <#edge>  (lists in flow style: ["p1", "p2"])
 spec() {
   ylist() { local i out=""; for i in $(seq 1 "$2"); do out+="${out:+, }\"$1$i\""; done; echo "[$out]"; }
@@ -182,11 +205,12 @@ trap 'rm -rf "$FIX0"' EXIT
 
 # ---------------------------------------------------------------- helpers ---
 bench() {  # bench <args...>: runs the script against the fixture copy $F
-  OUT=$(cd "$REPO" && BENCH_FILE=$F/key.yaml SPEC_DIR=$F/specs BENCH_KB_DIR=$F/kb BENCH_REPO=$F/upstream.git \
+  OUT=$(cd "$REPO" && BENCH_FILE=$F/key.yaml BENCH_KB_DIR=$F/kb BENCH_REPO=$F/upstream.git \
         ANALYZER=$F/fake/analyzer.sh GENERATOR=$F/fake/generator.sh BENCH_OUT=$F/out BENCH_JOBS=2 "$SCRIPT" "$@" 2>&1); RC=$?
   J=$F/out/benchmark.json
 }
 jqv()          { jq -r "$1" "$J" 2>/dev/null; }
+sp()           { sed -i "$2" "$F/specs/pr-$1.yaml" "$F/live/pr-$1.yaml"; }   # edit a spec in both (no answer-key change)
 want_rc()      { [ "$RC" = "$1" ] || ERR+="  - exit code: expected $1, got $RC"$'\n'; }
 want_text()    { grep -qF -- "$1" <<<"$OUT" || ERR+="  - output should contain: $1"$'\n'; }
 want_no_text() { ! grep -qF -- "$1" <<<"$OUT" || ERR+="  - output must NOT contain: $1"$'\n'; }
@@ -197,7 +221,7 @@ t() {
   local name=$1 repro=$2 fn=$3
   [ -n "$FILTER" ] && [[ "$name" != *"$FILTER"* ]] && return
   ERR=""; OUT=""; RC=""; F=$(mktemp -d); cp -a "$FIX0/." "$F/"
-  sed -i "s|file://$FIX0/|file://$F/|" "$F/key.yaml"
+  sed -i "s|$FIX0/|$F/|g" "$F/key.yaml"
   "$fn"
   if [ -z "$ERR" ]; then PASS=$((PASS + 1)); echo "PASS  $name"
   else
@@ -289,15 +313,19 @@ t "[neg] no mode / unknown mode / extra argument / bad BENCH_MUTATIONS -> exit 2
 # ============================================================== SCORING ===
 
 # Situation: analyzer right everywhere, default generated tests. Expect: every measure exactly:
-#   1a 3/3, 1b 3/3, 2 3/3; 3 spec lines: PR1 has [spec positive 1] [positive 2] [edge 1] (edge 9 out of range,
+#   1a 3/3, 1b 3/3 (2 keys), 1c 3/3 (mode undeclared, autopilot profile), 2 3/3 (PR 1 and 2 new, PR 3 existing); 3 spec lines: PR1 has [spec positive 1] [positive 2] [edge 1] (edge 9 out of range,
 #   positive 1 twice = once) -> 3, PR2 [negative 1] -> 1, PR3 none: 4 of 8; 4 known bugs: bug 1 caught (one test
 #   fails with only bug 1, passes fixed), 1 lock-in, 1 broken; bug 2 missed: 1/2; 5 not run; 6 and 7 N/A.
 test_all_measures() {
   bench run
   want_rc 0
   want_jq '.measures["1a charts"] | "\(.value)/\(.of)"' "3/3"
-  want_jq '.measures["1b values keys (PRs exactly right)"] | "\(.value)/\(.of) \(.keys_found)/\(.keys_expected) extra \(.extra_keys)"' "3/3 3/3 extra 0"
-  want_jq '.measures["2 feature"] | "\(.value)/\(.of)"' "3/3"
+  want_jq '.measures["1b values keys (PRs exactly right)"] | "\(.value)/\(.of) \(.keys_found)/\(.keys_expected) extra \(.extra_keys)"' "3/3 2/2 extra 0"
+  want_jq '.measures["1c profile + undeclared keys (PRs exactly right)"] | "\(.value)/\(.of) \(.keys_found)/\(.keys_expected) extra \(.extra_keys) \(.prs_with_such_keys_in_spec)"' "3/3 2/2 extra 0 [2,3]"
+  want_jq '.measures["2 feature"] | "\(.value)/\(.of) new \(.new_right)/\(.new_expected | length) unexplained \(.unexplained_items)"' "3/3 new 2/2 unexplained 0"
+  want_text "1c profile/undeclared keys right   3/3 (100%)"
+  want_text "new feature (created by the PR): 2/2 right   existing feature: 1/1 right   ambiguous: 0"
+  want_text "(0 differ from the live specs, each with its reason in spec_changes)"
   want_jq '.measures["3 spec lines with a test"] | "\(.value)/\(.of)"' "4/8"
   want_jq '.measures["3 spec lines with a test"].by_kind | "\(.positive.covered)/\(.positive.total) \(.negative.covered)/\(.negative.total) \(.edge.covered)/\(.edge.total)"' "2/4 1/2 1/2"
   want_jq '.measures["4 known bugs caught"] | "\(.value)/\(.of) lock-in \(.lock_in_tests) broken \(.broken_tests)"' "1/2 lock-in 1 broken 1"
@@ -317,12 +345,12 @@ test_all_measures() {
   want_text "N/A (no unit test): bug 9"
   want_text "there is no overall score"; want_no_text "overall score:"
 }
-t "[score] analyzer right, default tests -> every measure exact (3/3 3/3 3/3, lines 4/8, bugs 1/2, 5-7 N/A)" "benchmark.sh run on the fixture" test_all_measures
+t "[score] analyzer right, default tests -> every measure exact (3/3 3/3 3/3 3/3, lines 4/8, bugs 1/2, 5-7 N/A)" "benchmark.sh run on the fixture" test_all_measures
 
 # Situation: the analyzer names an extra chart for PR 3. Expect: 1a 2/3, PR 3 listed as wrong; other measures
 # unchanged (each measure on its own).
 test_wrong_chart() {
-  echo '{"charts":["demo","other"],"values_keys":{"demo":["greeting"]},"feature":"demo.greet"}' > "$F/fake/analysis-3.json"
+  an1 '{"charts":["demo","other"],"values_keys":{"demo":["greeting"]},"profile_keys":{"demo":["autopilot"]},"feature":"demo.greet"}' 3
   bench run
   want_jq '.measures["1a charts"] | "\(.value)/\(.of) \(.wrong)"' "2/3 [3]"
   want_jq '.measures["2 feature"].value' "3"
@@ -331,27 +359,27 @@ test_wrong_chart() {
 t "[score][charts] extra chart on PR 3 -> charts 2/3, PR 3 wrong, feature still 3/3" "analysis-3.json with charts demo,other" test_wrong_chart
 
 # Situation: PR 1 analyzer misses count and adds 'colour'; PR 3 reports greeting.text (a deeper key of the spec
-# key greeting – counts as found). Expect: keys found 2/3, extra 1, PRs exactly right 2/3 (PR 1 wrong).
+# key greeting – counts as found). Expect: keys found 1/2, extra 1, PRs exactly right 2/3 (PR 1 wrong).
 test_keys() {
-  echo '{"charts":["demo"],"values_keys":{"demo":["colour"]},"feature":"demo.count"}' > "$F/fake/analysis-1.json"
-  echo '{"charts":["demo"],"values_keys":{"demo":["greeting.text"]},"feature":"demo.greet"}' > "$F/fake/analysis-3.json"
+  an1 '{"charts":["demo"],"values_keys":{"demo":["colour"]},"feature":"new"}' 1
+  an1 '{"charts":["demo"],"values_keys":{"demo":["greeting.text"]},"profile_keys":{"demo":["autopilot"]},"feature":"demo.greet"}' 3
   bench run
-  want_jq '.measures["1b values keys (PRs exactly right)"] | "\(.value)/\(.of) \(.keys_found)/\(.keys_expected) extra \(.extra_keys)"' "2/3 2/3 extra 1"
+  want_jq '.measures["1b values keys (PRs exactly right)"] | "\(.value)/\(.of) \(.keys_found)/\(.keys_expected) extra \(.extra_keys)"' "2/3 1/2 extra 1"
   want_jq '.prs[0].keys.missing[0]' "demo:count"; want_jq '.prs[0].keys.extra[0]' "demo:colour"
   want_jq '.prs[2].keys.ok' "true"
   want_text "keys missing: demo:count"; want_text "keys extra:   demo:colour"
 }
-t "[score][keys] missed key + extra key + deeper key -> found 2/3, extra 1, 2/3 PRs right" "analysis files with colour / greeting.text" test_keys
+t "[score][keys] missed key + extra key + deeper key -> found 1/2, extra 1, 2/3 PRs right" "analysis files with colour / greeting.text" test_keys
 
 # Situation: spec of PR 3 lists no key, analyzer reports greeting. Expect: PR 3 keys wrong (extra), listed under
-# PRs whose spec lists no key; keys_expected 2.
+# PRs whose spec lists no key (with PR 2); keys_expected 1.
 test_no_keys_in_spec() {
-  sed -i '/^  demo: \[greeting\]$/d; s/^values_keys:$/values_keys: {}/' "$F/specs/pr-3.yaml"
+  sp 3 '/^  demo: \[greeting\]$/d; s/^values_keys:$/values_keys: {}/'
   bench run
-  want_jq '.measures["1b values keys (PRs exactly right)"] | "\(.value)/\(.of) \(.keys_expected) \(.prs_without_keys_in_spec)"' "2/3 2 [3]"
+  want_jq '.measures["1b values keys (PRs exactly right)"] | "\(.value)/\(.of) \(.keys_expected) \(.prs_without_keys_in_spec)"' "2/3 1 [2,3]"
   want_jq '.prs[2].keys.extra[0]' "demo:greeting"
 }
-t "[score][keys][edge] spec lists no key, analyzer reports one -> PR wrong, denominator 2 keys" "values_keys: {} in pr-3.yaml" test_no_keys_in_spec
+t "[score][keys][edge] spec lists no key, analyzer reports one -> PR wrong, denominator 1 key" "values_keys: {} in pr-3.yaml" test_no_keys_in_spec
 
 # Situation: the analyzer crashes on PR 2. Expect: PR 2 wrong in 1a, 1b, 2 with the error recorded; PRs 1 and 3
 # still right; no crash of the benchmark.
@@ -365,7 +393,7 @@ test_analyzer_crash() {
 t "[score][neg] analyzer crashes on one PR -> that PR wrong everywhere, error recorded, others scored" "analysis-2.crash" test_analyzer_crash
 test_analyzer_garbage() {
   # only charts is wrong (a string): values_keys and feature are fine, so the charts check alone must reject it
-  echo '{"charts":"demo","values_keys":{"demo":["mode"]},"feature":"demo.mode"}' > "$F/fake/analysis-2.json"; bench run
+  echo '{"charts":"demo","values_keys":{},"undeclared_keys":{"demo":["mode"]},"feature":"new"}' > "$F/fake/analysis-2.json"; bench run
   want_rc 0; want_jq '.prs[1].analyzer_error | startswith("analyzer gave no valid result")' "true"
 }
 t "[score][neg] analyzer prints JSON of the wrong shape (charts a string) -> treated as no result" "analysis-2.json with \"charts\":\"demo\"" test_analyzer_garbage
@@ -437,7 +465,7 @@ test_mutations_parse() {
 echo "demo mutations: 4/5 killed (80.0%) – 5 mutants, 3 by a unit test, 1 by the snapshot check only (1 YAML, 0 formatting), 1 survived, 0 exceptions, 0 stale, 0 invalid (not scored), 0 timeout"
 EOF
   chmod +x "$C/ci/scripts/check-coverage.sh"; cp "$SCRIPT" "$C/ci/scripts/benchmark.sh"
-  OUT=$(cd "$C" && BENCH_MUTATIONS=1 BENCH_FILE=$F/key.yaml SPEC_DIR=$F/specs BENCH_KB_DIR=$F/kb BENCH_REPO=$F/upstream.git \
+  OUT=$(cd "$C" && BENCH_MUTATIONS=1 BENCH_FILE=$F/key.yaml BENCH_KB_DIR=$F/kb BENCH_REPO=$F/upstream.git \
         ANALYZER=$F/fake/analyzer.sh GENERATOR=$F/fake/generator.sh BENCH_OUT=$F/out ci/scripts/benchmark.sh run 2>&1); RC=$?
   J=$F/out/benchmark.json; rm -rf "$C"
   want_rc 0
@@ -446,54 +474,131 @@ EOF
 }
 t "[score][mutations] summary lines parsed; snapshot-only kills not credited to generated tests" "stand-in check-coverage.sh" test_mutations_parse
 
-# Situation: spec keys missing from the PR's own values files – PR 2's template reads mode without declaring it
-# (default fixture), and in the second run PR 3's spec also lists colour, which PR 3's code does not have (a spec
-# written for later code). Expect: ANSWER-KEY NOTE lists exactly those PRs and keys – never greeting or count.
-test_spec_keys_not_in_pr_values() {
-  bench run
-  want_jq '.answer_key_notes.spec_keys_not_in_pr_values | map("\(.pr):\(.keys | join(","))") | join(" ")' "2:demo:mode"
-  want_text "ANSWER-KEY NOTE: 1 spec(s) name values keys missing from the values files of that PR"
-  sed -i 's/^  demo: \[greeting\]$/  demo: [greeting, colour]/' "$F/specs/pr-3.yaml"
-  bench run
-  want_jq '.answer_key_notes.spec_keys_not_in_pr_values | map("\(.pr):\(.keys | join(","))") | join(" ")' "2:demo:mode 3:demo:colour"
-  want_text "PR 2 (demo:mode); PR 3 (demo:colour)"
+# ------------------------------------------------- historical answer key ---
+# Situation: the historical spec of PR 3 differs from the live spec (an answer-key change) without / with a
+# spec_changes entry; then an entry for a spec that is identical; then an entry without a real reason.
+# Expect: unlisted change -> exit 2 (every answer-key change needs its reason); listed -> scored, the report says
+# 1 differs; stale entry -> exit 2; reason missing -> exit 2. Requirement: spec corrections stay traceable.
+test_spec_change_traceable() {
+  sed -i 's/^  positive: \[/  positive: ["p9", /' "$F/specs/pr-3.yaml"
+  bench run; want_rc 2; want_text "differs from the live spec $F/live/pr-3.yaml but spec_changes does not list PR 3"; want_no_result
+  sed -i 's/^prs:$/spec_changes:\n  - {pr: 3, why: "fixture: one more positive line"}\nprs:/' "$F/key.yaml"
+  bench run; want_rc 0; want_text "(1 differ from the live specs, each with its reason in spec_changes)"; want_jq '.inputs.spec_changes | join(",")' "3"
+  cp "$F/live/pr-3.yaml" "$F/specs/pr-3.yaml"
+  bench run; want_rc 2; want_text "spec_changes lists PR 3, but $F/specs/pr-3.yaml is identical to the live spec (stale entry)"
+  sed -i 's/why: "fixture: one more positive line"/why: ""/' "$F/key.yaml"
+  bench run; want_rc 2; want_text "spec_changes: entry 3 needs pr (number) and why"
 }
-t "[key][note] spec keys missing from the PR's own values files (undeclared / later code) -> ANSWER-KEY NOTE lists exactly those" \
-  "default fixture, then values_keys demo: [greeting, colour] in pr-3.yaml" test_spec_keys_not_in_pr_values
-# Situation: spec of PR 3 lists greeting.sub – a key UNDER greeting, which is a plain value (the path greeting
-# exists, greeting.sub does not); spec of PR 1 lists count[].x (list-item form of the spec format).
-# PR 3 also lists labels.team under labels: {} (an empty map holds keys a customer adds).
-# Expect: the note lists PR 3 greeting.sub only (an existing parent alone does not make a key exist, an empty map
-# does); count[].x is read
-# as the list key count – present, not listed, and matched by an analyzer that reports count.
-test_note_parent_and_list() {
-  sed -i 's/^  demo: \[greeting\]$/  demo: [greeting.sub, labels.team]/' "$F/specs/pr-3.yaml"
-  sed -i 's/^  demo: \[count\]$/  demo: ["count[].x"]/' "$F/specs/pr-1.yaml"
-  bench run
-  want_jq '.answer_key_notes.spec_keys_not_in_pr_values | map("\(.pr):\(.keys | join(","))") | join(" ")' "2:demo:mode 3:demo:greeting.sub"
-  want_jq '.prs[0].keys | "\(.expected | join(",")) \(.ok)"' "demo:count true"
-}
-t "[key][note][score][keys][list] key under a plain value -> listed, under an empty map -> present; count[].x read as count" \
-  "values_keys greeting.sub / count[].x" test_note_parent_and_list
+t "[key][trace] historical spec differs from live: unlisted -> exit 2, listed -> scored, stale / no reason -> exit 2" \
+  "edit specs/pr-3.yaml only, then add spec_changes" test_spec_change_traceable
 
-test_no_note_when_aligned() {
-  sed -i 's/^greeting: hello$/greeting: hello/' "$F/specs/pr-2.yaml"; sed -i 's/^  demo: \[mode\]$/  demo: []/' "$F/specs/pr-2.yaml"
-  bench run; want_jq '.answer_key_notes.spec_keys_not_in_pr_values | length' "0"; want_no_text "ANSWER-KEY NOTE"
+# Situation: a spec key in the wrong list for the PR's own code: colour in values_keys (declared nowhere), greeting
+# in undeclared_keys (it is in values.yaml), count in profile_keys (not in gke-values.yaml).
+# Expect: exit 2 naming each, nothing scored (requirement 1: the key must describe the PR's own code).
+test_key_lists_vs_code() {
+  sp 3 's/^  demo: \[greeting\]$/  demo: [greeting, colour]/'
+  bench run; want_rc 2; want_text "PR 3: values_keys demo:colour: not declared in values.yaml before or after the PR"; want_no_result
+  sp 3 's/^  demo: \[greeting, colour\]$/  demo: []/; s/^  demo: \[autopilot\]$/  demo: [autopilot, count]/'
+  sp 2 's/^  demo: \[mode\]$/  demo: [mode, greeting]/'
+  bench run; want_rc 2
+  want_text "PR 2: undeclared_keys demo:greeting: it IS declared in a values file"
+  want_text "PR 3: profile_keys demo:count: not in a profile values file"
+  want_no_text "demo:autopilot: not"; want_no_text "demo:mode: it IS"
 }
-t "[key][note] every spec key in its PR's values files -> no ANSWER-KEY NOTE" "pr-2.yaml without the undeclared key" test_no_note_when_aligned
+t "[key][class][neg] spec key in the wrong list for the PR code (values / undeclared / profile) -> exit 2, each named" \
+  "values_keys colour, undeclared greeting, profile count" test_key_lists_vs_code
+# Situation: spec of PR 3 lists greeting.sub – a key UNDER greeting, which is a plain value (the path greeting
+# exists, greeting.sub does not) – and labels.team under labels: {} (an empty map holds keys a customer adds);
+# spec of PR 1 lists count[].x (list-item form of the spec format).
+# Expect: exit 2 for greeting.sub only (an existing parent alone does not make a key exist, an empty map does);
+# then without it the run scores and count[].x is read as the list key count (matched by an analyzer reporting count).
+test_key_parent_and_list() {
+  sp 3 's/^  demo: \[greeting\]$/  demo: [greeting.sub, labels.team]/'
+  sp 1 's/^  demo: \[count\]$/  demo: ["count[].x"]/'
+  bench run; want_rc 2; want_text "values_keys demo:greeting.sub: not declared"; want_no_text "labels.team: not"; want_no_text "count: not"
+  sp 3 's/^  demo: \[greeting.sub, labels.team\]$/  demo: [greeting, labels.team]/'
+  bench run; want_rc 0; want_jq '.prs[0].keys | "\(.expected | join(",")) \(.ok)"' "demo:count true"
+}
+t "[key][class][list] key under a plain value -> refused, under an empty map -> fine; count[].x read as count" \
+  "values_keys greeting.sub / labels.team / count[].x" test_key_parent_and_list
+
+# Situation: spec feature not in the catalog; spec of PR 1 names demo.mode, which PR 2 created (later).
+# Expect: exit 2 each – the expected feature must exist at that PR or be created by it.
+test_feature_in_catalog() {
+  sp 3 's/^feature: demo.greet$/feature: demo.nothere/'
+  bench run; want_rc 2; want_text "the spec feature demo.nothere is not in the catalog"; want_no_result
+  sp 3 's/^feature: demo.nothere$/feature: demo.greet/'; sp 1 's/^feature: demo.count$/feature: demo.mode/'
+  bench run; want_rc 2; want_text "the spec feature demo.mode was created by PR 2, after PR 1"
+}
+t "[key][feature][neg] spec feature missing from the catalog / created by a later PR -> exit 2" "feature: demo.nothere / demo.mode in pr-1" test_feature_in_catalog
+
+# Situation: what the analyzer is given. Expect: at PR 1 no feature (all created at PR 1 or later); at PR 2 only
+# demo.count and demo.greet (created by PR 1), not demo.mode (created by PR 2 itself); at PR 3 all three; never a
+# prs: list; the PR text holds the PR's own commit message. Requirement 3: no future information.
+test_no_future_information() {
+  bench run; want_rc 0
+  [ "$(jq -c 'map(.id)' "$F/fake/seen-catalog-1.json")" = '[]' ] || fail_if "PR 1 must see no feature, saw $(cat "$F/fake/seen-catalog-1.json")"
+  [ "$(jq -c 'map(.id)' "$F/fake/seen-catalog-2.json")" = '["demo.count","demo.greet"]' ] || fail_if "PR 2 must see demo.count, demo.greet only, saw $(jq -c 'map(.id)' "$F/fake/seen-catalog-2.json")"
+  [ "$(jq -c 'map(.id)' "$F/fake/seen-catalog-3.json")" = '["demo.count","demo.greet","demo.mode"]' ] || fail_if "PR 3 must see all three"
+  ! grep -q '"prs"' "$F"/fake/seen-catalog-*.json || fail_if "the analyzer must never see a prs: list"
+  grep -qx 'pr2' "$F/fake/seen-text-2.txt" || fail_if "PR 2 text must hold its commit message pr2, got: $(cat "$F/fake/seen-text-2.txt")"
+}
+t "[score][feature][leak] analyzer sees only features created before the PR, no prs: lists, the PR's own commit text" \
+  "fake analyzer copies ANALYZER_CATALOG / ANALYZER_PR_TEXT" test_no_future_information
+
+# Situation: PR 1 analyzer names the feature id demo.count although PR 1 created it (expected "new"); PR 3 says
+# "ambiguous" with candidates demo.greet and demo.count. Expect: both wrong (feature 1/3); ambiguous listed with
+# the right one among its candidates; report shows expected vs found.
+test_feature_new_and_ambiguous() {
+  an1 '{"charts":["demo"],"values_keys":{"demo":["count"]},"feature":"demo.count"}' 1
+  an1 '{"charts":["demo"],"values_keys":{"demo":["greeting"]},"profile_keys":{"demo":["autopilot"]},"feature":"ambiguous","feature_candidates":["demo.greet","demo.count"]}' 3
+  bench run
+  want_jq '.measures["2 feature"] | "\(.value)/\(.of) new \(.new_right)/\(.new_expected | length) existing \(.existing_right) amb \(.ambiguous)"' '1/3 new 1/2 existing 0 amb [{"pr":3,"right_among_candidates":true}]'
+  want_jq '.measures["2 feature"].value' "1"
+  want_text "feature: expected new, found demo.count"
+  want_text "feature: expected demo.greet, found ambiguous (candidates demo.greet, demo.count)"
+  want_text "ambiguous: 1 (right one among the candidates: 1)"
+}
+t "[score][feature] feature id for a feature the PR created -> wrong (expected new); ambiguous never right, reported" \
+  "analysis-1 demo.count, analysis-3 ambiguous" test_feature_new_and_ambiguous
+
+# Situation: today's rules style – PR 2's undeclared mode reported as a values key, PR 3's profile key autopilot
+# reported as an undeclared key. Expect: 1b PR 2 wrong (extra); 1c PR 2 and 3 wrong (missed; autopilot in the
+# wrong list = missed + extra) – 1c 1/3, keys found 0/2.
+test_other_keys() {
+  an1 '{"charts":["demo"],"values_keys":{"demo":["mode"]},"feature":"new"}' 2
+  an1 '{"charts":["demo"],"values_keys":{"demo":["greeting"]},"undeclared_keys":{"demo":["autopilot"]},"feature":"demo.greet"}' 3
+  bench run
+  want_jq '.measures["1b values keys (PRs exactly right)"] | "\(.value)/\(.of) extra \(.extra_keys)"' "2/3 extra 1"
+  want_jq '.measures["1c profile + undeclared keys (PRs exactly right)"] | "\(.value)/\(.of) \(.keys_found)/\(.keys_expected) extra \(.extra_keys)"' "1/3 0/2 extra 1"
+  want_text "other keys missing: profile:demo:autopilot"; want_text "other keys extra:   undeclared:demo:autopilot"
+}
+t "[score][1c] undeclared key reported as a values key, profile key in the wrong list -> 1b and 1c wrong" \
+  "analysis-2 mode in values_keys, analysis-3 autopilot undeclared" test_other_keys
+
+# Situation: PR 1's analysis has no explanations. Expect: 3 unexplained items (chart, key, feature) in PR 1,
+# shown in the JSON and report; the scores themselves are unchanged (separate from right/wrong).
+test_explanations() {
+  echo '{"charts":["demo"],"values_keys":{"demo":["count"]},"feature":"new"}' > "$F/fake/analysis-1.json"
+  bench run
+  want_jq '.prs[0].unexplained | join(",")' "chart demo,key demo:count,feature"
+  want_jq '.measures["2 feature"] | "\(.value) \(.unexplained_items) \(.prs_with_unexplained)"' "3 3 [1]"
+  want_text "explanations missing (charts, keys, feature): 3 item(s) in 1 PR(s)"
+}
+t "[score][explain] analysis without explanations -> each unexplained chart/key/feature counted" "analysis-1 without explain" test_explanations
 
 # ============================================================== COMPARE ===
 
 # Situation: baseline, then a better analyzer (feature right), then a worse one (charts wrong on PR 3).
 # Expect: better -> exit 0 'better'; worse -> exit 1, 'WORSE' and 'PR 3 charts: right -> wrong <- REGRESSION'.
 test_compare() {
-  echo '{"charts":["demo"],"values_keys":{"demo":["count"]},"feature":""}' > "$F/fake/analysis-1.json"
+  an1 '{"charts":["demo"],"values_keys":{"demo":["count"]},"feature":""}' 1
   bench run; cp "$J" "$F/a.json"
-  echo '{"charts":["demo"],"values_keys":{"demo":["count"]},"feature":"demo.count"}' > "$F/fake/analysis-1.json"
+  an1 '{"charts":["demo"],"values_keys":{"demo":["count"]},"feature":"new"}' 1
   bench run; cp "$J" "$F/b.json"
   bench compare "$F/a.json" "$F/b.json"; want_rc 0; want_text "better  2 feature: 2/3 -> 3/3"; want_text "PR 1 feature: wrong -> right"
   want_text "RESULT: no measure got worse."
-  echo '{"charts":["demo","other"],"values_keys":{"demo":["greeting"]},"feature":"demo.greet"}' > "$F/fake/analysis-3.json"
+  an1 '{"charts":["demo","other"],"values_keys":{"demo":["greeting"]},"profile_keys":{"demo":["autopilot"]},"feature":"demo.greet"}' 3
   bench run; cp "$J" "$F/c.json"
   bench compare "$F/b.json" "$F/c.json"; want_rc 1; want_text "WORSE   1a charts: 3/3 -> 2/3"
   want_text "PR 3 charts: right -> wrong   <- REGRESSION"; want_text "RESULT: 1 measure(s) got WORSE."
@@ -506,12 +611,16 @@ test_compare_not_comparable() {
   bench run; cp "$J" "$F/a.json"
   BENCH_PRS="1 2" bench run; cp "$J" "$F/p.json"
   bench compare "$F/a.json" "$F/p.json"; want_rc 3; want_text "one run is partial"; want_text "the PR set differs"
-  sed -i 's/^  positive: \[/  positive: ["p9", /' "$F/specs/pr-3.yaml"
+  sp 3 's/^  positive: \[/  positive: ["p9", /'
   bench run; cp "$J" "$F/k.json"
   bench compare "$F/a.json" "$F/k.json"; want_rc 3; want_text "the answer key changed"
+  want_text "Side by side, for information only"; want_text "  2 feature: 3/3 | 3/3"
+  jq '.schema = 1 | del(.measures["1c profile + undeclared keys (PRs exactly right)"])' "$F/k.json" > "$F/s1.json"
+  bench compare "$F/s1.json" "$F/k.json"; want_rc 3; want_text "the result format changed (schema 1 -> 2"
+  want_text "  1c profile + undeclared keys (PRs exactly right): - | 3/3"
   echo '{}' > "$F/x.json"; bench compare "$F/a.json" "$F/x.json"; want_rc 2
 }
-t "[compare][neg] partial / changed answer key -> exit 3 NOT COMPARABLE; not a result file -> exit 2" "compare a full run with BENCH_PRS / edited spec" test_compare_not_comparable
+t "[compare][neg] partial / changed answer key / older format -> exit 3 NOT COMPARABLE (side by side shown); not a result file -> exit 2" "compare a full run with BENCH_PRS / edited spec" test_compare_not_comparable
 
 # ============================================================ ANALYZER ===
 # baseline.sh – today's rules, so the baseline numbers mean what they say.
@@ -534,6 +643,19 @@ test_analyzer_rules() {
   rm -rf "$B" "$A"
 }
 t "[analyzer] baseline rules: tests/ *.md .helmignore ignored, version-only counts, added/changed/removed keys, list = one key" "ci/benchmark/analyzers/baseline.sh <before> <after>" test_analyzer_rules
+
+# Situation: spec 2 has undeclared_keys, spec 3 profile_keys (answer-key-only fields). Expect: the generator gets
+# the spec WITHOUT them (the live spec checker refuses unknown fields – v2 baseline lost 10 PRs that way) but with
+# everything else (values_keys, expected_behavior).
+test_gen_spec_format() {
+  bench run
+  for n in 2 3; do
+    [ -f "$F/fake/seen-spec-$n.yaml" ] || { fail_if "generator never got spec $n"; continue; }
+    [ "$(yq 'has("profile_keys") or has("undeclared_keys")' "$F/fake/seen-spec-$n.yaml")" = false ] || fail_if "spec $n given to the generator still has profile_keys / undeclared_keys"
+    [ "$(yq 'has("values_keys") and has("expected_behavior")' "$F/fake/seen-spec-$n.yaml")" = true ] || fail_if "spec $n given to the generator lost values_keys / expected_behavior"
+  done
+}
+t "[gen] generator gets the spec in the live format (no answer-key-only fields, nothing else lost)" "benchmark.sh run; look at fake/seen-spec-2.yaml" test_gen_spec_format
 
 # ---------------------------------------------------------------- summary ---
 echo

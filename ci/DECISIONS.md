@@ -975,3 +975,37 @@ Built in `fresh-install.sh` (`ng_run`): per Kubernetes version ONE more cluster,
   used a cluster lookup; createNginxSecret came with PR 44) – shown in every report.
 - Checks: benchmark tests 32/32, breaks 33/33 caught; generator tests 22/22 (+1, break of the fix caught both ways);
   answer key check OK (13 bugs proven).
+
+## Historical answer key + Piece 4 analyzer (2026-12-17)
+
+- **Answer key (user, Option A for all three decisions):** the benchmark judges each PR on its own code, from
+  `ci/benchmark/specs/` (live `ci/specs/` unchanged – suite tests depend on them). 23 specs differ, each listed in
+  `benchmark.yaml` → `spec_changes` with its reason and marked in its header; `check` refuses an unlisted
+  difference or a stale entry. PRs 6, 7, 43 corrected to their original code (6: probe keys read but undeclared;
+  7: fixed tolerations, no key; 43: cluster lookup, `createNginxSecret` came with PR 44). Every key added / changed /
+  read on a changed line is listed (exceptions: created charts, osquery config text = one key); new lists
+  `profile_keys`, `undeclared_keys` (measure 1c), checked against each PR's code (fails closed).
+- **Consistency fixes made BEFORE any analyzer existed:** 40/41 (`cloudProvider` only a surrounding condition of a
+  replaced line – not listed), 59/62 (`nodeGroups.enabled` added). After the analyzer ran, the key was not touched.
+- **Feature without leakage:** analyzer gets only features created before the PR (no `prs`) + the PR's commit
+  messages; a PR that created its feature expects `new`; `ambiguous` + candidates allowed, reported apart.
+- **Catalog finding (not fixed):** `k8sosquery.configmap-name prs=[19]` – PR 19 did not touch `configmap.name`;
+  PR 19's historical feature is `k8sosquery.osquery-flags`.
+- **Generator input:** the benchmark hands the generator the spec without `profile_keys` / `undeclared_keys` (the
+  live spec checker refuses unknown fields – the first v2 run lost 10 PRs to that format reason).
+- **Analyzer rules** (`ci/scripts/analyze-pr.sh` + `lib/template-lines.awk`, bash + jq + yq + BusyBox awk only):
+  values leaf diff; keys read on changed template lines (variables resolved by the assignment in force at that
+  line; field reads via get/hasKey); keyless line → nearest condition, unless the same hunk under the same
+  condition reads a key (a replaced line); moves (same text + conditions, context root normalised) and
+  formatting-only hunks skipped; a new / removed block (opening line + ≥ 80 % of lines) does not list keys it only
+  reuses; created chart → no keys; Chart.yaml version/icon only → metadata. Feature: catalog key match; unmatched
+  added key → new; new + existing or tie → ambiguous (PR text may break a tie); keys pointing to a feature the PR
+  text never names → ambiguous (it, new). `changes`: per hunk object, conditions, added / removed lines.
+- **Results** (PLAN section 14): charts 53/53, keys found 96/96 + 12/12, PRs exactly right 49/53 + 53/53,
+  feature 28/53 (4 confidently wrong), 0 missing explanations. Known limits: same-output refactors into helpers
+  (58, 59, 64); PR 19 `uptycsCloud` looks like an answer-key gap – user decision.
+- **Real PR #66 (no spec, unseen):** chart kubequery (version bump recorded), key `uptycsProtectDisabled`, changes:
+  ClusterRole gets networkpolicies get/create/update/delete + pods patch when Protect is on; ConfigMap gets
+  `--disable_uptycs_protect`. Feature answered `kubequery.admission-controllers` (one shared word "protect") – we
+  judge it a new feature (network-policy isolation): a miss left for piece 7, the rule was not tuned to it.
+- Checks: analyzer tests 28/28, breaks 35/35; benchmark tests 38/38, breaks 52/52; `check` OK; v2 byte-identical.
