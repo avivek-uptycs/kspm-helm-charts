@@ -2,7 +2,9 @@
 # =============================================================================
 # use-chart-branch.sh – C2: test a developer's branch with OUR tests, without merging anything for real.
 #
-# 1. Fetches <branch> and main from <repo>.
+# 1. Fetches <branch> and main from <repo>. <branch> may also be a pull request: pr/<number> (e.g. pr/66) fetches
+#    refs/pull/<number>/head – the PR's newest commit. GitHub keeps that ref for every PR: open, closed or merged,
+#    from a branch of the repo or from a fork, and it needs no login for a public repo (P1, 2026-12-17).
 # 2. Combines them the way the PR merge would ("branch + latest main"), in memory only
 #    (git merge-tree: no checkout, no commit, nothing pushed).
 #    - Conflict  -> FAILS: the developer has not pulled the latest main; they must update the branch.
@@ -14,10 +16,11 @@
 # Usage (from the repo root, inside the CI tool image – needs git >= 2.38 for merge-tree):
 #   ci/scripts/use-chart-branch.sh <repo-url> <branch>
 #   ci/scripts/use-chart-branch.sh https://github.com/uptycslabs/kspm-helm-charts.git add-priority-class
+#   ci/scripts/use-chart-branch.sh https://github.com/uptycslabs/kspm-helm-charts.git pr/66
 #
 # Writes the summary also to $RESULTS_DIR/chart-under-test.txt (default ci-results/).
 # Exit codes: 0 = charts replaced, 1 = branch conflicts with main (developer must update it),
-#             2 = usage error / branch, main or chart not found / fetch failed.
+#             2 = usage error / branch, PR, main or chart not found / fetch failed / pr/<N> also exists as a branch.
 # =============================================================================
 set -euo pipefail
 
@@ -35,26 +38,45 @@ g check-ref-format --branch "$BRANCH" > /dev/null 2>&1 || {
   echo "ERROR: '$BRANCH' is not a valid branch name (check for spaces or special characters)." >&2; exit 2; }
 case "$REPO_URL" in -*) echo "ERROR: repo URL must not start with '-'" >&2; exit 2 ;; esac
 
+# pr/<number> = a pull request (its head commit); anything else = a branch.
+PR=""; SRCREF="refs/heads/$BRANCH"; WHAT="branch '$BRANCH'"; ON=$BRANCH
+if [[ "$BRANCH" =~ ^pr/([0-9]+)$ ]]; then
+  PR=${BASH_REMATCH[1]}
+  [[ "$PR" =~ ^[1-9][0-9]{0,6}$ ]] || {
+    echo "ERROR: '$BRANCH' is not a PR number: write it as on GitHub, 1 or more, without leading zeros (e.g. pr/66)." >&2; exit 2; }
+  SRCREF="refs/pull/$PR/head"; WHAT="PR #$PR"; ON="PR #$PR"
+  # A branch literally named pr/<N> would make the name mean two things: refuse instead of guessing.
+  if [ -n "$(g ls-remote --heads -- "$REPO_URL" "refs/heads/$BRANCH" 2>/dev/null)" ]; then
+    echo "ERROR: '$BRANCH' is ambiguous: $REPO_URL has a branch with that name AND it is read as PR #$PR." >&2
+    echo "  Rename the branch, or ask for the PR another way – nothing was tested." >&2; exit 2
+  fi
+fi
+
 REF=refs/chart-under-test/branch
 MAINREF=refs/chart-under-test/main
-fetch() {   # fetch <branch> <ref>
-  if ! g fetch --quiet --no-tags -- "$REPO_URL" "+refs/heads/$1:$2" 2> "$RESULTS_DIR/fetch.err"; then
-    echo "ERROR: could not fetch branch '$1' from $REPO_URL:" >&2; sed 's/^/  /' "$RESULTS_DIR/fetch.err" >&2
-    echo "  Check the branch name (case matters) and that the repo URL is right and readable." >&2
+fetch() {   # fetch <remote ref> <local ref> <what, for messages> <hint>
+  if ! g fetch --quiet --no-tags -- "$REPO_URL" "+$1:$2" 2> "$RESULTS_DIR/fetch.err"; then
+    echo "ERROR: could not fetch $3 from $REPO_URL:" >&2; sed 's/^/  /' "$RESULTS_DIR/fetch.err" >&2
+    echo "  $4" >&2
     rm -f "$RESULTS_DIR/fetch.err"; exit 2
   fi
   rm -f "$RESULTS_DIR/fetch.err"
 }
-echo "Fetching $BRANCH and main from $REPO_URL ..."
-fetch "$BRANCH" "$REF"
-fetch main "$MAINREF"
+echo "Fetching $WHAT and main from $REPO_URL ..."
+if [ -n "$PR" ]; then
+  fetch "$SRCREF" "$REF" "$WHAT ($SRCREF)" "Check the PR number: the PR must exist in this repo (open, closed or merged). PRs are read from GitHub's refs/pull/<N>/head."
+else
+  fetch "$SRCREF" "$REF" "branch '$BRANCH'" "Check the branch name (case matters) and that the repo URL is right and readable."
+fi
+fetch refs/heads/main "$MAINREF" "branch 'main'" "Check that the repo URL is right and readable."
 SHA=$(g rev-parse "$REF");      SUBJECT=$(g log -1 --format=%s "$REF")
 MAINSHA=$(g rev-parse "$MAINREF")
 BEHIND=$(g rev-list --count "$REF..$MAINREF")
 
 {
   echo "Testing charts from: $REPO_URL"
-  echo "  branch:  $BRANCH @ $SHA  \"$SUBJECT\""
+  if [ -n "$PR" ]; then echo "  PR:      #$PR ($SRCREF) @ $SHA  \"$SUBJECT\""
+  else                  echo "  branch:  $BRANCH @ $SHA  \"$SUBJECT\""; fi
   echo "  main:    $MAINSHA"
   echo "  tests, snapshots, profiles: helm-automation @ $(g rev-parse --short HEAD)"
 } | tee "$SUMMARY"
@@ -66,13 +88,19 @@ set -e
 if [ "$mrc" = 1 ]; then
   {
     echo
-    echo "FAILED: branch '$BRANCH' has NOT pulled the latest changes from main."
+    echo "FAILED: $WHAT has NOT pulled the latest changes from main."
     echo "  It is $BEHIND commit(s) behind main and conflicts with main in:"
     tail -n +2 <<<"$MERGE" | sed '/^$/d; s/^/    /'
-    echo "  Developer: update the branch from main, resolve the conflicts, push, then run this job again:"
-    echo "    git checkout $BRANCH && git pull origin main   # resolve conflicts, commit"
-    echo "    git push origin $BRANCH"
-    echo "  Nothing was tested: results for a branch that cannot be merged would be misleading."
+    if [ -n "$PR" ]; then
+      echo "  Developer: update the PR's branch from main, resolve the conflicts, push, then run this job again:"
+      echo "    git checkout <the PR's branch> && git pull origin main   # resolve conflicts, commit"
+      echo "    git push origin <the PR's branch>"
+    else
+      echo "  Developer: update the branch from main, resolve the conflicts, push, then run this job again:"
+      echo "    git checkout $BRANCH && git pull origin main   # resolve conflicts, commit"
+      echo "    git push origin $BRANCH"
+    fi
+    echo "  Nothing was tested: results for a change that cannot be merged would be misleading."
   } | tee -a "$SUMMARY"
   exit 1
 elif [ "$mrc" != 0 ]; then
@@ -84,7 +112,7 @@ TREE=$(head -1 <<<"$MERGE")
 CHARTS=$(yq 'keys | .[]' ci/values-profiles/profiles.yaml)
 for chart in $CHARTS; do
   g cat-file -e "$TREE:charts/$chart/Chart.yaml" 2>/dev/null || {
-    echo "ERROR: charts/$chart/Chart.yaml not found on $BRANCH + main – nothing to test for $chart." >&2; exit 2; }
+    echo "ERROR: charts/$chart/Chart.yaml not found on $ON + main – nothing to test for $chart." >&2; exit 2; }
 done
 
 # Replace chart code, keep our tests/ folder and our .helmignore (it only adds "tests/" so the tests are

@@ -880,3 +880,23 @@ Built in `fresh-install.sh` (`ng_run`): per Kubernetes version ONE more cluster,
   red, unknown cgroup = full check, two live pods / pod made for another node = red), breaks 183 -> 195 all caught; the
   new pod field read on the QA cluster's real DaemonSet pods (read-only); real laptop run (kind 1.30, cgroup v2,
   Helm 4 + node groups): PASSED, handover + swap + RollingUpdate + OnDelete + disableDefault all pass, nothing left.
+- **Jenkins #56 (3f32b45): GREEN.** Fresh install 56 cases = 42 pass + 14 skip (10 known bugs + swap, RollingUpdate,
+  OnDelete, disableDefault with the cgroup v1 reason); the handover case passes on the agent; nothing left behind.
+- **Automatic PR testing – plan agreed (user, 2026-12-17): `ci/PR_AUTOMATION_PLAN.md`.** Polling (read-only on
+  uptycslabs), rule-based generator first and AI only for gaps, deterministic validation, four results (PASS / FAIL /
+  INCOMPLETE / PASS WITH LIMITATIONS), benchmark early, no PR code where AI keys or bot credentials exist, fork PRs
+  render-only, never the QA cluster. PR-code stages will move to node **Ui-automation** (user's own node; probe
+  2026-12-17: 8 CPUs, 47 GB, 82 GB free disk, Ubuntu 22.04, **cgroup v2**, Docker 28, jenkins in the docker group;
+  to fix there: `fs.inotify.max_user_instances` 128 -> 512 for 3-node kind; `~/.ssh/id_ed25519` present – purpose to
+  confirm; Harbor + test apps run there, our cleanup only touches `helm-e2-*`). Today builds land on the built-in node
+  (`agent any`).
+- **Piece 1 (P1): `CHART_BRANCH=pr/<N>`.** `use-chart-branch.sh` fetches `refs/pull/<N>/head` (GitHub keeps it for
+  open, closed and merged PRs, also forks; no login for a public repo) and combines it with main as for a branch.
+  `pr/<digits>` only, no leading zeros (`pr/007` refused, never silently PR #7); `pr/abc`, `pr/7/x` stay branch names;
+  a branch literally named `pr/<N>` next to PR #N = refused as ambiguous (uptycslabs has no `pr*` branches today).
+  Conflict help does not invent a branch name (refs/pull does not tell it). Build title `charts: PR #<N> @ <commit>`
+  (commit also for branches). Checked: chart-branch tests 33 -> 41, new breaks file 14/14 caught; real read-only
+  fetch of uptycslabs PR #66 (open, kubequery: new `--disable_uptycs_protect` flag + ClusterRole) and PR #64 (merged:
+  "no chart difference"); stages on PR #66: lint, unit, schemas, coverage PASSED, mutation (changed lines) 10/10
+  killed, snapshots "output changed" (yellow, as designed), spec red (no spec yet – D6, until specs are drafted
+  automatically).

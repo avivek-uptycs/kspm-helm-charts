@@ -20,7 +20,7 @@ REPO=$(pwd)
 [ -f "$REPO/ci/scripts/use-chart-branch.sh" ] || { echo "ERROR: run from the repo root" >&2; exit 2; }
 FILTER=${1:-}
 PASS=0; FAILN=0; FAILED=()
-SCRIPT=ci/scripts/use-chart-branch.sh
+SCRIPT=${RUN_SCRIPT:-ci/scripts/use-chart-branch.sh}   # RUN_SCRIPT: a broken copy (use-chart-branch_breaks.sh)
 TMPROOT=$(mktemp -d); trap 'rm -rf "$TMPROOT"' EXIT
 
 # git identity/config for the fake developers (separate HOME, your git config is not used)
@@ -54,6 +54,12 @@ dev_branch() {
 advance_main() {
   ( cd "$DEV" && git fetch -q origin && git checkout -q -B main origin/main && "$1" && git add -A && git commit -qm "main moved on" && git push -q origin main ) \
     || fail_if "test setup: could not advance main"
+}
+# dev_pr <N> <start-ref> <function>: like dev_branch, but the commit is pushed ONLY as refs/pull/<N>/head – what
+# GitHub makes for a PR. No branch with that code exists in the repo (like a PR from a fork).
+dev_pr() {
+  ( cd "$DEV" && git fetch -q origin && git checkout -q -B "local-pr-$1" "origin/$2" && "$3" && git add -A && git commit -qm "dev: PR $1" \
+      && git push -q -f origin "HEAD:refs/pull/$1/head" ) || fail_if "test setup: could not create PR $1"
 }
 run_script() { OUT=$(cd "$WS" && "$SCRIPT" "$@" 2>&1); RC=$?; }
 want_rc()        { [ "$RC" = "$1" ] || ERR+="  - exit code: expected $1, got $RC"$'\n'; }
@@ -494,6 +500,114 @@ test_e2e_syntax_error() {
 t "[e2e] branch with template syntax error in kubequery serviceaccount.yaml -> lint stage FAILED" \
   "branch adds '{{ if }}' to charts/kubequery/templates/serviceaccount.yaml, run the script, then pr-checks.sh lint" test_e2e_syntax_error
 
+# ======================================================== PULL REQUESTS (P1) ===
+# CHART_BRANCH=pr/<N> = the PR's newest commit, read from refs/pull/<N>/head (GitHub keeps it for open, closed and
+# merged PRs, also from forks). In these tests the PR's code exists ONLY under refs/pull/<N>/head.
+
+# Situation: PR #7 (made from the latest main, e.g. from a fork) changes the kubequery grace period.
+# Expect:    exit 0; the PR's chart code is in the workspace, our tests kept; the summary names PR #7, its ref and commit.
+test_pr_ok() {
+  dev_pr 7 main grace_30
+  run_script "$(U)" pr/7
+  want_rc 0; want_text "Fetching PR #7 and main from"
+  want_text "PR:      #7 (refs/pull/7/head) @ $(git -C "$UP" rev-parse refs/pull/7/head)"
+  want_text " M charts/kubequery/templates/deployment.yaml"; want_text "branch is up to date with main"
+  want_in_file charts/kubequery/templates/deployment.yaml "terminationGracePeriodSeconds: 30"
+  want_in_file ci-results/chart-under-test.txt "PR:      #7 (refs/pull/7/head) @ "
+  want_no_text "branch:  pr/7"
+  want_our_tests
+}
+t "[pr] CHART_BRANCH=pr/7, PR code only under refs/pull/7/head (like a fork PR) -> exit 0, PR's chart code tested, summary 'PR: #7 (refs/pull/7/head) @ <commit>'" \
+  "push a commit to refs/pull/7/head of a repo, run: ci/scripts/use-chart-branch.sh <repo> pr/7" test_pr_ok
+
+# Situation: PR #7 is 1 commit behind main, no conflict.
+# Expect:    exit 0; tested combined with latest main (both changes in the workspace).
+test_pr_behind_clean() {
+  dev_pr 7 main grace_30
+  advance_main k8s_desc
+  run_script "$(U)" pr/7
+  want_rc 0; want_text "NOTE: the branch is 1 commit(s) behind main; it merges cleanly"
+  want_in_file charts/kubequery/templates/deployment.yaml "terminationGracePeriodSeconds: 30"
+  want_in_file charts/k8sosquery/Chart.yaml "description: changed on main"
+}
+t "[pr] PR 1 commit behind main, no conflict -> exit 0, tested together with latest main" \
+  "PR from main, then push another change to main, run the script with pr/<N>" test_pr_behind_clean
+
+# Situation: PR #7 and main change the same line.
+# Expect:    exit 1, 'PR #7 has NOT pulled the latest changes from main', the file named, git help without a made-up
+#            branch name (the PR's branch is not known from refs/pull), workspace unchanged, written to the summary.
+test_pr_conflict() {
+  dev_pr 7 main grace_30
+  advance_main grace_60
+  run_script "$(U)" pr/7
+  want_rc 1; want_text "FAILED: PR #7 has NOT pulled the latest changes from main."
+  want_text "charts/kubequery/templates/deployment.yaml"
+  want_text "git checkout <the PR's branch> && git pull origin main"; want_no_text "git checkout pr/7"
+  want_text "Nothing was tested"; want_ws_unchanged
+  grep -q "PR #7 has NOT pulled" "$WS/ci-results/chart-under-test.txt" 2>/dev/null || fail_if "conflict not written to ci-results/chart-under-test.txt"
+}
+t "[pr][conflict] PR and main change the same line -> exit 1 'PR #7 has NOT pulled the latest changes from main', file named, workspace unchanged" \
+  "PR sets grace 30, main sets grace 60, run the script with pr/<N>" test_pr_conflict
+
+# Situation: CHART_BRANCH=pr/999, no such PR.
+# Expect:    exit 2, says which PR and ref could not be fetched and to check the number; workspace unchanged.
+test_pr_missing() {
+  run_script "$(U)" pr/999
+  want_rc 2; want_text "ERROR: could not fetch PR #999 (refs/pull/999/head)"; want_text "Check the PR number"
+  want_ws_unchanged
+}
+t "[pr] pr/999 does not exist -> exit 2 'could not fetch PR #999 (refs/pull/999/head)', check the number, workspace unchanged" \
+  "ci/scripts/use-chart-branch.sh <repo> pr/999" test_pr_missing
+
+# Situation: PR number written wrongly: pr/0 or pr/007.
+# Expect:    exit 2 'not a PR number' before anything is fetched (pr/007 must not silently mean PR #7).
+test_pr_bad_number() {
+  dev_pr 7 main grace_30
+  local n
+  for n in pr/0 pr/007; do
+    run_script "$(U)" "$n"
+    want_rc 2; want_text "ERROR: '$n' is not a PR number"; want_no_text "Fetching"
+  done
+  want_ws_unchanged
+}
+t "[pr] pr/0 and pr/007 -> exit 2 'is not a PR number', nothing fetched (no silent PR #7)" \
+  "ci/scripts/use-chart-branch.sh <repo> pr/007" test_pr_bad_number
+
+# Situation: names that only look like a PR: pr/abc and pr/7/x are branches (git allows them).
+# Expect:    they are fetched as branches – a real branch pr/abc is tested as a branch, not as a PR.
+test_pr_lookalike_branch() {
+  dev_branch pr/abc main grace_30
+  run_script "$(U)" pr/abc
+  want_rc 0; want_text "branch:  pr/abc @ "; want_no_text "PR:"
+  run_script "$(U)" pr/7/x
+  want_rc 2; want_text "could not fetch branch 'pr/7/x'"
+}
+t "[pr] pr/abc and pr/7/x are branch names, not PRs -> fetched as branches" \
+  "create branch pr/abc, run the script with pr/abc" test_pr_lookalike_branch
+
+# Situation: the repo has a branch named pr/7 AND a PR #7.
+# Expect:    exit 2 'ambiguous' – never guess which one was meant; nothing tested.
+test_pr_ambiguous() {
+  dev_pr 7 main grace_30
+  dev_branch pr/7 main k8s_desc
+  run_script "$(U)" pr/7
+  want_rc 2; want_text "ERROR: 'pr/7' is ambiguous"; want_no_text "Fetching"; want_ws_unchanged
+}
+t "[pr] branch named pr/7 and PR #7 both exist -> exit 2 'ambiguous', nothing tested" \
+  "create branch pr/7 and refs/pull/7/head, run the script with pr/7" test_pr_ambiguous
+
+# Situation: PR changes a template, no SPEC_FILE (today's state until specs are drafted automatically).
+# Expect:    the D6 spec stage works the same with a PR: FAILED, names the PR's changed chart file.
+test_pr_d6() {
+  dev_pr 7 main grace_30
+  run_script "$(U)" pr/7; want_rc 0
+  spec_check CHART_BRANCH=pr/7
+  [ "$RC2" = 1 ] || fail_if "spec stage should FAIL (exit 1) for a PR changing charts without a spec, got $RC2"
+  want2 "chart branch pr/7 changes: kubequery"; want2 "  charts/kubequery/templates/deployment.yaml"
+}
+t "[pr][d6] PR changes a kubequery template, no SPEC_FILE -> spec stage FAILED naming the file" \
+  "run the script with pr/<N>, then CHART_BRANCH=pr/<N> ci/scripts/pr-checks.sh spec" test_pr_d6
+
 # ================================================================ JENKINSFILE ===
 
 test_jenkinsfile() {
@@ -503,6 +617,10 @@ test_jenkinsfile() {
   grep -q 'catchError(' <<<"$(sed -n "/stage('Chart branch')/,/^    }/p" "$J")" && fail_if "Chart branch stage must NOT use catchError (a conflict must stop the build)"
   grep -q "prCheck('snapshots', env.CHART_BRANCH ? 'UNSTABLE' : 'FAILURE')" "$J" || fail_if "snapshots not UNSTABLE for developer branches"
   grep -q "ci-results/\*.txt" "$J"                                 || fail_if "chart-under-test.txt not archived"
+  grep -qF 'cb ==~ /pr\/[0-9]+/ ? "charts: PR #${cb.substring(3)}"' "$J" || fail_if "build title does not say 'charts: PR #<N>' for pr/<N>"
+  grep -qF "ci-results/chart-under-test.txt | head -1''').trim()" "$J" || fail_if "build title does not get the tested commit from chart-under-test.txt"
+  grep -qF 'currentBuild.description += " @ ${sha}"' "$J"           || fail_if "tested commit not added to the build title"
+  grep -qF 'or a pull request as pr/<number>' "$J"                  || fail_if "CHART_BRANCH help does not mention pr/<number>"
 }
 t "[jenkinsfile] workspace cleaned, branch stage stops build on conflict, snapshots UNSTABLE for branches, summary archived" \
   "grep -n 'git clean\\|use-chart-branch\\|UNSTABLE\\|ci-results' Jenkinsfile" test_jenkinsfile

@@ -43,7 +43,7 @@ pipeline {
 
   parameters {
     string(name: 'CHART_BRANCH', defaultValue: '',
-           description: 'Developer branch whose charts to test (e.g. add-priority-class). Empty = the charts on helm-automation itself')
+           description: 'Developer branch whose charts to test (e.g. add-priority-class), or a pull request as pr/<number> (e.g. pr/66: its newest commit, open, closed or merged, also from forks). Empty = the charts on helm-automation itself')
     string(name: 'CHART_REPO', defaultValue: 'https://github.com/uptycslabs/kspm-helm-charts.git',
            description: 'Repository that holds CHART_BRANCH and main (a developer fork is fine)')
     string(name: 'SPEC_FILE', defaultValue: '',
@@ -98,7 +98,8 @@ pipeline {
         // Only kind clusters named helm-e2-*; never fails the build (problems are WARNINGs).
         sh 'ci/scripts/sweep-kind.sh || true'
         script {
-          currentBuild.description = (env.CHART_BRANCH ? "charts: ${env.CHART_BRANCH}" : 'charts: helm-automation') +
+          def cb = env.CHART_BRANCH ?: ''
+          currentBuild.description = (cb ==~ /pr\/[0-9]+/ ? "charts: PR #${cb.substring(3)}" : (cb ? "charts: ${cb}" : 'charts: helm-automation')) +
                                      (env.SPEC_FILE ? ", spec: ${env.SPEC_FILE}" : '')
         }
       }
@@ -113,6 +114,11 @@ pipeline {
               -v "\$WORKSPACE":/workspace -w /workspace \\
               "\$TOOL_IMAGE" ci/scripts/use-chart-branch.sh "\$CHART_REPO" "\$CHART_BRANCH"
           """
+        }
+        // P1: the build title also names the exact commit tested (a PR or branch moves on; the commit does not).
+        script {
+          def sha = sh(returnStdout: true, script: '''sed -nE 's/^  (PR|branch): +[^ ]+( \\([^)]*\\))? @ ([0-9a-f]{7}).*/\\3/p' ci-results/chart-under-test.txt | head -1''').trim()
+          if (sha) { currentBuild.description += " @ ${sha}" }
         }
       }
     }

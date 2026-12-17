@@ -1,0 +1,365 @@
+# Automatic PR testing for the Helm charts – full plan
+
+Status: **plan agreed 2026-12-17.** Built: piece 1 (`CHART_BRANCH=pr/<N>`, 2026-12-17). Pieces are built one at a
+time, each checked before the next.
+
+---
+
+## 1. The goal in one sentence
+
+When a developer raises or updates a PR on `uptycslabs/kspm-helm-charts`, the system **understands the change,
+writes every positive, negative and edge test for it, proves those tests are useful, runs them together with all
+existing tests, reports the result, and after the merge adds the tests to the permanent suite** – with no routine
+QA work.
+
+Guiding rule: **AI may write tests; only deterministic checks decide whether a test is good.**
+A test is never trusted just because it passes.
+
+---
+
+## 2. Where we are today
+
+| Step | Today |
+|---|---|
+| Notice a new PR | ❌ QA starts Jenkins by hand |
+| Understand what the PR changed | ❌ QA writes a spec by hand (`ci/specs/pr-<N>.yaml`, 53 written so far) |
+| Write tests for the PR | ⚠️ `generate-tests.sh` writes ~2 tests per new values key, from QA's spec |
+| Cluster tests for the PR | ❌ only the fixed fresh-install / upgrade checks |
+| Run all existing tests on the PR | ✅ 442 unit tests (+16 known-bug skips), 15 snapshots, schemas (2 K8s versions), catalog, coverage, mutation, real kind install |
+| Report | ✅ Jenkins page (green / yellow / red) |
+| Add the PR's tests to the suite | ❌ QA commits by hand |
+
+What we keep and build on: everything in the ✅ rows, the rule-based generator, block coverage with
+written exceptions, mutation testing (changed-lines mode, baseline run first, "equivalent" only with a reason),
+the kind fresh-install script and the cluster lock.
+
+---
+
+## 3. The whole flow
+
+```
+ Developer raises / updates / merges a PR on uptycslabs
+            │
+            ▼
+ [1] WATCHER (Jenkins job Helm-PR-watch, every 10 min, read-only)
+       new PR or new commit that touches charts/  → start a run for the NEWEST commit only
+       PR merged                                   → start the "add to suite" run
+            │
+            ▼
+ [2] FETCH PR       charts/ of refs/pull/N/head, combined with latest main (conflict → FAIL)
+            │
+            ▼
+ [3] ANALYZE        diff, changed values keys and templates, related templates, existing tests,
+                    feature catalog, known bugs, PR title + description  →  impact report
+            │
+            ▼
+ [4] PLAN           scenario matrix: positive / negative / edge / combination / compatibility,
+                    each with input values, expected output, level (render or cluster)
+            │
+            ▼
+ [5] WRITE TESTS    a) rule-based generator first (free, never invents)
+                    b) AI writes tests only for matrix rows still uncovered
+            │
+            ▼
+ [6] VALIDATE       every new test: passes on PR · fails on main (new behaviour) ·
+   (no AI trust)    changed blocks covered · every mutation of the changed code caught ·
+                    every promise in the description has a scenario and a test ·
+                    no existing test weakened
+                    gap left → AI told exactly what is missing (max rounds / cost / time limits)
+            │
+            ▼
+ [7] RUN            ALL existing tests + ALL new tests on the PR code
+                    + cluster scenarios on a temporary kind cluster (uptycslabs branches only,
+                      one cluster at a time, never the shared QA cluster)
+            │
+            ▼
+ [8] REPORT         PASS / FAIL / INCOMPLETE / PASS WITH LIMITATIONS  → Jenkins + Slack
+            │
+            ▼  (when the PR is merged)
+ [9] ADD TO SUITE   rerun the PR's tests on the new main commit → bot branch in our fork →
+                    "no weakening" check → Jenkins green → bot merges it into helm-automation
+```
+
+---
+
+## 4. Worked example – PR #70 "kubequery: add nodeSelector support"
+
+### 4.1 What the developer does
+
+```yaml
+# charts/kubequery/values.yaml – new key
+deployment:
+  spec:
+    nodeSelector: {}
+```
+```yaml
+# charts/kubequery/templates/deployment.yaml – new block
+      {{- with .Values.deployment.spec.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+```
+PR title: `CON-8123 kubequery: add nodeSelector support`
+Description: "Customers can pin kubequery to labelled nodes."
+
+### 4.2 Watcher (≤ 10 min later)
+`git ls-remote` shows `refs/pull/70/head` at commit `a1b2c3d`, not tested before, touching `charts/`.
+It starts `Helm-automation` with `CHART_BRANCH=pr/70`, `PR_SHA=a1b2c3d`.
+If the developer pushes again 2 minutes later (`e4f5a6b`), the watcher starts only the new commit, and the
+older run stops itself at its next step ("not the newest commit any more").
+
+### 4.3 Analyze → impact report (saved as a build file)
+```yaml
+pr: 70
+commit: a1b2c3d
+base_main: 9f8e7d6
+jira: CON-8123
+charts: [kubequery]
+values_keys_added: [deployment.spec.nodeSelector]      # type: map
+templates_changed:
+  - templates/deployment.yaml: new 'with' block (2 sides: set / not set)
+related_existing: [kubequery.scheduling (tolerations, affinity), kubequery.deployment]
+profiles_affected: [default, chart-defaults, openshift, protect-admission, eks-irsa-audit, aks-gke-audit, agentless]
+known_bugs_nearby: []                                  # e.g. bug "number-like string" for env values
+description_claims:
+  - "kubequery can be pinned to labelled nodes"
+```
+
+### 4.4 Plan → scenario matrix
+| id | type | scenario | input | expected | level |
+|---|---|---|---|---|---|
+| sc-01 | positive | one label | `{disk: ssd}` | Deployment `spec.template.spec.nodeSelector = {disk: ssd}` | render |
+| sc-02 | positive | two labels | `{disk: ssd, zone: a}` | both, correct indent | render |
+| sc-03 | negative | not set | (default `{}`) | no `nodeSelector` field; output same as main | render |
+| sc-04 | negative | wrong type | `"ssd"` (text) | clear error, or flagged as an intent question | render |
+| sc-05 | edge | explicit empty | `{}` | no field (not `nodeSelector: {}` / `null`) | render |
+| sc-06 | edge | Kubernetes label | `{kubernetes.io/os: linux}` | key kept exactly | render |
+| sc-07 | edge | number-like value | `{tier: "1"}` | stays the string "1" | render |
+| sc-08 | combination | with tolerations + affinity | all three set | all three kept, none overwritten | render |
+| sc-09 | compatibility | every profile | each of the 7 kubequery profiles | appears in each Deployment | render |
+| sc-10 | compatibility | nothing else changes | sc-01 | only the Deployment differs from main | render |
+| sc-11 | compatibility | schema | sc-02 | valid for K8s 1.29 and 1.33 | render |
+| sc-12 | cluster | really scheduled | label 1 of 3 kind nodes, install with that selector | kubequery pod runs on that node | cluster |
+
+Every description claim must map to at least one row (here: claim 1 → sc-01, sc-12).
+
+### 4.5 Write tests
+- **Rule-based generator** (map key) writes sc-01, sc-03, sc-05, sc-09, sc-10, sc-11.
+- **AI** is asked only for the rows still open: sc-02, sc-04, sc-06, sc-07, sc-08, sc-12.
+
+Each test carries its trace tag:
+```yaml
+- it: "[gen pr-70 sc-06] nodeSelector with kubernetes.io/os -> key kept exactly"
+  set:
+    deployment.spec.nodeSelector: {kubernetes.io/os: linux}
+  asserts:
+    - equal: {path: spec.template.spec.nodeSelector, value: {kubernetes.io/os: linux}}
+```
+The cluster scenario is written as data that the kind runner understands:
+```yaml
+id: sc-12
+nodes: 3
+label_node: {worker: {disk: ssd}}
+values: {deployment.spec.nodeSelector: {disk: ssd}}
+expect: {pod: kubequery, runs_on: worker}
+```
+
+### 4.6 Validate (deterministic)
+```
+passes on PR (a1b2c3d)                   14/14
+fails on main (new behaviour)            13/14   sc-03 passes on main – expected: "not set" = old behaviour (marked baseline-same)
+changed blocks covered                   deployment.yaml:41 with  – both sides
+mutations of changed code                4/4 caught   (with→if not: sc-01 · drop nindent: sc-02 · remove block: sc-01 · toYaml→quote: sc-06)
+description claims with a test           1/1
+existing tests weakened                  none
+duplicates of existing tests             0
+```
+
+### 4.7 Run
+- 442 existing unit tests, 15 snapshots, schemas, coverage, mutation → **did PR #70 break anything old?**
+- 14 new tests → **does PR #70 do what it says?**
+- sc-12 on a temporary 3-node kind cluster (PR #70 is an uptycslabs branch) → cluster deleted after.
+
+### 4.8 Report (Jenkins + Slack)
+```
+PR #70 kubequery: add nodeSelector support   @ a1b2c3d        RESULT: PASS
+  existing tests     442 passed, 0 failed
+  new tests          13 render + 1 cluster, all passed
+  scenarios          positive 2/2 · negative 2/2 · edge 3/3 · combination 1/1 · compatibility 3/3 · cluster 1/1
+  changed code       1 block, both sides covered · 4/4 mutations caught
+  limits             none
+  AI                 model claude-<pinned>, 1 round, within limits · prompt + answer: build artifacts
+```
+
+### 4.9 After the merge
+The developer merges PR #70 → main is now `c0ffee1`. The watcher sees the merge and:
+1. reruns the 14 PR-70 tests on `c0ffee1` (~5 min, render tests; must pass),
+2. creates bot branch `auto-tests/pr-70` in **our fork** with `ci/specs/pr-70.yaml`, the test file,
+   the cluster scenario and `ci/generated/pr-70/manifest.yaml`,
+3. runs the "no weakening" check and a full Jenkins run on that branch,
+4. green → the bot merges it into `helm-automation`. From now on these 14 tests run on every build.
+
+`manifest.yaml` (traceability):
+```yaml
+pr: 70
+tested_commit: a1b2c3d
+merged_into_main: c0ffee1
+model: claude-<pinned>
+prompt_sha256: 3fa1…
+scenarios: {sc-01: "pr70_node-selector_test.yaml#1", …, sc-12: "ci/cluster-cases/pr-70/sc-12.yaml"}
+```
+
+---
+
+## 5. Other outcomes, with examples
+
+| Situation | What happens | Result |
+|---|---|---|
+| PR also moved `tolerations` by mistake | existing test `kubequery.scheduling` fails | **FAIL** – names the test + repro command |
+| Template typo `.Values.deployment.nodeSelector` | sc-01 fails on the PR | **FAIL** |
+| Description says "pins to labelled nodes", code ignores it on OpenShift | AI flags code ≠ description; that test is not added | **FAIL** (possible PR bug) |
+| AI cost/time limit reached with sc-07 still open | stops, lists sc-07 as not written | **INCOMPLETE** |
+| kind cluster fails to start | render results shown, no verdict on sc-12 | **INCOMPLETE** |
+| PR from an outside fork | all render tests run, sc-12 skipped on purpose | **PASS WITH LIMITATIONS** – "sc-12 not run: fork PR" |
+| Feature needs a real GKE Autopilot cluster | that scenario listed as not checkable here | **PASS WITH LIMITATIONS** |
+| PR changes behaviour on purpose and says so (an old test now fails) | AI checks the diff does exactly that; bot updates (never deletes) the old test | **PASS WITH LIMITATIONS** – "existing test X changed on purpose" |
+| Same as above but the description doesn't say so | | **FAIL** – "this PR changes existing behaviour" |
+| Bug-fix PR with no new values key | matrix built from the diff + description; snapshot diff + changed-code mutation always run | normal result |
+| Same commit processed twice | saved result reused, no AI call | same result |
+
+### The four results
+
+| Result | Meaning | Jenkins colour |
+|---|---|---|
+| **PASS** | everything ran and passed, every check met, no open gap | green |
+| **FAIL** | existing test broken, new test fails on the PR, conflict with main, or code contradicts description | red |
+| **INCOMPLETE** | the run could not finish its job (limit, timeout, generation error, cluster failure) – **no verdict** | yellow |
+| **PASS WITH LIMITATIONS** | everything that ran passed; scenarios that could not be checked here are **listed by name** | yellow |
+
+A green result never hides a gap.
+
+---
+
+## 6. The pieces (build order)
+
+Each piece: built with tests + breaks as usual, checked for real, shown before the next one starts.
+
+| # | Piece | What it does | Done when | AI? | Needs | Estimate |
+|---|---|---|---|---|---|---|
+| 1 ✅ | PR in Jenkins | `CHART_BRANCH=pr/N` fetches `refs/pull/N/head`, combines with main, build title `PR #N @ sha` | tests + breaks pass; a real PR (e.g. #66) runs through the chart stages | no | – | ½ day |
+| 2 | Watcher | job `Helm-PR-watch`: new PR / newest commit / merge; each commit once; older runs stop themselves | fake-GitHub tests; dry run on the real repo lists the right PRs | no | – | 1–2 days |
+| 3 | Benchmark | 53 old PRs with known specs + known bugs; scores whatever generator we have | today's rule generator scored; numbers in this file | no | – | 2 days |
+| 4 | Analyzer | diff + values keys + templates + catalog + known bugs → impact report | correct report for all 53 benchmark PRs (charts, keys: 100 %) | no | – | 2–3 days |
+| 5 | Validator | passes on PR / fails on main / block coverage / mutation with "which test caught it" / claims ↔ scenarios / no weakening / duplicates | catches every planted bad test in its own break suite | no | – | 3–4 days |
+| 6 | Cluster scenarios as data | YAML scenario → kind runner; one cluster at a time; image allow-list; uptycslabs branches only | sc-12-style scenarios pass and fail correctly on kind | no | – | 3 days |
+| 7 | AI planner + gap filler | matrix from the impact report; tests for open rows; limits; pinned model; everything archived; swappable adapter | benchmark score better than rules alone; limits enforced | **yes** | AI approval + key | 4–5 days |
+| 8 | Report | four results, Jenkins summary + Slack | every row of section 5 reported right (fake runs) | no | Slack channel / webhook | 1 day |
+| 9 | Add to suite | merge → rerun on new main → bot branch → no-weakening → Jenkins → auto-merge | end-to-end on a test PR in our fork | no | bot token for our fork | 2 days |
+| 10 | Go-live check | full benchmark + known-bug catch rate, dry run on live PRs (report only) for 1–2 weeks | agreed numbers reached | yes | – | 1–2 weeks of watching |
+
+**Estimate: 4–6 weeks of building, plus approval waiting time and the dry-run period.** Pieces 1–6 need no
+approvals and are useful on their own (PRs get tested automatically with the existing suite and the rule generator).
+
+---
+
+## 7. Rules the system follows
+
+### Security
+- **No PR code runs where AI keys or bot credentials exist.** "PR code" includes rendering its templates.
+  Steps that touch PR code (render, unit, mutation, kind) run with no credentials at all. The AI step gets only
+  text (diff, description) as data and never executes it. The bot token is used only in the last step, on our
+  generated files, after all PR-code steps are finished.
+- **Never the shared QA cluster.** Cluster scenarios only on temporary kind clusters, deleted afterwards.
+- **Fork PRs: render and static checks only.**
+- **Images:** before a kind install, every image in the rendered output must come from an allowed registry
+  (Uptycs registries + the ones the charts already use); otherwise the cluster step is skipped (PASS WITH LIMITATIONS).
+- **Prompt injection:** the AI's output is only test YAML, checked against a fixed format and then validated;
+  nothing it writes is run as a command. Instructions inside a PR description have no effect on the checks.
+- **Read-only on uptycslabs.** The bot writes only to our fork (`avivek-uptycs/kspm-helm-charts`).
+- The agent that runs builds today appears to be the Jenkins controller itself (where all Jenkins credentials
+  live). Kind clusters run privileged containers there. Recommended: a separate agent with no credentials for
+  PR-code stages (see section 8).
+
+### AI limits
+- Time limit per call; at most 2 retries, only for "busy"/server errors, with a wait.
+- Cost limit per PR and per day (numbers set once the AI approval is in). Limit reached → INCOMPLETE.
+- Maximum gap-filling rounds per PR (default 3).
+- Pinned model version; changing it is a reviewed commit.
+- Every prompt, input and raw answer saved with the build.
+- One small adapter file talks to the AI provider; prompts are plain files – another provider can be added
+  without touching the rest.
+
+### Traceability
+- Test names: `[gen pr-<N> sc-<id>] …`.
+- `ci/generated/pr-<N>/manifest.yaml`: PR, tested commit, main commit after merge, model, prompt fingerprint,
+  scenario → test.
+- Bot branch per PR (`auto-tests/pr-<N>`), so every added test has its own commit and can be reverted alone.
+
+### No duplicates
+- One folder per PR, **replaced** on reprocessing, never appended.
+- Same commit seen again → saved result reused, no AI call.
+- A generated test that checks exactly what an existing test checks is dropped.
+
+### Never weaken existing tests
+The bot branch may only add files under `ci/generated/`, `ci/specs/`, `ci/cluster-cases/` and
+`charts/*/tests/pr*_test.yaml`. Checked automatically before merge: no existing test deleted, skipped or loosened;
+test count and mutation score not lower than on main. Only exception: an existing test changed (never deleted)
+in the "behaviour changed on purpose" case – always named in the report.
+
+---
+
+## 8. What we need
+
+| # | Need | Why | From whom | Blocks |
+|---|---|---|---|---|
+| 1 | Approval to send PR text + chart code to an AI service (Claude API) | the "understand + fill gaps" part | manager / security | piece 7 |
+| 2 | AI API key, stored as a Jenkins credential | same | whoever holds the AI account | piece 7 |
+| 3 | AI cost limits (per PR, per day) | budget guard | manager | piece 7 |
+| 4 | Bot token: write access to **our fork only** (fine-grained token or GitHub App) | add tests after merge | repo owner (us) | piece 9 |
+| 5 | Slack channel + incoming webhook | results | team | piece 8 (else Jenkins only) |
+| 6 | Recommended: a separate Jenkins agent for PR-code stages, no credentials on it, ideally cgroup v2 | security; also runs the swap checks the current agent must skip | Jenkins admin | not blocking, strongly advised before go-live |
+| 7 | Optional later: webhook / GitHub App on uptycslabs | instant start + status on the developer's PR | uptycslabs org admin | nothing (polling works) |
+| 8 | Optional later: real GKE / EKS / OpenShift clusters | scenarios kind cannot show | infra | nothing (reported as limits) |
+
+Nothing is needed for pieces 1–6.
+
+---
+
+## 9. How we measure that it works (benchmark)
+
+Built as piece 3, rerun after every piece.
+
+| Measure | Source | Target |
+|---|---|---|
+| Analyzer finds the right charts and values keys | 53 hand-written specs | 100 % |
+| Analyzer finds the right catalog feature | 53 specs | ≥ 90 % |
+| Scenarios cover the hand-written expected_behavior lines | 53 specs | every line |
+| Known bugs caught by generated tests (old chart code) | #16 proxy, number-like env "4", #13 N032, #7 namespace, #11/#10 labels | all caught |
+| Changed-code mutations caught | benchmark PRs | 100 % or listed exception |
+| Bad tests rejected by the validator | planted bad tests (always-pass, wrong path, passes on main) | 100 % |
+| Wrong results | dry run on live PRs | 0 false PASS |
+
+---
+
+## 10. Limits we accept (stated, not hidden)
+
+- "Every test" means every scenario that can be checked by rendering or on kind. Cloud-only behaviour is
+  reported as a limit until real clusters exist.
+- Coverage and mutation prove the changed code is exercised and guarded; they don't prove the intent is right.
+  Code-vs-description disagreements are therefore reported as FAIL, not guessed.
+- Ambiguous expected behaviour (e.g. "should this apply on OpenShift?") is reported, not decided by the AI.
+- On the current cgroup v1 agent some pod-swap checks stay skipped (see DECISIONS.md, Jenkins #56).
+
+---
+
+## 11. Decisions already made (2026-12-17)
+
+- Polling, not webhooks (read-only on uptycslabs).
+- After merge: rerun the PR's tests on the new main commit before adding them (a merge always makes a new commit,
+  so "same SHA" cannot be checked).
+- No PR code on the shared QA cluster. Fork PRs: render + static only.
+- Rule-based generator first; AI only for what is still uncovered.
+- Four results: PASS / FAIL / INCOMPLETE / PASS WITH LIMITATIONS.
+- Benchmark early.
+- Everything automatic; one-time approvals only.
+
+Open: AI cost numbers (section 8 #3), Slack channel (#5), separate agent (#6).

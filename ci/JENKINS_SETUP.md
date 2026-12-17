@@ -22,7 +22,9 @@ the same result as running the script on a laptop.
 
 ## 3. Test a developer branch (C2)
 **Build with Parameters**:
-- `CHART_BRANCH` = the developer's branch, e.g. `add-priority-class` (empty = the charts on helm-automation)
+- `CHART_BRANCH` = the developer's branch, e.g. `add-priority-class`, **or a pull request as `pr/<number>`**, e.g. `pr/66`
+  (its newest commit, from `refs/pull/66/head`: open, closed or merged PRs, also from forks; the build title shows
+  `charts: PR #66 @ <commit>`). Empty = the charts on helm-automation
 - `CHART_REPO`   = where that branch lives (default `https://github.com/uptycslabs/kspm-helm-charts.git`;
   a developer fork URL also works)
 
