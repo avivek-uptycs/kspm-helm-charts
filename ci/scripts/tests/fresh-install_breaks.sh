@@ -243,20 +243,46 @@ brk "control experiment also runs when the relabel passes" "relabel passes, or i
     'then pass "$C" "$G4"; NGD[move]=1;' 'then ng_control >/dev/null; pass "$C" "$G4"; NGD[move]=1;'
 brk "control pod removed at once, not FRESH_NG_CTL_AGE_SECONDS after ready" "relabel step fails -> control experiment" \
     't0=$SECONDS; sleep "$NG_CTL_AGE"' 't0=$SECONDS'
-brk "control pod without hostPID (not the osquery pod's setup)" "relabel step fails -> control experiment" \
-    ''\''      hostPID: true'\'' ' ''\''      hostPID: false'\'' '
+brk "control pods without hostPID (not the osquery pod's setup)" "relabel step fails -> control experiment" \
+    "'      hostPID: true' '      hostNetwork: true'" "'      hostPID: false' '      hostNetwork: true'"
+brk "control v0 already has hostIPC (variants no longer add one part each)" "control manifest" \
+    "[ \"\$n\" -ge 1 ] && echo '      hostIPC: true'" "echo '      hostIPC: true'"
+brk "control v2 without privileged, osquery's mounts and limits" "control manifest" \
+    '  if [ "$n" -ge 2 ]; then' '  if [ "$n" -ge 3 ]; then'
+brk "control v3 without the osquery image" "control manifest" \
+    '  if [ "$n" -ge 3 ]; then' '  if false; then'
+brk "control v3 with a fixed osquery image, not the run's" "control manifest" \
+    '"        image: \"$OSQ_IMAGE\""' '"        image: \"uptycs/k8sosquery:5.23.1.31-Uptycs-202611250834\""'
+brk "control pods read without their variant's label" "relabel step fails -> control experiment" \
+    'get pods -l "app=ctl-$1" --request-timeout=30s' 'get pods --request-timeout=30s'
 brk "unreadable control pod counted as removed" "control experiment cannot run" \
     '|| { echo "ERR $(tail -1 <<<"$out")"; return; }' '|| return'
-brk "control pod that is still there reported as removed" "control pod is not removed either" \
+brk "control pod that is still there reported as removed" "is not removed either" \
     '  if [ -z "$st" ]; then
-    echo "  RESULT: removed' '  if true; then
-    echo "  RESULT: removed'
-brk "control removal not waited for" "control pod goes away a few reads" \
-    'while st=$(ng_ctl_pod); [ -n "$st" ] && [ "$SECONDS" -lt "$deadline" ]; do sleep "$POLL"; done' 'st=$(ng_ctl_pod)'
-brk "control removal wait has no time limit" "control pod is not removed either" \
-    'while st=$(ng_ctl_pod); [ -n "$st" ] && [ "$SECONDS" -lt "$deadline" ]; do' 'while st=$(ng_ctl_pod); [ -n "$st" ]; do'
+    echo "  $v $2: removed' '  if true; then
+    echo "  $v $2: removed'
+brk "control removal not waited for" "control pods go away a few reads" \
+    'while st=$(ng_ctl_pod "$v"); [ -n "$st" ] && [ "$SECONDS" -lt "$deadline" ]; do sleep "$POLL"; done' 'st=$(ng_ctl_pod "$v")'
+brk "control removal wait has no time limit" "is not removed either" \
+    'while st=$(ng_ctl_pod "$v"); [ -n "$st" ] && [ "$SECONDS" -lt "$deadline" ]; do' 'while st=$(ng_ctl_pod "$v"); [ -n "$st" ]; do'
 brk "control pod not waited for to be ready" "control experiment cannot run" \
-    'until st=$(ng_ctl_pod); [[ "$st" == *"|Running|true|" ]]; do' 'until st=$(ng_ctl_pod); true; do'
+    'until st=$(ng_ctl_pod "$v"); [[ "$st" == *"|Running|true|" ]]; do' 'until st=$(ng_ctl_pod "$v"); true; do'
+brk "control pod that never got ready keeps its label" "control experiment cannot run" \
+    '      tool kubectl label node "$N-worker2" helm-e2-control- >/dev/null 2>&1; return 2' '      return 2'
+brk "control experiment goes on after a stuck variant" "a later control variant" \
+    '    ng_ctl_run "$v" "$what"; rc=$?' '    ng_ctl_run "$v" "$what"; rc=$?; [ $rc = 1 ] && continue'
+brk "stuck plain pod not blamed on the agent's runtime" "is not removed either" \
+    'if [ "$i" = 0 ]; then echo "  RESULT: the plain pod' 'if false; then echo "  RESULT: the plain pod'
+brk "incomplete control experiment ends in 'all removed'" "control experiment cannot run" \
+    '      *) echo "  RESULT: incomplete – stopped at $v, the variants after it not run" ;;' '      *) continue ;;'
+brk "control: every variant's events shown, not only the stuck one's" "a later control variant" \
+    ' | grep -F "pod/ctl-$v-" |' ' |'
+brk "diag: processes started since the stuck pod's sandbox not shown" "pod sandbox cannot be stopped" \
+    '"$DOCKER" exec "$N-$n" sh -c "$NG_NEWPROC_SH" sh $uids' 'true'
+brk "diag: new-process listing without the pod uids" "pod sandbox cannot be stopped" \
+    'sh -c "$NG_NEWPROC_SH" sh $uids' 'sh -c "$NG_NEWPROC_SH" sh'
+brk "diag: long new-process listing cut without saying so" "left outside the stuck pod" \
+    'END { if (NR > 26) print' 'END { if (0) print'
 brk "diag: pods' start/delete times not shown" "pod sandbox cannot be stopped" \
     '  tool kubectl -n "$ns" get pods -o custom-columns=' '  : tool kubectl -n "$ns" get pods -o custom-columns='
 brk "diag: pod sandboxes (crictl pods) not shown" "pod sandbox cannot be stopped" \

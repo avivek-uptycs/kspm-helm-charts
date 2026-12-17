@@ -75,7 +75,7 @@
 #   RUN_ID          part of the cluster names (default b$BUILD_NUMBER, or l<pid> on a laptop)
 #   FRESH_NODEGROUPS=0   skip the node-group cluster (its checks are reported as skipped)
 #   FRESH_NG_WAIT_SECONDS (240) all 3 nodes Ready, and pods settle after each node-group step   FRESH_NG_HOLD_SECONDS (40) OnDelete hold
-#   FRESH_NG_CTL_AGE_SECONDS (20) / FRESH_NG_CTL_WAIT_SECONDS (150) control experiment after a failed relabel step
+#   FRESH_NG_CTL_AGE_SECONDS (20) / FRESH_NG_CTL_WAIT_SECONDS (150) control experiment after a failed relabel step (per variant)
 #   FRESH_NG_DIAG_SECONDS (30) limit for each failure-diagnostic call (events, crictl, ps, kubelet log, docker stats)
 #   FRESH_KEEP=1    keep the clusters for debugging (delete later: kind delete clusters --all … see the log)
 #   RESULTS_DIR     ci-results – report: $RESULTS_DIR/junit-fresh-install.xml
@@ -737,6 +737,21 @@ ng_dx() {
   printf '%s\n' "$out" | eval "$1"
   case $rc in 124|143) echo "(no answer within $NG_DIAG s: ${*:3:3})" ;; esac   # 124 GNU timeout (Jenkins agent), 143 busybox (tool image)
 }
+# NG_NEWPROC_SH (run in a node, the uuid-checked pod uids as arguments): every process of the node that started at most
+# 5 s before the stuck pod's /pause (so its shim too) – one left behind by osquery's start script outside the pod's
+# cgroup would show here (Jenkins #54: only /pause in the pod's cgroup). Kernel threads and this script's own processes
+# are left out; cgroup = the memory controller's path (v1) or the unified one (v2), from pod<uid> on; ids cut to 12 characters.
+NG_NEWPROC_SH='pids=$(for u in "$@"; do v=$(echo "$u" | tr - _); find /sys/fs/cgroup \( -path "*pod$u*" -o -path "*pod$v*" \) -name cgroup.procs 2>/dev/null; done | xargs -r cat | sort -un)
+ref=""; for p in $pids; do case "$(tr "\0" " " < /proc/$p/cmdline 2>/dev/null)" in /pause*) ref=$p; break ;; esac; done
+[ -n "$ref" ] || { echo "(no /pause left in the stuck pods, nothing to compare with)"; exit 0; }
+et=$(ps -o etimes= -p "$ref" | tr -d " "); echo "(the pod'"'"'s /pause: pid $ref, started ${et} s ago)"
+ps -eo pid=,ppid=,etimes=,stat=,wchan:20=,args= | while read -r pid ppid e st wc args; do
+  [ "$e" -le $((et + 5)) ] || continue
+  { [ "$pid" = $$ ] || [ "$ppid" = $$ ]; } && continue
+  case "$args" in "["*) continue ;; esac
+  cg=$(sed -n "s/^[0-9]*:\(memory\)\{0,1\}:\(.*\)/\2/p" /proc/$pid/cgroup 2>/dev/null | head -1)
+  echo "$pid $st $wc ${e}s ${cg:--} $args"
+done | sed -E "s#/[^ ]*(pod[0-9a-f_-]{36})#\1#; s#([0-9a-f]{12})[0-9a-f]{52}#\1#g"'
 ng_diag() {
   local ns n nodes uids u pat
   ns=$(ns_of k8sosquery)
@@ -764,6 +779,8 @@ ng_diag() {
     if [ -n "$pat" ]; then
       ng_dx "cut -c1-200 | tail -10 | awk 'NF { print; n++ } END { if (!n) print \"(no process left in the pod cgroups)\" }'" "$DOCKER" exec "$N-$n" sh -c \
         "find /sys/fs/cgroup \\( ${pat% -o} \\) -name cgroup.procs 2>/dev/null | xargs -r cat | sort -un | while read p; do [ -r /proc/\$p/status ] || continue; echo \"\$p \$(sed -n 's/^State:\t//p' /proc/\$p/status 2>/dev/null) \$(cat /proc/\$p/wchan 2>/dev/null) \$(tr '\\0\\n' '  ' < /proc/\$p/cmdline 2>/dev/null)\"; done"
+      echo "-- node $n: processes started since the stuck pod's sandbox (pid, state, kernel wait, age, cgroup, command – a leftover outside the pod?):"
+      ng_dx "cut -c1-240 | awk 'NR <= 26; END { if (NR > 26) print \"(\" NR - 26 \" more lines not shown)\" }'" "$DOCKER" exec "$N-$n" sh -c "$NG_NEWPROC_SH" sh $uids
     else echo "(no pod uid known)"; fi
   done
   echo "-- kind node cgroup version (cgroup2fs = v2, tmpfs = v1):"
@@ -773,48 +790,96 @@ ng_diag() {
   echo "-- host: load and memory:"
   ng_dx "tail -4" "$DOCKER" exec "$N-control-plane" sh -c 'cat /proc/loadavg; grep -E "^(MemTotal|MemAvailable|SwapFree):" /proc/meminfo'
 }
-# ng_control: control experiment, run only when the relabel step failed (Jenkins #46-#53: containerd cannot stop the
-# old osquery pod's sandbox, only /pause is left in it, osquery itself stopped cleanly). A plain DaemonSet with the
-# same hostPID, hostNetwork and 30 s grace period, image registry.k8s.io/pause:3.10 (built into every kind node, so no
-# download), is placed on worker2 by a node label and, NG_CTL_AGE s after it is ready, removed the same way (the label
-# is taken away) – as the relabel removes the osquery pod. Removed -> the bare runtime copes, the hang needs the osquery
-# pod; NOT removed within NG_CTL_WAIT s (containerd gives up after 120 s) -> the hang happens without osquery: the
-# agent's runtime. A finding added to the failure text, not a check of its own.
+# ng_control: control experiment, run only when the relabel step failed (Jenkins #46-#54: containerd cannot stop the
+# old osquery pod's sandbox, only /pause is left in it, osquery itself stopped cleanly). Control pods are placed on
+# worker2 one after the other by a node label and, NG_CTL_AGE s after each is ready, removed the same way (the label is
+# taken away) – as the relabel removes the osquery pod. Each variant adds one part of the osquery pod to the one before
+# (NG_CTL_VARIANTS); the run stops at the first that is NOT removed within NG_CTL_WAIT s (containerd gives up after
+# 120 s): v0 stuck -> the agent's runtime; vN stuck -> what vN adds; all removed -> the pod spec and the image are
+# fine, the hang needs osquery running. Jenkins #54: v0 (the plain pod) removed in 12 s. Images: pause:3.10 is built
+# into every kind node, the osquery image is already on worker2 (its large pod). A finding added to the failure text,
+# not a check of its own.
 NG_CTL_AGE=${FRESH_NG_CTL_AGE_SECONDS:-20}            # the osquery pod was killed 11-26 s after it started
 NG_CTL_WAIT=${FRESH_NG_CTL_WAIT_SECONDS:-150}
-ng_ctl_pod() {   # the control pod: name|phase|ready|deletionTimestamp, nothing when gone, "ERR <message>" when unreadable
+NG_CTL_VARIANTS=(
+  "v0|plain: image pause, hostPID, hostNetwork, grace 30 s"
+  "v1|+ hostIPC"
+  "v2|+ privileged, osquery's mounts (node / read-only at /host, hostPath /opt/uptycs/osquery, secret + configmap), cpu/memory limits"
+  "v3|+ the osquery image (its start script replaced by a sleep loop)"
+)
+ng_ctl_ds() {   # ng_ctl_ds v0..v3: one control DaemonSet, each variant = the one before + one part of the osquery pod
+  local v=$1 n=${1#v}
+  printf '%s\n' '---' 'apiVersion: apps/v1' 'kind: DaemonSet' "metadata: {name: ctl-$v, namespace: helm-e2-control}" 'spec:' \
+    "  selector: {matchLabels: {app: ctl-$v}}" '  template:' "    metadata: {labels: {app: ctl-$v}}" '    spec:' \
+    '      hostPID: true' '      hostNetwork: true'
+  [ "$n" -ge 1 ] && echo '      hostIPC: true'
+  printf '%s\n' '      terminationGracePeriodSeconds: 30' "      nodeSelector: {helm-e2-control: $v}" '      containers:' '      - name: ctl'
+  if [ "$n" -ge 3 ]; then
+    printf '%s\n' "        image: \"$OSQ_IMAGE\"" '        imagePullPolicy: IfNotPresent' '        command: [/bin/sh, -c, "while :; do sleep 1; done"]'
+  else
+    printf '%s\n' '        image: "registry.k8s.io/pause:3.10"' '        imagePullPolicy: IfNotPresent'
+  fi
+  if [ "$n" -ge 2 ]; then
+    printf '%s\n' '        securityContext: {privileged: true}' '        resources: {limits: {cpu: 500m, memory: 500Mi}}' '        volumeMounts:' \
+      '        - {name: host, mountPath: /host, readOnly: true}' '        - {name: osquery, mountPath: /host/opt/uptycs/osquery}' \
+      '        - {name: config, mountPath: /etc/osquery/flags}' '        - {name: secret, mountPath: /etc/osquery/secrets}' \
+      '        - {name: nginx, mountPath: /etc/osquery, readOnly: true}' '      volumes:' \
+      '      - {name: host, hostPath: {path: /}}' '      - {name: osquery, hostPath: {path: /opt/uptycs/osquery}}' \
+      '      - {name: config, configMap: {name: ctl-config}}' '      - {name: secret, secret: {secretName: ctl-secret}}' \
+      '      - {name: nginx, secret: {secretName: ctl-secret}}'
+  fi
+  return 0
+}
+ng_ctl_pod() {   # ng_ctl_pod <variant>: its pod as name|phase|ready|deletionTimestamp, nothing when gone, "ERR <message>" when unreadable
   local out
-  out=$(tool kubectl -n helm-e2-control get pods --request-timeout=30s -o 'jsonpath={range .items[*]}{.metadata.name}|{.status.phase}|{.status.containerStatuses[0].ready}|{.metadata.deletionTimestamp}{"\n"}{end}' 2>&1) \
+  out=$(tool kubectl -n helm-e2-control get pods -l "app=ctl-$1" --request-timeout=30s -o 'jsonpath={range .items[*]}{.metadata.name}|{.status.phase}|{.status.containerStatuses[0].ready}|{.metadata.deletionTimestamp}{"\n"}{end}' 2>&1) \
     || { echo "ERR $(tail -1 <<<"$out")"; return; }
   grep . <<<"$out"
 }
-ng_control() {
-  local f="$WORK/ctl.yaml" out st deadline t0 t1
-  printf '%s\n' 'apiVersion: v1' 'kind: Namespace' 'metadata: {name: helm-e2-control}' '---' 'apiVersion: apps/v1' 'kind: DaemonSet' \
-    'metadata: {name: control, namespace: helm-e2-control}' 'spec:' '  selector: {matchLabels: {app: helm-e2-control}}' '  template:' \
-    '    metadata: {labels: {app: helm-e2-control}}' '    spec:' '      hostPID: true' '      hostNetwork: true' \
-    '      terminationGracePeriodSeconds: 30' '      nodeSelector: {helm-e2-control: "on"}' '      containers:' \
-    '      - {name: pause, image: "registry.k8s.io/pause:3.10", imagePullPolicy: IfNotPresent}' > "$f"
-  echo "control experiment – a plain pod with the same hostPID, hostNetwork and 30 s grace period (image pause, no osquery) on worker2, removed the same way:"
-  out=$(tool kubectl apply -f "$f" 2>&1) || { echo "  could not run: kubectl apply failed: $(tail -2 <<<"$out")"; return; }
-  tool kubectl label node "$N-worker2" helm-e2-control=on --overwrite >/dev/null 2>&1
+ng_ctl_run() {   # ng_ctl_run <variant> <what>: one control pod; one line; status 0 removed, 1 NOT removed, 2 could not run / tell
+  local v=$1 st deadline t0 t1
+  tool kubectl label node "$N-worker2" "helm-e2-control=$v" --overwrite >/dev/null 2>&1
   deadline=$((SECONDS + NG_WAIT))
-  until st=$(ng_ctl_pod); [[ "$st" == *"|Running|true|" ]]; do
-    [ "$SECONDS" -ge "$deadline" ] && { echo "  could not run: the control pod was not Running + ready within $NG_WAIT s (${st:-no pod})"; return; }
+  until st=$(ng_ctl_pod "$v"); [[ "$st" == *"|Running|true|" ]]; do
+    if [ "$SECONDS" -ge "$deadline" ]; then
+      echo "  $v $2: could not run: not Running + ready within $NG_WAIT s (${st:-no pod})"
+      tool kubectl label node "$N-worker2" helm-e2-control- >/dev/null 2>&1; return 2
+    fi
     sleep "$POLL"
   done
   t0=$SECONDS; sleep "$NG_CTL_AGE"
   tool kubectl label node "$N-worker2" helm-e2-control- >/dev/null 2>&1; t1=$SECONDS
   deadline=$((SECONDS + NG_CTL_WAIT))
-  while st=$(ng_ctl_pod); [ -n "$st" ] && [ "$SECONDS" -lt "$deadline" ]; do sleep "$POLL"; done
+  while st=$(ng_ctl_pod "$v"); [ -n "$st" ] && [ "$SECONDS" -lt "$deadline" ]; do sleep "$POLL"; done
   if [ -z "$st" ]; then
-    echo "  RESULT: removed $((SECONDS - t1)) s after its label was taken away (it had been ready $((t1 - t0)) s) -> the bare runtime stops such a pod fine: the sandbox hang needs the osquery pod"
+    echo "  $v $2: removed $((SECONDS - t1)) s after its label was taken away (it had been ready $((t1 - t0)) s)"; return 0
   elif [[ "$st" == ERR* ]]; then
-    echo "  could not tell: the control pod could not be read (${st#ERR })"
-  else
-    echo "  RESULT: NOT removed within $NG_CTL_WAIT s (still: $st) -> the sandbox hang happens WITHOUT osquery: the agent's runtime (kind/containerd on this host), not the chart or the image"
-    tool kubectl -n helm-e2-control get events --sort-by=.lastTimestamp --request-timeout=30s 2>&1 | grep -E 'FailedKillPod|Killing' | cut -c1-220 | tail -3 | sed 's/^/  /'
+    echo "  $v $2: could not tell: the control pod could not be read (${st#ERR })"; return 2
   fi
+  echo "  $v $2: NOT removed within $NG_CTL_WAIT s (still: $st)"
+  tool kubectl -n helm-e2-control get events --sort-by=.lastTimestamp --request-timeout=30s 2>&1 | grep -F "pod/ctl-$v-" | grep -E 'FailedKillPod|Killing' | cut -c1-220 | tail -3 | sed 's/^/    /'
+  return 1
+}
+ng_control() {
+  local f="$WORK/ctl.yaml" out i v what rc
+  { printf '%s\n' 'apiVersion: v1' 'kind: Namespace' 'metadata: {name: helm-e2-control}' '---' 'apiVersion: v1' 'kind: Secret' \
+      'metadata: {name: ctl-secret, namespace: helm-e2-control}' 'stringData: {ca.crt: control}' '---' 'apiVersion: v1' 'kind: ConfigMap' \
+      'metadata: {name: ctl-config, namespace: helm-e2-control}' 'data: {osquery.flags: "--control"}'
+    for v in "${NG_CTL_VARIANTS[@]}"; do ng_ctl_ds "${v%%|*}"; done; } > "$f"
+  echo "control experiment – pods on worker2, each removed $NG_CTL_AGE s after it is ready the same way (label taken away); each adds one part of the osquery pod, stop at the first NOT removed:"
+  out=$(tool kubectl apply -f "$f" 2>&1) || { echo "  could not run: kubectl apply failed: $(tail -2 <<<"$out")"; return; }
+  for i in "${!NG_CTL_VARIANTS[@]}"; do
+    v=${NG_CTL_VARIANTS[$i]%%|*}; what=${NG_CTL_VARIANTS[$i]#*|}
+    ng_ctl_run "$v" "$what"; rc=$?
+    case $rc in
+      0) continue ;;
+      1) if [ "$i" = 0 ]; then echo "  RESULT: the plain pod is NOT removed either -> the sandbox hang happens WITHOUT osquery: the agent's runtime (kind/containerd on this host), not the chart or the image"
+         else echo "  RESULT: $v is the first NOT removed -> the hang comes with what it adds: ${what#+ }"; fi ;;
+      *) echo "  RESULT: incomplete – stopped at $v, the variants after it not run" ;;
+    esac
+    return
+  done
+  echo "  RESULT: all removed, the last with the osquery pod's spec and image -> the hang needs osquery running (the image's start script / osqueryd), not the pod spec or the image"
 }
 ng_uids() { cut -d'|' -f3 <<<"$NG_STATE" | sort; }
 ng_watch_stop() {

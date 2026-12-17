@@ -67,11 +67,14 @@
 #   ng-sandbox-stuck   failure diagnostics as in Jenkins #50/#52: the pod sandbox cannot be stopped (containerd
 #                      StopPodSandbox deadline exceeded), the pause process left in the pod's cgroup in state D
 #   ng-bad-uid         worker2's pod uid as shown with ng-pod-state (e.g. shell characters: must never reach a node's sh)
-#   control experiment (after a failed relabel; state c/<cluster>/ctl-ds, ctl-pod = phase|ready|deletionTimestamp):
-#   ng-ctl-stuck       the control pod is not removed either (stays Running with a deletionTimestamp, FailedKillPod)
-#   ng-ctl-apply-fail  kubectl apply of the control DaemonSet fails      ng-ctl-notready  the control pod never gets ready
-#   ng-ctl-unreadable  reading the control pod fails once it is being removed
-#   ng-ctl-gone-after  the control pod is still there (being deleted) for this many reads after its label is removed
+#   control experiment (after a failed relabel; variants v0..v3; state c/<cluster>/ctl-ds, ctl-cur = the variant
+#   on worker2, ctl-pod-<v> = phase|ready|deletionTimestamp). The switches ng-ctl-stuck/-notready/-unreadable hold
+#   the variant they hit (empty file = v0):
+#   ng-ctl-stuck       that control pod is not removed (stays Running with a deletionTimestamp, FailedKillPod)
+#   ng-ctl-apply-fail  kubectl apply of the control manifest fails      ng-ctl-notready  that control pod never gets ready
+#   ng-ctl-unreadable  reading that control pod fails once it is being removed
+#   ng-ctl-gone-after  every control pod is still there (being deleted) for this many reads after its label is removed
+#   ng-newproc         what the "processes started since the stuck pod's sandbox" script prints (default: pause only)
 #   ng-cgroup          what "stat -fc %T /sys/fs/cgroup" prints on a node (default cgroup2fs)
 #   ng-workers-ready-after  the workers are NotReady for this many "get nodes" calls (kind --wait only waits for
 #                      the control-plane; workers join later)   ng-workers-notready  the workers never turn Ready
@@ -267,6 +270,11 @@ docker)
                 printf 'CONTAINER  IMAGE  CREATED  STATE  NAME  ATTEMPT  POD ID  POD\nabc123  x  5m  %s  uptycs-osquery  0  p1  uptycs-osquery-medium-x\n' \
                   "$([ -f "$D/ng-proc-stuck" ] && echo Running || echo Exited)" ;;
         sh)   # only what the command asks for
+          if [[ "$3" == *"ps -eo pid=,ppid=,etimes="* ]]; then   # processes started since the stuck pod's sandbox; args = uids
+            echo "${*:5}" >> "$D/newproc-args"   # sh -c <script> sh <uid…>: the uids
+            if [ -f "$D/ng-newproc" ]; then cat "$D/ng-newproc"; else echo "(the pod's /pause: pid 812, started 60 s ago)"; echo "812 S do_sys_pause 60s pod_x/cri-containerd-abc /pause"; fi
+            exit 0
+          fi
           if [[ "$3" == *"cgroup.procs"* ]]; then   # processes in the stuck pods' cgroups: the pause process when stuck
             [ -f "$D/ng-sandbox-stuck" ] && echo "812 D (disk sleep) cgroup_freeze /pause"
             exit 0
@@ -388,6 +396,7 @@ tool)
       *) echo "fake $cmd: unknown: $*" >&2; exit 9 ;;
     esac ;;
   kubectl)
+    ctl_hit() { [ -f "$D/$1" ] || return 1; local w; w=$(cat "$D/$1"); [ "${w:-v0}" = "$2" ]; }   # ctl_hit <switch> <variant>: the switch hits it
     ns=""; [ "$1" = -n ] && { ns=$2; shift 2; }
     case "$1 ${2:-}" in
       "get nodes")
@@ -401,11 +410,13 @@ tool)
         echo "$(basename "$C")-control-plane   $st   control-plane   1m   $v" ;;
       "get pods")
         if [ "$ns" = helm-e2-control ]; then
-          [ -f "$C/ctl-pod" ] && [ -f "$D/ng-ctl-unreadable" ] && [[ "$(cat "$C/ctl-pod")" == *Z ]] && { echo "Unable to connect to the server: EOF" >&2; exit 1; }
-          if [ -f "$C/ctl-left" ]; then   # being deleted for a few more reads
-            k=$(( $(cat "$C/ctl-left") - 1 )); echo "$k" > "$C/ctl-left"; [ "$k" -lt 0 ] && rm -f "$C/ctl-pod" "$C/ctl-left"
+          [ "${3:-}" = -l ] && [[ "${4:-}" == app=ctl-v[0-9] ]] || { echo "fake: control pods are read by their variant's label, got: $*" >&2; exit 9; }
+          v=${4#app=ctl-}; P=$C/ctl-pod-$v
+          [ -f "$P" ] && ctl_hit ng-ctl-unreadable "$v" && [[ "$(cat "$P")" == *Z ]] && { echo "Unable to connect to the server: EOF" >&2; exit 1; }
+          if [ -f "$C/ctl-left-$v" ]; then   # being deleted for a few more reads
+            k=$(( $(cat "$C/ctl-left-$v") - 1 )); echo "$k" > "$C/ctl-left-$v"; [ "$k" -lt 0 ] && rm -f "$P" "$C/ctl-left-$v"
           fi
-          [ -f "$C/ctl-pod" ] && echo "control-x7k2p|$(cat "$C/ctl-pod")"; exit 0
+          [ -f "$P" ] && echo "ctl-$v-x7k2p|$(cat "$P")"; exit 0
         fi
         if [ -d "$C/pods" ]; then
           if [[ " $* " == *" --watch "* ]]; then
@@ -446,8 +457,10 @@ tool)
         else echo "$rel-x   1/1   Running   0   1m"; fi ;;
       "get events") echo "LAST SEEN  TYPE  REASON  OBJECT  MESSAGE"
         if [ "$ns" = helm-e2-control ]; then
-          echo "2m  Normal  Killing  pod/control-x7k2p  Stopping container pause"
-          [ -f "$D/ng-ctl-stuck" ] && echo '1m  Warning  FailedKillPod  pod/control-x7k2p  error killing pod: failed to "KillPodSandbox" with KillPodSandboxError: "rpc error: code = DeadlineExceeded"'
+          for v in $(cat "$C/ctl-placed" 2>/dev/null); do   # every control pod placed so far (a removed one keeps its Killing event)
+            echo "2m  Normal  Killing  pod/ctl-$v-x7k2p  Stopping container ctl"
+            ctl_hit ng-ctl-stuck "$v" && echo "1m  Warning  FailedKillPod  pod/ctl-$v-x7k2p  error killing pod: failed to \"KillPodSandbox\" with KillPodSandboxError: \"rpc error: code = DeadlineExceeded\""
+          done
           exit 0
         fi
         [ -f "$D/ng-proc-stuck" ] && echo "1m  Warning  FailedKillPod  pod/uptycs-osquery-medium-x  error killing pod: context deadline exceeded"
@@ -475,10 +488,16 @@ tool)
       "label node")
         n=${3#"$(basename "$C")-"}; [ -f "$C/nodes/$n" ] || { echo "Error from server (NotFound): nodes \"$3\" not found" >&2; exit 1; }
         case $4 in node-type-) : > "$C/nodes/$n" ;; node-type=*) echo "${4#node-type=}" > "$C/nodes/$n" ;;
-          helm-e2-control=on) [ -f "$C/ctl-ds" ] && { [ -f "$D/ng-ctl-notready" ] && echo "Pending||" > "$C/ctl-pod" || echo "Running|true|" > "$C/ctl-pod"; } ;;
-          helm-e2-control-) if [ -f "$D/ng-ctl-stuck" ] || [ -f "$D/ng-ctl-unreadable" ]; then echo "Running|false|2026-12-16T08:56:10Z" > "$C/ctl-pod"
-            elif [ -f "$D/ng-ctl-gone-after" ]; then echo "Running|false|2026-12-16T08:56:10Z" > "$C/ctl-pod"; cp "$D/ng-ctl-gone-after" "$C/ctl-left"
-            else rm -f "$C/ctl-pod"; fi ;;
+          helm-e2-control=v[0-3]) v=${4#helm-e2-control=}
+            [ -f "$C/ctl-cur" ] && { echo "fake: worker2 still has control label $(cat "$C/ctl-cur") while $v is set" >&2; exit 9; }
+            echo "$v" > "$C/ctl-cur"; echo "$v" >> "$C/ctl-placed"
+            [ -f "$C/ctl-ds" ] && { ctl_hit ng-ctl-notready "$v" && echo "Pending||" > "$C/ctl-pod-$v" || echo "Running|true|" > "$C/ctl-pod-$v"; } ;;
+          helm-e2-control-) v=$(cat "$C/ctl-cur" 2>/dev/null); rm -f "$C/ctl-cur"
+            if [ -z "$v" ]; then :
+            elif [ "$(cat "$C/ctl-pod-$v" 2>/dev/null)" = "Pending||" ]; then rm -f "$C/ctl-pod-$v"
+            elif ctl_hit ng-ctl-stuck "$v" || ctl_hit ng-ctl-unreadable "$v"; then echo "Running|false|2026-12-16T08:56:10Z" > "$C/ctl-pod-$v"
+            elif [ -f "$D/ng-ctl-gone-after" ]; then echo "Running|false|2026-12-16T08:56:10Z" > "$C/ctl-pod-$v"; cp "$D/ng-ctl-gone-after" "$C/ctl-left-$v"
+            else rm -f "$C/ctl-pod-$v"; fi ;;
         esac
         ng_reconcile label; echo "node/$3 labeled" ;;
       "delete pod/"*) [ -f "$C/pods/${2#pod/}" ] || exit 1; ng_stop "${2#pod/}"; ng_reconcile delete ;;
@@ -515,11 +534,26 @@ tool)
             mkdir -p "$C/ct"; touch "$C/ct/helm-e4-demo"; echo "constrainttemplate.templates.gatekeeper.sh/helm-e4-demo created" ;;
           *ctl.yaml)
             [ -f "$D/ng-ctl-apply-fail" ] && { echo "error: fake apply failure (control)" >&2; exit 1; }
-            for w in "hostPID: true" "hostNetwork: true" "terminationGracePeriodSeconds: 30" 'nodeSelector: {helm-e2-control: "on"}' \
-                'image: "registry.k8s.io/pause:3.10", imagePullPolicy: IfNotPresent' "name: helm-e2-control"; do
-              grep -qF "$w" "$3" || { echo "fake apply: control manifest lacks '$w'" >&2; exit 1; }
+            # each variant = the one before + one part of the osquery pod (the script's NG_CTL_VARIANTS)
+            osq=${FRESH_OSQUERY_IMAGE:-uptycs/k8sosquery:5.23.1.31-Uptycs-202611250834}
+            all='.hostPID == true and .hostNetwork == true and .terminationGracePeriodSeconds == 30 and .containers[0].imagePullPolicy == "IfNotPresent"'
+            pause='.containers[0].image == "registry.k8s.io/pause:3.10" and .containers[0].command == null'
+            spec2='(.containers[0].securityContext.privileged == true) and .containers[0].resources.limits.cpu == "500m" and .containers[0].resources.limits.memory == "500Mi"
+              and ([.volumes[] | select(.hostPath.path == "/" and .name == "host")] | length == 1) and ([.containers[0].volumeMounts[] | select(.name == "host" and .mountPath == "/host" and .readOnly == true)] | length == 1)
+              and ([.volumes[] | select(.hostPath.path == "/opt/uptycs/osquery")] | length == 1) and ([.volumes[] | select(.secret.secretName == "ctl-secret")] | length == 2)
+              and ([.volumes[] | select(.configMap.name == "ctl-config")] | length == 1)'
+            no2='(.containers[0].securityContext.privileged // false) == false and .volumes == null and .containers[0].resources == null'
+            for chk in "v0|(.hostIPC // false) == false and $pause and $no2" "v1|.hostIPC == true and $pause and $no2" "v2|.hostIPC == true and $pause and $spec2" \
+                "v3|.hostIPC == true and $spec2 and .containers[0].image == \"$osq\" and (.containers[0].command | join(\" \")) == \"/bin/sh -c while :; do sleep 1; done\""; do
+              v=${chk%%|*}
+              yq -e "select(.kind == \"DaemonSet\" and .metadata.name == \"ctl-$v\" and .metadata.namespace == \"helm-e2-control\") | .spec.template.spec
+                | select(.nodeSelector[\"helm-e2-control\"] == \"$v\" and $all and ${chk#*|})" "$3" >/dev/null 2>&1 \
+                || { echo "fake apply: control DaemonSet ctl-$v missing or not as designed" >&2; exit 1; }
             done
-            : > "$C/ctl-ds"; echo "daemonset.apps/control created" ;;
+            for o in "Namespace|helm-e2-control" "Secret|ctl-secret" "ConfigMap|ctl-config"; do
+              yq -e "select(.kind == \"${o%|*}\" and .metadata.name == \"${o#*|}\")" "$3" >/dev/null 2>&1 || { echo "fake apply: control manifest lacks ${o%|*} ${o#*|}" >&2; exit 1; }
+            done
+            cp "$3" "$D/ctl-applied.yaml"; : > "$C/ctl-ds"; echo "daemonset.apps/ctl-v0 created" ;;
           *gk-crd.yaml) grep -q "kind: CustomResourceDefinition" "$3" || { echo "error: no objects passed to apply" >&2; exit 1; }
             : > "$C/crd/$GK"; echo "customresourcedefinition.apiextensions.k8s.io/$GK created" ;;
           *) echo "fake kubectl apply: unknown file $3" >&2; exit 9 ;;

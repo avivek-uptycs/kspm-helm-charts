@@ -790,7 +790,7 @@ test_ng_diag_broken() {
   want_case $CN "$G2" fail; want_msg $CN "$G2" "worker2|uptycs-osquery-large|"; want_msg $CN "$G2" "Error response from daemon: container is not running"
   want_case $CN "$G3" skip; want_case $CN "$G8" pass
   local n; n=$(grep -c "Error response from daemon: container is not running" <<<"$(case_msg $CN "$G2")")
-  [ "$n" = 9 ] || fail_if "each of the 9 failing diagnostics must show its error (crictl ps, ps, kubelet, crictl pods, containerd, cgroup processes, stats, host, cgroup version), seen $n"
+  [ "$n" = 10 ] || fail_if "each of the 10 failing diagnostics must show its error (crictl ps, ps, kubelet, crictl pods, containerd, cgroup processes, new processes, stats, host, cgroup version), seen $n"
 }
 t "[nodegroups] the diagnostics themselves fail (node gone) -> the error is shown, the check still FAILS with the pod list, the run goes on" "$NGR" test_ng_diag_broken
 
@@ -820,18 +820,35 @@ test_ng_diag_sandbox() {
   uid=$(sed -n 's/^worker2|uptycs-osquery-large|\([^|]*\)|.*/\1/p' <<<"$msg" | head -1)
   [ -n "$uid" ] || fail_if "worker2's pod uid not found in the pod list"
   want_call "docker exec helm-e2-t1-130-ng-worker2 sh -c find /sys/fs/cgroup \\(  -path '*pod$uid*' -o -path '*pod${uid//-/_}*' \\) -name cgroup.procs"
-  [ "$(calls | grep -c "cgroup.procs")" = 1 ] || fail_if "only the one unsettled pod's cgroups are searched, got $(calls | grep -c cgroup.procs) searches"
+  [ "$(calls | grep -c "name cgroup.procs 2>/dev/null | xargs")" = 1 ] || fail_if "only the one unsettled pod's cgroups are searched, got $(calls | grep -c "name cgroup.procs 2>/dev/null | xargs") searches"
   want_no_call "docker exec helm-e2-t1-130-ng-worker crictl pods"; want_no_call "docker exec helm-e2-t1-130-ng-worker journalctl -u containerd"
+  want_msg $CN "$G2" "-- node worker2: processes started since the stuck pod's sandbox (pid, state, kernel wait, age, cgroup, command – a leftover outside the pod?):"
+  want_msg $CN "$G2" "(the pod's /pause: pid 812, started 60 s ago)"; want_msg $CN "$G2" "812 S do_sys_pause 60s pod_x/cri-containerd-abc /pause"
+  [ "$(wc -l < "$W/newproc-args")" = 1 ] || fail_if "the new-process listing runs once (one stuck node)"
+  [ "$(cat "$W/newproc-args")" = "$uid" ] || fail_if "the new-process listing gets the stuck pod's uid as its only argument, got: $(cat "$W/newproc-args")"
 }
 t "[nodegroups] pod sandbox cannot be stopped (Jenkins #50/#52) -> failure shows pod start/delete times, sandboxes, containerd errors, processes left in the pod cgroup (state D), cgroup version" "$NGR" test_ng_diag_sandbox
 
 test_ng_diag_bad_uid() {
   echo "Running|2026-12-16T06:44:28Z|false" > "$W/ng-pod-state"; echo "x';touch /hacked;'" > "$W/ng-bad-uid"
   FRESH_HELM=4 frun; want_rc 1; want_case $CN "$G2" fail
-  want_msg $CN "$G2" "(no pod uid known)"; want_no_call "cgroup.procs"; want_no_call "hacked"
+  want_msg $CN "$G2" "(no pod uid known)"; want_no_call "cgroup.procs"; want_no_call "hacked"; want_no_call "ps -eo pid=,ppid="
   want_msg $CN "$G2" "-- node worker2: containerd (last stop/kill/error lines):"   # the other diagnostics still run
 }
 t "[nodegroups] a pod uid that is not a uuid (shell characters) -> never put into the node's shell command, '(no pod uid known)', other diagnostics still run" "$NGR" test_ng_diag_bad_uid
+
+test_ng_diag_newproc() {
+  echo "Running|2026-12-16T06:44:28Z|false" > "$W/ng-pod-state"; touch "$W/ng-sandbox-stuck"
+  { echo "(the pod's /pause: pid 812, started 60 s ago)"; echo "800 Sl futex_wait_queue 60s /system.slice/containerd.service containerd-shim-runc-v2 -id abc"
+    echo "812 S do_sys_pause 60s pod_x/cri-containerd-abc /pause"; echo "4711 S do_wait 58s /system.slice/containerd.service /opt/uptycs/osquery/bin/osqueryd --leftover"
+    for i in $(seq 1 30); do echo "$((5000 + i)) S - 1s - /bin/true $i"; done; } > "$W/ng-newproc"
+  FRESH_HELM=4 frun; want_rc 1; want_case $CN "$G2" fail
+  want_msg $CN "$G2" "4711 S do_wait 58s /system.slice/containerd.service /opt/uptycs/osquery/bin/osqueryd --leftover"
+  want_msg $CN "$G2" "(the pod's /pause: pid 812, started 60 s ago)"; want_msg $CN "$G2" "5022 S - 1s - /bin/true 22"
+  want_msg $CN "$G2" "(8 more lines not shown)"
+  grep -qF "/bin/true 23" <<<"$(case_msg $CN "$G2")" && fail_if "at most 26 lines of the listing (its header + 25), the rest counted"
+}
+t "[nodegroups] a process left outside the stuck pod (e.g. by osquery's start script) -> listed with its cgroup; a long listing shows header + 25 lines and '(N more lines not shown)'" "$NGR" test_ng_diag_newproc
 
 test_ng_deleted_running() {
   touch "$W/ng-deleted-running"; FRESH_HELM=4 frun; want_rc 0; want_case $CN "$G8" pass
@@ -860,55 +877,99 @@ test_ng_relabel() {
 }
 t "[nodegroups] a relabelled node keeps its old group's pod -> FAILS at the first relabel, later steps skipped" "$NGR" test_ng_relabel
 
-CTL_ON="tool kubectl label node helm-e2-t1-130-ng-worker2 helm-e2-control=on --overwrite"
+CTL_ON="tool kubectl label node helm-e2-t1-130-ng-worker2 helm-e2-control="   # + variant + " --overwrite"
 CTL_OFF="tool kubectl label node helm-e2-t1-130-ng-worker2 helm-e2-control-"
+CTL_V0="v0 plain: image pause, hostPID, hostNetwork, grace 30 s"
+CTL_V1="v1 + hostIPC"
+CTL_V2="v2 + privileged, osquery's mounts (node / read-only at /host, hostPath /opt/uptycs/osquery, secret + configmap), cpu/memory limits"
+CTL_V3="v3 + the osquery image (its start script replaced by a sleep loop)"
+ctl_labels() { calls | sed -n 's/^tool kubectl label node helm-e2-t1-130-ng-worker2 helm-e2-control\([=-]\)\([a-z0-9]*\).*/\1\2/p' | paste -sd,; }
 test_ng_ctl_removed() {
   touch "$W/ng-relabel-stuck"; FRESH_NG_CTL_AGE_SECONDS=2 FRESH_HELM=4 frun; want_rc 1
   want_case $CN "$G4" fail
-  want_msg $CN "$G4" "control experiment – a plain pod with the same hostPID, hostNetwork and 30 s grace period (image pause, no osquery) on worker2"
-  want_msg $CN "$G4" "RESULT: removed"; want_msg $CN "$G4" "the bare runtime stops such a pod fine: the sandbox hang needs the osquery pod"
-  grep -qE "it had been ready [23] s\)" <<<"$(case_msg $CN "$G4")" || fail_if "the control pod must be removed FRESH_NG_CTL_AGE_SECONDS (2) after it was ready, as the osquery pod was"
-  want_call "tool kubectl apply -f $W/work/ctl.yaml"; want_call "$CTL_ON"; want_call "$CTL_OFF"
-  # order: the failed relabel, then the control placed, then removed
-  local l1 l2 l3 l4
+  local msg m n; msg=$(case_msg $CN "$G4")
+  want_msg $CN "$G4" "control experiment – pods on worker2, each removed 2 s after it is ready the same way (label taken away); each adds one part of the osquery pod, stop at the first NOT removed:"
+  for m in "$CTL_V0" "$CTL_V1" "$CTL_V2" "$CTL_V3"; do want_msg $CN "$G4" "  $m: removed "; done
+  want_msg $CN "$G4" "RESULT: all removed, the last with the osquery pod's spec and image -> the hang needs osquery running (the image's start script / osqueryd), not the pod spec or the image"
+  n=$(grep -cE "it had been ready [23] s\)" <<<"$msg")
+  [ "$n" = 4 ] || fail_if "each of the 4 control pods must be removed FRESH_NG_CTL_AGE_SECONDS (2) after it was ready, as the osquery pod was; seen $n"
+  [ "$(ctl_labels)" = "=v0,-,=v1,-,=v2,-,=v3,-" ] || fail_if "worker2 must get v0..v3 one after the other, each label taken away before the next: got $(ctl_labels)"
+  want_call "tool kubectl apply -f $W/work/ctl.yaml"; want_call "tool kubectl -n helm-e2-control get pods -l app=ctl-v3 --request-timeout=30s"
+  # order: the failed relabel, then the control manifest, then the first control pod
+  local l1 l2 l3
   l1=$(calls | grep -nF "node-type=large" | head -1 | cut -d: -f1); l2=$(calls | grep -nF "apply -f $W/work/ctl.yaml" | cut -d: -f1)
-  l3=$(calls | grep -nF "$CTL_ON" | cut -d: -f1); l4=$(calls | grep -nF "$CTL_OFF" | cut -d: -f1)
-  [ -n "$l1" ] && [ -n "$l4" ] && [ "$l1" -lt "$l2" ] && [ "$l2" -lt "$l3" ] && [ "$l3" -lt "$l4" ] \
-    || fail_if "order must be: relabel worker ($l1) < apply control ($l2) < label worker2 on ($l3) < label off ($l4)"
+  l3=$(calls | grep -nF "${CTL_ON}v0 --overwrite" | cut -d: -f1)
+  [ -n "$l1" ] && [ -n "$l3" ] && [ "$l1" -lt "$l2" ] && [ "$l2" -lt "$l3" ] || fail_if "order must be: relabel worker ($l1) < apply control ($l2) < label worker2 v0 ($l3)"
+  grep -qF ": NOT removed within" <<<"$msg" && fail_if "no variant is stuck: none may say 'NOT removed'"
   ng_rest_skip 5 "earlier node-group check failed"
 }
-t "[nodegroups] relabel step fails -> control experiment: a plain hostPID/hostNetwork pause pod is placed on worker2, removed FRESH_NG_CTL_AGE_SECONDS after ready, gone -> 'the hang needs the osquery pod'" "$NGR" test_ng_ctl_removed
+t "[nodegroups] relabel step fails -> control experiment: v0 plain .. v3 osquery spec + image placed on worker2 one after the other, each removed FRESH_NG_CTL_AGE_SECONDS after ready; all gone -> 'the hang needs osquery running'" "$NGR" test_ng_ctl_removed
 
 test_ng_ctl_stuck() {
   touch "$W/ng-relabel-stuck" "$W/ng-ctl-stuck"; FRESH_HELM=4 frun; want_rc 1
   want_case $CN "$G4" fail
-  want_msg $CN "$G4" "RESULT: NOT removed within 1 s (still: control-x7k2p|Running|false|2026-12-16T08:56:10Z)"
-  want_msg $CN "$G4" "the sandbox hang happens WITHOUT osquery: the agent's runtime"; want_msg $CN "$G4" "FailedKillPod  pod/control-x7k2p"
-  grep -qF "RESULT: removed" <<<"$(case_msg $CN "$G4")" && fail_if "a control pod that is still there must not be reported as removed"
+  want_msg $CN "$G4" "  $CTL_V0: NOT removed within 1 s (still: ctl-v0-x7k2p|Running|false|2026-12-16T08:56:10Z)"
+  want_msg $CN "$G4" "RESULT: the plain pod is NOT removed either -> the sandbox hang happens WITHOUT osquery: the agent's runtime"
+  want_msg $CN "$G4" "FailedKillPod  pod/ctl-v0-x7k2p"
+  grep -qF "$CTL_V0: removed" <<<"$(case_msg $CN "$G4")" && fail_if "a control pod that is still there must not be reported as removed"
+  [ "$(ctl_labels)" = "=v0,-" ] || fail_if "stop at the first pod NOT removed: only v0 placed, got $(ctl_labels)"
   ng_rest_skip 5 "earlier node-group check failed"
 }
-t "[nodegroups] control pod is not removed either -> 'NOT removed … the hang happens WITHOUT osquery: the agent's runtime', its FailedKillPod event shown" "$NGR" test_ng_ctl_stuck
+t "[nodegroups] v0, the plain control pod, is not removed either -> 'NOT removed … the hang happens WITHOUT osquery: the agent's runtime', its FailedKillPod event shown, v1..v3 not run" "$NGR" test_ng_ctl_stuck
+
+test_ng_ctl_first_stuck() {
+  touch "$W/ng-relabel-stuck"; echo v2 > "$W/ng-ctl-stuck"; FRESH_HELM=4 frun; want_rc 1
+  want_msg $CN "$G4" "  $CTL_V0: removed "; want_msg $CN "$G4" "  $CTL_V1: removed "
+  want_msg $CN "$G4" "  $CTL_V2: NOT removed within 1 s (still: ctl-v2-x7k2p|Running|false|"
+  want_msg $CN "$G4" "RESULT: v2 is the first NOT removed -> the hang comes with what it adds: privileged, osquery's mounts (node / read-only at /host, hostPath /opt/uptycs/osquery, secret + configmap), cpu/memory limits"
+  want_msg $CN "$G4" "FailedKillPod  pod/ctl-v2-x7k2p"
+  grep -qE "pod/ctl-v[01]-" <<<"$(case_msg $CN "$G4")" && fail_if "only the stuck variant's events are shown (not v0's or v1's Killing event)"
+  [ "$(ctl_labels)" = "=v0,-,=v1,-,=v2,-" ] || fail_if "stop at v2: v3 never placed, got $(ctl_labels)"
+  grep -qF "RESULT: all removed" <<<"$(case_msg $CN "$G4")" && fail_if "a stuck variant must not end in 'all removed'"
+  new_world; touch "$W/ng-relabel-stuck"; echo v3 > "$W/ng-ctl-stuck"; FRESH_HELM=4 frun; want_rc 1
+  want_msg $CN "$G4" "  $CTL_V2: removed "; want_msg $CN "$G4" "  $CTL_V3: NOT removed within 1 s"
+  want_msg $CN "$G4" "RESULT: v3 is the first NOT removed -> the hang comes with what it adds: the osquery image (its start script replaced by a sleep loop)"
+  [ "$(ctl_labels)" = "=v0,-,=v1,-,=v2,-,=v3,-" ] || fail_if "all 4 placed when only v3 sticks, got $(ctl_labels)"
+}
+t "[nodegroups] a later control variant (v2, then v3) is not removed -> the earlier ones removed, RESULT names the first stuck variant and what it adds, later variants not run" "$NGR" test_ng_ctl_first_stuck
 
 test_ng_ctl_slow() {
   touch "$W/ng-relabel-stuck"; echo 3 > "$W/ng-ctl-gone-after"; FRESH_NG_CTL_WAIT_SECONDS=5 FRESH_HELM=4 frun; want_rc 1
-  want_msg $CN "$G4" "RESULT: removed"; grep -qF "NOT removed" <<<"$(case_msg $CN "$G4")" && fail_if "a pod that goes away a few reads later is removed, not 'NOT removed'"
-  local n; n=$(calls | grep -c "^tool kubectl -n helm-e2-control get pods")
-  [ "$n" -ge 5 ] || fail_if "must keep reading the control pod until it is gone (ready read + 3 while deleting + gone = 5+), got $n"
+  want_msg $CN "$G4" "RESULT: all removed"; grep -qF ": NOT removed within" <<<"$(case_msg $CN "$G4")" && fail_if "a pod that goes away a few reads later is removed, not 'NOT removed'"
+  local v n
+  for v in v0 v1 v2 v3; do
+    n=$(calls | grep -c "^tool kubectl -n helm-e2-control get pods -l app=ctl-$v ")
+    [ "$n" -ge 5 ] || fail_if "must keep reading control pod $v until it is gone (ready read + 3 while deleting + gone = 5+), got $n"
+  done
 }
-t "[nodegroups] control pod goes away a few reads after its label is removed -> waited for, 'RESULT: removed'" "$NGR" test_ng_ctl_slow
+t "[nodegroups] control pods go away a few reads after their label is removed -> each waited for, 'RESULT: all removed'" "$NGR" test_ng_ctl_slow
 
 test_ng_ctl_cannot_run() {
   touch "$W/ng-relabel-stuck" "$W/ng-ctl-apply-fail"; FRESH_HELM=4 frun; want_rc 1
   want_msg $CN "$G4" "could not run: kubectl apply failed: error: fake apply failure (control)"; want_no_call "$CTL_ON"
   grep -qF "RESULT:" <<<"$(case_msg $CN "$G4")" && fail_if "no RESULT when the control experiment could not run"
   new_world; touch "$W/ng-relabel-stuck" "$W/ng-ctl-notready"; FRESH_HELM=4 frun; want_rc 1
-  want_msg $CN "$G4" "could not run: the control pod was not Running + ready within 1 s (control-x7k2p|Pending||)"; want_no_call "$CTL_OFF"
-  grep -qF "RESULT:" <<<"$(case_msg $CN "$G4")" && fail_if "no RESULT when the control pod never got ready"
-  new_world; touch "$W/ng-relabel-stuck" "$W/ng-ctl-unreadable"; FRESH_HELM=4 frun; want_rc 1
-  want_msg $CN "$G4" "could not tell: the control pod could not be read (Unable to connect to the server: EOF)"
-  grep -qF "RESULT: removed" <<<"$(case_msg $CN "$G4")" && fail_if "an unreadable pod list must not count as 'removed'"
+  want_msg $CN "$G4" "  $CTL_V0: could not run: not Running + ready within 1 s (ctl-v0-x7k2p|Pending||)"
+  want_msg $CN "$G4" "RESULT: incomplete – stopped at v0, the variants after it not run"
+  [ "$(ctl_labels)" = "=v0,-" ] || fail_if "a pod that never got ready: its label taken away again, no later variant, got $(ctl_labels)"
+  new_world; touch "$W/ng-relabel-stuck"; echo v3 > "$W/ng-ctl-notready"; FRESH_HELM=4 frun; want_rc 1
+  want_msg $CN "$G4" "  $CTL_V2: removed "; want_msg $CN "$G4" "  $CTL_V3: could not run: not Running + ready within 1 s"
+  want_msg $CN "$G4" "RESULT: incomplete – stopped at v3"
+  grep -qF "RESULT: all removed" <<<"$(case_msg $CN "$G4")" && fail_if "v3 never ran: must not end in 'all removed'"
+  new_world; touch "$W/ng-relabel-stuck"; echo v1 > "$W/ng-ctl-unreadable"; FRESH_HELM=4 frun; want_rc 1
+  want_msg $CN "$G4" "  $CTL_V1: could not tell: the control pod could not be read (Unable to connect to the server: EOF)"
+  want_msg $CN "$G4" "RESULT: incomplete – stopped at v1"
+  grep -qF "$CTL_V1: removed" <<<"$(case_msg $CN "$G4")" && fail_if "an unreadable pod list must not count as 'removed'"
 }
-t "[nodegroups] control experiment cannot run (apply fails / pod never ready / pods unreadable) -> said so, no RESULT, never a false 'removed'" "$NGR" test_ng_ctl_cannot_run
+t "[nodegroups] control experiment cannot run (apply fails / v0 or v3 never ready / v1 unreadable) -> said so, 'RESULT: incomplete', never a false 'removed', no later variant" "$NGR" test_ng_ctl_cannot_run
+
+test_ng_ctl_manifest() {
+  touch "$W/ng-relabel-stuck"; FRESH_HELM=4 FRESH_OSQUERY_IMAGE=my/osq:9 frun; want_rc 1
+  want_msg $CN "$G4" "RESULT: all removed"   # the fake applies the manifest only when every variant is as designed, v3 with my/osq:9
+  grep -qF 'image: "my/osq:9"' "$W/ctl-applied.yaml" || fail_if "v3 must use the run's osquery image (FRESH_OSQUERY_IMAGE)"
+  [ "$(grep -c "^kind: DaemonSet" "$W/ctl-applied.yaml")" = 4 ] || fail_if "exactly 4 control DaemonSets (v0..v3)"
+}
+t "[nodegroups] control manifest: 4 DaemonSets, each = the one before + one part of the osquery pod, v3 with the run's osquery image (FRESH_OSQUERY_IMAGE)" "$NGR" test_ng_ctl_manifest
 
 test_ng_ctl_only_on_relabel_fail() {
   FRESH_HELM=4 frun; want_rc 0; want_no_call "ctl.yaml"; want_no_call "helm-e2-control"

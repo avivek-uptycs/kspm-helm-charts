@@ -829,3 +829,23 @@ Built in `fresh-install.sh` (`ng_run`): per Kubernetes version ONE more cluster,
   the agent's runtime, not the chart or image; apply fails / never ready / unreadable -> said so, never a false
   "removed". The real manifest was run on a laptop kind node: started offline, removed 1 s after the label went
   (cgroup v2). The relabel check stays red until this is decided. Tests 126 -> 131, breaks 161 -> 170.
+- **Jenkins #54 (35c06be): the plain control pod is removed fine.** Same picture for osquery (medium pod started
+  11:13:59, relabelled 11:14:22, container stopped cleanly 11:14:23-39, `StopPodSandbox` hung from 11:14:39, only
+  `/pause` left, cgroup v1), but the control pod on worker2 was removed 12 s after its label went (ready 22 s). So the
+  agent's runtime can stop a hostPID/hostNetwork pod; the hang needs something of the osquery pod. That pod has more
+  than the control had: hostIPC, privileged, the node's `/` mounted read-only at /host plus hostPath
+  /opt/uptycs/osquery, secret/configmap volumes, cpu/memory limits, and the image's start script (copies osqueryd to
+  the node and runs it with `chroot /host`; osqueryd loads eBPF programs). Not yet a chart bug; it matters for
+  customers on cgroup v1 nodes (e.g. Amazon Linux 2): a node changing group could keep its old osquery pod for
+  minutes. Decision (user): narrow it down in one run. The control experiment now places **variants** on worker2 one
+  after the other, each = the one before + one part of the osquery pod: v0 plain (as #54), v1 + hostIPC, v2 +
+  privileged + osquery's mounts + limits, v3 + the osquery image with its start script replaced by a sleep loop; each
+  removed FRESH_NG_CTL_AGE_SECONDS after ready, stop at the first NOT removed. RESULT: v0 stuck -> agent runtime; vN
+  stuck -> what vN adds; all removed -> the hang needs osquery running (start script / osqueryd), not the spec or
+  image; a variant that cannot run / cannot be read -> "incomplete", never a false "removed" (its label is taken away
+  again). Worst case ~10 min more in a failed run. New diagnostic per stuck node: every process that started at most
+  5 s before the stuck pod's `/pause` (so its shim too), with state, kernel wait, age and cgroup – a process left
+  outside the pod's cgroup by the start script would show here (header + 25 lines, the rest counted). Both checked
+  on a real 3-node kind cluster (laptop, cgroup v2): all 4 variants started and were removed in 3-5 s (55 s for the
+  whole experiment), v3 offline with the osquery image; the listing showed the shim, /pause and the container with
+  their cgroups. Tests 131 -> 134, breaks 170 -> 183.
