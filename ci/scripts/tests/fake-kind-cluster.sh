@@ -54,13 +54,17 @@
 # Step 15 piece 2 – node groups. "kind create cluster --config" makes the nodes control-plane, worker, worker2 with the
 # config's labels (c/<cluster>/nodes/<node> = node-type). helm install/upgrade of k8sosquery with -f <values> (node
 # groups): a small scheduler places one pod per node (c/<cluster>/pods/<pod> = node|DaemonSet|uid|rev|phase|deleting|
-# ready|cpu|memory), keeps c/<cluster>/ds/<name>, writes the node's tags (nodefs-<node>) and logs every pod change in
+# ready|cpu|memory|for – for = the node the DaemonSet made it for), keeps c/<cluster>/ds/<name>, writes the node's tags (nodefs-<node>) and logs every pod change in
 # c/<cluster>/podlog (what "kubectl get pods --watch" prints when the watch is stopped: docker rm -f -> $STUB/watch-stop).
 # Switches:
 #   ng-kind-fail       kind create with --config fails            ng-node-missing     only control-plane and worker
 #   ng-install-fail    node-group install fails                   ng-wrong-ds         worker2 gets the default DaemonSet's pod
 #   ng-two             worker2 also runs a default pod                 ng-res-wrong        medium's pod gets large's limits
 #   ng-tags-shared     worker2 gets the shared tags               ng-relabel-stuck    a label change moves no pod
+#   ng-remove-hangs    as on the cgroup v1 agent: after a label change the old pod is marked for deletion but stays
+#                      Running (never goes), the new group's pod is made for the node and stays Pending (unscheduled)
+#   ng-old-kept        with ng-remove-hangs: the old pod is NOT marked for deletion (two live pods for the node)
+#   ng-new-other-node  with ng-remove-hangs: the new pod is made for worker2, not for the relabelled node
 #   ng-proc-stuck      failure diagnostics: osqueryd in state D, its container still Running, a FailedKillPod event
 #   ng-diag-broken     the failure diagnostics' docker calls (stats, exec crictl/ps/journalctl/sh) fail
 #   ng-diag-hang       crictl on a node answers only after 3 s (the tests set the diagnostics' limit to 1 s)
@@ -130,7 +134,7 @@ ng_start() {  # ng_start <node> <ds>: a new pod
   local n=$1 ds=$2 u p res tags E
   u=$(( $(cat "$C/uid" 2>/dev/null || echo 0) + 1 )); echo "$u" > "$C/uid"; p="$ds-p$u"
   case $ds in *-medium) res="500m|500Mi"; [ -f "$D/ng-res-wrong" ] && res="900m|900Mi" ;; *-large) res="900m|900Mi" ;; *) res="1|1Gi" ;; esac
-  echo "$n|$ds|$(printf "00000000-0000-4000-8000-%012d" "$u")|$(sed -n 's/^rev=//p' "$C/ngcfg")|Running||true|$res" > "$C/pods/$p"
+  echo "$n|$ds|$(printf "00000000-0000-4000-8000-%012d" "$u")|$(sed -n 's/^rev=//p' "$C/ngcfg")|Running||true|$res|$n" > "$C/pods/$p"
   ng_ev ADDED "$p" "$n" Pending ""; ng_ev MODIFIED "$p" "$n" Running ""
   tags=$(sed -n 's/^tags=//p' "$C/ngcfg"); { [ "$ds" = uptycs-osquery-large ] && [ ! -f "$D/ng-tags-shared" ]; } && tags=team/large-nodes
   E=$C/nodefs-$n/opt/uptycs/osquery/etc; [ "$n" = control-plane ] && E=$C/nodefs/opt/uptycs/osquery/etc; mkdir -p "$E"; tr ',' '\n' <<<"$tags" | sed 's#/#=#' > "$E/uptycs_tags"
@@ -151,8 +155,28 @@ ng_replace() {  # ng_replace <node> <old pod> <new DaemonSet or "">: the order o
     ng_start "$n" "$want"; ng_ev DELETED "$p" "$n" Succeeded "2026-12-15T10:00:00Z"; rm -f "$C/pods/$p"
   else ng_stop "$p"; ng_start "$n" "$want"; fi
 }
+ng_hang() {   # ng_hang: a label change with ng-remove-hangs – per node, the pod that is not being deleted and belongs to
+  # another DaemonSet: Pending -> gone at once, Running -> marked for deletion, stays; then a Pending pod of the right one
+  local n want f p ds u
+  for n in $(ls "$C/nodes"); do
+    want=$(ng_want "$n"); p=""
+    for f in "$C"/pods/*; do [ -f "$f" ] || continue
+      awk -F'|' -v n="$n" '($1 == n || $10 == n) && $6 == "" { f = 1 } END { exit !f }' "$f" && p=${f##*/}; done
+    [ -n "$p" ] && [ "$(cut -d'|' -f2 "$C/pods/$p")" = "$want" ] && continue
+    if [ -n "$p" ] && [ "$(cut -d'|' -f5 "$C/pods/$p")" = Pending ]; then ng_ev DELETED "$p" "" Pending ""; rm -f "$C/pods/$p"
+    elif [ -n "$p" ] && [ ! -f "$D/ng-old-kept" ]; then
+      awk -F'|' -v OFS='|' '{ $6 = "2026-12-17T03:06:04Z"; $7 = "false"; print }' "$C/pods/$p" > "$C/pods/$p.t" && mv "$C/pods/$p.t" "$C/pods/$p"
+      ng_ev MODIFIED "$p" "$n" Running "2026-12-17T03:06:04Z"
+    fi
+    [ -n "$want" ] || continue
+    u=$(( $(cat "$C/uid" 2>/dev/null || echo 0) + 1 )); echo "$u" > "$C/uid"; ds=$want
+    echo "|$ds|$(printf "00000000-0000-4000-8000-%012d" "$u")|$(sed -n 's/^rev=//p' "$C/ngcfg")|Pending|||1|1Gi|$([ -f "$D/ng-new-other-node" ] && echo worker2 || echo "$n")" > "$C/pods/$ds-p$u"
+    ng_ev ADDED "$ds-p$u" "" Pending ""
+  done
+}
 ng_reconcile() {   # ng_reconcile <why: helm|label|delete>
   local n want p cur rev strat
+  [ "$1" = label ] && [ -f "$D/ng-remove-hangs" ] && { ng_hang; return; }
   rev=$(sed -n 's/^rev=//p' "$C/ngcfg"); strat=$(sed -n 's/^strategy=//p' "$C/ngcfg")
   [ -f "$D/ng-rolling-keeps" ] && [ "$strat" = RollingUpdate ] && strat=OnDelete
   [ -f "$D/ng-ondelete-replaces" ] && [ "$strat" = OnDelete ] && strat=RollingUpdate
@@ -429,9 +453,9 @@ tool)
             for p in "$C"/pods/*; do
               [ -f "$p" ] || continue
               if [ -f "$D/ng-pod-state" ] && grep -q '^worker2|' "$p"; then
-                IFS='|' read -r a b c d _ _ _ h i < "$p"; [ -f "$D/ng-bad-uid" ] && c=$(cat "$D/ng-bad-uid")
-                echo "$(basename "$C")-$a|$b|$c|$d|$(cat "$D/ng-pod-state")|$h|$i"
-              else sed "s#^#$(basename "$C")-#" "$p"; fi
+                IFS='|' read -r a b c d _ _ _ h i j < "$p"; [ -f "$D/ng-bad-uid" ] && c=$(cat "$D/ng-bad-uid")
+                echo "$(basename "$C")-$a|$b|$c|$d|$(cat "$D/ng-pod-state")|$h|$i|$(basename "$C")-$j"
+              else awk -F'|' -v OFS='|' -v p="$(basename "$C")-" '{ if ($1 != "") $1 = p $1; $10 = p $10; print }' "$p"; fi
             done; exit 0
           fi
           if [[ " $* " == *custom-columns=POD* ]]; then   # failure diagnostics: start and delete times

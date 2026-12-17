@@ -240,7 +240,7 @@ brk "fake values: no tags/proxy set for osquery" "fake values" \
 brk "control experiment never runs after a failed relabel" "relabel step fails -> control experiment" \
     'else bad+=$'\''\n'\''"$(ng_control)"; fail' 'else fail'
 brk "control experiment also runs when the relabel passes" "relabel passes, or is skipped" \
-    'then pass "$C" "$G4"; NGD[move]=1;' 'then ng_control >/dev/null; pass "$C" "$G4"; NGD[move]=1;'
+    'then pass "$C" "$G4"; NGD[move]=1' 'then ng_control >/dev/null; pass "$C" "$G4"; NGD[move]=1'
 brk "control pod removed at once, not FRESH_NG_CTL_AGE_SECONDS after ready" "relabel step fails -> control experiment" \
     't0=$SECONDS; sleep "$NG_CTL_AGE"' 't0=$SECONDS'
 brk "control pods without hostPID (not the osquery pod's setup)" "relabel step fails -> control experiment" \
@@ -296,9 +296,9 @@ brk "diag: cgroup search misses the systemd spelling (underscores)" "pod sandbox
 brk "diag: empty cgroup shows nothing (no 'no process left')" "nothing stuck" \
     'awk '\''NF { print; n++ } END { if (!n) print' 'awk '\''NF { print; n++ } END { if (0) print'
 brk "diag: cgroup version not shown" "pod sandbox cannot be stopped" \
-    '"$DOCKER" exec "$N-control-plane" stat -fc %T /sys/fs/cgroup' 'true'
+    'ng_dx "tail -1" "$DOCKER" exec "$N-control-plane" stat -fc %T /sys/fs/cgroup' 'ng_dx "tail -1" true'
 brk "relabel failure does not say when the node was relabelled" "relabelled node keeps its old group" \
-    ' (labelled at $at UTC)"' ' "'
+    'made for it within $NG_WAIT s (labelled at $at UTC)"' 'made for it within $NG_WAIT s"'
 NG="[nodegroups]"
 brk "node groups never run" "$NG normal flow" \
     '  else ng_run "$v"; fi' '  else :; fi'
@@ -355,12 +355,38 @@ brk "tags checked although placement failed" "DEFAULT DaemonSet" \
     '  if [ -n "${NGD[place]:-}" ]; then
     local shared large' '  if true; then
     local shared large'
-brk "relabel: move not checked" "keeps its old group's pod" \
+brk "relabel: move not checked" "relabel step fails -> control experiment" \
     '      ng_settle "control-plane=uptycs-osquery worker=$exp worker2=uptycs-osquery-large" \' '      true \'
 brk "relabel: label not put back to medium" "$NG normal flow" \
-    ' "-:uptycs-osquery" "medium:uptycs-osquery-medium"; do' ' "-:uptycs-osquery"; do'
+    'steps="large:uptycs-osquery-large -:uptycs-osquery medium:uptycs-osquery-medium"' 'steps="large:uptycs-osquery-large -:uptycs-osquery"'
 brk "relabel: no-label step left out" "$NG normal flow" \
-    '"large:uptycs-osquery-large" "-:uptycs-osquery" ' '"large:uptycs-osquery-large" '
+    'steps="large:uptycs-osquery-large -:uptycs-osquery medium:uptycs-osquery-medium"' 'steps="large:uptycs-osquery-large medium:uptycs-osquery-medium"'
+# handover (G4a) and the cgroup v1 host (Jenkins #46-#55, QA 2026-12-17)
+CG="cgroup v1 host where kind cannot remove"
+brk "cgroup v1 not detected (the agent's run red again)" "$CG" \
+    '[ "$cgfs" = tmpfs ] && cgv1=1' ':'
+brk "unknown cgroup answer treated as v1 (a doubt hides a failure)" "node cgroup not 'tmpfs'" \
+    '[ "$cgfs" = tmpfs ] && cgv1=1' '[ "$cgfs" != cgroup2fs ] && cgv1=1'
+brk "cgroup v1: swap still waited for" "$CG" \
+    '      [ -n "$cgv1" ] && continue' '      :'
+brk "cgroup v1: relabel to medium still run (its old pod is still being deleted)" "$CG" \
+    '[ -n "$cgv1" ] && steps="large:uptycs-osquery-large -:uptycs-osquery"' ':'
+brk "cgroup v1: swap reported as passed instead of skipped" "$CG" \
+    'if [ -n "$cgv1" ]; then skip "$C" "$G4" "$NG_V1WHY";' 'if [ -n "$cgv1" ]; then pass "$C" "$G4";'
+brk "cgroup v1: later steps skipped without the reason" "$CG" \
+    'NG_LATER="a pod stays stuck on worker: $NG_V1WHY"' ':'
+brk "cgroup v1: also skips a failed handover (chart problem hidden)" "NOT handed to the new group" \
+    'if [ -n "$bada" ]; then fail "$C" "$G4A"' 'if [ -n "$bada" ] && [ -z "$cgv1" ]; then fail "$C" "$G4A"'
+brk "handover not checked" "keeps its old group's pod (no new pod made)" \
+    '      ng_handoff worker "$exp" \' '      true \'
+brk "handover: the old pod still live accepted (two pods for the node)" "handover: the old pod is not deleted" \
+    'END { exit !(live == 1 && mine == 1) }' 'END { exit !(mine == 1) }'
+brk "handover: a Pending pod (not yet on a node) not seen" "$CG" \
+    '($1 == n || $10 == n) && $6 == ""' '$1 == n && $6 == ""'
+brk "pod list: the 'made for' node keeps the cluster prefix" "$CG" \
+    'for (i = 1; i <= NF; i += 9)' 'for (i = 1; i <= 1; i += 9)'
+brk "handover failure does not skip the swap check" "keeps its old group's pod (no new pod made)" \
+    'skip "$C" "$G4" "the node was not handed to the new group'\''s DaemonSet (check above)"' 'pass "$C" "$G4"'
 brk "RollingUpdate: new version not required" "RollingUpdate replaces nothing" \
     'elif ! ng_settle "$NG_BASE:2"; then' 'elif ! ng_settle "$NG_BASE"; then'
 brk "RollingUpdate: upgrade failure ignored" "node-group upgrade fails" \

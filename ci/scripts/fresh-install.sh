@@ -52,8 +52,16 @@
 #                                the default one), group pods with the group's cpu/memory limits
 #   node groups: each node gets its group's tags   the node's tags file: group large has its own tags, the others the
 #                                shared ones (a group's tags replace the shared ones)
-#   node groups: a node that changes group …   relabel worker medium -> large -> none -> medium: Kubernetes moves the
-#                                pod to the right DaemonSet each time (no helm upgrade)
+#   node groups: a node that changes group is handed to …   after each relabel of worker (medium -> large -> none ->
+#                                medium): its old pod is being deleted (or gone) and exactly one pod of the new group's
+#                                DaemonSet is made for it (spec.nodeName, or the DaemonSet's node affinity while Pending)
+#                                – the chart's and Kubernetes' part, checked on every host
+#   node groups: a node that changes group gets …   the swap then finishes: the old pod is gone, the new one runs. On a
+#                                cgroup v1 host (the Jenkins agent) kind cannot remove a pod osquery ran in (containerd
+#                                StopPodSandbox hangs, Jenkins #46-#55) while a real cgroup v1 node removes it in 11-13 s
+#                                (QA cluster 2026-12-17) -> there it is SKIPPED with that reason, the handover above only
+#                                for the first two relabels (a DaemonSet makes no new pod while its own old one is still
+#                                being deleted), and the checks after it skipped (a pod stays stuck on worker)
 #   update strategy RollingUpdate     helm upgrade with a pod template change -> every pod replaced
 #   update strategy OnDelete          helm upgrade -> the pods stay (FRESH_NG_HOLD_SECONDS); a deleted pod comes back new
 #   node groups: upgrade to disableDefault …   catch-all group takes the control-plane, the default DaemonSet goes;
@@ -654,12 +662,13 @@ G0="node groups: 3-node cluster created (node-type medium, xlarge)"
 G1="node groups: install k8sosquery with two node groups"
 G2="node groups: one osquery pod per node, from its group's DaemonSet, with the group's resources"
 G3="node groups: each node gets its group's tags"
+G4A="node groups: a node that changes group is handed to the new group's DaemonSet (old pod deleted, one new pod made for that node)"
 G4="node groups: a node that changes group gets the new group's pod (Kubernetes moves it, no upgrade)"
 G5="update strategy RollingUpdate: helm upgrade replaces every osquery pod"
 G6="update strategy OnDelete: helm upgrade keeps the pods, a deleted pod comes back new"
 G7="node groups: upgrade to disableDefault with a catch-all group, and back"
 G8="node groups: never two osquery pods running on one node (every pod change watched)"
-NG_CASES=("$G0" "$G1" "$G2" "$G3" "$G4" "$G5" "$G6" "$G7" "$G8")
+NG_CASES=("$G0" "$G1" "$G2" "$G3" "$G4A" "$G4" "$G5" "$G6" "$G7" "$G8")
 NG_TAGS_LARGE=team/large-nodes
 NG_RES="medium=500m/500Mi large=900m/900Mi"          # group resources the run sets (cpu/memory limits)
 NG_WAIT=${FRESH_NG_WAIT_SECONDS:-240}                # until the pods settle after each change
@@ -696,9 +705,23 @@ ng_helm() {     # ng_helm install|upgrade <rev> <strategy> <disableDefault> <cat
   ng_values "$2" "$3" "$4" "$5" > "$WORK/ng-values.yaml"
   tool "$NG_H" "$1" k8sosquery charts/k8sosquery -n default -f "$WORK/ng-values.yaml" --set-file "secrets.nginx_secret=$WORK/fake-ca.pem" 2>&1
 }
-ng_pods() {     # one line per osquery pod: node|DaemonSet|uid|rev|phase|deleting|ready|cpu|memory (node without "$N-")
-  tool kubectl -n "$(ns_of k8sosquery)" get pods -o 'jsonpath={range .items[*]}{.spec.nodeName}|{.metadata.ownerReferences[0].name}|{.metadata.uid}|{.metadata.annotations.helm-e2/rev}|{.status.phase}|{.metadata.deletionTimestamp}|{.status.containerStatuses[0].ready}|{.spec.containers[0].resources.limits.cpu}|{.spec.containers[0].resources.limits.memory}{"\n"}{end}' 2>/dev/null \
-    | sed "s#^$N-##" | grep . | sort
+# ng_pods: one line per osquery pod: node|DaemonSet|uid|rev|phase|deleting|ready|cpu|memory|for (node names without
+# "$N-"; node empty while Pending; for = the node the DaemonSet made the pod for: its node affinity matchFields)
+ng_pods() {
+  tool kubectl -n "$(ns_of k8sosquery)" get pods -o 'jsonpath={range .items[*]}{.spec.nodeName}|{.metadata.ownerReferences[0].name}|{.metadata.uid}|{.metadata.annotations.helm-e2/rev}|{.status.phase}|{.metadata.deletionTimestamp}|{.status.containerStatuses[0].ready}|{.spec.containers[0].resources.limits.cpu}|{.spec.containers[0].resources.limits.memory}|{.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[0].matchFields[0].values[0]}{"\n"}{end}' 2>/dev/null \
+    | awk -F'|' -v OFS='|' -v p="$N-" 'NF { for (i = 1; i <= NF; i += 9) if (index($i, p) == 1) $i = substr($i, length(p) + 1); print }' | sort
+}
+# ng_handoff <node> <DaemonSet>: wait until <node> is handed to <DaemonSet>: every pod on it or made for it that is not
+# being deleted is exactly one pod of <DaemonSet> (the old group's pod is being deleted or gone). It does NOT wait for
+# the old pod to go. NG_STATE: the last pod list. 1 when not reached within NG_WAIT.
+ng_handoff() {
+  local deadline=$((SECONDS + NG_WAIT))
+  while :; do
+    NG_STATE=$(ng_pods)
+    awk -F'|' -v n="$1" -v d="$2" '($1 == n || $10 == n) && $6 == "" { live++; if ($2 == d) mine++ } END { exit !(live == 1 && mine == 1) }' <<<"$NG_STATE" && return 0
+    [ "$SECONDS" -ge "$deadline" ] && return 1
+    sleep "$POLL"
+  done
 }
 # ng_settle <want>: wait until every node runs exactly one ready osquery pod (none being deleted) as <want> says:
 # "node=DaemonSet[:rev] ...". NG_STATE: the last pod list. 1 when not reached within NG_WAIT.
@@ -929,6 +952,11 @@ ng_run() {      # ng_run <k8s minor>
     for i in "${NG_CASES[@]:1}"; do skip "$C" "$i" "no cluster"; done
     delete_cluster "$N"; CLUSTERS=(); return
   fi
+  # cgroup v1 host (kind node /sys/fs/cgroup is tmpfs): kind cannot remove a pod osquery ran in (see the header).
+  # Anything else (cgroup2fs, no answer) = the full check: a doubt never hides a failure.
+  local cgv1="" cgfs; cgfs=$(timeout "$NG_DIAG" "$DOCKER" exec "$N-control-plane" stat -fc %T /sys/fs/cgroup 2>/dev/null | tail -1)
+  [ "$cgfs" = tmpfs ] && cgv1=1
+  say "   kind nodes' cgroup: ${cgfs:-unknown}$([ -n "$cgv1" ] && echo " (v1: the pod swap after a relabel is not waited for)")"
 
   # every pod change, from before the install to the end (G8)
   NG_WATCH="$N-watch"; : > "$WORK/ng-watch.log"
@@ -966,25 +994,38 @@ ng_run() {      # ng_run <k8s minor>
     done
     if [ -z "$bad" ]; then pass "$C" "$G3"; else fail "$C" "$G3" "a node has the wrong osquery tags (group large has its own: $NG_TAGS_LARGE)" "$bad"; fi
   else skip "$C" "$G3" "pods not placed as expected above"; fi
-  # G4 a node changes group: medium -> large (list value), -> no label (default), -> medium again
+  # G4a/G4 a node changes group: medium -> large (list value), -> no label (default), -> medium again. After each
+  # relabel: G4a = the node is handed to the new group's DaemonSet, G4 = the swap finishes (not on a cgroup v1 host)
+  local NG_V1WHY="kind on a cgroup v1 host cannot remove a pod osquery ran in (containerd StopPodSandbox hangs, Jenkins #46-#55); a real cgroup v1 node removes it in 11-13 s (QA cluster 2026-12-17) – checked on cgroup v2 hosts"
+  local NG_LATER="an earlier node-group check failed (cluster state unknown)"
   if [ -n "${NGD[place]:-}" ]; then
-    local step bad="" lab exp at
-    for step in "large:uptycs-osquery-large" "-:uptycs-osquery" "medium:uptycs-osquery-medium"; do
+    local step bad="" bada="" lab exp at steps="large:uptycs-osquery-large -:uptycs-osquery medium:uptycs-osquery-medium"
+    [ -n "$cgv1" ] && steps="large:uptycs-osquery-large -:uptycs-osquery"   # medium again: its old pod is still being deleted
+    for step in $steps; do
       lab=${step%%:*}; exp=${step#*:}; at=$(date -u +%T)
       if [ "$lab" = - ]; then tool kubectl label node "$N-worker" node-type- >/dev/null 2>&1
       else tool kubectl label node "$N-worker" "node-type=$lab" --overwrite >/dev/null 2>&1; fi
+      ng_handoff worker "$exp" \
+        || { bada="worker labelled node-type=${lab/#-/(none)}: want its old pod deleted and one pod of $exp made for it within $NG_WAIT s (labelled at $at UTC)"$'\n'"$(ng_show "worker handed to $exp")"; break; }
+      [ -n "$cgv1" ] && continue
       ng_settle "control-plane=uptycs-osquery worker=$exp worker2=uptycs-osquery-large" \
         || { bad="worker labelled node-type=${lab/#-/(none)}: want its pod from $exp within $NG_WAIT s (labelled at $at UTC)"$'\n'"$(ng_show "worker=$exp")"; break; }
     done
-    if [ -z "$bad" ]; then pass "$C" "$G4"; NGD[move]=1; else bad+=$'\n'"$(ng_control)"; fail "$C" "$G4" "${bad%%$'\n'*}" "$bad"; fi
-  else skip "$C" "$G4" "pods not placed as expected above"; fi
+    if [ -n "$bada" ]; then fail "$C" "$G4A" "${bada%%$'\n'*}" "$bada"; skip "$C" "$G4" "the node was not handed to the new group's DaemonSet (check above)"
+    else
+      pass "$C" "$G4A"
+      if [ -n "$cgv1" ]; then skip "$C" "$G4" "$NG_V1WHY"; NG_LATER="a pod stays stuck on worker: $NG_V1WHY"
+      elif [ -z "$bad" ]; then pass "$C" "$G4"; NGD[move]=1
+      else bad+=$'\n'"$(ng_control)"; fail "$C" "$G4" "${bad%%$'\n'*}" "$bad"; fi
+    fi
+  else skip "$C" "$G4A" "pods not placed as expected above"; skip "$C" "$G4" "pods not placed as expected above"; fi
   # G5 RollingUpdate: a template change replaces every pod
   if [ -n "${NGD[move]:-}" ]; then
     # every pod carries the release's rev annotation, so "all pods rev 2" = all pods replaced
     if ! out=$(ng_helm upgrade 2 RollingUpdate false 0); then fail "$C" "$G5" "$NG_H upgrade failed" "$(printf '%s' "$out" | tail -8)"
     elif ! ng_settle "$NG_BASE:2"; then fail "$C" "$G5" "not every pod was replaced by the new version (rev 2) within $NG_WAIT s" "$(ng_show "$NG_BASE:2")"
     else pass "$C" "$G5"; NGD[ru]=1; fi
-  else skip "$C" "$G5" "an earlier node-group check failed (cluster state unknown)"; fi
+  else skip "$C" "$G5" "$NG_LATER"; fi
   # G6 OnDelete: the upgrade keeps the pods; a deleted pod comes back as the new version
   if [ -n "${NGD[ru]:-}" ]; then
     local victim bad=""
@@ -1004,7 +1045,7 @@ ng_run() {      # ng_run <k8s minor>
       fi
     fi
     if [ -z "$bad" ]; then pass "$C" "$G6"; NGD[od]=1; else fail "$C" "$G6" "${bad%%$'\n'*}" "$bad"; fi
-  else skip "$C" "$G6" "an earlier node-group check failed (cluster state unknown)"; fi
+  else skip "$C" "$G6" "$NG_LATER"; fi
   # G7 disableDefault on (catch-all group takes the unlabelled nodes), then off again
   if [ -n "${NGD[od]:-}" ]; then
     local bad="" ns; ns=$(ns_of k8sosquery)
@@ -1016,7 +1057,7 @@ ng_run() {      # ng_run <k8s minor>
     elif ! ng_settle "$NG_BASE:5"; then bad="disableDefault off again: want the default DaemonSet back on control-plane"$'\n'"$(ng_show "$NG_BASE:5")"
     elif tool kubectl -n "$ns" get daemonset uptycs-osquery-catchall >/dev/null 2>&1; then bad="disableDefault off again: the catch-all DaemonSet is still there"; fi
     if [ -z "$bad" ]; then pass "$C" "$G7"; else fail "$C" "$G7" "${bad%%$'\n'*}" "$bad"; fi
-  else skip "$C" "$G7" "an earlier node-group check failed (cluster state unknown)"; fi
+  else skip "$C" "$G7" "$NG_LATER"; fi
   # G8 from the watch log
   ng_watch_stop
   local ov rc8; ov=$(ng_overlaps "$WORK/ng-watch.log"); rc8=$?

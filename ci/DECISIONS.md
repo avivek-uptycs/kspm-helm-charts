@@ -749,7 +749,8 @@ Built in `fresh-install.sh` (`ng_run`): per Kubernetes version ONE more cluster,
 | `node groups: install …` | groups medium (one value, 500m/500Mi) and large (`[large, xlarge]`, 900m/900Mi, own tags `team/large-nodes`), RollingUpdate maxUnavailable 1, a `helm-e2/rev` pod annotation per step |
 | `… one osquery pod per node …` | wait until every node has exactly one Running, ready, not-deleting pod from the expected DaemonSet; group pods' cpu/memory limits |
 | `… each node gets its group's tags` | node tags file: worker2 `team=large-nodes`, the others the shared tags |
-| `… a node that changes group …` | relabel worker medium -> large -> none -> medium (no upgrade), the right DaemonSet each time |
+| `… a node that changes group is handed to …` (added 2026-12-17) | after each relabel: the old pod is being deleted (or gone) and exactly one pod of the new group's DaemonSet is made for the node (its node, or the DaemonSet's node affinity while Pending) – checked on every host |
+| `… a node that changes group gets …` | relabel worker medium -> large -> none -> medium (no upgrade), the swap finishes each time. SKIPPED on a cgroup v1 host (kind node `/sys/fs/cgroup` = tmpfs): there only the handover for large and none is checked, and the steps after it are skipped (see below) |
 | `update strategy RollingUpdate …` | upgrade rev 2 -> every pod rev 2 (only new pods carry it) |
 | `update strategy OnDelete …` | switch to OnDelete, upgrade rev 3 -> after FRESH_NG_HOLD_SECONDS (40) the same pods; delete worker2's pod -> it comes back rev 3, the others stay rev 2 |
 | `… upgrade to disableDefault …` | rev 4: catch-all takes the control-plane, default DaemonSet gone; rev 5 back: default back, catch-all gone |
@@ -849,3 +850,33 @@ Built in `fresh-install.sh` (`ng_run`): per Kubernetes version ONE more cluster,
   on a real 3-node kind cluster (laptop, cgroup v2): all 4 variants started and were removed in 3-5 s (55 s for the
   whole experiment), v3 offline with the osquery image; the listing showed the shim, /pause and the container with
   their cgroups. Tests 131 -> 134, breaks 170 -> 183.
+- **Jenkins #55 (5a54672): all four control variants are removed -> the hang needs osquery running.** Same failure
+  (medium pod on worker started 03:05:09, relabelled 03:05:34, container stopped cleanly 03:05:35-45, `StopPodSandbox`
+  hung from 03:05:45, kubelet `KillPodSandbox` DeadlineExceeded, sandbox still Ready 4 min later, cgroup v1). On
+  worker2 v0 plain, v1 +hostIPC, v2 +privileged/mounts/limits and v3 +osquery image (sleep loop) were all removed 1-12 s
+  after their label went. So neither the pod spec nor the image causes it: it needs the start script / osqueryd to have
+  run. Listing of processes started since the stuck pod's sandbox: only the shim (Sl, futex) and `/pause` (S, sys_pause)
+  - no osquery process, no leftover outside the pod, no runc process. `/pause` sleeping in pause() means SIGKILL never
+  reached it (a frozen or killed task would not sit there) -> the shim/runc is stuck before the kill, e.g. on a cgroup v1
+  step (freezer) or on something osquery left behind in the kernel (audit rules, eBPF/perf events, mounts). Rest of the
+  run green (unit 285/4 + 157/12, snapshots, schemas, catalog, coverage 100%, fresh 1.30 h4+h3 all pass/known skips,
+  'never two osquery pods on one node' PASS). NEXT (to agree): which part of osquery and whether customers on cgroup v1
+  nodes are affected.
+- **Real cgroup v1 node does NOT hang (QA cluster, 2026-12-17, user approved, cluster lock held).** QA nodes: Ubuntu
+  20.04.6, kernel 5.4.0-216, containerd 1.7.27, host cgroup v1 (hybrid) - same as the Jenkins agent. osquery pod on
+  kube-workernode-qa deleted 3 times: 8-day-old pod gone in 13 s, 10-min-old pod gone in 11 s, pod deleted 25 s after
+  its container started (same timing as kind) gone in 13 s; a new pod Running each time, master untouched. So the
+  hang needs the kind-in-Docker setup on the cgroup v1 agent (nested containerd), not just cgroup v1 + osquery.
+  Difference left: QA osquery enrolls with the real tenant, kind uses fake secrets (enroll fails) - not tested here.
+- **Decision (user, 2026-12-17): split the relabel check.** New case `… is handed to the new group's DaemonSet` = the
+  chart's and Kubernetes' part (old pod marked for deletion, one new pod made for the node), checked everywhere. The
+  swap case is SKIPPED on a cgroup v1 host with the reason above; there the handover is checked for the relabels to
+  large and to none only (a DaemonSet makes no new pod while its own old pod is still being deleted, so back to medium
+  would be a false red), and RollingUpdate / OnDelete / disableDefault are skipped (a pod stays stuck on worker).
+  Host cgroup = `stat -fc %T /sys/fs/cgroup` in the kind control-plane; only `tmpfs` counts as v1, anything else (no
+  answer too) runs the full check. The control experiment still runs when the swap fails on a non-v1 host. A
+  cgroup v2 agent (e.g. Ubuntu 22.04+) would run the full check in Jenkins too. Node-group cases 9 -> 10 per version.
+  Checked: fresh-install tests 134 -> 139 (cgroup v1 agent with the hang, v1 where pods go, v1 + no handover = still
+  red, unknown cgroup = full check, two live pods / pod made for another node = red), breaks 183 -> 195 all caught; the
+  new pod field read on the QA cluster's real DaemonSet pods (read-only); real laptop run (kind 1.30, cgroup v2,
+  Helm 4 + node groups): PASSED, handover + swap + RollingUpdate + OnDelete + disableDefault all pass, nothing left.

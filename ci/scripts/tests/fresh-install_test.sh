@@ -88,12 +88,13 @@ G0="node groups: 3-node cluster created (node-type medium, xlarge)"
 G1="node groups: install k8sosquery with two node groups"
 G2="node groups: one osquery pod per node, from its group's DaemonSet, with the group's resources"
 G3="node groups: each node gets its group's tags"
+G4A="node groups: a node that changes group is handed to the new group's DaemonSet (old pod deleted, one new pod made for that node)"
 G4="node groups: a node that changes group gets the new group's pod (Kubernetes moves it, no upgrade)"
 G5="update strategy RollingUpdate: helm upgrade replaces every osquery pod"
 G6="update strategy OnDelete: helm upgrade keeps the pods, a deleted pod comes back new"
 G7="node groups: upgrade to disableDefault with a catch-all group, and back"
 G8="node groups: never two osquery pods running on one node (every pod change watched)"
-NGC=("$G0" "$G1" "$G2" "$G3" "$G4" "$G5" "$G6" "$G7" "$G8")
+NGC=("$G0" "$G1" "$G2" "$G3" "$G4A" "$G4" "$G5" "$G6" "$G7" "$G8")
 PSET="--set uptycsProtectDisabled=false --set admissionControllerParameters.disable_image_admission_controller=false --set admissionControllerParameters.disable_gatekeeper_controller=false"
 R="ci/scripts/fresh-install.sh"
 
@@ -101,7 +102,7 @@ R="ci/scripts/fresh-install.sh"
 
 test_ok() {
   frun; want_rc 0
-  want_counts 55 0 10
+  want_counts 56 0 10
   for c in "${NGC[@]}"; do want_case "$CN" "$c" pass; done
   want_case $S "preflight: Docker, tool image, kind, charts" pass; want_case $S "fake certificate made" pass
   local C c
@@ -143,7 +144,7 @@ t "[normal] one cluster at a time (created, used, deleted, then the next); Helm 
 
 test_full() {
   FRESH_K8S="1.29 1.30 1.33" FRESH_HELM=4 frun; want_rc 0
-  want_counts 95 0 15
+  want_counts 98 0 15
   want_call "--name helm-e2-t1-129-h4 --image kindest/node:v1.29.14@sha256:8703bd94ee24e51b778d5556ae310c6c0fa67d761fae6379c8e0bb480e6fea29"
   want_call "--name helm-e2-t1-130-h4 --image kindest/node:v1.30.10@sha256:4de75d0e82481ea846c0ed1de86328d821c1e6a6a91ac37bf804e5313670e507"
   want_call "--name helm-e2-t1-133-h4 --image kindest/node:v1.33.0@sha256:02f73d6ae3f11ad5d543f16736a2cb2a63a300ad60e81dac22099b0b04784a4e"
@@ -600,7 +601,7 @@ t "[edge] FRESH_OSQUERY_IMAGE from a registry with a port -> re-tagged under its
 # ============================================================ NODE GROUPS (step 15 piece 2) ===
 NGR="FRESH_HELM=4 FRESH_KEEP=1 ci/scripts/fresh-install.sh   (look at cluster helm-e2-…-ng: kubectl -n uptycs get pods -o wide)"
 ng_rest_skip() {   # ng_rest_skip <first case index> <reason part>: every node-group case from there on is skipped
-  local i; for i in $(seq "$1" 7); do want_case $CN "${NGC[$i]}" skip; want_msg $CN "${NGC[$i]}" "$2"; done
+  local i; for i in $(seq "$1" 8); do want_case $CN "${NGC[$i]}" skip; want_msg $CN "${NGC[$i]}" "$2"; done
 }
 
 test_ng_flow() {
@@ -648,11 +649,11 @@ test_ng_helm3() {
 t "[nodegroups] FRESH_HELM=3 -> the node-group cluster uses helm (no Helm 4 asked for)" "$NGR" test_ng_helm3
 
 test_ng_off() {
-  FRESH_NODEGROUPS=0 frun; want_rc 0; want_counts 55 0 19
+  FRESH_NODEGROUPS=0 frun; want_rc 0; want_counts 56 0 20
   for c in "${NGC[@]}"; do want_case $CN "$c" skip; want_msg $CN "$c" "turned off (FRESH_NODEGROUPS=0)"; done
   want_no_call "helm-e2-t1-130-ng"
 }
-t "[nodegroups] FRESH_NODEGROUPS=0 -> no node-group cluster, its 9 checks reported as skipped (turned off)" "FRESH_NODEGROUPS=0 $R" test_ng_off
+t "[nodegroups] FRESH_NODEGROUPS=0 -> no node-group cluster, its 10 checks reported as skipped (turned off)" "FRESH_NODEGROUPS=0 $R" test_ng_off
 
 test_ng_versions() {
   FRESH_K8S="1.29 1.33" FRESH_HELM=4 frun; want_rc 0
@@ -715,7 +716,7 @@ test_ng_wrong_ds() {
   touch "$W/ng-wrong-ds"; FRESH_HELM=4 frun; want_rc 1
   want_case $CN "$G2" fail; want_msg $CN "$G2" "not every node got exactly one osquery pod from its group's DaemonSet"
   want_msg $CN "$G2" "worker2|uptycs-osquery|"
-  want_case $CN "$G3" skip; want_case $CN "$G4" skip; ng_rest_skip 5 "earlier node-group check failed"; want_case $CN "$G8" pass
+  want_case $CN "$G3" skip; want_case $CN "$G4A" skip; want_case $CN "$G4" skip; ng_rest_skip 6 "earlier node-group check failed"; want_case $CN "$G8" pass
 }
 t "[nodegroups] a group node runs the DEFAULT DaemonSet's pod -> placement FAILS (pods shown), later steps skipped, watch still judged" "$NGR" test_ng_wrong_ds
 
@@ -777,9 +778,9 @@ t "[nodegroups] pods do not settle, nothing stuck -> diagnostics show the proces
 
 test_ng_diag_nonode() {
   touch "$W/ng-relabel-stuck"; FRESH_HELM=4 frun; want_rc 1
-  want_case $CN "$G4" fail; want_msg $CN "$G4" "diagnostics:"; want_msg $CN "$G4" "-- kind nodes (docker stats):"
-  want_no_call "crictl"; grep -qF -- "-- node " <<<"$(case_msg $CN "$G4")" && fail_if "all pods settled (wrong group only): no node section expected"
-  ng_rest_skip 5 "earlier node-group check failed"
+  want_case $CN "$G4A" fail; want_msg $CN "$G4A" "diagnostics:"; want_msg $CN "$G4A" "-- kind nodes (docker stats):"; want_case $CN "$G4" skip
+  want_no_call "crictl"; grep -qF -- "-- node " <<<"$(case_msg $CN "$G4A")" && fail_if "all pods settled (wrong group only): no node section expected"
+  ng_rest_skip 6 "earlier node-group check failed"
 }
 t "[nodegroups] wrong group but every pod Running + ready -> diagnostics with events and node CPU/memory, no node examined" "$NGR" test_ng_diag_nonode
 
@@ -816,6 +817,11 @@ test_ng_diag_sandbox() {
   want_call "docker exec helm-e2-t1-130-ng-worker2 crictl pods --namespace uptycs"
   want_call "docker exec helm-e2-t1-130-ng-worker2 journalctl -u containerd --no-pager -n 400"
   want_call "docker exec helm-e2-t1-130-ng-control-plane stat -fc %T /sys/fs/cgroup"
+  # the version line itself (the header names both values): the line under the header is the node's answer
+  [ "$(awk '/^-- kind node cgroup version/ { getline; print; exit }' <<<"$msg")" = tmpfs ] \
+    || fail_if "the line under the cgroup version header must be the node's answer 'tmpfs', got: $(awk '/^-- kind node cgroup version/ { getline; print; exit }' <<<"$msg")"
+  # 2 calls: the run's own cgroup check after the cluster is up + this diagnostic
+  [ "$(calls | grep -c "control-plane stat -fc %T /sys/fs/cgroup")" = 2 ] || fail_if "want 2 cgroup reads (run check + diagnostic), got $(calls | grep -c "control-plane stat -fc %T /sys/fs/cgroup")"
   # the cgroup search names exactly the stuck pod's uid, in both spellings (cgroupfs: dashes, systemd: underscores)
   uid=$(sed -n 's/^worker2|uptycs-osquery-large|\([^|]*\)|.*/\1/p' <<<"$msg" | head -1)
   [ -n "$uid" ] || fail_if "worker2's pod uid not found in the pod list"
@@ -870,12 +876,58 @@ t "[nodegroups] group large's node gets the shared tags -> tags FAIL, the other 
 
 test_ng_relabel() {
   touch "$W/ng-relabel-stuck"; FRESH_HELM=4 frun; want_rc 1
-  want_case $CN "$G4" fail; want_msg $CN "$G4" "worker labelled node-type=large: want its pod from uptycs-osquery-large"
-  grep -qE "within 1 s \(labelled at [0-2][0-9]:[0-5][0-9]:[0-5][0-9] UTC\)" <<<"$(case_msg $CN "$G4")" \
+  want_case $CN "$G4A" fail; want_msg $CN "$G4A" "worker labelled node-type=large: want its old pod deleted and one pod of uptycs-osquery-large made for it"
+  grep -qE "within 1 s \(labelled at [0-2][0-9]:[0-5][0-9]:[0-5][0-9] UTC\)" <<<"$(case_msg $CN "$G4A")" \
     || fail_if "the failure must say when the node was relabelled (HH:MM:SS UTC), to compare with the pods' start times"
-  ng_rest_skip 5 "earlier node-group check failed"; want_no_call "label node helm-e2-t1-130-ng-worker node-type-"
+  want_case $CN "$G4" skip; want_msg $CN "$G4" "the node was not handed to the new group's DaemonSet"
+  grep -qF "control experiment" <<<"$(case_msg $CN "$G4A")" && fail_if "no control experiment when the handover itself fails (a chart / Kubernetes problem, not a stuck pod)"
+  ng_rest_skip 6 "earlier node-group check failed"; want_no_call "label node helm-e2-t1-130-ng-worker node-type-"
 }
-t "[nodegroups] a relabelled node keeps its old group's pod -> FAILS at the first relabel, later steps skipped" "$NGR" test_ng_relabel
+t "[nodegroups] a relabelled node keeps its old group's pod (no new pod made) -> handover FAILS at the first relabel, the swap check and later steps skipped" "$NGR" test_ng_relabel
+
+relabels() { calls | sed -n 's/^tool kubectl label node helm-e2-t1-130-ng-worker \(node-type[^ ]*\).*/\1/p' | paste -sd,; }
+V1WHY="kind on a cgroup v1 host cannot remove a pod osquery ran in (containerd StopPodSandbox hangs, Jenkins #46-#55); a real cgroup v1 node removes it in 11-13 s (QA cluster 2026-12-17)"
+test_ng_v1_agent() {
+  echo tmpfs > "$W/ng-cgroup"; touch "$W/ng-remove-hangs"; FRESH_HELM=4 frun; want_rc 0
+  want_case $CN "$G4A" pass; want_case $CN "$G4" skip; want_msg $CN "$G4" "$V1WHY"
+  local i; for i in 6 7 8; do want_case $CN "${NGC[$i]}" skip; want_msg $CN "${NGC[$i]}" "a pod stays stuck on worker: $V1WHY"; done
+  want_case $CN "$G8" pass
+  [ "$(relabels)" = "node-type=large,node-type-" ] || fail_if "cgroup v1: only the relabels to large and to none (medium again: its old pod is still being deleted), got $(relabels)"
+  want_no_call "helm-e2-control"; want_no_call "upgrade k8sosquery"
+  want_text "kind nodes' cgroup: tmpfs (v1: the pod swap after a relabel is not waited for)"
+}
+t "[nodegroups] cgroup v1 host where kind cannot remove the old pod (Jenkins agent) -> handover checked (2 relabels) and PASSES, the swap SKIPPED with the reason, later steps skipped, no control experiment, run green" "$NGR" test_ng_v1_agent
+
+test_ng_v1_clean() {
+  echo tmpfs > "$W/ng-cgroup"; FRESH_HELM=4 frun; want_rc 0
+  want_case $CN "$G4A" pass; want_case $CN "$G4" skip; want_msg $CN "$G4" "$V1WHY"
+  [ "$(relabels)" = "node-type=large,node-type-" ] || fail_if "cgroup v1: 2 relabels, got $(relabels)"
+}
+t "[nodegroups] cgroup v1 host where pods do go -> still only the handover is checked (the swap is never waited for on v1)" "$NGR" test_ng_v1_clean
+
+test_ng_v1_relabel_broken() {
+  echo tmpfs > "$W/ng-cgroup"; touch "$W/ng-relabel-stuck"; FRESH_HELM=4 frun; want_rc 1
+  want_case $CN "$G4A" fail; want_msg $CN "$G4A" "want its old pod deleted and one pod of uptycs-osquery-large made for it"
+  want_case $CN "$G4" skip; want_msg $CN "$G4" "the node was not handed to the new group's DaemonSet"
+}
+t "[nodegroups] cgroup v1 host and the node is NOT handed to the new group -> still FAILS (the v1 skip never hides a chart problem)" "$NGR" test_ng_v1_relabel_broken
+
+test_ng_cgroup_unknown() {
+  echo overlay > "$W/ng-cgroup"; FRESH_HELM=4 frun; want_rc 0
+  want_case $CN "$G4A" pass; want_case $CN "$G4" pass
+  [ "$(relabels)" = "node-type=large,node-type-,node-type=medium" ] || fail_if "not tmpfs = the full check (3 relabels), got $(relabels)"
+  new_world; echo overlay > "$W/ng-cgroup"; touch "$W/ng-remove-hangs"; FRESH_HELM=4 frun; want_rc 1
+  want_case $CN "$G4A" pass; want_case $CN "$G4" fail; want_msg $CN "$G4" "control experiment"
+}
+t "[nodegroups] node cgroup not 'tmpfs' (unknown answer) -> the full check: a hanging pod swap FAILS (a doubt never hides a failure)" "$NGR" test_ng_cgroup_unknown
+
+test_ng_handoff_two() {
+  echo tmpfs > "$W/ng-cgroup"; touch "$W/ng-remove-hangs" "$W/ng-old-kept"; FRESH_HELM=4 frun; want_rc 1
+  want_case $CN "$G4A" fail; want_msg $CN "$G4A" "worker|uptycs-osquery-medium|"; want_msg $CN "$G4A" "|uptycs-osquery-large|"
+  new_world; echo tmpfs > "$W/ng-cgroup"; touch "$W/ng-remove-hangs" "$W/ng-new-other-node"; FRESH_HELM=4 frun; want_rc 1
+  want_case $CN "$G4A" fail; want_msg $CN "$G4A" "Pending"
+}
+t "[nodegroups] handover: the old pod is not deleted (two live pods for the node) / the new pod is made for another node -> FAILS" "$NGR" test_ng_handoff_two
 
 CTL_ON="tool kubectl label node helm-e2-t1-130-ng-worker2 helm-e2-control="   # + variant + " --overwrite"
 CTL_OFF="tool kubectl label node helm-e2-t1-130-ng-worker2 helm-e2-control-"
@@ -885,8 +937,8 @@ CTL_V2="v2 + privileged, osquery's mounts (node / read-only at /host, hostPath /
 CTL_V3="v3 + the osquery image (its start script replaced by a sleep loop)"
 ctl_labels() { calls | sed -n 's/^tool kubectl label node helm-e2-t1-130-ng-worker2 helm-e2-control\([=-]\)\([a-z0-9]*\).*/\1\2/p' | paste -sd,; }
 test_ng_ctl_removed() {
-  touch "$W/ng-relabel-stuck"; FRESH_NG_CTL_AGE_SECONDS=2 FRESH_HELM=4 frun; want_rc 1
-  want_case $CN "$G4" fail
+  touch "$W/ng-remove-hangs"; FRESH_NG_CTL_AGE_SECONDS=2 FRESH_HELM=4 frun; want_rc 1
+  want_case $CN "$G4A" pass; want_case $CN "$G4" fail
   local msg m n; msg=$(case_msg $CN "$G4")
   want_msg $CN "$G4" "control experiment – pods on worker2, each removed 2 s after it is ready the same way (label taken away); each adds one part of the osquery pod, stop at the first NOT removed:"
   for m in "$CTL_V0" "$CTL_V1" "$CTL_V2" "$CTL_V3"; do want_msg $CN "$G4" "  $m: removed "; done
@@ -901,24 +953,24 @@ test_ng_ctl_removed() {
   l3=$(calls | grep -nF "${CTL_ON}v0 --overwrite" | cut -d: -f1)
   [ -n "$l1" ] && [ -n "$l3" ] && [ "$l1" -lt "$l2" ] && [ "$l2" -lt "$l3" ] || fail_if "order must be: relabel worker ($l1) < apply control ($l2) < label worker2 v0 ($l3)"
   grep -qF ": NOT removed within" <<<"$msg" && fail_if "no variant is stuck: none may say 'NOT removed'"
-  ng_rest_skip 5 "earlier node-group check failed"
+  ng_rest_skip 6 "earlier node-group check failed"
 }
 t "[nodegroups] relabel step fails -> control experiment: v0 plain .. v3 osquery spec + image placed on worker2 one after the other, each removed FRESH_NG_CTL_AGE_SECONDS after ready; all gone -> 'the hang needs osquery running'" "$NGR" test_ng_ctl_removed
 
 test_ng_ctl_stuck() {
-  touch "$W/ng-relabel-stuck" "$W/ng-ctl-stuck"; FRESH_HELM=4 frun; want_rc 1
+  touch "$W/ng-remove-hangs" "$W/ng-ctl-stuck"; FRESH_HELM=4 frun; want_rc 1
   want_case $CN "$G4" fail
   want_msg $CN "$G4" "  $CTL_V0: NOT removed within 1 s (still: ctl-v0-x7k2p|Running|false|2026-12-16T08:56:10Z)"
   want_msg $CN "$G4" "RESULT: the plain pod is NOT removed either -> the sandbox hang happens WITHOUT osquery: the agent's runtime"
   want_msg $CN "$G4" "FailedKillPod  pod/ctl-v0-x7k2p"
   grep -qF "$CTL_V0: removed" <<<"$(case_msg $CN "$G4")" && fail_if "a control pod that is still there must not be reported as removed"
   [ "$(ctl_labels)" = "=v0,-" ] || fail_if "stop at the first pod NOT removed: only v0 placed, got $(ctl_labels)"
-  ng_rest_skip 5 "earlier node-group check failed"
+  ng_rest_skip 6 "earlier node-group check failed"
 }
 t "[nodegroups] v0, the plain control pod, is not removed either -> 'NOT removed … the hang happens WITHOUT osquery: the agent's runtime', its FailedKillPod event shown, v1..v3 not run" "$NGR" test_ng_ctl_stuck
 
 test_ng_ctl_first_stuck() {
-  touch "$W/ng-relabel-stuck"; echo v2 > "$W/ng-ctl-stuck"; FRESH_HELM=4 frun; want_rc 1
+  touch "$W/ng-remove-hangs"; echo v2 > "$W/ng-ctl-stuck"; FRESH_HELM=4 frun; want_rc 1
   want_msg $CN "$G4" "  $CTL_V0: removed "; want_msg $CN "$G4" "  $CTL_V1: removed "
   want_msg $CN "$G4" "  $CTL_V2: NOT removed within 1 s (still: ctl-v2-x7k2p|Running|false|"
   want_msg $CN "$G4" "RESULT: v2 is the first NOT removed -> the hang comes with what it adds: privileged, osquery's mounts (node / read-only at /host, hostPath /opt/uptycs/osquery, secret + configmap), cpu/memory limits"
@@ -926,7 +978,7 @@ test_ng_ctl_first_stuck() {
   grep -qE "pod/ctl-v[01]-" <<<"$(case_msg $CN "$G4")" && fail_if "only the stuck variant's events are shown (not v0's or v1's Killing event)"
   [ "$(ctl_labels)" = "=v0,-,=v1,-,=v2,-" ] || fail_if "stop at v2: v3 never placed, got $(ctl_labels)"
   grep -qF "RESULT: all removed" <<<"$(case_msg $CN "$G4")" && fail_if "a stuck variant must not end in 'all removed'"
-  new_world; touch "$W/ng-relabel-stuck"; echo v3 > "$W/ng-ctl-stuck"; FRESH_HELM=4 frun; want_rc 1
+  new_world; touch "$W/ng-remove-hangs"; echo v3 > "$W/ng-ctl-stuck"; FRESH_HELM=4 frun; want_rc 1
   want_msg $CN "$G4" "  $CTL_V2: removed "; want_msg $CN "$G4" "  $CTL_V3: NOT removed within 1 s"
   want_msg $CN "$G4" "RESULT: v3 is the first NOT removed -> the hang comes with what it adds: the osquery image (its start script replaced by a sleep loop)"
   [ "$(ctl_labels)" = "=v0,-,=v1,-,=v2,-,=v3,-" ] || fail_if "all 4 placed when only v3 sticks, got $(ctl_labels)"
@@ -934,7 +986,7 @@ test_ng_ctl_first_stuck() {
 t "[nodegroups] a later control variant (v2, then v3) is not removed -> the earlier ones removed, RESULT names the first stuck variant and what it adds, later variants not run" "$NGR" test_ng_ctl_first_stuck
 
 test_ng_ctl_slow() {
-  touch "$W/ng-relabel-stuck"; echo 3 > "$W/ng-ctl-gone-after"; FRESH_NG_CTL_WAIT_SECONDS=5 FRESH_HELM=4 frun; want_rc 1
+  touch "$W/ng-remove-hangs"; echo 3 > "$W/ng-ctl-gone-after"; FRESH_NG_CTL_WAIT_SECONDS=5 FRESH_HELM=4 frun; want_rc 1
   want_msg $CN "$G4" "RESULT: all removed"; grep -qF ": NOT removed within" <<<"$(case_msg $CN "$G4")" && fail_if "a pod that goes away a few reads later is removed, not 'NOT removed'"
   local v n
   for v in v0 v1 v2 v3; do
@@ -945,18 +997,18 @@ test_ng_ctl_slow() {
 t "[nodegroups] control pods go away a few reads after their label is removed -> each waited for, 'RESULT: all removed'" "$NGR" test_ng_ctl_slow
 
 test_ng_ctl_cannot_run() {
-  touch "$W/ng-relabel-stuck" "$W/ng-ctl-apply-fail"; FRESH_HELM=4 frun; want_rc 1
+  touch "$W/ng-remove-hangs" "$W/ng-ctl-apply-fail"; FRESH_HELM=4 frun; want_rc 1
   want_msg $CN "$G4" "could not run: kubectl apply failed: error: fake apply failure (control)"; want_no_call "$CTL_ON"
   grep -qF "RESULT:" <<<"$(case_msg $CN "$G4")" && fail_if "no RESULT when the control experiment could not run"
-  new_world; touch "$W/ng-relabel-stuck" "$W/ng-ctl-notready"; FRESH_HELM=4 frun; want_rc 1
+  new_world; touch "$W/ng-remove-hangs" "$W/ng-ctl-notready"; FRESH_HELM=4 frun; want_rc 1
   want_msg $CN "$G4" "  $CTL_V0: could not run: not Running + ready within 1 s (ctl-v0-x7k2p|Pending||)"
   want_msg $CN "$G4" "RESULT: incomplete – stopped at v0, the variants after it not run"
   [ "$(ctl_labels)" = "=v0,-" ] || fail_if "a pod that never got ready: its label taken away again, no later variant, got $(ctl_labels)"
-  new_world; touch "$W/ng-relabel-stuck"; echo v3 > "$W/ng-ctl-notready"; FRESH_HELM=4 frun; want_rc 1
+  new_world; touch "$W/ng-remove-hangs"; echo v3 > "$W/ng-ctl-notready"; FRESH_HELM=4 frun; want_rc 1
   want_msg $CN "$G4" "  $CTL_V2: removed "; want_msg $CN "$G4" "  $CTL_V3: could not run: not Running + ready within 1 s"
   want_msg $CN "$G4" "RESULT: incomplete – stopped at v3"
   grep -qF "RESULT: all removed" <<<"$(case_msg $CN "$G4")" && fail_if "v3 never ran: must not end in 'all removed'"
-  new_world; touch "$W/ng-relabel-stuck"; echo v1 > "$W/ng-ctl-unreadable"; FRESH_HELM=4 frun; want_rc 1
+  new_world; touch "$W/ng-remove-hangs"; echo v1 > "$W/ng-ctl-unreadable"; FRESH_HELM=4 frun; want_rc 1
   want_msg $CN "$G4" "  $CTL_V1: could not tell: the control pod could not be read (Unable to connect to the server: EOF)"
   want_msg $CN "$G4" "RESULT: incomplete – stopped at v1"
   grep -qF "$CTL_V1: removed" <<<"$(case_msg $CN "$G4")" && fail_if "an unreadable pod list must not count as 'removed'"
@@ -964,7 +1016,7 @@ test_ng_ctl_cannot_run() {
 t "[nodegroups] control experiment cannot run (apply fails / v0 or v3 never ready / v1 unreadable) -> said so, 'RESULT: incomplete', never a false 'removed', no later variant" "$NGR" test_ng_ctl_cannot_run
 
 test_ng_ctl_manifest() {
-  touch "$W/ng-relabel-stuck"; FRESH_HELM=4 FRESH_OSQUERY_IMAGE=my/osq:9 frun; want_rc 1
+  touch "$W/ng-remove-hangs"; FRESH_HELM=4 FRESH_OSQUERY_IMAGE=my/osq:9 frun; want_rc 1
   want_msg $CN "$G4" "RESULT: all removed"   # the fake applies the manifest only when every variant is as designed, v3 with my/osq:9
   grep -qF 'image: "my/osq:9"' "$W/ctl-applied.yaml" || fail_if "v3 must use the run's osquery image (FRESH_OSQUERY_IMAGE)"
   [ "$(grep -c "^kind: DaemonSet" "$W/ctl-applied.yaml")" = 4 ] || fail_if "exactly 4 control DaemonSets (v0..v3)"
@@ -979,13 +1031,13 @@ t "[nodegroups] relabel passes, or is skipped -> no control experiment (it only 
 
 test_ng_rolling() {
   touch "$W/ng-rolling-keeps"; FRESH_HELM=4 frun; want_rc 1
-  want_case $CN "$G5" fail; want_msg $CN "$G5" "not every pod was replaced by the new version (rev 2)"; ng_rest_skip 6 "earlier node-group check failed"
+  want_case $CN "$G5" fail; want_msg $CN "$G5" "not every pod was replaced by the new version (rev 2)"; ng_rest_skip 7 "earlier node-group check failed"
 }
 t "[nodegroups] RollingUpdate replaces nothing -> FAILS, later steps skipped" "$NGR" test_ng_rolling
 
 test_ng_ondelete() {
   touch "$W/ng-ondelete-replaces"; FRESH_HELM=4 frun; want_rc 1
-  want_case $CN "$G6" fail; want_msg $CN "$G6" "pods were replaced although the strategy is OnDelete"; ng_rest_skip 7 "earlier node-group check failed"
+  want_case $CN "$G6" fail; want_msg $CN "$G6" "pods were replaced although the strategy is OnDelete"; ng_rest_skip 8 "earlier node-group check failed"
   want_no_call "delete pod/"
 }
 t "[nodegroups] OnDelete still replaces the pods on upgrade -> FAILS before any pod is deleted" "$NGR" test_ng_ondelete
@@ -998,7 +1050,7 @@ t "[nodegroups] OnDelete: the deleted pod does not come back -> FAILS naming the
 
 test_ng_upgrade_fail() {
   touch "$W/ng-upgrade-fail"; FRESH_HELM=4 frun; want_rc 1
-  want_case $CN "$G5" fail; want_msg $CN "$G5" "upgrade failed"; ng_rest_skip 6 "earlier node-group check failed"
+  want_case $CN "$G5" fail; want_msg $CN "$G5" "upgrade failed"; ng_rest_skip 7 "earlier node-group check failed"
 }
 t "[nodegroups] node-group upgrade fails -> RollingUpdate FAILS with helm's error, later steps skipped" "$NGR" test_ng_upgrade_fail
 
