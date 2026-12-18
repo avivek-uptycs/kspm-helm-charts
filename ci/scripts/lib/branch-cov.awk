@@ -13,6 +13,8 @@
 # Output, one line per block:
 #   id <TAB> reached(0/1) <TAB> seen sides <TAB> missing sides <TAB> first test per seen side ("1=suite: it|E=...")
 #   plus "UNMAPPED <TAB> test <TAB> file:line" for a {{ fail }} line that is in no block (caller: error)
+# -v bytest=<file> (optional, piece 5 validator): also write EVERY test that took each side there, one line per
+#   block, side and test: id <TAB> side <TAB> test (COVT id). The normal output does not change.
 # =============================================================================
 BEGIN { FS = "\t" }
 FILENAME == ARGV[1] {
@@ -46,7 +48,8 @@ function flush(   r, m, mk, id, s, p) {
   for (id in open) if (!had[id]) take(id, "N")
   cur = ""
 }
-function take(id, s) { if (!((id SUBSEP s) in hit)) hit[id, s] = curtest }
+function take(id, s) { if (!((id SUBSEP s) in hit)) hit[id, s] = curtest; all_(id, s, curtest) }
+function all_(id, s, t) { if (bytest != "" && !((id SUBSEP s SUBSEP t) in allhit)) { allhit[id, s, t] = 1; printf "%s\t%s\t%s\n", id, s, t > bytest } }
 # the render stopped at file:line:col (positions of the real file, from the base run) – every block of
 # that file whose side contains that position was taken. A side runs from the action that opens it to
 # the action that opens the next side, or to {{ end }}. pos() turns "line:col" into one number.
@@ -60,7 +63,7 @@ function fail_at(test, f, line, col,   k, id, n, j, st, nx, lab, base, found, he
     for (j = 1; j <= n; j++) {
       nx = (j < n) ? st[j + 1] : endl[id]
       if (here > pos(st[j]) && here < pos(nx)) {
-        reached[id] = 1; found = 1; if (!((id SUBSEP lab[j]) in hit)) hit[id, lab[j]] = test }
+        reached[id] = 1; found = 1; if (!((id SUBSEP lab[j]) in hit)) hit[id, lab[j]] = test; all_(id, lab[j], test) }
     }
   }
   if (!found) printf "UNMAPPED\t%s\t%s:%s:%s\n", test, f, line, col

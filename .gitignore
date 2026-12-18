@@ -3,3 +3,4 @@
 ci-results/
 .cov-debug/
 .fresh-install/
+.cluster-scenarios/

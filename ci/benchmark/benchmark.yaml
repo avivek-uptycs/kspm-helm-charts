@@ -54,7 +54,7 @@ spec_changes:
   - pr: 18
     why: 'besides local_proxy, PR 18 adds daemonset.dnsPolicy (dnsPolicy + resolv.conf postStart) and removes the NOTES ''application URL'' block that read ingress.enabled/hosts/tls, service.type/port and namespace.'
   - pr: 19
-    why: 'PR 19 does not touch configmap.name (live spec + catalog say so; configmap.name exists unchanged since PR 1). It removes the fixed settings from values.yaml (keys listed) and adds uptycsCloud / gatekeeper_audit_interval. Feature: osquery flags moved into the template (k8sosquery.osquery-flags, refactor).'
+    why: 'PR 19 does not touch configmap.name (live spec + catalog say so; configmap.name exists unchanged since PR 1). It removes the fixed settings from values.yaml (keys listed) and adds uptycsCloud / gatekeeper_audit_interval. Feature: osquery flags moved into the template (k8sosquery.osquery-flags, refactor). Correction v3 (2026-12-17, user decision after the Piece 4 run, confirmed from the diff): kubequery uptycsCloud added – before PR 19 --tls_hostname came from the kubequeryFlags default (literal _UPTYCS_CLOUD_), after it the template reads .Values.uptycsCloud, so the flag now follows uptycsCloud.'
   - pr: 21
     why: 'the new ConstraintTemplate CRD is also gated by uptycsProtectDisabled.'
   - pr: 23

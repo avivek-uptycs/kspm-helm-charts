@@ -1,0 +1,479 @@
+#!/usr/bin/env bash
+# =============================================================================
+# Tests for ci/scripts/cluster-scenarios.sh (plan piece 6 – cluster scenarios as data on kind), lib/scenario.sh and
+# lib/kind.sh, with the stand-in tests/fake-scenario-cluster.sh (kind, docker, helm4, kubectl; real helm renders).
+#
+# The "customer" is the PR author and the QA lead: a scenario wrongly PROVED is a fake safety net; one wrongly
+# failed blocks a good PR; a cluster left behind or the wrong cluster deleted hurts the agent. So every verdict is
+# checked both ways, the cluster handling (one at a time, shared per layout, new after a dirty cleanup, all deleted,
+# never an empty name) is checked from the calls, and nothing a scenario says may reach a shell.
+#
+# Fixture chart "app" (namespace app-ns, DaemonSet app-agent [app=agent, tolerates everything], Deployment app-api
+# [app=api], CRD widgets.example.com, image uptycs/app:1):
+#   main  the agent runs on every node, no command
+#   PR    + agent.nodeSelector (with) and agent.command; agent.bad: true -> {{ fail "agent.bad is not allowed" }}
+# Run (from the repo root, inside the CI tool image, ~6 min):
+#   docker run --rm -u $(id -u):$(id -g) -v $PWD:/workspace -w /workspace bparekhuptycs/kspm:helm-ci-tools-1.1 \
+#     ci/scripts/tests/cluster-scenarios_test.sh          # all;  add a part of a test name to run only those
+# RUN_SCRIPT=<copy of cluster-scenarios.sh, its lib/ next to it> runs against that copy (cluster-scenarios_breaks.sh).
+# Each test: Situation, Expect (+ why), Repro.
+# =============================================================================
+set -uo pipefail
+REPO=$(pwd)
+[ -f "$REPO/ci/scripts/cluster-scenarios.sh" ] || { echo "ERROR: run from the repo root" >&2; exit 2; }
+SCRIPT=$(cd "$(dirname "${RUN_SCRIPT:-ci/scripts/cluster-scenarios.sh}")" && pwd)/$(basename "${RUN_SCRIPT:-cluster-scenarios.sh}")
+LIBDIR=$(dirname "$SCRIPT")/lib
+FAKE=$REPO/ci/scripts/tests/fake-scenario-cluster.sh
+FILTER=${1:-}
+PASS=0; FAILN=0; FAILED=()
+
+# ---------------------------------------------------------------- fixture ---
+chart() {  # chart <dir> main|pr
+  local c=$1/charts/app; mkdir -p "$c/templates" "$c/crds"
+  printf 'apiVersion: v2\nname: app\nversion: 0.1.0\n' > "$c/Chart.yaml"
+  printf 'image: uptycs/app:1\nagent:\n  nodeSelector: {}\n  command: []\n  bad: false\n' > "$c/values.yaml"
+  printf 'apiVersion: v1\nkind: Namespace\nmetadata:\n  name: app-ns\n' > "$c/templates/ns.yaml"
+  printf 'apiVersion: apiextensions.k8s.io/v1\nkind: CustomResourceDefinition\nmetadata:\n  name: widgets.example.com\nspec:\n  group: example.com\n' > "$c/crds/widgets.yaml"
+  cat > "$c/templates/api.yaml" <<'EOF'
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: app-api
+  namespace: app-ns
+spec:
+  replicas: 1
+  template:
+    metadata:
+      labels: {app: api}
+    spec:
+      containers:
+        - name: api
+          image: {{ .Values.image }}
+EOF
+  if [ "$2" = main ]; then
+    cat > "$c/templates/agent.yaml" <<'EOF'
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: app-agent
+  namespace: app-ns
+spec:
+  template:
+    metadata:
+      labels: {app: agent}
+    spec:
+      tolerations: [{operator: Exists}]
+      containers:
+        - name: agent
+          image: {{ .Values.image }}
+EOF
+  else
+    cat > "$c/templates/agent.yaml" <<'EOF'
+{{- if .Values.agent.bad }}{{ fail "agent.bad is not allowed" }}{{ end }}
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: app-agent
+  namespace: app-ns
+spec:
+  template:
+    metadata:
+      labels: {app: agent}
+    spec:
+      tolerations: [{operator: Exists}]
+      {{- with .Values.agent.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: agent
+          image: {{ .Values.image }}
+          {{- with .Values.agent.command }}
+          command: {{ toJson . }}
+          {{- end }}
+EOF
+  fi
+}
+# scenario <name> <yaml>: $T/sc/<name>.yaml, prints the path
+scenario() { mkdir -p "$T/sc"; printf '%s\n' "$2" > "$T/sc/$1.yaml"; echo "$T/sc/$1.yaml"; }
+SC_SSD='id: sc-ssd
+it: "agent only on the ssd node [spec positive 1]"
+chart: app
+nodes: {worker: {disk: ssd}, worker2: {}}
+values: {agent.nodeSelector: {disk: ssd}}
+wait: 10
+expect:
+  - pods_on: {selector: app=agent, nodes: [worker]}'
+
+# ---------------------------------------------------------------- helpers ---
+ERR=""; OUT=""; RC=""
+fail_if() { ERR+="  - $1"$'\n'; }
+run() {  # run <scenario files...>: the runner on $B $A with the fakes; OUT, RC
+  OUT=$(cd "$T" && SCEN_ORIGIN=${ORIGIN:-upstream} RESULTS_DIR="$T/res" SCEN_WORK="$T/work" SCEN_POLL=1 SCEN_NS_WAIT=${NSW:-3} \
+        KIND="$T/kind" DOCKER="$T/docker" KIND_TOOL_RUNNER="$T/tool" KIND_POLL=0 RUN_ID=t \
+        "$SCRIPT" "$B" "$A" "$@" 2>&1); RC=$?
+}
+rc() { [ "$RC" = "$1" ] || fail_if "exit code must be $1 ($2), got $RC"; }
+has() { grep -qF -- "$1" <<<"$OUT" || fail_if "output must contain: $1 ($2)"; }
+hasnt() { ! grep -qF -- "$1" <<<"$OUT" || fail_if "output must NOT contain: $1 ($2)"; }
+status() {  # status <id> <STATUS> <why>: the report line of that scenario
+  grep -qE "^  $2 +$1 " <<<"$OUT" || fail_if "scenario $1 must be $2 ($3), got: $(grep -E "^  [A-Z ]+ +$1 " <<<"$OUT" | sed 's/  */ /g' | head -1)"
+}
+calls() { grep -c -- "$1" "$STUB/calls.log" 2>/dev/null || true; }
+ncalls() { [ "$(calls "$1")" = "$2" ] || fail_if "calls '$1' must happen $2 time(s) ($3), got $(calls "$1")"; }
+t() {
+  local name=$1 repro=$2 fn=$3
+  [ -n "$FILTER" ] && [[ "$name" != *"$FILTER"* ]] && return
+  ERR=""; OUT=""; RC=""; ORIGIN=upstream; NSW=3
+  T=$(mktemp -d); B=$T/main; A=$T/pr; chart "$B" main; chart "$A" pr
+  export STUB=$T/stub; mkdir -p "$STUB"; : > "$STUB/calls.log"
+  for w in kind docker tool; do printf '#!/usr/bin/env bash\nexec "%s" %s "$@"\n' "$FAKE" "$w" > "$T/$w"; chmod +x "$T/$w"; done
+  "$fn"
+  # every test: no cluster left, never an empty-name delete
+  [ -z "$(ls "$STUB/c" 2>/dev/null)" ] || fail_if "clusters left behind: $(ls "$STUB/c")"
+  ! grep -q "DANGER" "$STUB/calls.log" || fail_if "kind delete without a name (would delete the default cluster 'kind')"
+  if [ -z "$ERR" ]; then echo "PASS  $name"; PASS=$((PASS + 1)); rm -rf "$T"
+  else
+    echo "FAIL  $name"; printf '%s' "$ERR"; echo "  Repro: $repro"
+    echo "  Output (last 30 lines):"; tail -30 <<<"$OUT" | sed 's/^/    | /'; echo "  work dir kept: $T"
+    FAILN=$((FAILN + 1)); FAILED+=("$name")
+  fi
+}
+REPRO="ci/scripts/tests/cluster-scenarios_test.sh"
+
+# ================================================================ usage ===
+u_args() { OUT=$(SCEN_ORIGIN=upstream "$SCRIPT" "$B" "$A" 2>&1); RC=$?; rc 2 "no scenario file"; has "Usage" "usage text shown"; }
+t "[usage] no scenario file -> exit 2 with the usage text" "$REPRO '[usage]'" u_args
+u_origin() { OUT=$(cd "$T" && "$SCRIPT" "$B" "$A" "$(scenario a "$SC_SSD")" 2>&1); RC=$?; rc 2 "where the PR lives must be said"; has "SCEN_ORIGIN must be upstream or fork" "names the missing setting"; ncalls "kind create" 0 "nothing made"; }
+t "[usage] SCEN_ORIGIN missing -> exit 2, no cluster (a fork PR must never run by default)" "$REPRO '[usage]'" u_origin
+u_file() { run "$T/nope.yaml"; rc 2 "missing scenario file"; has "not found" "names it"; }
+t "[usage] scenario file missing -> exit 2" "$REPRO '[usage]'" u_file
+u_k8s() { OUT=$(cd "$T" && SCEN_ORIGIN=upstream SCEN_K8S=1.99 "$SCRIPT" "$B" "$A" "$(scenario a "$SC_SSD")" 2>&1); RC=$?; rc 2 "unknown version"; has "unknown Kubernetes version" "named"; }
+t "[usage] unknown SCEN_K8S -> exit 2" "$REPRO '[usage]'" u_k8s
+p_docker() { echo 1 > "$STUB/docker-info-rc"; run "$(scenario a "$SC_SSD")"; rc 2 "no Docker, no kind"; has "Docker is not reachable" "says why"; ncalls "kind create" 0 "nothing made"
+  grep -q 'failures="1"' "$T/res/junit-cluster-scenarios.xml" 2>/dev/null || fail_if "JUnit must hold the preflight failure"; }
+t "[preflight] Docker not reachable -> exit 2, no cluster, JUnit failure" "$REPRO '[preflight]'" p_docker
+
+p_kindcache() {  # KIND not given: the pinned binary from the cache (sha256 checked) must be found AND used
+  mkdir -p "$T/kc"; cp "$T/kind" "$T/kc/kind-v0.27.0"
+  OUT=$(cd "$T" && SCEN_ORIGIN=upstream RESULTS_DIR="$T/res" SCEN_WORK="$T/work" SCEN_POLL=1 SCEN_NS_WAIT=3 KIND_CACHE_DIR="$T/kc" \
+        KIND_SHA256=$(sha256sum "$T/kc/kind-v0.27.0" | cut -d' ' -f1) DOCKER="$T/docker" KIND_TOOL_RUNNER="$T/tool" KIND_POLL=0 RUN_ID=t \
+        env -u KIND "$SCRIPT" "$B" "$A" "$(scenario a "$SC_SSD")" 2>&1); RC=$?
+  rc 0 "the cached kind is used for create and delete"; hasnt "unbound variable" "KIND must reach the runner"; ncalls "kind create" 1 "cluster made with it"; }
+t "[preflight] KIND not set: cached pinned kind (sha256 ok) found and used for create + delete" "$REPRO '[preflight]'" p_kindcache
+p_kindbad() { mkdir -p "$T/kc"; cp "$T/kind" "$T/kc/kind-v0.27.0"
+  OUT=$(cd "$T" && SCEN_ORIGIN=upstream RESULTS_DIR="$T/res" SCEN_WORK="$T/work" KIND_CACHE_DIR="$T/kc" KIND_SHA256=0000 KIND_URL="file:///nonexistent" \
+        DOCKER="$T/docker" KIND_TOOL_RUNNER="$T/tool" RUN_ID=t env -u KIND "$SCRIPT" "$B" "$A" "$(scenario a "$SC_SSD")" 2>&1); RC=$?
+  rc 2 "a kind whose sha256 does not match is never run"; has "sha256" "says why"; ncalls "kind create" 0 "no cluster"; }
+t "[preflight][neg] cached kind with the wrong sha256, download fails -> exit 2, kind never run" "$REPRO '[preflight]'" p_kindbad
+
+# ============================================================== verdicts ===
+v_proved() { run "$(scenario a "$SC_SSD")"; rc 0 "PR places the agent on the ssd node only, main everywhere"
+  status sc-ssd PROVED "passes on the PR, fails on main"; has "pods on [control-plane, worker, worker2], want exactly [worker]" "main's real placement is shown"
+  [ -s "$T/res/cluster-scenarios.txt" ] || fail_if "report text must be written"; grep -q 'tests="1"' "$T/res/junit-cluster-scenarios.xml" && grep -q 'failures="0"' "$T/res/junit-cluster-scenarios.xml" \
+    && grep -q 'skipped="0"' "$T/res/junit-cluster-scenarios.xml" || fail_if "JUnit: 1 test, passed (not failed, not skipped)"; }
+t "[verdict] nodeSelector scenario -> PROVED (PR: worker only; main: every node), exit 0" "$REPRO '[verdict]'" v_proved
+v_main() { run "$(scenario a 'id: sc-api
+it: "api runs [spec positive 1]"
+chart: app
+wait: 10
+expect:
+  - pods_running: {selector: app=api, count: 1}')"
+  rc 1 "a scenario that proves nothing fails the run"; status sc-api "PASSES ON MAIN" "main runs the api too"; }
+t "[verdict][neg] scenario that also passes on main -> PASSES ON MAIN, exit 1" "$REPRO '[verdict]'" v_main
+v_bs() { run "$(scenario a 'id: sc-api
+it: "api still runs [spec negative 1] [baseline-same]"
+chart: app
+wait: 10
+expect:
+  - pods_running: {selector: app=api, min: 1}')"
+  rc 0 "baseline-same and same on main is right"; status sc-api PROVED "[baseline-same] passes on both"; has "passes on the PR and on main" "reason"; }
+t "[verdict] [baseline-same] passing on PR and main -> PROVED" "$REPRO '[verdict]'" v_bs
+v_bsdiff() { run "$(scenario a "$(sed 's/\[spec positive 1\]/[spec edge 1] [baseline-same]/' <<<"$SC_SSD")")"
+  rc 1 "the claim 'same as main' is wrong"; status sc-ssd "DIFFERS ON MAIN" "main puts the agent everywhere"; }
+t "[verdict][neg] [baseline-same] but main behaves differently -> DIFFERS ON MAIN" "$REPRO '[verdict]'" v_bsdiff
+v_prfail() { run "$(scenario a "$(sed 's/nodes: \[worker\]/nodes: [worker2]/' <<<"$SC_SSD")")"
+  rc 1 "the PR does not do it"; status sc-ssd "FAILS ON PR" "agent is on worker, not worker2"; has "pods on [worker], want exactly [worker2]" "what the PR really did is shown"; }
+t "[verdict][neg] PR does not do what the scenario expects -> FAILS ON PR, shows the real placement" "$REPRO '[verdict]'" v_prfail
+v_nomain() { rm -rf "$B/charts/app"; run "$(scenario a "$SC_SSD")"; rc 0 "a new chart: not on main = fails on main"; status sc-ssd PROVED "new chart"
+  ncalls "helm4 install sc1 $T/work/main" 0 "nothing to install on main"; }
+t "[verdict][edge] chart created by the PR (absent on main) -> PROVED" "$REPRO '[verdict]'" v_nomain
+v_nopr() { rm -rf "$A/charts/app"; run "$(scenario a "$SC_SSD")"; rc 1 "chart missing in the PR"; status sc-ssd "FAILS ON PR" "nothing to install"; has "the chart does not exist in the PR code" "reason"; }
+t "[verdict][neg] chart absent in the PR code -> FAILS ON PR" "$REPRO '[verdict]'" v_nopr
+v_order() { run "$(scenario a "$SC_SSD")"
+  local m p; m=$(grep -n "helm4 install sc1 $T/work/main" "$STUB/calls.log" | head -1 | cut -d: -f1); p=$(grep -n "helm4 install sc1 $T/work/pr" "$STUB/calls.log" | head -1 | cut -d: -f1)
+  [ -n "$m" ] && [ -n "$p" ] && [ "$m" -lt "$p" ] || fail_if "main must be installed first, then the PR (lines $m / $p)"
+  ncalls "helm4 uninstall sc1" 2 "each side uninstalled"; ncalls "kubectl delete -f $T/work/main/charts/app/crds" 1 "main's CRDs removed before the PR side (Helm keeps CRDs)"; }
+t "[verdict] main side first, each side uninstalled and its CRDs deleted" "$REPRO '[verdict]'" v_order
+
+# ================================================================ checks ===
+c_install() { run "$(scenario a 'id: sc-bad
+it: "agent.bad refused [spec negative 1]"
+chart: app
+values: {agent.bad: true}
+expect:
+  - install_fails: {message: "agent.bad is not allowed"}')"
+  rc 0 "PR refuses, main accepts"; status sc-bad PROVED "install_fails"; has "FAIL install_fails: the install worked" "main installed it"; }
+t "[check] install_fails: PR refuses the value, main installs -> PROVED" "$REPRO '[check]'" c_install
+c_installmsg() { run "$(scenario a 'id: sc-bad
+it: "agent.bad refused [spec negative 1]"
+chart: app
+values: {agent.bad: true}
+expect:
+  - install_fails: {message: "something else"}')"
+  rc 1 "it failed, but for another reason"; status sc-bad "FAILS ON PR" "wrong message"; has "not with 'something else'" "says it"; }
+t "[check][neg] install_fails with another message -> FAILS ON PR" "$REPRO '[check]'" c_installmsg
+c_installbroken() { echo "boom" > "$STUB/install-fail"; run "$(scenario a "$SC_SSD")"; rc 1 "install fails on both"; status sc-ssd "FAILS ON PR" "PR install fails"; has "helm4 install failed" "the install error"; }
+t "[check][neg] install fails when it should not -> FAILS ON PR with helm's error" "$REPRO '[check]'" c_installbroken
+c_field() { run "$(scenario a 'id: sc-cmd
+it: "command given [spec positive 1]"
+chart: app
+values: {agent.command: [/bin/agent, --x]}
+wait: 10
+expect:
+  - field_equals: {kind: DaemonSet, name: app-agent, namespace: app-ns, path: "spec.template.spec.containers[0].command", value: [/bin/agent, --x]}')"
+  rc 0 "PR sets the command, main does not"; status sc-cmd PROVED "field_equals"; has 'command = null, want ["/bin/agent","--x"]' "main's value shown"; }
+t "[check] field_equals on the live DaemonSet -> PROVED, main's value shown" "$REPRO '[check]'" c_field
+c_fieldkey() { run "$(scenario a 'id: sc-lbl
+it: "label [spec positive 1] [baseline-same]"
+chart: app
+wait: 10
+expect:
+  - field_equals: {kind: DaemonSet, name: app-agent, path: "spec.template.metadata.labels[\"app\"]", value: agent}')"
+  rc 0 "[\"key\"] path form"; status sc-lbl PROVED "same on both"; }
+t "[check][edge] field_equals path with [\"key\"] and no namespace" "$REPRO '[check]'" c_fieldkey
+c_objects() { run "$(scenario a 'id: sc-obj
+it: "objects [spec positive 1] [baseline-same]"
+chart: app
+wait: 10
+expect:
+  - object_exists: {kind: CustomResourceDefinition, name: widgets.example.com}
+  - object_exists: {kind: Deployment, name: app-api, namespace: app-ns}
+  - object_absent: {kind: Deployment, name: app-other}')"
+  rc 0 "the CRD and the Deployment exist on both"; status sc-obj PROVED "objects"; }
+t "[check] object_exists (CRD from crds/, namespaced) / object_absent -> PROVED" "$REPRO '[check]'" c_objects
+c_kind() { run "$(scenario a 'id: sc-kind
+it: "typo [spec negative 1] [baseline-same]"
+chart: app
+wait: 10
+expect:
+  - object_absent: {kind: Widgetz, name: x}')"
+  rc 1 "a kind the cluster does not know is an error, never 'absent'"; status sc-kind "FAILS ON PR" "typo"; has "doesn't have a resource type" "the cluster's answer shown"; }
+t "[check][neg] object_absent with a kind the cluster does not know -> fails (a typo never passes)" "$REPRO '[check]'" c_kind
+c_noton() { run "$(scenario a 'id: sc-not
+it: "agent not on worker2 [spec positive 1]"
+chart: app
+nodes: {worker: {disk: ssd}, worker2: {}}
+values: {agent.nodeSelector: {disk: ssd}}
+wait: 10
+expect:
+  - not_on: {selector: app=agent, nodes: [worker2, control-plane]}')"
+  rc 0 "PR keeps the agent off worker2"; status sc-not PROVED "not_on"; }
+t "[check] not_on -> PROVED (main has the agent there)" "$REPRO '[check]'" c_noton
+c_settle() { touch "$STUB/unsettled"; run "$(scenario a 'id: sc-not
+it: "agent not on worker2 [spec positive 1]"
+chart: app
+nodes: {worker: {disk: ssd}, worker2: {}}
+values: {agent.nodeSelector: {disk: ssd}}
+wait: 10
+expect:
+  - not_on: {selector: app=agent, nodes: [worker2]}')"
+  rc 1 "workloads never settle: a negative check must not pass early"; status sc-not "FAILS ON PR" "never settled"; has "workloads not settled" "says why"; }
+t "[check][neg] workloads not settled -> nothing passes (not_on cannot pass before pods exist)" "$REPRO '[check]'" c_settle
+c_ready() { touch "$STUB/pods-notready"; run "$(scenario a 'id: sc-api
+it: "api ready [spec positive 1] [baseline-same]"
+chart: app
+wait: 10
+expect:
+  - pods_running: {selector: app=api, min: 1}')"
+  rc 1 "pods not ready"; status sc-api "FAILS ON PR" "0 ready"; has "0 ready of 1" "count shown"; }
+t "[check][neg] pods_running with pods not ready -> fails, counts shown" "$REPRO '[check]'" c_ready
+c_count() { run "$(scenario a 'id: sc-cnt
+it: "one agent per node [spec positive 1] [baseline-same]"
+chart: app
+nodes: {worker: {}}
+wait: 10
+expect:
+  - pods_running: {selector: app=agent, count: 2}')"
+  rc 0 "2 nodes, tolerates the control-plane taint"; status sc-cnt PROVED "count"; }
+t "[check] pods_running count = one agent per node (control-plane tolerated)" "$REPRO '[check]'" c_count
+c_countneg() { run "$(scenario a 'id: sc-cnt
+it: "one agent [spec positive 1] [baseline-same]"
+chart: app
+nodes: {worker: {}}
+wait: 10
+expect:
+  - pods_running: {selector: app=agent, count: 1}')"
+  rc 1 "count is exact: 2 agents is not 1"; status sc-cnt "FAILS ON PR" "two agents"; has "2 ready of 2, want exactly 1" "counts shown"; }
+t "[check][neg] pods_running count is exact (2 pods, want 1) -> fails" "$REPRO '[check]'" c_countneg
+c_fieldneg() { run "$(scenario a 'id: sc-cmd
+it: "command given [spec positive 1]"
+chart: app
+values: {agent.command: [/bin/agent]}
+wait: 10
+expect:
+  - field_equals: {kind: DaemonSet, name: app-agent, namespace: app-ns, path: "spec.template.spec.containers[0].command", value: [/bin/other]}')"
+  rc 1 "wrong expected value"; status sc-cmd "FAILS ON PR" "value differs"; has 'command = ["/bin/agent"], want ["/bin/other"]' "both values shown"; }
+t "[check][neg] field_equals with another value -> FAILS ON PR, both values shown" "$REPRO '[check]'" c_fieldneg
+c_absentneg() { run "$(scenario a 'id: sc-abs
+it: "no api [spec positive 1]"
+chart: app
+wait: 10
+expect:
+  - object_absent: {kind: Deployment, name: app-api}')"
+  rc 1 "the Deployment is there"; status sc-abs "FAILS ON PR" "present"; has "app-api: there (in app-ns)" "where it is"; }
+t "[check][neg] object_absent of an object that exists -> fails" "$REPRO '[check]'" c_absentneg
+c_existsneg() { run "$(scenario a 'id: sc-ex
+it: "other [spec positive 1]"
+chart: app
+wait: 10
+expect:
+  - object_exists: {kind: Deployment, name: app-other}')"
+  rc 1 "no such Deployment"; status sc-ex "FAILS ON PR" "absent"; has "app-other: not there" "said"; }
+t "[check][neg] object_exists of an object that does not exist -> fails" "$REPRO '[check]'" c_existsneg
+c_big() { touch "$STUB/many-pods"; run "$(scenario a "$SC_SSD")"; rc 0 "a big real-cluster pod list must still be judged"
+  status sc-ssd PROVED "4000 other pods do not matter"; hasnt "Argument list too long" "cluster answers go through files"; }
+t "[check][edge] big pod list (4000 kube-system pods, as on a real cluster) -> still judged" "$REPRO '[check]'" c_big
+c_selector() { run "$(scenario a 'id: sc-sel
+it: "api stays on worker [spec negative 1] [baseline-same]"
+chart: app
+nodes: {worker: {disk: ssd}, worker2: {}}
+values: {agent.nodeSelector: {disk: ssd}}
+wait: 10
+expect:
+  - pods_on: {selector: app=api, nodes: [worker]}')"
+  rc 0 "only the api pod counts – the agent (everywhere on main) must not"; status sc-sel PROVED "selector respected"; }
+t "[check] the selector picks only its pods (agent pods elsewhere do not count)" "$REPRO '[check]'" c_selector
+c_down() { touch "$STUB/kubectl-down"; run "$(scenario a "$SC_SSD")"; rc 3 "cannot read the cluster: not a chart verdict"; status sc-ssd INCOMPLETE "cluster unreachable"; }
+t "[check][edge] cluster unreadable -> INCOMPLETE (exit 3), never PROVED or FAILS" "$REPRO '[check]'" c_down
+
+# ============================================================== clusters ===
+k_share() { run "$(scenario a "$SC_SSD")" "$(scenario b "$(sed 's/sc-ssd/sc-ssd2/' <<<"$SC_SSD")")" "$(scenario c 'id: sc-one
+it: "api [spec positive 1] [baseline-same]"
+chart: app
+wait: 10
+expect:
+  - pods_running: {selector: app=api, min: 1}')"
+  rc 0 "all proved"; ncalls "kind create" 2 "two layouts -> two clusters, the two ssd scenarios share one"
+  ncalls "kind delete cluster --name helm-sc-t-1" 1 "first cluster deleted"; ncalls "kind delete cluster --name helm-sc-t-2" 1 "second deleted"; }
+t "[cluster] same nodes share one cluster; each layout its own; all deleted" "$REPRO '[cluster]'" k_share
+k_one() { run "$(scenario a "$SC_SSD")" "$(scenario b "$(sed 's/sc-ssd/sc-ssd2/' <<<"$SC_SSD")")"
+  awk '/^kind create/ {c++} /^kind delete/ {d++} /^kind create/ && c - d > 1 {bad = 1} END {exit bad}' "$STUB/calls.log" || fail_if "never two clusters at a time"; }
+t "[cluster] one cluster at a time" "$REPRO '[cluster]'" k_one
+k_dirty() { touch "$STUB/ns-stuck"; NSW=1; run "$(scenario a "$SC_SSD")"
+  ncalls "kind create" 2 "main's cleanup left a namespace -> the PR side gets a new cluster"
+  has "cleanup left: namespace app-ns still there" "says what was left"; status sc-ssd PROVED "the verdict still stands (both sides judged)"; }
+t "[cluster] cleanup leaves something -> next side on a NEW cluster, reason shown" "$REPRO '[cluster]'" k_dirty
+k_relleft() { touch "$STUB/uninstall-keeps"; run "$(scenario a "$SC_SSD")"
+  has "helm uninstall sc1 failed" "the failed uninstall is named"; has "releases left: sc1" "and what is left"
+  ncalls "kind create" 2 "the PR side gets a new cluster"; }
+t "[cluster] release left after uninstall -> named, next side on a NEW cluster" "$REPRO '[cluster]'" k_relleft
+k_fail() { echo 1 > "$STUB/kind-create-rc"; run "$(scenario a "$SC_SSD")"; rc 3 "agent problem, not the chart"; status sc-ssd INCOMPLETE "no cluster"
+  has "the cluster could not be made: kind create cluster failed (exit 1)" "kind's own failure is named"; }
+t "[cluster][neg] kind cannot make the cluster -> INCOMPLETE, exit 3" "$REPRO '[cluster]'" k_fail
+k_notready() { touch "$STUB/node-notready"; run "$(scenario a "$SC_SSD")"; rc 3 "nodes never Ready"; status sc-ssd INCOMPLETE "no usable cluster"; ncalls "helm4 install" 0 "nothing installed on a cluster that is not Ready"; }
+t "[cluster][neg] nodes never Ready -> INCOMPLETE, nothing installed" "$REPRO '[cluster]'" k_notready
+k_labels() { run "$(scenario a "$SC_SSD")"
+  grep -q '"disk": "ssd"' "$T/work/s/1/layout" 2>/dev/null || [ -n "$(calls 'kind create')" ] || fail_if "labels must reach the kind config"
+  ncalls "--config $T/work/s/1/layout" 1 "the scenario's layout is the kind config"; }
+t "[cluster] node labels of the scenario are the kind config" "$REPRO '[cluster]'" k_labels
+
+# ========================================================== safety rules ===
+s_fork() { ORIGIN=fork; run "$(scenario a "$SC_SSD")"; rc 3 "fork: nothing run, listed by name"; status sc-ssd SKIPPED "fork PR"; has "fork PR – cluster scenarios run only for uptycslabs branches" "reason"
+  ncalls "kind create" 0 "no cluster for a fork"; ncalls "helm" 0 "fork PR code is never rendered here"; }
+t "[safety] fork PR -> every scenario SKIPPED by name, no cluster, PR code not rendered" "$REPRO '[safety]'" s_fork
+s_image() { run "$(scenario a 'id: sc-img
+it: "evil image [spec positive 1]"
+chart: app
+values: {image: "evil/miner:1"}
+wait: 10
+expect:
+  - pods_running: {selector: app=api, min: 1}')"
+  rc 3 "not allowed image: skipped, listed"; status sc-img SKIPPED "image"; has "image not in ci/cluster/image-allowlist.yaml: docker.io/evil/miner:1" "the image named"
+  ncalls "kind create" 0 "no cluster for it"; }
+t "[safety] image outside the allow-list -> SKIPPED naming the image, no cluster" "$REPRO '[safety]'" s_image
+s_imgok() { run "$(scenario a "$SC_SSD")"; hasnt "image not in" "uptycs/app:1 = docker.io/uptycs/app:1 is allowed"; rc 0 "runs"
+  OUT=$("$LIBDIR/scenario.sh" images "$A/charts/app" /dev/null); [ "$OUT" = "docker.io/uptycs/app:1" ] || fail_if "the check must really see the chart's image (an empty list would allow everything), got: ${OUT:-<none>}"; }
+t "[safety][neg] allowed image (uptycs/…, normalised to docker.io/uptycs/) -> runs" "$REPRO '[safety]'" s_imgok
+s_imgfail() { touch "$STUB/images-fail"; run "$(scenario a "$SC_SSD")"; rc 3 "image check could not run: never treated as allowed"
+  status sc-ssd SKIPPED "fail closed"; has "could not be read" "says why"; ncalls "kind create" 0 "no cluster"; }
+t "[safety][neg] image check cannot run -> SKIPPED (fail closed), no cluster" "$REPRO '[safety]'" s_imgfail
+s_inject() { run "$(scenario a 'id: sc-x
+it: "x $(touch /tmp/pwned) [spec positive 1]"
+chart: app
+values: {"agent.command": ["$(touch '"$T"'/pwned)", "`id`"]}
+wait: 10
+expect:
+  - field_equals: {kind: DaemonSet, name: app-agent, namespace: app-ns, path: "spec.template.spec.containers[0].command", value: ["$(touch '"$T"'/pwned)", "`id`"]}')"
+  [ ! -e "$T/pwned" ] || fail_if "a value reached a shell"; status sc-x PROVED "the text is just a value"; }
+t "[safety] shell text in values / it / expect stays text (never runs)" "$REPRO '[safety]'" s_inject
+
+# ================================================================ format ===
+f_invalid() { run "$(scenario a 'id: sc-a
+it: "x"
+chart: app
+run: "rm -rf /"
+expect:
+  - shell: {cmd: x}')" "$(scenario b "$SC_SSD")"
+  rc 1 "an invalid scenario fails the run"; status sc-a INVALID "format"; has "unknown field: run" "named"; has "unknown check shell" "named"
+  status sc-ssd PROVED "a valid one next to it still runs"; }
+t "[format][neg] invalid scenario -> INVALID with every problem, the valid one still runs" "$REPRO '[format]'" f_invalid
+f_onlyinvalid() { run "$(scenario a 'id: X')"; rc 1 "invalid"; ncalls "kind create" 0 "no cluster for invalid scenarios"; }
+t "[format][neg] only invalid scenarios -> no cluster made" "$REPRO '[format]'" f_onlyinvalid
+vrun() {  # vrun <yaml>: lib/scenario.sh validate on one file; OUT = its problems
+  local f; f=$(scenario v "$1"); OUT=$("$LIBDIR/scenario.sh" validate "$T/vw" "$f" 2>&1 | cut -f3-)
+}
+f_rules() {
+  local base='id: sc-1
+it: "x"
+chart: app
+expect:
+  - pods_on: {selector: app=agent, nodes: [control-plane]}'
+  vrun "$base"; [ -z "$OUT" ] || fail_if "the base scenario must be valid, got: $OUT"
+  local case want
+  while IFS='|' read -r case want; do
+    [ -n "$case" ] || continue
+    vrun "$(printf '%b' "$case")"; grep -qF -- "$want" <<<"$OUT" || fail_if "scenario [$(printf '%b' "$case" | tr '\n' ' ' | cut -c1-90)] must give '$want', got: ${OUT:-<valid>}"
+  done <<'EOF'
+id: Sc_1\nit: x\nchart: app\nexpect: [{object_absent: {kind: A, name: b}}]|id: [a-z0-9-]
+id: sc-1\nchart: app\nexpect: [{object_absent: {kind: A, name: b}}]|it: a description is needed
+id: sc-1\nit: x\nchart: ../x\nexpect: [{object_absent: {kind: A, name: b}}]|chart: a chart folder name
+id: sc-1\nit: x\nchart: app\nnodes: {worker3: {}}\nexpect: [{object_absent: {kind: A, name: b}}]|only control-plane, worker, worker2
+id: sc-1\nit: x\nchart: app\nnodes: {worker2: {}}\nexpect: [{object_absent: {kind: A, name: b}}]|worker2 needs worker
+id: sc-1\nit: x\nchart: app\nnodes: {worker: {"a b": x}}\nexpect: [{object_absent: {kind: A, name: b}}]|is not a valid label
+id: sc-1\nit: x\nchart: app\nvalues: {"a;b": 1}\nexpect: [{object_absent: {kind: A, name: b}}]|values: bad path
+id: sc-1\nit: x\nchart: app\nwait: 5\nexpect: [{object_absent: {kind: A, name: b}}]|wait: whole seconds, 10-600
+id: sc-1\nit: x\nchart: app\nexpect: []|expect: at least one check
+id: sc-1\nit: x\nchart: app\nexpect: [{pods_on: {selector: a=b, nodes: [worker]}}]|node worker is not in this cluster
+id: sc-1\nit: x\nchart: app\nexpect: [{pods_on: {selector: "a=b;x", nodes: [control-plane]}}]|selector key=value
+id: sc-1\nit: x\nchart: app\nexpect: [{pods_running: {selector: a=b, count: 1, min: 1}}]|count or min, not both
+id: sc-1\nit: x\nchart: app\nexpect: [{pods_running: {selector: a=b, min: 0}}]|min is a whole number >= 1
+id: sc-1\nit: x\nchart: app\nexpect: [{object_exists: {kind: "a b", name: x}}]|kind like DaemonSet
+id: sc-1\nit: x\nchart: app\nexpect: [{field_equals: {kind: A, name: x, path: "a;b", value: 1}}]|path like a.b[0].c
+id: sc-1\nit: x\nchart: app\nexpect: [{field_equals: {kind: A, name: x, path: a}}]|value is needed
+id: sc-1\nit: x\nchart: app\nexpect: [{install_fails: {message: x}}, {object_absent: {kind: A, name: b}}]|install_fails must be the only check
+id: sc-1\nit: x\nchart: app\nexpect: [{object_absent: {kind: A, name: b, extra: 1}}]|unknown parameter extra
+id: sc-1\nit: x\nchart: app\nexpect: [{object_absent: {kind: A, name: b}, pods_on: {selector: a=b, nodes: [control-plane]}}]|exactly one check per item
+- just a list|not a YAML map
+EOF
+}
+t "[format] every format rule gives its message (lib/scenario.sh validate)" "$REPRO '[format]'" f_rules
+f_dup() { local a b; a=$(scenario a "$SC_SSD"); b=$(scenario b "$SC_SSD"); OUT=$("$LIBDIR/scenario.sh" validate "$T/vw" "$a" "$b" 2>&1)
+  grep -q $'^2\tsc-ssd\tid sc-ssd is used twice' <<<"$OUT" || fail_if "the second sc-ssd must be refused, got: $OUT"; }
+t "[format][neg] the same id twice -> the second one refused" "$REPRO '[format]'" f_dup
+
+# ================================================================== lib ===
+l_images() { OUT=$("$LIBDIR/scenario.sh" images "$A/charts/app" /dev/null)
+  [ "$OUT" = "docker.io/uptycs/app:1" ] || fail_if "uptycs/app:1 must be normalised to docker.io/uptycs/app:1, got: $OUT"
+  printf -- '--set\nimage=nginx\n' > "$T/args"; OUT=$("$LIBDIR/scenario.sh" images "$A/charts/app" "$T/args")
+  [ "$OUT" = "docker.io/library/nginx" ] || fail_if "nginx must be normalised to docker.io/library/nginx, got: $OUT"
+  printf -- '--set\nimage=ghcr.io/x/y:1\n' > "$T/args"; OUT=$("$LIBDIR/scenario.sh" images "$A/charts/app" "$T/args")
+  [ "$OUT" = "ghcr.io/x/y:1" ] || fail_if "a registry name stays as it is, got: $OUT"
+  printf -- '--set\nagent.bad=true\n' > "$T/args"; OUT=$("$LIBDIR/scenario.sh" images "$A/charts/app" "$T/args")
+  [[ "$OUT" == "RENDER ERROR"* ]] || fail_if "a chart that does not render must say RENDER ERROR, got: $OUT"; }
+t "[lib] images: Docker Hub names normalised, registries kept, render errors reported" "$REPRO '[lib]'" l_images
+
+# ================================================================= done ===
+echo
+echo "Cluster scenario tests: $PASS passed, $FAILN failed, $((PASS + FAILN)) total"
+[ "$FAILN" = 0 ] || { printf '  failed: %s\n' "${FAILED[@]}"; exit 1; }

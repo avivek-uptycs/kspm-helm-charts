@@ -5,6 +5,9 @@
 # A mutant = replace `len` bytes at byte offset `off` of the file by `repl`. Kinds:
 #   cond-true / cond-false  {{ if X }} / {{ else if X }}  -> X replaced by true / false
 #   with-empty              {{ with X }}                  -> with ""        (block skipped)
+#   with-always             {{ with X }} -> with (X) | default (dict "mut" "mut") (block runs when X is empty;
+#                           same as before when X is set) – ONLY with -v always=1 (piece 5 validator: the
+#                           "condition forced true" break of a changed with; coverage numbers do not use it)
 #   range-empty             {{ range [$k, $v :=] X }}     -> X replaced by list (loop runs 0 times)
 #   op                      eq<->ne, gt->ge, ge->gt, lt->le, le->lt, and<->or (function words only)
 #   not-drop                (not X) -> (X)
@@ -21,7 +24,8 @@
 # Nothing inside {{/* comments */}}. Mutants in helpers listed in `dead` (no template calls them) are
 # not listed: that code never runs (step 2 reports it as NOT REACHED).
 #
-# Variables (awk -v): file = name shown in the report; dead = space-separated dead helper names;
+# Variables (awk -v): file = name shown in the report; dead = space-separated dead helper names; always=1 adds
+#   with-always mutants;
 #   mode = list | apply; for apply: off, len (numbers) and env MUT_REPL / MUT_ORIG (escaped as in the list;
 #   env, not -v, so awk does no escape processing). apply exits 4 when the file at off does not hold MUT_ORIG.
 # list output, one line per mutant (TAB separated; text fields have \t \n \\ escaped):
@@ -114,7 +118,15 @@ function action_mutants(act, apos, aline, acol, inner, kw,   m, cs, ce, cond, cp
     match(act, /^\{\{-?[ \t\n]*(else[ \t\n]+)?(if|with|range)[ \t\n]+/); cs = RLENGTH + 1
     match(act, /[ \t\n]*-?\}\}$/); ce = RSTART
     cond = substr(act, cs, ce - cs); cpos = apos + cs - 1
-    if (kw == "with") emit(aline, acol, cpos, length(cond), "with-empty", helper, "\"\"", cond, act)
+    if (kw == "with") {
+      emit(aline, acol, cpos, length(cond), "with-empty", helper, "\"\"", cond, act)
+      if (always) {                                       # block forced to run when X is empty; X itself kept
+        q = index(cond, ":=")
+        if (q > 0) { r = substr(cond, q + 2); rl = match(r, /[^ \t\n]/); r = substr(r, rl)
+                     emit(aline, acol, cpos + q + 1 + rl - 1, length(r), "with-always", helper, "(" r ") | default (dict \"mut\" \"mut\")", r, act) }
+        else emit(aline, acol, cpos, length(cond), "with-always", helper, "(" cond ") | default (dict \"mut\" \"mut\")", cond, act)
+      }
+    }
     else if (kw == "range") {
       q = index(cond, ":=")
       if (q > 0) { r = substr(cond, q + 2); rl = match(r, /[^ \t\n]/); emit(aline, acol, cpos + q + 1 + rl - 1, length(r) - rl + 1, "range-empty", helper, "list", substr(r, rl), act) }

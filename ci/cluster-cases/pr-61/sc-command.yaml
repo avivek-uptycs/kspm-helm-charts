@@ -1,0 +1,13 @@
+# PR #61 (customer can override the osquery container command and args) – expected_behavior positive 1, checked
+# on the live DaemonSet the API server stored (not only the rendered YAML). The pod itself is NOT required to run:
+# /opt/custom/osqueryd does not exist in the image, so it would crash – the promise is about the spec.
+id: pr61-command-args
+it: "command [/opt/custom/osqueryd] and args [--verbose] -> osquery container command and args exactly as given [spec positive 1]"
+chart: k8sosquery
+values:
+  daemonset.containers.command: [/opt/custom/osqueryd]
+  daemonset.containers.args: [--verbose]
+wait: 120
+expect:
+  - field_equals: {kind: DaemonSet, name: uptycs-osquery, namespace: uptycs, path: "spec.template.spec.containers[0].command", value: [/opt/custom/osqueryd]}
+  - field_equals: {kind: DaemonSet, name: uptycs-osquery, namespace: uptycs, path: "spec.template.spec.containers[0].args", value: [--verbose]}

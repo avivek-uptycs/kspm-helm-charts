@@ -147,7 +147,8 @@ branches_chart() {   # $1 = chart; writes $TMP/br.<chart>.result and prints the 
   # --- 6. coverage
   # markers from the instrumented run; {{ fail }} positions from the base run (columns of the real file)
   { grep -v '^E' "$W/inst.rec"; grep '^E' "$W/base.rec"; } > "$W/cov.rec"
-  awk -f "$lib/branch-cov.awk" "$W/table.tsv" "$W/map.tsv" "$W/cov.rec" > "$W/cov.tsv"
+  : > "$W/bytest.tsv"   # every test per block side (piece 5 validator); the coverage numbers do not use it
+  awk -v bytest="$W/bytest.tsv" -f "$lib/branch-cov.awk" "$W/table.tsv" "$W/map.tsv" "$W/cov.rec" > "$W/cov.tsv"
   if grep -q '^UNMAPPED' "$W/cov.tsv"; then
     echo "ERROR: a {{ fail }} line is inside no block – cannot count it:"; grep '^UNMAPPED' "$W/cov.tsv" >&2; KEEP_TMP=1; return 2
   fi

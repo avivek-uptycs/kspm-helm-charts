@@ -1,0 +1,7 @@
+# Images a cluster scenario (plan piece 6, ci/scripts/cluster-scenarios.sh) may run on a kind cluster.
+# Every image in the chart's rendered output (with the scenario's values, on main and on the PR) must start with
+# one of these prefixes, after normalising Docker Hub names (uptycs/x -> docker.io/uptycs/x, nginx -> docker.io/library/nginx).
+# Anything else -> that scenario is SKIPPED with the image named (PASS WITH LIMITATIONS): a PR or a scenario must
+# not make our agent pull and run arbitrary images. Adding a prefix is a reviewed change to this file.
+allowed:
+  - docker.io/uptycs/          # the charts' own images (k8sosquery, uptycs-kubequery)

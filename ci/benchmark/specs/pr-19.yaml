@@ -1,5 +1,7 @@
 # HISTORICAL ANSWER KEY (benchmark) – as of PR #19's own code. Changed from ci/specs/pr-19.yaml (the live spec
 # describes today's behaviour); the reason is in ci/benchmark/benchmark.yaml spec_changes.
+# History: v2 (2026-12-17) historical key; v3 (2026-12-17, user decision after the Piece 4 run, confirmed from the
+# PR diff) + kubequery uptycsCloud and its behaviour line.
 # Backfill (D5) for merged PR #19 "CON-5585: Clean-up & Simplify Helm values.yaml files to contain only customizable parameters"
 # Intent from: commit message + diff: fixed settings (hostPID/IPC/Network, terminationGracePeriodSeconds, the osquery
 # flag list) moved from values.yaml into the templates; values.yaml keeps only what a customer should change.
@@ -11,9 +13,10 @@ charts: [k8sosquery, kubequery]
 feature: k8sosquery.osquery-flags
 values_keys:
   k8sosquery: [configmap.data.osquery, daemonset.hostIPC, daemonset.hostNetwork, daemonset.hostPID, daemonset.terminationGracePeriodSeconds, ingress.annotations, ingress.className, ingress.enabled, ingress.hosts, ingress.tls, service.port, service.type, uptycsCloud]
-  kubequery: [admissionControllerParameters.gatekeeper_audit_interval, configmap.data.kubequeryConf, configmap.data.kubequeryFlags]
+  kubequery: [admissionControllerParameters.gatekeeper_audit_interval, configmap.data.kubequeryConf, configmap.data.kubequeryFlags, uptycsCloud]
 expected_behavior:
   positive:
     - "default install -> osquery DaemonSet still runs with hostPID, hostIPC and hostNetwork true"
     - "default install -> ConfigMap uptycs-config still carries the osquery flags and is mounted by the DaemonSet"
     - "configmap.name set -> the ConfigMap gets that name and the DaemonSet mounts it under that name"
+    - "uptycsCloud acme.uptycs.io -> kubequery flags carry --tls_hostname=acme.uptycs.io (before PR 19 the flag was the fixed kubequeryFlags default)"

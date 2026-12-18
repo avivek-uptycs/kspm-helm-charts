@@ -1,0 +1,17 @@
+# PR #62 (node groups: list of label values per group) – expected_behavior positive 1, checked on a real cluster:
+# the group's node affinity In [large, xlarge] must really put its pods on both labelled nodes and nowhere else,
+# and the default DaemonSet must keep the node no group selects (the control-plane). Before PR 62 a list value
+# was written into nodeSelector as it is, which Kubernetes refuses -> fails on main.
+id: pr62-list-values
+it: "group nodeSelector node-type [large, xlarge] -> group pods really run on both labelled nodes only [spec positive 1]"
+chart: k8sosquery
+nodes:
+  worker: {node-type: large}
+  worker2: {node-type: xlarge}
+values:
+  daemonset.nodeGroups.enabled: true
+  daemonset.nodeGroups.groups: [{name: large, nodeSelector: {node-type: [large, xlarge]}}]
+wait: 240
+expect:
+  - pods_on: {selector: app.kubernetes.io/name=uptycs-osquery-large, nodes: [worker, worker2]}
+  - pods_on: {selector: app.kubernetes.io/name=uptycs-osquery, nodes: [control-plane]}

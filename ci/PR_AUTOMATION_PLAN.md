@@ -249,8 +249,8 @@ Each piece: built with tests + breaks as usual, checked for real, shown before t
 | 2 ✅ | Watcher | job `Helm-PR-watch`: new PR / newest commit / merge; each commit once; older runs stop themselves | fake-GitHub tests; dry run on the real repo lists the right PRs | no | – | 1–2 days |
 | 3 ✅ | Benchmark | 53 old PRs with known specs + known bugs; scores whatever generator we have | today's rule generator scored; numbers in this file | no | – | 2 days |
 | 4 ✅ | Analyzer | `ci/scripts/analyze-pr.sh`: charts, keys (values / profile / undeclared), feature or new / ambiguous, `changes` (object, condition, lines), every answer explained | charts 53/53, keys found 96/96 + 12/12, 49/53 PRs exactly right (rest explained in section 14); feature 28/53 (rules reach their limit – piece 7) | no | – | 2–3 days |
-| 5 | Validator | passes on PR / fails on main / block coverage / mutation with "which test caught it" / claims ↔ scenarios / no weakening / duplicates | catches every planted bad test in its own break suite | no | – | 3–4 days |
-| 6 | Cluster scenarios as data | YAML scenario → kind runner; one cluster at a time; image allow-list; uptycslabs branches only | sc-12-style scenarios pass and fail correctly on kind | no | – | 3 days |
+| 5 ✅ | Validator | passes on PR / fails on main / block coverage / mutation with "which test caught it" / claims ↔ scenarios / no weakening / duplicates | catches every planted bad test in its own break suite | no | – | 3–4 days |
+| 6 ✅ | Cluster scenarios as data | YAML scenario → kind runner; one cluster at a time; image allow-list; uptycslabs branches only | sc-12-style scenarios pass and fail correctly on kind | no | – | 3 days |
 | 7 | AI planner + gap filler | matrix from the impact report; tests for open rows; limits; pinned model; everything archived; swappable adapter | benchmark score better than rules alone; limits enforced | **yes** | AI approval + key | 4–5 days |
 | 8 | Report | four results, Jenkins summary + Slack | every row of section 5 reported right (fake runs) | no | Slack channel / webhook | 1 day |
 | 9 | Add to suite | merge → rerun on new main → bot branch → no-weakening → Jenkins → auto-merge | end-to-end on a test PR in our fork | no | bot token for our fork | 2 days |
@@ -406,3 +406,57 @@ after seeing analyzer results – user decision**. Feature: most misses are new 
 feature owns (nginx-cert-path and go-memory on image_name) – keys cannot tell; needs understanding (piece 7).
 Caveat: the key rules were developed against these 53 PRs, so they are no longer an unseen test; real PR #66 is.
 
+
+## 15. Piece 5 validator (2026-12-18) – `ci/scripts/validate-tests.sh`
+
+Per new test, the first failing check decides: 1 format (names exactly one spec line; `[baseline-same]` only on
+negative / edge) · 7 duplicate by meaning (dropped, not a failure) · 2 passes on the PR · 3 fails on main (or
+`[baseline-same]` and passes there) · 5 catches at least one break of the changed code. Then: 4 every side of each
+changed block (only blocks the PR touches) · 6 each promise covered by an ACCEPTED test · 8 existing tests deleted /
+skipped / loosened = WEAKENED, changed value = CHANGED. Exit 0 PASS, 1 FAIL, 3 GAPS only, 2 error.
+
+Breaks are kept in three groups: **caught** (KILLED, with the test that caught it), **survived** (gap) and
+**NO OUTPUT CHANGE** (not scored, listed apart). Decisions agreed with the user on 2026-12-18:
+- A: `with-always` break (`with (X) | default (dict "mut" "mut")`) for changed `with` blocks (`if` already has
+  cond-true/false). Opt-in (`mutate.awk -v always=1`), validator only: coverage numbers and benchmark unchanged.
+- B/C: NO OUTPUT CHANGE only if the parsed YAML is identical for EVERY input set (defaults, profiles, every new and
+  existing test's values files / set / release / capabilities; chance such as certificates masked by rendering
+  twice) AND the break is reached (template: raw text changes; values: a probe value changes the output). An
+  unreached break stays SURVIVED, so a gap is never hidden.
+- D: check 4 lists only blocks with a changed line.
+
+Proof: real PR 61 smoke (9 planted tests, every verdict right; breaks 8/8 + 4 no output change; with only the
+default test: 1/10 caught, unreached breaks stay gaps). `tests/validate-tests_test.sh` 53/53,
+`tests/validate-tests_breaks.sh` 55/55 caught. Regression: branch coverage 28/28, mutation coverage 27/27.
+Two jq bugs fixed while smoke-testing (install kept no test; check 5 crashed). `VALIDATE_KEEP=1` keeps the work dir.
+
+## 16. Piece 6 cluster scenarios as data (2026-12-18) – `ci/scripts/cluster-scenarios.sh`
+
+A scenario is a YAML file (format in `ci/scripts/lib/scenario.sh`; examples `ci/cluster-cases/pr-61/`,
+`ci/cluster-cases/pr-62/`): nodes + labels, chart, values, and a fixed list of checks (`pods_running`, `pods_on`,
+`not_on`, `object_exists`, `object_absent`, `field_equals`, `install_fails`). Pure data – no shell commands; every
+field is checked against the format first, values reach helm / kubectl only as separate arguments.
+
+Like a unit test in the validator, a scenario must **pass on the PR and fail on main** (`[baseline-same]`: pass on
+both). Verdicts: PROVED · FAILS ON PR · PASSES ON MAIN · DIFFERS ON MAIN · INVALID · SKIPPED · INCOMPLETE; exit 0 /
+1 / 2 / 3 (3 = only skipped / incomplete besides proved). Decisions agreed with the user on 2026-12-18:
+- One kind cluster at a time; scenarios with the same nodes share it. Per scenario: main installed, checked,
+  uninstalled (CRDs deleted, namespaces gone, no release left), then the PR. A side that leaves something behind
+  gets the next side a NEW cluster. All clusters deleted at the end (abort too); never a delete with an empty name
+  (= kind's default cluster).
+- Checks are judged only once the workloads settled (a DaemonSet scheduled what it wants, a Deployment made its
+  pods) – else "no pod on worker" would pass before any pod exists. `pods_on` = scheduled, not Running (a
+  scenario's custom command may crash the pod; the promise is the placement).
+- Images: every image of the rendered chart (main and PR, scenario values) must match
+  `ci/cluster/image-allowlist.yaml` (today `docker.io/uptycs/`), else SKIPPED naming the image. Fail closed: an image
+  check that cannot run is never "allowed".
+- `SCEN_ORIGIN=upstream|fork` is required; fork = every scenario SKIPPED by name, no cluster, PR code not rendered.
+- `lib/kind.sh` holds the kind helpers copied from fresh-install.sh, which stays untouched (merge later).
+- The runner needs only bash, Docker, kind on the agent; all YAML / JSON work runs in the tool image.
+
+Proof: real kind (laptop, Kubernetes 1.30): PR 61 command/args override PROVED (main: command/args null; PR: as
+given on the live DaemonSet); PR 62 list of label values PROVED (main: Kubernetes refuses the install – list in
+nodeSelector; PR: group pods on worker + worker2, default pod on the control-plane); no clusters left. The real
+runs found two bugs the fakes could not: `KIND` set inside `$( )` was lost, and the real pod list is too big for a
+command argument (now files) – both now have a test and a break. Also found while testing: image extraction returned
+nothing (allow-list let everything through – now fails closed) and a relative allow-list path.
