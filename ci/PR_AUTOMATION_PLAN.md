@@ -252,7 +252,7 @@ Each piece: built with tests + breaks as usual, checked for real, shown before t
 | 5 ✅ | Validator | passes on PR / fails on main / block coverage / mutation with "which test caught it" / claims ↔ scenarios / no weakening / duplicates | catches every planted bad test in its own break suite | no | – | 3–4 days |
 | 6 ✅ | Cluster scenarios as data | YAML scenario → kind runner; one cluster at a time; image allow-list; uptycslabs branches only | sc-12-style scenarios pass and fail correctly on kind | no | – | 3 days |
 | 7 | AI planner + gap filler | matrix from the impact report; tests for open rows; limits; pinned model; everything archived; swappable adapter | benchmark score better than rules alone; limits enforced | **yes** | AI approval + key | 4–5 days |
-| 8 | Report | four results, Jenkins summary + Slack | every row of section 5 reported right (fake runs) | no | Slack channel / webhook | 1 day |
+| 8 ✅ | Report | four results, Jenkins summary + Slack | every row of section 5 reported right (fake runs) | no | Slack channel / webhook | 1 day |
 | 9 | Add to suite | merge → rerun on new main → bot branch → no-weakening → Jenkins → auto-merge | end-to-end on a test PR in our fork | no | bot token for our fork | 2 days |
 | 10 | Go-live check | full benchmark + known-bug catch rate, dry run on live PRs (report only) for 1–2 weeks | agreed numbers reached | yes | – | 1–2 weeks of watching |
 
@@ -460,3 +460,69 @@ nodeSelector; PR: group pods on worker + worker2, default pod on the control-pla
 runs found two bugs the fakes could not: `KIND` set inside `$( )` was lost, and the real pod list is too big for a
 command argument (now files) – both now have a test and a break. Also found while testing: image extraction returned
 nothing (allow-list let everything through – now fails closed) and a relative allow-list path.
+
+## 17. Piece 8 report (2026-12-18) – `ci/scripts/pr-report.sh` + `ci/scripts/slack-send.sh`
+
+One result per build from the files in `ci-results/`: **PASS** (green) · **PASS WITH LIMITATIONS** (yellow, every
+limitation named) · **INCOMPLETE** (yellow, no verdict) · **FAIL** (red). FAIL > INCOMPLETE > PASS WITH LIMITATIONS >
+PASS; every reason is listed, not only the winning one. Output: `report.txt` (console + artifact), `report.json`,
+`report-result.txt`, and `slack.json` when a message is due. Exit 0 PASS · 1 FAIL · 3 INCOMPLETE · 4 PASS WITH
+LIMITATIONS · 5 superseded · 2 report broken (yellow, never green). Decisions agreed with the user on 2026-12-18:
+- Snapshot output changed on a PR → PASS WITH LIMITATIONS naming each changed profile (on helm-automation: FAIL).
+- A PR / branch build that changes chart files must prove its new behaviour: validator PASS + an AI plan (+ every
+  planned cluster scenario run), else INCOMPLETE "new behaviour not proven". Until piece 8b wires the validator and
+  cluster scenarios into Jenkins, every such PR build is INCOMPLETE. Tests/docs-only PRs (spec stage: "no chart file
+  changed") need no proof.
+- Slack: PR / branch builds always, helm-automation builds only on FAIL; parameter `SLACK_NOTIFY` (default on).
+- **Never a false PASS:** PASS needs positive proof for every expected input – a stage log ending in
+  `STAGE <s>: PASSED` (pr-checks.sh now also writes that line into `<stage>.log`) with a readable JUnit report that
+  has ≥ 1 test case and no failure. Missing / empty / unreadable / contradicting input = INCOMPLETE.
+- **Only worse:** the report counts the Jenkins result so far (FAILURE stays FAIL, unexplained UNSTABLE becomes
+  INCOMPLETE) and the Jenkinsfile only ever lowers the result (`unstable`, `FAILURE`); Jenkins never lets a result
+  improve anyway.
+- **Slack never changes the build:** `slack-send.sh` always exits 0; no credential (`helm-slack-webhook`, Secret
+  text), HTTP error, timeout = a log line. The webhook reaches curl only on stdin (never on the command line, never
+  printed – also masked inside curl errors); only https:// URLs without quotes / newlines. Text written by others
+  (PR subject, test names) is escaped (`& < >`: no `@channel`, no hidden link) and cut at ~3000 characters.
+- Superseded builds (NOT_BUILT) get no report and no message.
+
+### AI result file – `ci-results/ai/result.json`, schema 1 (piece 7 MUST write exactly this)
+```json
+{
+  "schema": 1,
+  "pr": 70,
+  "commit": "<40-hex commit the plan is for – must match the tested commit, else INCOMPLETE (stale)>",
+  "model": "claude-<pinned>",
+  "rounds": 1,
+  "status": "done | limit_reached | error",
+  "limit": "cost | time | rounds            (when status = limit_reached)",
+  "error": "<text>                          (when status = error)",
+  "rows": [
+    {"id": "sc-01", "type": "positive | negative | edge | combination | compatibility | cluster",
+     "level": "render | cluster", "scenario": "<words>",
+     "status": "written | not_written | not_checkable", "reason": "<why, for not_written / not_checkable>"}
+  ],
+  "description_mismatch": [{"claim": "<what the description promises>", "finding": "<what the code does>"}],
+  "behaviour_changes":    [{"test": "<existing test>", "declared": true, "note": "<words>"}]
+}
+```
+| Field | Report |
+|---|---|
+| not JSON, `schema` ≠ 1, unknown `status` / `level` / row `status`, `rows` missing | INCOMPLETE |
+| `status` error / limit_reached | INCOMPLETE (limit named) |
+| row `not_written` | INCOMPLETE, row named |
+| row `not_checkable` | PASS WITH LIMITATIONS, row + reason named |
+| `description_mismatch` entry | FAIL |
+| `behaviour_changes` with `declared` not true | FAIL ("this PR changes existing behaviour") |
+| `behaviour_changes` with `declared: true` | PASS WITH LIMITATIONS, test named |
+| a `cluster`-level row written, but no cluster scenario result | INCOMPLETE |
+
+Proof: `tests/pr-report_test.sh` (fake runs: every row of section 5, the four results, bad inputs, Jenkins
+results, Slack payload, slack-send.sh) and `tests/pr-report_breaks.sh`; real PR #66 run (section 17.1).
+
+### 17.1 Real check – PR #66 @ 9249e0c (all chart stages as Jenkins runs them, in a copy of the repo)
+RESULT: **INCOMPLETE** (exit 3, yellow): spec missing + new behaviour not proven (validator not run, piece 8b);
+limitation: kubequery output changed in all 7 kubequery profiles (new `--disable_uptycs_protect=true` flag),
+k8sosquery unchanged. Existing tests 442 passed / 16 known-bug skips; coverage passed; mutation 10/10 changed-line breaks
+caught. Found while building: pr-checks.sh wrote `STAGE <s>:` only to the console (report said INCOMPLETE, not PASS) –
+now also in `<stage>.log`. Tests: report 75/75, breaks 59/59 caught, pr-checks 46/46 (one flaky check fixed).

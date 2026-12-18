@@ -88,6 +88,7 @@ test_one_stage() {
   want_rc 0; want_text "STAGE lint: PASSED"; want_no_text "== unit"; want_no_text "summary"
   [ -f ci-results/lint.log ] || fail_if "ci-results/lint.log missing"
   [ ! -e ci-results/unit.log ] || fail_if "unit.log written although only lint ran"
+  [ "$(tail -1 ci-results/lint.log)" = "STAGE lint: PASSED" ] || fail_if "lint.log must END with 'STAGE lint: PASSED' (pr-report.sh reads it; no line = did not finish), last line: $(tail -1 ci-results/lint.log)"
 }
 t "[pr] stage 'lint' only -> runs lint only, writes only ci-results/lint.log" \
   "ci/scripts/pr-checks.sh lint" test_one_stage
@@ -121,6 +122,8 @@ test_lint_fails_others_run() {
   replace_first charts/kubequery/Chart.yaml 'version:' 'version: not-semver #'
   run_check all
   want_rc 1; want_text "STAGE lint: FAILED"; want_summary lint FAILED
+  grep -q '^STAGE lint: FAILED' ci-results/lint.log || fail_if "lint.log must hold the 'STAGE lint: FAILED' line (pr-report.sh reads it)"
+  grep -q '^  Repro: docker run' ci-results/lint.log || fail_if "lint.log must hold the Repro line after the STAGE line"
   for s in unit snapshots schemas catalog; do want_text "================================================================ $s"; done
   want_text "PR CHECKS FAILED"; want_text "Repro: docker run"; want_text "pr-checks.sh lint"
 }
@@ -557,9 +560,13 @@ test_jenkinsfile_keeps_going() {
   grep -A1 "catchError(buildResult: onFail, stageResult: onFail)" Jenkinsfile | grep -q "timeout(time: minutes, unit: 'MINUTES')" \
     || fail_if "prCheck must be: catchError, then its own timeout inside (a timed-out stage is red, the next stages still run)"
   grep -q "timeout(time: 30, unit: 'MINUTES') { sh 'docker pull" Jenkinsfile || fail_if "docker pull has no 30-min limit (a hung download blocks the agent)"
-  sed -n "/stage('Chart branch')/,/^    }/p" Jenkinsfile | sed -n "/timeout(time: 30, unit: 'MINUTES') {$/,/^        }$/p" | grep -q "use-chart-branch.sh" \
-    || fail_if "Chart branch step has no 30-min limit"
-  grep -A2 "always {" Jenkinsfile | grep -q "archiveArtifacts artifacts: 'ci-results/\*.log" || fail_if "logs not archived in post { always }"
+  # read the whole range first: "grep -q" stops reading early and, with pipefail, the writing sed's SIGPIPE failed the test now and then
+  local cbt; cbt=$(sed -n "/stage('Chart branch')/,/^    }/p" Jenkinsfile | sed -n "/timeout(time: 30, unit: 'MINUTES') {$/,/^        }$/p")
+  [[ "$cbt" == *use-chart-branch.sh* ]] || fail_if "Chart branch step has no 30-min limit"
+  grep -A4 "always {" Jenkinsfile | grep -q "archiveArtifacts artifacts: 'ci-results/\*.log" || fail_if "logs not archived in post { always }"
+  # piece 8: the report runs BEFORE archiving (its report.txt / report.json / slack.json are archived too)
+  grep -A4 "always {" Jenkinsfile | grep -B4 "archiveArtifacts" | grep -q "buildReport()" || fail_if "buildReport() must run in post { always } before archiveArtifacts"
+  grep -q "ci-results/\*.json" Jenkinsfile || fail_if "report.json / slack.json (ci-results/*.json) not archived"
   grep -q -- '-e K8S_VERSIONS' Jenkinsfile || fail_if "K8S_VERSIONS parameter not passed into the tool container"
   grep -q "timeout(time:" Jenkinsfile || fail_if "no build timeout – a hung download could block the agent"
   grep -q "prCheck('catalog', env.CHART_BRANCH ? 'UNSTABLE' : 'FAILURE')" Jenkinsfile || fail_if "Catalog stage must be yellow (not red) for developer branches"

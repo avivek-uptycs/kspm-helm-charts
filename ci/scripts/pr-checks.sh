@@ -273,7 +273,8 @@ run_stage() {   # run_stage <stage> – prints and logs, returns the stage resul
     junit_fail "$s" "$s stage produced no test results" "stage '$s' failed before any test ran (exit $rc) – see $RESULTS_DIR/$s.log" "$(tail -30 "$RESULTS_DIR/$s.log")"
     junit_close
   fi
-  if [ "$rc" = 0 ]; then echo "STAGE $s: PASSED"
+  # the result line also goes into the stage log: ci/scripts/pr-report.sh reads it (no line = did not finish)
+  { if [ "$rc" = 0 ]; then echo "STAGE $s: PASSED"
   elif [ "$rc" = 3 ] && [ "$s" = spec ]; then
     echo "STAGE $s: INCOMPLETE – the change's new behaviour is not tested yet (no spec); NOT a failure of the change, NOT a full pass (Jenkins: UNSTABLE)"
     echo "  Repro: $(repro "$s")"
@@ -283,6 +284,7 @@ run_stage() {   # run_stage <stage> – prints and logs, returns the stage resul
     # The catalog lives on helm-automation, so this is our job, not the developer's (Jenkins: UNSTABLE).
     echo "STAGE $s: FAILED – the feature catalog on helm-automation needs updating; NOT caused by branch '$CHART_BRANCH' (Jenkins: UNSTABLE)"; echo "  Repro: $(repro "$s")"
   else echo "STAGE $s: FAILED – see the messages above (log: $RESULTS_DIR/$s.log)"; echo "  Repro: $(repro "$s")"; fi
+  } | tee -a "$RESULTS_DIR/$s.log"
   return "$rc"
 }
 

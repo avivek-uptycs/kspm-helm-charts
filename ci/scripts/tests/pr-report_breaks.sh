@@ -1,0 +1,105 @@
+#!/usr/bin/env bash
+# =============================================================================
+# Proves the report tests can FAIL: breaks ci/scripts/pr-report.sh and ci/scripts/slack-send.sh on purpose, one
+# rule at a time, in a COPY (the real files are never touched), and runs the tests that must notice it.
+# Every break must be CAUGHT.
+#
+# Run (from the repo root, ~10 min):
+#   docker run --rm -u $(id -u):$(id -g) -v $PWD:/workspace -w /workspace bparekhuptycs/kspm:helm-ci-tools-1.1 \
+#     ci/scripts/tests/pr-report_breaks.sh          # add a part of a break description to run only those
+# =============================================================================
+set -uo pipefail
+TESTS=ci/scripts/tests/pr-report_test.sh
+[ -f ci/scripts/pr-report.sh ] || { echo "ERROR: run from the repo root" >&2; exit 2; }
+ONLY=${1:-}
+TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
+CAUGHT=0; MISSED=0; MISSED_LIST=()
+# brk <what it breaks> <tests to run (name part)> <pr-report.sh|slack-send.sh> <exact old text> <new text>
+brk() {
+  local what=$1 filter=$2 file=$3 old=$4 new=$5 src rest n=0
+  [ -n "$ONLY" ] && [[ "$what" != *"$ONLY"* ]] && return
+  rm -rf "$TMP/s"; mkdir -p "$TMP/s"; cp ci/scripts/pr-report.sh ci/scripts/slack-send.sh "$TMP/s/"
+  src=$(<"ci/scripts/$file"); rest=$src
+  while [[ "$rest" == *"$old"* ]]; do n=$((n + 1)); rest=${rest#*"$old"}; done
+  if [ "$n" != 1 ]; then
+    echo "ERROR   break text found $n times (must be exactly 1): $what"; MISSED=$((MISSED + 1)); MISSED_LIST+=("$what (text found $n times)"); return
+  fi
+  shopt -u patsub_replacement 2>/dev/null
+  printf '%s\n' "${src/"$old"/"$new"}" > "$TMP/s/$file"
+  RUN_SCRIPT="$TMP/s/pr-report.sh" RUN_SEND="$TMP/s/slack-send.sh" timeout 900 "$TESTS" "$filter" > "$TMP/out" 2>&1; local rc=$?
+  if ! grep -qE '^(PASS|FAIL)  ' "$TMP/out"; then
+    echo "ERROR   no test matches '$filter': $what"; MISSED=$((MISSED + 1)); MISSED_LIST+=("$what (no test ran)"); return
+  fi
+  if [ "$rc" = 0 ]; then echo "MISSED  $what   (tests '$filter' all passed)"; MISSED=$((MISSED + 1)); MISSED_LIST+=("$what")
+  else echo "CAUGHT  $what   ($(grep -m1 '^FAIL  ' "$TMP/out" | cut -c7-))"; CAUGHT=$((CAUGHT + 1)); fi
+}
+R=pr-report.sh; S=slack-send.sh
+# --- result order
+brk "FAIL no longer beats INCOMPLETE" "[result]" $R 'if   [ "${#FAILS[@]}" -gt 0 ]; then R=FAIL; RC=1' 'if   [ "${#FAILS[@]}" -gt 0 ] && [ "${#INCS[@]}" = 0 ]; then R=FAIL; RC=1'
+brk "INCOMPLETE no longer beats limitations" "[result]" $R 'elif [ "${#INCS[@]}" -gt 0 ];  then R=INCOMPLETE; RC=3' 'elif [ "${#INCS[@]}" -gt 0 ] && [ "${#LIMS[@]}" = 0 ];  then R=INCOMPLETE; RC=3'
+brk "limitations ignored (PASS instead of PASS WITH LIMITATIONS)" "[section 5]" $R 'elif [ "${#LIMS[@]}" -gt 0 ];  then R="PASS WITH LIMITATIONS"; RC=4' 'elif false; then :'
+brk "PWL exit code 0 (Jenkins would stay green)" "[result] snapshot" $R 'R="PASS WITH LIMITATIONS"; RC=4' 'R="PASS WITH LIMITATIONS"; RC=0'
+# --- stages
+brk "missing STAGE line counted as passed" "STAGE line (killed)" $R '"")  inc "stage $s: did not finish' '"")  STAGE_LINES+=("x"); continue; inc "stage $s: did not finish'
+brk "PASSED without JUnit accepted" "without a JUnit" $R 'if [ "$jn" = 0 ]; then inc "stage $s: log says PASSED but it wrote no JUnit report' 'if false; then inc "x'
+brk "log/JUnit contradiction ignored" "results disagree" $R 'elif [ "$nf" -gt 0 ]; then inc "stage $s: log says PASSED but its JUnit' 'elif false; then inc "stage $s: log says PASSED but its JUnit'
+brk "unreadable JUnit ignored" "malformed JUnit" $R '[ -z "$jbad" ] || inc "stage $s: unreadable JUnit report:$jbad"' ':'
+brk "JUnit with zero cases accepted" "zero test cases" $R '| if length == 0 then error("no test case") else . end' '| .'
+brk "unknown STAGE word passes" "unknown STAGE" $R '*) inc "stage $s: unknown result' '*) lim "stage $s: unknown result'
+brk "spec INCOMPLETE no longer incomplete" "no spec" $R 'if [ "$s" = spec ]; then inc "spec: no spec' 'if [ "$s" = spec ]; then lim "spec: no spec'
+brk "snapshot change on helm-automation not a failure" "on helm-automation itself" $R 'if [ -z "$CB" ]; then fail "snapshots: chart output changed on helm-automation itself"; fi' ':'
+brk "changed snapshot profiles not named" "naming the profiles" $R 'lim "snapshots: chart output changed in $nf profile(s) – review the diff: $ch"' 'lim "snapshots: chart output changed"'
+brk "catalog on a PR is a failure again" "not its fault" $R 'if [ "$s" = catalog ] && [ -n "$CB" ] && grep' 'if false && grep'
+brk "failing tests no longer named" "names test + repro" $R 'if [ "$nf" -gt 0 ]; then while IFS= read -r l; do fail "$l"; done < <(list_fails "$jall" "$s")' 'if false; then :'
+brk "repro dropped from failure lines" "repro" $R '+ (if .repro != "" then " | \(.repro)" else "" end)' ''
+brk "no '+N more' after 10 failures" "55 failing" $R '[ "$n" -le 10 ] || echo "$2: +$((n - 10)) more failing – see the Test Result page"' ':'
+brk "conflict with main not a failure" "conflicts with main" $R "grep -qiE 'conflict' \"\$CUT\" && fail" "grep -qiE 'conflict' \"\$CUT\" && lim"
+brk "missing chart-under-test accepted" "chart-under-test.txt" $R 'if [ ! -s "$CUT" ]; then inc' 'if [ ! -s "$CUT" ]; then lim'
+brk "fresh install asked but missing accepted" "FRESH_INSTALL_TESTS" $R '[ "$any" = 1 ] || { inc "$label: asked for' '[ "$any" = 1 ] || { lim "$label: asked for'
+brk "empty folder passes" "empty results folder" $R '|| inc "no result files in $RD – nothing ran"' '|| true'
+# --- proof (decision 2)
+brk "PR without validator passes" "validator not run" $R 'elif [ "$CHANGE" = yes ]; then inc "new behaviour not proven: validator not run' 'elif [ "$CHANGE" = yes ]; then lim "new behaviour not proven: validator not run'
+brk "tests/docs-only PR still needs proof" "only tests/docs" $R 'grep -q '"'"'no chart file changed'"'"' "$RD/spec.log" 2>/dev/null && grep -q '"'"'^STAGE spec: PASSED'"'"' "$RD/spec.log" && CHANGE=no' ':'
+brk "no AI plan accepted" "no AI plan" $R '[ -f "$VJ" ] && inc "new behaviour not proven: no scenario plan' '[ -f "$VJ" ] && lim "new behaviour not proven: no scenario plan'
+brk "validator GAPS accepted" "GAPS" $R 'GAPS) while IFS= read -r l; do inc "$l"; done' 'GAPS) while IFS= read -r l; do lim "$l"; done'
+brk "validator FAIL not a failure" "sc-01 fails on the PR" $R 'FAIL) while IFS= read -r l; do fail "$l"; done' 'FAIL) while IFS= read -r l; do lim "$l"; done'
+brk "validator ERROR accepted" "validator ERROR" $R '*) inc "validator: $vr' '*) lim "validator: $vr'
+brk "malformed validator report accepted" "malformed validator" $R 'inc "validator: $VJ is not a valid validator report"' 'lim "x"'
+brk "validator for another PR accepted" "another PR" $R '|| inc "validator: report is for PR' '|| lim "validator: report is for PR'
+brk "AI schema not checked" "schema 1" $R 'if ! jq -e '"'"'.schema == 1 and' 'if ! jq -e '"'"'true or'
+brk "stale AI result accepted" "another commit" $R '|| inc "AI: result is for commit' '|| lim "AI: result is for commit'
+brk "AI limit reached accepted" "cost limit" $R 'limit_reached) inc "AI:' 'limit_reached) lim "AI:'
+brk "AI rows not written accepted" "row not written" $R '< <(jq -r '"'"'.rows[] | select(.status == "not_written")' '< <(true; jq -r '"'"'.rows[] | select(.status == "NONE")'
+brk "description mismatch not a failure" "contradicts the description" $R 'do fail "$l"; done < <(jq -r '"'"'(.description_mismatch' 'do lim "$l"; done < <(jq -r '"'"'(.description_mismatch'
+brk "undeclared behaviour change not a failure" "does not say so" $R 'select(.declared != true) | "this PR changes' 'select(.declared == "never") | "this PR changes'
+brk "planned cluster row that did not run accepted" "cluster row but no scenario" $R 'elif [ "$PLAN_CLUSTER" -gt 0 ]; then inc' 'elif [ "$PLAN_CLUSTER" -gt 0 ]; then lim'
+brk "scenario failures accepted" "FAILS ON PR" $R '*) fail "cluster scenario $nm: $stt' '*) lim "cluster scenario $nm: $stt'
+brk "scenario INCOMPLETE accepted" "kind cluster fails" $R 'INCOMPLETE) inc "cluster scenario' 'INCOMPLETE) lim "cluster scenario'
+brk "scenario SKIPPED ignored" "fork" $R 'SKIPPED) lim "cluster scenario $nm not run: $why" ;;' 'SKIPPED) ;;'
+brk "scenario count not checked" "count does not match" $R 'if [ -z "$n" ] || [ "$got" != "$n" ] || [ "$n" = 0 ]; then inc' 'if [ -z "$n" ] || [ "$n" = 0 ]; then inc'
+# --- Jenkins result only worse
+brk "Jenkins FAILURE improved" "says FAILURE" $R 'FAILURE) [ "${#FAILS[@]}" -gt 0 ] || fail' 'FAILURE) [ "${#FAILS[@]}" -gt 0 ] || lim'
+brk "Jenkins UNSTABLE turned green" "says UNSTABLE" $R 'UNSTABLE) [ $(( ${#FAILS[@]} + ${#INCS[@]} + ${#LIMS[@]} )) -gt 0 ] || inc' 'UNSTABLE) true || inc'
+brk "ABORTED accepted" "ABORTED" $R 'ABORTED) inc "build was aborted" ;;' 'ABORTED) ;;'
+brk "unknown Jenkins result accepted" "unknown Jenkins" $R '*) inc "unknown Jenkins result' '*) lim "unknown Jenkins result'
+brk "superseded build still reported" "NOT_BUILT" $R 'if [ "$JR" = NOT_BUILT ]; then echo' 'if false; then echo'
+brk "old slack.json kept" "old report files" $R 'rm -f "$RD/report.txt" "$RD/report.json" "$RD/report-result.txt" "$RD/slack.json"' 'rm -f "$RD/report.txt" "$RD/report.json" "$RD/report-result.txt"'
+# --- Slack payload
+brk "Slack text not escaped" "hostile PR title" $R "esc() { sed 's/&/\\&amp;/g; s/</\\&lt;/g; s/>/\\&gt;/g'; }" 'esc() { cat; }'
+brk "Slack text not cut" "very long" $R 'if [ "${#body}" -gt 2800 ]; then' 'if false; then'
+brk "helm-automation PASS sent to Slack" "every stage passed" $R '{ [ -n "$CB" ] || [ "$R" = FAIL ]; }' 'true'
+brk "helm-automation FAIL not sent" "helm-automation FAIL is sent" $R '{ [ -n "$CB" ] || [ "$R" = FAIL ]; }' '[ -n "$CB" ]'
+brk "SLACK_NOTIFY ignored" "SLACK_NOTIFY" $R 'if yes_ "${SLACK_NOTIFY:-true}" && {' 'if {'
+# --- slack-send.sh
+brk "send: webhook on the command line" "HTTP 200" $S "-K - \\" "-K - \"\$W\" \\"
+brk "send: URL not masked in curl errors" "curl timeout" $S 'code=${code//"$W"/<webhook>}' ':'
+brk "send: failure fails the build" "HTTP 500" $S 'else say "WARNING – not sent' 'else say "WARNING – not sent"; exit 1; say "'
+brk "send: http:// accepted" "http:// or" $S '  *) say "WARNING – the webhook is not an https:// URL; nothing sent"; exit 0 ;;' '  *) ;;'
+brk "send: quotes / newlines accepted" "http:// or" $S 'case $W in *'"'"'"'"'"'*|' 'case $W in NEVER|'
+brk "send: backslash accepted" "http:// or" $S "*\$'\\n'*|*'\\'*)" "*\$'\\n'*|NEVER)"
+brk "send: no webhook = error" "no webhook" $S '[ -n "$W" ] || { say "no webhook configured (Jenkins credential helm-slack-webhook) – skipped"; exit 0; }' '[ -n "$W" ] || { say "no webhook configured"; exit 1; }'
+brk "send: curl missing = error" "curl missing" $S 'command -v "$CURL" >/dev/null 2>&1 || { say "WARNING – $CURL not found; nothing sent"; exit 0; }' ':'
+
+echo
+echo "Report breaks: $CAUGHT caught, $MISSED missed, $((CAUGHT + MISSED)) total"
+[ "$MISSED" = 0 ] || { printf '  missed: %s\n' "${MISSED_LIST[@]}"; exit 1; }

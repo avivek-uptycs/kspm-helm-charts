@@ -66,6 +66,8 @@ pipeline {
            description: 'E2: Kubernetes versions for the Fresh install stage: 1.30 = same as the QA cluster (~18 min); "1.29 1.30 1.33" = release check (~55 min)')
     booleanParam(name: 'CLUSTER_TESTS', defaultValue: false,
            description: 'E1: Cluster stage on the QA cluster (read-only smoke check + baseline, under the cluster lock). Needs TOOL_IMAGE 1.1 or newer and the Jenkins credential qa-cluster-kubeconfig (Secret file). Waits up to 30 min if another run holds the cluster.')
+    booleanParam(name: 'SLACK_NOTIFY', defaultValue: true,
+           description: 'Piece 8: send the build report to Slack (Jenkins credential helm-slack-webhook, Secret text) – PR / branch builds always, helm-automation builds only when they FAIL. No credential = skipped; a Slack problem never changes the build result')
     booleanParam(name: 'UPGRADE_TESTS', defaultValue: false,
            description: 'E3: upgrade the releases on the QA cluster to this build\'s charts (main or CHART_BRANCH), check, ALWAYS roll back (Helm 4). Runs in the Cluster stage after the check (ticks CLUSTER_TESTS for you). Skipped if an earlier stage is red. ~5-10 min.')
   }
@@ -204,7 +206,9 @@ pipeline {
 
   post {
     always {
-      archiveArtifacts artifacts: 'ci-results/*.log, ci-results/*.txt, ci-results/*.xml, ci-results/generated/**, ci-results/cluster/**', allowEmptyArchive: true
+      // Piece 8: ONE result for the whole build (PASS / PASS WITH LIMITATIONS / INCOMPLETE / FAIL), then Slack.
+      script { buildReport() }
+      archiveArtifacts artifacts: 'ci-results/*.log, ci-results/*.txt, ci-results/*.xml, ci-results/*.json, ci-results/generated/**, ci-results/cluster/**, ci-results/validate/**, ci-results/ai/**', allowEmptyArchive: true
       script {
         // C4: per-test results on the "Test Result" page. Stage colours stay as set above (red/yellow),
         // so the JUnit step must not change the build result itself.
@@ -220,6 +224,49 @@ pipeline {
     }
     unstable {
       echo 'UNSTABLE: INCOMPLETE in the build title = the change\'s NEW behaviour is not tested yet (Spec stage: no spec) – not a failure of the change, but not a full pass either; and/or draft tests were generated (Generate stage – review and commit them) and/or snapshots differ (chart output of this branch changed – expected for an intended change, review the diff in the Snapshots stage) and/or the feature catalog on helm-automation needs updating (Catalog stage – not the branch\'s fault).'
+    }
+  }
+}
+
+// Piece 8: ci/scripts/pr-report.sh reads ci-results/ (no credentials, tool image) and decides ONE result. It can only
+// make the build WORSE, never better: Jenkins itself never lets a result improve, and the report also counts the result
+// so far (JENKINS_RESULT). A broken report is yellow, never green. Superseded builds (NOT_BUILT) get no report.
+// Slack last, after every step that touches PR code: ci/scripts/slack-send.sh on the agent, the only step that sees the
+// webhook; any Slack problem (no credential, HTTP error, timeout) is only a log line.
+def buildReport() {
+  String now = currentBuild.currentResult
+  if (now == 'NOT_BUILT') { echo 'Report: superseded by a newer commit – no report, no Slack'; return }
+  int rc = 2
+  try {
+    timeout(time: 10, unit: 'MINUTES') {
+      rc = sh(returnStatus: true, script: """
+        docker run --rm \$DOCKER_RUN_ARGS -u "\$(id -u):\$(id -g)" -v "\$WORKSPACE":/workspace -w /workspace \\
+          -e CHART_BRANCH -e SPEC_FILE -e BUILD_URL -e JENKINS_RESULT=${now} \\
+          -e FRESH_INSTALL_TESTS=${params.FRESH_INSTALL_TESTS} -e CLUSTER_TESTS=${params.CLUSTER_TESTS} \\
+          -e UPGRADE_TESTS=${params.UPGRADE_TESTS} -e SLACK_NOTIFY=${params.SLACK_NOTIFY != false} \\
+          "\$TOOL_IMAGE" ci/scripts/pr-report.sh
+      """)
+    }
+  } catch (e) {
+    echo "Report: could not run (${e}) – build marked yellow (no verdict)"
+  }
+  String r = fileExists('ci-results/report-result.txt') ? readFile('ci-results/report-result.txt').trim() : ''
+  if (rc == 1) {
+    currentBuild.result = 'FAILURE'
+  } else if (rc == 3 || rc == 4) {
+    unstable("RESULT: ${r}")
+  } else if (rc != 0) {
+    unstable("Report: pr-report.sh exited ${rc} – no verdict (never green)")
+    r = r ?: 'INCOMPLETE (report failed)'
+  }
+  currentBuild.description = (currentBuild.description ?: '') + " – RESULT: ${r ?: 'INCOMPLETE (report failed)'}"
+  if (params.SLACK_NOTIFY != false && fileExists('ci-results/slack.json')) {
+    try {
+      withCredentials([string(credentialsId: 'helm-slack-webhook', variable: 'SLACK_WEBHOOK')]) {
+        timeout(time: 2, unit: 'MINUTES') { sh(returnStatus: true, script: 'ci/scripts/slack-send.sh ci-results/slack.json') }
+      }
+    } catch (e) {
+      echo 'Slack: no webhook configured (Jenkins credential helm-slack-webhook, Secret text) or not reachable – skipped; build result unchanged'
     }
   }
 }

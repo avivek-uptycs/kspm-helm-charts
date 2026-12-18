@@ -1,0 +1,318 @@
+#!/usr/bin/env bash
+# =============================================================================
+# Tests for ci/scripts/pr-report.sh (piece 8) and ci/scripts/slack-send.sh with FAKE runs: each test writes a
+# made-up ci-results/ folder (stage logs, JUnit reports, validator / AI / scenario results) and checks the one
+# result, the exit code, the report lines and the Slack message.
+# Covers every row of plan section 5, the four results, "a real failure wins", "never a false PASS" (missing,
+# empty, unreadable or contradicting inputs), "the Jenkins result can only get worse", Slack rules + escaping,
+# and slack-send.sh (never prints the webhook, never fails the build).
+#
+# Run (from the repo root, inside the CI tool image, ~1 min):
+#   docker run --rm -u $(id -u):$(id -g) -v $PWD:/workspace -w /workspace bparekhuptycs/kspm:helm-ci-tools-1.1 \
+#     ci/scripts/tests/pr-report_test.sh          # all;  add a part of a test name to run only those
+# RUN_SCRIPT / RUN_SEND = copies of pr-report.sh / slack-send.sh to test instead (pr-report_breaks.sh)
+# =============================================================================
+set -uo pipefail
+REPO=$(pwd)
+[ -f "$REPO/ci/scripts/pr-report.sh" ] || { echo "ERROR: run from the repo root" >&2; exit 2; }
+SCRIPT=$(cd "$(dirname "${RUN_SCRIPT:-ci/scripts/pr-report.sh}")" && pwd)/$(basename "${RUN_SCRIPT:-pr-report.sh}")
+SEND=$(cd "$(dirname "${RUN_SEND:-ci/scripts/slack-send.sh}")" && pwd)/$(basename "${RUN_SEND:-slack-send.sh}")
+FILTER=${1:-}
+PASS=0; FAILN=0; FAILED=()
+SHA=3f2a1bc9d8e7f6a5b4c3d2e1f0a9b8c7d6e5f4a3
+
+# ---------------------------------------------------------------- fixture ---
+# jx <file> <classname> <case>...   case = "pass:<name>" | "fail:<name>:<message>" | "skip:<name>"
+jx() {
+  local f=$1 cl=$2 c body="" n=0 nf=0; shift 2
+  for c in "$@"; do n=$((n + 1))
+    case $c in
+      pass:*) body+="<testcase classname=\"$cl\" name=\"${c#pass:}\"></testcase>" ;;
+      skip:*) body+="<testcase classname=\"$cl\" name=\"${c#skip:}\"><skipped message=\"known bug\"/></testcase>" ;;
+      fail:*) nf=$((nf + 1)); local r=${c#fail:}; body+="<testcase classname=\"$cl\" name=\"${r%%:*}\"><failure message=\"${r#*:}\">${r#*:}
+Repro: helm unittest charts/x</failure></testcase>" ;;
+    esac
+  done
+  printf '<testsuites><testsuite name="%s" tests="%s" failures="%s">%s</testsuite></testsuites>\n' "$cl" "$n" "$nf" "$body" > "$f"
+}
+stage() {  # stage <name> <STAGE line rest> [junit cases...]
+  local s=$1 st=$2; shift 2
+  printf 'output of %s\nSTAGE %s: %s\n  Repro: docker run ... pr-checks.sh %s\n' "$s" "$s" "$st" "$s" > "$R/$s.log"
+  [ $# -eq 0 ] || jx "$R/junit-$s.xml" "$s" "$@"
+}
+good_main() {  # every stage of a helm-automation build passed
+  for s in lint schemas catalog coverage mutation; do stage "$s" PASSED "pass:$s ok"; done
+  stage unit PASSED; rm -f "$R/junit-unit.xml"
+  jx "$R/junit-unit-k8sosquery.xml" unit.k8s "pass:a" "pass:b" "skip:known bug 1"
+  jx "$R/junit-unit-kubequery.xml" unit.kq "pass:c"
+  stage snapshots PASSED "pass:default" "pass:gke"
+}
+good_pr() {  # a PR build that proved everything
+  good_main; CB=pr/61
+  printf 'Testing charts from: https://github.com/uptycslabs/kspm-helm-charts.git\n  PR:      #61 (refs/pull/61/head) @ %s  "k8sosquery: command/args override"\n  main:    abc\n' "$SHA" > "$R/chart-under-test.txt"
+  stage spec PASSED "pass:spec ok"
+  mkdir -p "$R/validate" "$R/ai"
+  cat > "$R/validate/report.json" <<'EOF'
+{"pr":61,"result":"PASS","errors":[],"tests":[{"chart":"k8sosquery","file":"t/pr61_test.yaml","it":"[gen pr-61 sc-01] command set","status":"accepted","check":null,"reason":null}],
+ "mutations":[],"blocks":[],"promises":[],"existing":[],
+ "summary":{"tests":1,"accepted":1,"rejected":0,"duplicates":0,"breaks":2,"breaks_caught":2,"breaks_no_output_change":0,"block_sides":2,"block_sides_covered":2,"promises":1,"promises_covered":1}}
+EOF
+  cat > "$R/ai/result.json" <<EOF
+{"schema":1,"pr":61,"commit":"$SHA","model":"claude-pinned","rounds":1,"status":"done",
+ "rows":[{"id":"sc-01","type":"positive","level":"render","scenario":"command set","status":"written"},
+         {"id":"sc-12","type":"cluster","level":"cluster","scenario":"runs with the command","status":"written"}],
+ "description_mismatch":[],"behaviour_changes":[]}
+EOF
+  printf '== Cluster scenarios (1, Kubernetes 1.30, origin upstream)\n  PROVED          sc-12 runs with the command (sc-command.yaml)\n      passes on the PR, fails on main\n-- summary\n  PROVED: 1\n' > "$R/cluster-scenarios.txt"
+}
+ai() { jq -c "$1" "$R/ai/result.json" > "$R/ai/r" && mv "$R/ai/r" "$R/ai/result.json"; }
+val() { jq -c "$1" "$R/validate/report.json" > "$R/validate/r" && mv "$R/validate/r" "$R/validate/report.json"; }
+
+fail_if() { ERR+="  - $1"$'\n'; }
+run() {
+  OUT=$(cd "$T" && RESULTS_DIR="$R" CHART_BRANCH="$CB" SPEC_FILE="$SF" JENKINS_RESULT="$JR" FRESH_INSTALL_TESTS="$FI" \
+        CLUSTER_TESTS="$CT" UPGRADE_TESTS="" SLACK_NOTIFY="$SN" BUILD_URL="https://jenkins/job/x/9/" "$SCRIPT" 2>&1); RC=$?
+  REP=$(cat "$R/report.txt" 2>/dev/null)
+}
+rc() { [ "$RC" = "$1" ] || fail_if "exit code must be $1 ($2), got $RC"; }
+result() { local r; r=$(cat "$R/report-result.txt" 2>/dev/null); [ "$r" = "$1" ] || fail_if "result must be '$1' ($2), got '$r'"
+  head -1 <<<"$REP" | grep -qF "RESULT: $1" || fail_if "first report line must say RESULT: $1"
+  [ "$(jq -r .result "$R/report.json" 2>/dev/null)" = "$1" ] || fail_if "report.json result must be $1"; }
+has() { grep -qF -- "$1" <<<"$REP" || fail_if "report must contain: $1 ($2)"; }
+hasnt() { ! grep -qF -- "$1" <<<"$REP" || fail_if "report must NOT contain: $1 ($2)"; }
+# in_sec <failures|incomplete|limitations> <text>: the reason is listed under THAT heading (report.json), not just somewhere
+in_sec() { jq -e --arg t "$2" --arg k "$1" '.[$k] | any(contains($t))' "$R/report.json" >/dev/null 2>&1 || fail_if "'$2' must be listed under $1"; }
+slack() { [ -f "$R/slack.json" ] || fail_if "a Slack message must be written ($1)"; }
+noslack() { [ ! -f "$R/slack.json" ] || fail_if "no Slack message may be written ($1)"; }
+t() {
+  local name=$1 fn=$2
+  [ -n "$FILTER" ] && [[ "$name" != *"$FILTER"* ]] && return
+  ERR=""; OUT=""; RC=""; REP=""; CB=""; SF=""; JR=""; FI=""; CT=""; SN=""
+  T=$(mktemp -d); R=$T/ci-results; mkdir -p "$R"
+  "$fn"
+  if [ -z "$ERR" ]; then echo "PASS  $name"; PASS=$((PASS + 1)); rm -rf "$T"
+  else
+    echo "FAIL  $name"; printf '%s' "$ERR"; echo "  Repro: ci/scripts/tests/pr-report_test.sh '$name'"
+    echo "  Output (last 30 lines):"; tail -30 <<<"$OUT" | sed 's/^/    | /'; echo "  work dir kept: $T"
+    FAILN=$((FAILN + 1)); FAILED+=("$name")
+  fi
+}
+
+# ======================================================= the four results ===
+r_pass_main() { good_main; JR=SUCCESS; run; rc 0 PASS; result PASS "every stage passed"; has "existing tests  3 passed, 0 failed (1 known-bug skips)" "unit numbers from both charts"
+  has "new tests       none (no chart change)" "nothing new on helm-automation"; noslack "helm-automation PASS is not sent"; }
+t "[result] helm-automation build, every stage passed -> PASS (exit 0), no Slack" r_pass_main
+r_pass_pr() { good_pr; JR=SUCCESS; run; rc 0 PASS; result PASS "everything proved"; slack "PR builds are always sent"
+  has 'PR #61 "k8sosquery: command/args override" @ 3f2a1bc' "title: PR, subject, short commit"; has "sc-12 runs with the command (sc-command.yaml) PROVED" "scenario named"
+  has "positive 1/1" "scenario rows per type"; has "block sides 2/2 covered" "changed code numbers"; has "model claude-pinned, 1 round(s), done" "AI line"
+  has "build           https://jenkins/job/x/9/" "link to the build"; }
+t "[result] PR build, validator PASS, plan done, scenario PROVED -> PASS (exit 0), Slack" r_pass_pr
+r_fail() { good_main; stage unit FAILED "pass:a" "fail:[sched] tolerations kept:expected 1 toleration, got 0"; run; rc 1 FAIL; result FAIL "a unit test failed"
+  has "unit: [sched] tolerations kept – expected 1 toleration, got 0 | Repro: helm unittest charts/x" "names the test and the repro"; slack "helm-automation FAIL is sent"; }
+t "[result] a failing unit test -> FAIL (exit 1) naming test + repro; helm-automation FAIL is sent to Slack" r_fail
+r_inc() { good_main; rm "$R/schemas.log"; run; rc 3 INCOMPLETE; result INCOMPLETE "a stage did not finish"; has "stage schemas: did not finish" "names the stage"; noslack "helm-automation INCOMPLETE is not sent"; }
+t "[result] a stage log missing (timeout / abort) -> INCOMPLETE (exit 3)" r_inc
+r_lim() { good_pr; stage snapshots "OUTPUT CHANGED by branch 'pr/61' – review" "pass:k8sosquery/gke" "fail:default:chart output changed"; jx "$R/junit-snapshots.xml" snapshots.k8sosquery "pass:gke" "fail:default:chart output changed"; run
+  rc 4 PWL; result "PASS WITH LIMITATIONS" "snapshot output changed (decision 1)"; has "chart output changed in 1 profile(s) – review the diff: k8sosquery/default" "names the changed snapshot"; }
+t "[result] snapshot output changed on a PR -> PASS WITH LIMITATIONS (exit 4) naming the profiles" r_lim
+r_order() { good_pr; stage lint FAILED "fail:lint x:bad"; rm "$R/schemas.log"; stage snapshots "OUTPUT CHANGED by branch" "fail:default:changed"; run
+  rc 1 "FAIL wins"; result FAIL "a real failure wins"; has "failures (1)" "failure listed"; has "incomplete (1)" "incomplete still listed"; has "limitations (1)" "limitation still listed"; }
+t "[result] FAIL + INCOMPLETE + limitation together -> FAIL, every reason listed" r_order
+r_order2() { good_pr; rm "$R/schemas.log"; stage snapshots "OUTPUT CHANGED by branch" "fail:default:changed"; run; rc 3 "INCOMPLETE beats limitations"; result INCOMPLETE "no verdict"; }
+t "[result] INCOMPLETE + limitation -> INCOMPLETE" r_order2
+
+# ============================================================ section 5 rows ===
+s5_1() { good_pr; stage unit FAILED "fail:[kubequery.scheduling] tolerations:moved by mistake"; run; result FAIL "existing test broken"; has "[kubequery.scheduling] tolerations – moved by mistake" "names it"; has "Repro:" "repro command"; }
+t "[section 5] PR moved tolerations by mistake: existing test fails -> FAIL, names test + repro" s5_1
+s5_2() { good_pr; val '.result = "FAIL" | .summary.rejected = 1 | .tests[0].status = "rejected" | .tests[0].check = 2 | .tests[0].reason = "fails on the PR"'; run
+  result FAIL "sc-01 fails on the PR"; has "new test rejected (check 2): pr61_test.yaml: [gen pr-61 sc-01] command set – fails on the PR" "names the test and why"
+  in_sec failures "new test rejected (check 2)"; }
+t "[section 5] template typo: sc-01 fails on the PR (validator check 2) -> FAIL" s5_2
+s5_3() { good_pr; ai '.description_mismatch = [{"claim":"pins to labelled nodes","finding":"ignored on OpenShift"}]'; run; result FAIL "code != description"
+  has "code does not do what the description says: pins to labelled nodes – ignored on OpenShift" "names claim + finding"; }
+t "[section 5] code contradicts the description -> FAIL (possible PR bug)" s5_3
+s5_4() { good_pr; ai '.status = "limit_reached" | .limit = "cost" | .rows += [{"id":"sc-07","type":"edge","level":"render","scenario":"number-like value","status":"not_written"}]'; run
+  rc 3 INCOMPLETE; result INCOMPLETE "AI limit"; has "AI: cost limit reached" "limit named"; in_sec incomplete "AI: cost limit reached"; has "scenario sc-07 not written: number-like value" "open row named"; }
+t "[section 5] AI cost limit reached with sc-07 open -> INCOMPLETE, sc-07 listed" s5_4
+s5_5() { good_pr; printf '== Cluster scenarios (1, Kubernetes 1.30, origin upstream)\n  INCOMPLETE      sc-12 runs (sc.yaml)\n      kind cluster could not be created\n-- summary\n' > "$R/cluster-scenarios.txt"; run
+  result INCOMPLETE "kind failed"; has "cluster scenario sc-12 runs (sc.yaml): no verdict – kind cluster could not be created" "reason shown"; has "existing tests  3 passed" "render results still shown"; }
+t "[section 5] kind cluster fails to start -> INCOMPLETE, render results still shown" s5_5
+s5_6() { good_pr; printf '== Cluster scenarios (1, Kubernetes 1.30, origin fork)\n  SKIPPED         sc-12 runs (sc.yaml)\n      fork PR: cluster scenarios run only for uptycslabs branches\n-- summary\n' > "$R/cluster-scenarios.txt"; run
+  rc 4 PWL; result "PASS WITH LIMITATIONS" "fork PR"; has "cluster scenario sc-12 runs (sc.yaml) not run: fork PR" "named"; }
+t "[section 5] PR from a fork: sc-12 skipped on purpose -> PASS WITH LIMITATIONS naming it" s5_6
+s5_7() { good_pr; ai '.rows += [{"id":"sc-13","type":"compatibility","level":"cluster","scenario":"Autopilot accepts the pod","status":"not_checkable","reason":"needs a real GKE Autopilot cluster"}]'; run
+  result "PASS WITH LIMITATIONS" "not checkable here"; has "scenario sc-13 not checkable here: needs a real GKE Autopilot cluster" "named"; }
+t "[section 5] feature needs a real GKE Autopilot cluster -> PASS WITH LIMITATIONS" s5_7
+s5_8() { good_pr; ai '.behaviour_changes = [{"test":"kubequery.scheduling","declared":true,"note":"default changed on purpose"}]'; run
+  result "PASS WITH LIMITATIONS" "declared change"; has "existing test kubequery.scheduling changed on purpose" "named"; }
+t "[section 5] behaviour changed on purpose and the description says so -> PASS WITH LIMITATIONS" s5_8
+s5_9() { good_pr; ai '.behaviour_changes = [{"test":"kubequery.scheduling","declared":false}]'; run
+  result FAIL "undeclared change"; has "this PR changes existing behaviour (not said in the description): kubequery.scheduling" "named"; }
+t "[section 5] behaviour changed but the description does not say so -> FAIL" s5_9
+s5_10() { good_pr; ai '.rows = [{"id":"sc-01","type":"positive","level":"render","scenario":"bug fixed","status":"written"}]'; rm "$R/cluster-scenarios.txt"; run
+  rc 0 PASS; result PASS "bug fix proved by render tests only"; has "cluster         not run in this build" "honest"; }
+t "[section 5] bug-fix PR with no new key and no cluster row -> normal result (PASS)" s5_10
+s5_11() { good_pr; run; local a=$REP; run; [ "$a" = "$REP" ] || fail_if "same inputs must give the same report"; result PASS "same commit twice"; }
+t "[section 5] same commit processed twice -> same report" s5_11
+
+# =============================================== decision 2: proof required ===
+d2_noval() { good_pr; rm -r "$R/validate" "$R/ai" "$R/cluster-scenarios.txt"; run; rc 3 INCOMPLETE; result INCOMPLETE "not proven"
+  has "new behaviour not proven: validator not run in this build" "the reason"; has "new tests       not run in this build" "section honest"; has "AI              not used (piece 7 not built)" "AI section"; slack "PR builds are always sent"; }
+t "[proof] PR changes charts, validator not run -> INCOMPLETE (decision 2)" d2_noval
+d2_noai() { good_pr; rm -r "$R/ai"; run; result INCOMPLETE "no plan"; has "no scenario plan (AI planner, piece 7, not run)" "the reason"; }
+t "[proof] validator PASS but no AI plan -> INCOMPLETE" d2_noai
+d2_nochange() { good_pr; rm -r "$R/validate" "$R/ai" "$R/cluster-scenarios.txt"; printf 'ok    no chart file changed (only tests/docs) – no spec needed\nSTAGE spec: PASSED\n' > "$R/spec.log"; run
+  rc 0 PASS; result PASS "nothing to prove"; has "none (no chart change)" "said"; }
+t "[proof] PR changes only tests/docs (spec: no chart file changed) -> PASS without validator" d2_nochange
+d2_nospec() { good_pr; rm -r "$R/validate" "$R/ai"; stage spec "INCOMPLETE – the change's new behaviour is not tested yet (no spec)" "pass:x"; run; result INCOMPLETE "no spec"; has "spec: no spec" "named"; in_sec incomplete "spec: no spec"; }
+t "[proof] PR #66 case: no spec -> INCOMPLETE" d2_nospec
+d2_gaps() { good_pr; val '.result = "GAPS" | .mutations = [{"status":"SURVIVED","chart":"k8sosquery","file":"daemonset.yaml","line":12,"kind":"cond-true","change":"if -> true"}] | .promises = [{"covered":false,"kind":"positive","n":2,"line":"two labels"}]'; run
+  result INCOMPLETE "gaps"; has "gap: break survived – k8sosquery daemonset.yaml:12 cond-true: if -> true" "break named"; has "gap: promise without a test – [spec positive 2] two labels" "promise named"; }
+t "[proof] validator GAPS -> INCOMPLETE naming each gap" d2_gaps
+d2_weak() { good_pr; val '.result = "FAIL" | .existing = [{"cases":[{"result":"WEAKENED","file":"a_test.yaml","it":"x","issues":["assert removed"]}]}]'; run
+  result FAIL "weakened"; has "existing test weakened: a_test.yaml: x – assert removed" "named"; }
+t "[proof] validator: existing test weakened -> FAIL" d2_weak
+d2_planclus() { good_pr; rm "$R/cluster-scenarios.txt"; run; result INCOMPLETE "planned cluster row did not run"; has "the plan has 1 cluster scenario(s), but none ran" "said"; }
+t "[proof] plan has a cluster row but no scenario ran -> INCOMPLETE" d2_planclus
+d2_scenfail() { for st in "FAILS ON PR" "PASSES ON MAIN" "DIFFERS ON MAIN" "INVALID"; do
+    good_pr; printf '== Cluster scenarios (1, Kubernetes 1.30, origin upstream)\n  %-15s sc-12 x (s.yaml)\n      why\n-- summary\n' "$st" > "$R/cluster-scenarios.txt"; run
+    [ "$(cat "$R/report-result.txt")" = FAIL ] || fail_if "scenario $st must be FAIL"; done; }
+t "[proof] scenario FAILS ON PR / PASSES ON MAIN / DIFFERS ON MAIN / INVALID -> FAIL" d2_scenfail
+
+# ======================================== never a false PASS (bad inputs) ===
+b_empty() { run; rc 3 INCOMPLETE; result INCOMPLETE "nothing ran"; has "no result files" "said"; }
+t "[no false PASS] empty results folder -> INCOMPLETE" b_empty
+b_noline() { good_main; echo "output, then killed" > "$R/unit.log"; run; result INCOMPLETE "no STAGE line"; has "stage unit: did not finish" "named"; }
+t "[no false PASS] stage log without a STAGE line (killed) -> INCOMPLETE" b_noline
+b_nojunit() { good_main; rm "$R/junit-lint.xml"; run; result INCOMPLETE "no proof"; has "stage lint: log says PASSED but it wrote no JUnit report" "said"; }
+t "[no false PASS] stage PASSED without a JUnit report -> INCOMPLETE" b_nojunit
+b_badxml() { good_main; echo '<testsuites><testsuite' > "$R/junit-lint.xml"; run; result INCOMPLETE "unreadable"; has "unreadable JUnit report: junit-lint.xml" "named"; }
+t "[no false PASS] malformed JUnit XML -> INCOMPLETE" b_badxml
+b_emptyxml() { good_main; : > "$R/junit-lint.xml"; run; result INCOMPLETE "empty"; }
+t "[no false PASS] empty JUnit file -> INCOMPLETE" b_emptyxml
+b_nocase() { good_main; echo '<testsuites><testsuite name="x" tests="0"></testsuite></testsuites>' > "$R/junit-lint.xml"; run; result INCOMPLETE "no test case = nothing proven"; }
+t "[no false PASS] JUnit report with zero test cases -> INCOMPLETE" b_nocase
+b_contra() { good_main; jx "$R/junit-lint.xml" lint "fail:x:bad"; run; result INCOMPLETE "log and report disagree"; has "log says PASSED but its JUnit report has 1 failure(s)" "said"; }
+t "[no false PASS] log PASSED but JUnit has a failure -> INCOMPLETE (results disagree)" b_contra
+b_unknown() { good_main; stage lint "MAYBE" "pass:x"; run; result INCOMPLETE "unknown word"; }
+t "[no false PASS] unknown STAGE result word -> INCOMPLETE" b_unknown
+b_badval() { good_pr; echo '{not json' > "$R/validate/report.json"; run; result INCOMPLETE "bad validator json"; has "not a valid validator report" "said"; }
+t "[no false PASS] malformed validator report.json -> INCOMPLETE" b_badval
+b_valerr() { good_pr; val '.result = "ERROR" | .errors = ["helm crashed"]'; run; result INCOMPLETE "validator error"; has "validator: ERROR – helm crashed" "said"; }
+t "[no false PASS] validator ERROR -> INCOMPLETE" b_valerr
+b_valpr() { good_pr; val '.pr = 62'; run; result INCOMPLETE "wrong PR"; has "report is for PR 62" "said"; }
+t "[no false PASS] validator report for another PR -> INCOMPLETE" b_valpr
+b_aischema() { for f in '.schema = 2' '.status = "great"' '.rows[0].level = "moon"' 'del(.rows)' '.rows[0].status = "ok"'; do
+    good_pr; ai "$f"; run; [ "$(cat "$R/report-result.txt")" = INCOMPLETE ] || fail_if "AI result with $f must be INCOMPLETE"; done
+  has "does not follow schema 1" "said"; }
+t "[no false PASS] AI result not schema 1 (version, status, level, rows, row status) -> INCOMPLETE" b_aischema
+b_aibroken() { good_pr; echo 'nope' > "$R/ai/result.json"; run; result INCOMPLETE "unreadable AI"; }
+t "[no false PASS] AI result not JSON -> INCOMPLETE" b_aibroken
+b_aistale() { good_pr; ai '.commit = "0000000000000000000000000000000000000000"'; run; result INCOMPLETE "stale AI result"; has "(stale)" "said"; }
+t "[no false PASS] AI result for another commit -> INCOMPLETE" b_aistale
+b_aierr() { good_pr; ai '.status = "error" | .error = "timeout"'; run; result INCOMPLETE "AI error"; has "AI: error – timeout" "said"; }
+t "[no false PASS] AI status error -> INCOMPLETE" b_aierr
+b_notwritten() { good_pr; ai '.rows += [{"id":"sc-05","type":"edge","level":"render","scenario":"empty","status":"not_written"}]'; run; result INCOMPLETE "row open although done"; }
+t "[no false PASS] AI done but a row not written -> INCOMPLETE" b_notwritten
+b_scencount() { good_pr; printf '== Cluster scenarios (2, Kubernetes 1.30, origin upstream)\n  PROVED          sc-12 x (s.yaml)\n      ok\n-- summary\n' > "$R/cluster-scenarios.txt"; run; result INCOMPLETE "count mismatch"; has "expected 2 scenario(s), found 1" "said"; }
+t "[no false PASS] scenario summary count does not match -> INCOMPLETE" b_scencount
+b_scenjunk() { good_pr; echo "garbage" > "$R/cluster-scenarios.txt"; run; result INCOMPLETE "unreadable"; }
+t "[no false PASS] scenario summary unreadable -> INCOMPLETE" b_scenjunk
+b_cut() { good_pr; rm "$R/chart-under-test.txt"; run; result INCOMPLETE "code under test unknown"; has "chart-under-test.txt missing" "said"; }
+t "[no false PASS] PR build without chart-under-test.txt -> INCOMPLETE" b_cut
+b_fresh() { good_main; FI=true; run; result INCOMPLETE "asked, no result"; has "fresh install: asked for, but no result" "said"
+  jx "$R/junit-fresh-install.xml" fresh "pass:a" "fail:fresh.install:pod not ready"; run; result FAIL "fresh failed"; has "fresh install: fresh.install – pod not ready" "named"
+  jx "$R/junit-fresh-install.xml" fresh "pass:a" "skip:bug 7"; run; result PASS "fresh passed"; }
+t "[no false PASS] FRESH_INSTALL_TESTS: missing -> INCOMPLETE, failure -> FAIL, pass -> PASS" b_fresh
+b_cluster() { good_main; CT=true; run; result INCOMPLETE "asked, no result"; jx "$R/junit-cluster-lock.xml" lock "pass:a"; run; result PASS "QA cluster passed"; }
+t "[no false PASS] CLUSTER_TESTS: missing -> INCOMPLETE, pass -> PASS" b_cluster
+b_conflict() { good_pr; echo "CONFLICT with main: charts/k8sosquery/values.yaml" >> "$R/chart-under-test.txt"; run; result FAIL "conflict"; has "conflicts with main" "said"; }
+t "[result] PR conflicts with main -> FAIL" b_conflict
+b_catalog() { good_pr; stage catalog "FAILED – the feature catalog on helm-automation needs updating; NOT caused by branch" "fail:x:y"; run; result "PASS WITH LIMITATIONS" "ours"; has "catalog: the feature catalog on helm-automation needs updating" "said"; }
+t "[result] catalog needs updating on a PR (not its fault) -> PASS WITH LIMITATIONS" b_catalog
+b_catmain() { good_main; stage catalog "FAILED – the feature catalog on helm-automation needs updating" "fail:x:y"; run; result FAIL "on helm-automation it is our failure"; }
+t "[result] catalog stale on helm-automation itself -> FAIL" b_catmain
+b_snapmain() { good_main; stage snapshots "OUTPUT CHANGED" "fail:default:x"; run; result FAIL "output changed on helm-automation"; }
+t "[result] snapshot change on helm-automation itself -> FAIL" b_snapmain
+b_snapnoj() { good_pr; stage snapshots "OUTPUT CHANGED by branch"; rm -f "$R/junit-snapshots.xml"; run; result INCOMPLETE "changed profiles unknown"; }
+t "[no false PASS] snapshots changed but no JUnit (profiles unknown) -> INCOMPLETE" b_snapnoj
+b_gen() { good_pr; mkdir -p "$R/generated"; : > "$R/generated/NEEDS_REVIEW"; run; result "PASS WITH LIMITATIONS" "drafts"; has "draft tests were generated" "said"; }
+t "[result] draft tests waiting for review -> PASS WITH LIMITATIONS" b_gen
+b_many() { good_main; local c=(); for i in $(seq 1 55); do c+=("fail:test $i:broken"); done; stage unit FAILED "${c[@]}"; run
+  result FAIL "many"; has "unit: +45 more failing – see the Test Result page" "cut after 10"; [ "$(grep -c '^    - unit: test' <<<"$REP")" = 10 ] || fail_if "exactly 10 failing tests listed"; }
+t "[result] 55 failing tests -> first 10 listed + '+45 more'" b_many
+
+# ================================================== Jenkins result only worse ===
+j_fail() { good_main; JR=FAILURE; run; rc 1 FAIL; result FAIL "Jenkins FAILURE is never improved"; has "Jenkins marked the build FAILURE" "said"; }
+t "[jenkins] files all clean but Jenkins says FAILURE -> FAIL (report never improves a result)" j_fail
+j_unst() { good_main; JR=UNSTABLE; run; result INCOMPLETE "unexplained yellow is not green"; }
+t "[jenkins] files all clean but Jenkins says UNSTABLE -> INCOMPLETE, never PASS" j_unst
+j_unst2() { good_pr; stage snapshots "OUTPUT CHANGED by branch" "fail:default:x"; JR=UNSTABLE; run; result "PASS WITH LIMITATIONS" "yellow explained by the snapshot"; }
+t "[jenkins] UNSTABLE explained by a limitation -> PASS WITH LIMITATIONS" j_unst2
+j_abort() { good_main; JR=ABORTED; run; result INCOMPLETE "aborted"; }
+t "[jenkins] ABORTED -> INCOMPLETE" j_abort
+j_odd() { good_main; JR=WHATEVER; run; result INCOMPLETE "unknown"; }
+t "[jenkins] unknown Jenkins result -> INCOMPLETE" j_odd
+j_nb() { good_pr; JR=NOT_BUILT; run; rc 5 superseded; [ ! -f "$R/report.txt" ] || fail_if "no report for a superseded build"; noslack "superseded"; }
+t "[jenkins] NOT_BUILT (superseded) -> exit 5, no report, no Slack" j_nb
+j_old() { good_main; JR=SUCCESS; for f in report.txt report.json slack.json; do echo old > "$R/$f"; done; run; result PASS "fresh"; noslack "old slack.json removed"; }
+t "[jenkins] old report files from an earlier run are replaced, old slack.json removed" j_old
+
+# =========================================================== Slack payload ===
+s_escape() { good_pr; sed -i 's/"k8sosquery: command\/args override"/"<!channel> <http:\/\/evil|click> \& more"/' "$R/chart-under-test.txt"; run
+  slack "PR"; jq -e . "$R/slack.json" >/dev/null || fail_if "slack.json must be valid JSON"
+  local tx; tx=$(jq -r .text "$R/slack.json")
+  ! grep -qE '<!channel>|<http' <<<"$tx" || fail_if "Slack text must not contain <!channel> or <http (would ping everyone / hide a link): $tx"
+  grep -qF '&lt;!channel&gt; &lt;http://evil|click&gt; &amp; more' <<<"$tx" || fail_if "Slack text must show the escaped title"; }
+t "[slack] hostile PR title (<!channel>, hidden link, &) is escaped, payload is valid JSON" s_escape
+s_long() { good_main; local c=(); for i in $(seq 1 10); do c+=("fail:$(printf 'x%.0s' $(seq 1 400)) $i:m"); done; stage unit FAILED "${c[@]}"; run
+  slack "FAIL"; local n; n=$(jq -r '.text | length' "$R/slack.json"); [ "$n" -le 3000 ] || fail_if "Slack text must be at most 3000 characters, got $n"
+  jq -r .text "$R/slack.json" | grep -qF "cut – full report in the build" || fail_if "cut must be said"; }
+t "[slack] very long report is cut to <= 3000 characters and says so" s_long
+s_off() { good_pr; SN=false; run; noslack "SLACK_NOTIFY=false"; result PASS "result unchanged"; }
+t "[slack] SLACK_NOTIFY=false -> no message, same result" s_off
+s_branch() { good_pr; CB=my-branch; sed -i 's/  PR:      #61 (refs\/pull\/61\/head)/  branch:  my-branch/' "$R/chart-under-test.txt"; val '.pr = 61'; run; slack "developer branch builds are sent too"; has "branch my-branch" "title"; }
+t "[slack] developer branch (not pr/N) build -> message written" s_branch
+s_icon() { good_pr; run; jq -r .text "$R/slack.json" | head -1 | grep -qF ':large_green_circle: *PASS*' || fail_if "first line: icon + result"; }
+t "[slack] first line = colour icon + result + title" s_icon
+
+# ========================================================== slack-send.sh ===
+fake_curl() {  # writes a curl stand-in: records stdin (config) + args, answers $1 (HTTP code) / exit $2
+  cat > "$T/curl" <<EOF
+#!/usr/bin/env bash
+cat > "$T/curl.stdin"; printf '%s\n' "\$@" > "$T/curl.args"
+[ "$2" = 0 ] || { echo "curl: (28) timeout https://hooks.slack.com/services/SECRET" >&2; exit $2; }
+printf '%s' "$1"
+EOF
+  chmod +x "$T/curl"; }
+send() { OUT=$(SLACK_WEBHOOK="$1" CURL="$T/curl" "$SEND" "$R/slack.json" 2>&1); RC=$?; REP=$OUT; }
+w=https://hooks.slack.com/services/SECRET
+x_ok() { echo '{"text":"hi"}' > "$R/slack.json"; fake_curl 200 0; send "$w"; rc 0 "never fails"; has "Slack: sent" "said"
+  grep -qF "$w" "$T/curl.stdin" || fail_if "webhook must reach curl on stdin"; ! grep -qF SECRET "$T/curl.args" || fail_if "webhook must NOT be on the command line"; hasnt SECRET "never printed"; }
+t "[send] HTTP 200 -> sent; webhook only on curl's stdin, never printed or on the command line" x_ok
+x_500() { echo '{"text":"hi"}' > "$R/slack.json"; fake_curl 500 0; send "$w"; rc 0 "never fails the build"; has "WARNING – not sent" "said"; hasnt SECRET "never printed"; }
+t "[send] HTTP 500 -> WARNING, exit 0" x_500
+x_to() { echo '{"text":"hi"}' > "$R/slack.json"; fake_curl "" 28; send "$w"; rc 0 "never fails"; has "curl exit 28" "said"; hasnt SECRET "URL in curl's error is masked"; }
+t "[send] curl timeout (error text contains the URL) -> WARNING, URL masked, exit 0" x_to
+x_nowh() { echo '{"text":"hi"}' > "$R/slack.json"; fake_curl 200 0; send ""; rc 0 ok; has "no webhook configured" "said"; [ ! -f "$T/curl.args" ] || fail_if "curl must not run"; }
+t "[send] no webhook -> skipped, curl not run, exit 0" x_nowh
+x_nofile() { fake_curl 200 0; send "$w"; rc 0 ok; has "no message due" "said"; [ ! -f "$T/curl.args" ] || fail_if "curl must not run"; }
+t "[send] no slack.json -> nothing sent, exit 0" x_nofile
+x_http() { echo '{"text":"hi"}' > "$R/slack.json"; fake_curl 200 0; send "http://hooks.slack.com/x"; rc 0 ok; has "not an https:// URL" "said"; [ ! -f "$T/curl.args" ] || fail_if "curl must not run"
+  send 'https://x"
+url = "https://evil'; has "characters a URL cannot have" "newline (config injection) refused"; [ ! -f "$T/curl.args" ] || fail_if "curl must not run"
+  send 'https://x" -o "/tmp/evil'; has "characters a URL cannot have" "quote alone refused"; [ ! -f "$T/curl.args" ] || fail_if "curl must not run (quote)"
+  send 'https://x\y'; has "characters a URL cannot have" "backslash alone refused"; [ ! -f "$T/curl.args" ] || fail_if "curl must not run (backslash)"; }
+t "[send] http:// or a webhook with quotes / newlines -> refused, curl not run, exit 0" x_http
+x_empty() { : > "$R/slack.json"; fake_curl 200 0; send "$w"; rc 0 ok; has "is empty" "said"; }
+t "[send] empty slack.json -> WARNING, exit 0" x_empty
+x_nocurl() { echo '{"text":"hi"}' > "$R/slack.json"; OUT=$(SLACK_WEBHOOK=$w CURL=/nonexistent/curl "$SEND" "$R/slack.json" 2>&1); RC=$?; REP=$OUT; rc 0 ok; has "not found" "said"; }
+t "[send] curl missing -> WARNING, exit 0" x_nocurl
+
+# ================================================================= usage ===
+u_args() { OUT=$("$SCRIPT" extra 2>&1); RC=$?; rc 2 usage; grep -q Usage <<<"$OUT" || fail_if "usage text"; }
+t "[usage] pr-report.sh with an argument -> exit 2 with usage" u_args
+
+echo
+echo "Report tests: $PASS passed, $FAILN failed, $((PASS + FAILN)) total"
+[ "$FAILN" = 0 ] || { printf '  failed: %s\n' "${FAILED[@]}"; exit 1; }
