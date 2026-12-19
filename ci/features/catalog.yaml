@@ -613,6 +613,16 @@ features:
     profiles: []
     gaps: []
 
+  - id: kubequery.e2e-check
+    chart: kubequery
+    title: "e2e test: new feature entry (must wait for QA)"
+    values: []
+    prs: [9002]
+    tests:
+      - {file: pr9002_e2e-check_test.yaml, match: "[gen pr-9002]"}
+    profiles: []
+    gaps: ["DRAFT by add-to-suite for PR 9002 – QA: check title, values, profiles and gaps"]
+
 # PRs on main that do not change chart behaviour
 not_features:
   - {pr: 2,  reason: "CODEOWNERS and GitHub workflows (CI only)"}

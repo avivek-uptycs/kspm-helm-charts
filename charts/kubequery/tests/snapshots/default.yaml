@@ -154,6 +154,7 @@ subjects:
     namespace: kubequery
 ---
 # Source: kubequery/templates/deployment.yaml
+# e2e test PR 9002 (comment only)
 apiVersion: apps/v1
 kind: Deployment
 metadata:

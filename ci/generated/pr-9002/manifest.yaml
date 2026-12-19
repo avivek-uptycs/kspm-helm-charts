@@ -1,0 +1,9 @@
+# Written by ci/scripts/add-to-suite.sh (piece 9): where PR #9002's suite tests came from.
+pr: 9002
+merged_into_main: 6b28c679321d83ee42bba3bdebfd9ddbf004a7e7
+spec: ci/specs/pr-9002.yaml
+feature: kubequery.e2e-check
+written_by: QA (reviewed and committed on helm-automation) – no AI
+tests:
+  - {from: ci/generated/pr-9002/kubequery_test.yaml, to: charts/kubequery/tests/pr9002_e2e-check_test.yaml, tests: 1, reviewed: false}
+cluster_scenarios: none
