@@ -305,9 +305,14 @@ Create it once:
 1. In the folder that holds Helm-automation: **New Item** -> name `Helm-PR-watch` -> **Pipeline** -> OK.
 2. Pipeline -> Definition **Pipeline script from SCM** -> Git, repo `https://github.com/avivek-uptycs/kspm-helm-charts.git`,
    branch `*/helm-automation`, **Script Path `ci/jenkins/pr-watch.Jenkinsfile`** -> Save.
-3. **Build Now** once (it fails or shows no parameters the very first time – Jenkins reads the Jenkinsfile then).
-   Then **Build with Parameters** with **DRY_RUN** ticked: the log lists `START pr/<N> …` / `DRY RUN – would start …`
-   and starts nothing. Untick DRY_RUN to go live; from then on the 10-minute trigger runs it.
+3. **Build Now** once. **This first build runs LIVE, not as a dry run**: Jenkins does not know the parameters yet,
+   so it uses the defaults (DRY_RUN off, WATCH_MERGES on), and DRY_RUN cannot be ticked before this first run.
+   It queues one Helm-automation run for the newest commit of every open PR into main that changes charts (the same
+   runs you would start by hand – read-only, nothing pushed, fork PRs never run on a cluster), and the "Watch merges"
+   stage only takes its baseline (`# first run: N merged PR(s) remembered as already handled (baseline) – nothing
+   started`). From then on the 10-minute trigger runs it.
+   Later look-only runs: **Build with Parameters** with **DRY_RUN** ticked – the log lists `START pr/<N> …` /
+   `DRY RUN – would start …` and starts and remembers nothing.
 
 What you see:
 | Where | Meaning |
