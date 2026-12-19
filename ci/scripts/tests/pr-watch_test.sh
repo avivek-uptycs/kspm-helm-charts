@@ -359,24 +359,29 @@ t "[jenkinsfile] Helm-PR-watch: every 10 min, one at a time, pinned node, valida
   "grep -n 'cron\|disableConcurrentBuilds\|build job\|mark\|DRY_RUN' ci/jenkins/pr-watch.Jenkinsfile" test_watch_jenkinsfile
 
 # Piece 9: stage "Watch merges" (merge-watch.sh) starts Helm-add-to-suite once per merged PR.
-# Expect:    off by default (WATCH_MERGES), plan from merge-watch.sh, every MERGED line validated, ADD_JOB queued without
-#            waiting with PR_NUMBER + MERGE_SHA, the merge marked only AFTER that, DRY_RUN starts and marks nothing.
+# Expect:    ON by default (WATCH_MERGES – the 10-minute runs only use defaults), plan from merge-watch.sh, every MERGED
+#            line validated, ADD_JOB queued without waiting with PR_NUMBER + MERGE_SHA and PUBLISH=false (stage A: always a
+#            dry run, never PUBLISH true anywhere in the watcher), the merge marked only AFTER that, DRY_RUN starts and
+#            marks nothing.
 test_watch_merges_jenkinsfile() {
   local J="$REPO/ci/jenkins/pr-watch.Jenkinsfile" st
   st=$(awk "/stage\\('Watch merges'\\)/{f=1} f" "$J")
   [ -n "$st" ] || { fail_if "stage 'Watch merges' missing"; return; }
-  grep -qF "booleanParam(name: 'WATCH_MERGES', defaultValue: false," "$J" || fail_if "WATCH_MERGES must exist and be off by default"
+  grep -qF "booleanParam(name: 'WATCH_MERGES', defaultValue: true," "$J" || fail_if "WATCH_MERGES must exist and be ON by default (scheduled runs use the defaults)"
   grep -qF "when { expression { params.WATCH_MERGES } }" <<<"$st"      || fail_if "the stage must only run with WATCH_MERGES"
   grep -qF 'ci/scripts/merge-watch.sh"' <<<"$st" && grep -qF 'sh(returnStdout: true, script: "${run} plan")' <<<"$st" || fail_if "plan not read from merge-watch.sh"
   grep -qF "!(f[1] ==~ /pr\/[1-9][0-9]*/) || !(f[2] ==~ /[0-9a-f]{40}/)" <<<"$st" || fail_if "MERGED lines not validated before use"
   grep -qF "build job: params.ADD_JOB, wait: false," <<<"$st"         || fail_if "Helm-add-to-suite not queued without waiting"
-  grep -qF "parameters: [string(name: 'PR_NUMBER', value: n), string(name: 'MERGE_SHA', value: sha)]" <<<"$st" || fail_if "PR_NUMBER / MERGE_SHA not passed"
+  grep -qF "parameters: [string(name: 'PR_NUMBER', value: n), string(name: 'MERGE_SHA', value: sha)," <<<"$st" || fail_if "PR_NUMBER / MERGE_SHA not passed"
+  local bl; bl=$(awk '/build job: params.ADD_JOB/{f=1} f{print} f&&/\]/{exit}' <<<"$st")
+  grep -qF "booleanParam(name: 'PUBLISH', value: false)" <<<"$bl"    || fail_if "stage A: Helm-add-to-suite must be started with PUBLISH=false (dry run), passed explicitly"
+  ! grep -qiE "PUBLISH'?, *(value|defaultValue): *true|PUBLISH=true" "$J" || fail_if "stage A: the watcher must never pass PUBLISH true"
   local b m d; b=$(grep -n "build job: params.ADD_JOB" <<<"$st" | cut -d: -f1); m=$(grep -n 'sh "${run} mark ${n} ${sha}"' <<<"$st" | cut -d: -f1)
   d=$(grep -n 'if (params.DRY_RUN) {' <<<"$st" | cut -d: -f1)
   [ -n "$b" ] && [ -n "$m" ] && [ "$b" -lt "$m" ] || fail_if "the merge must be marked AFTER its run was queued (else a failed start is lost)"
   [ -n "$d" ] && [ "$d" -lt "$b" ] && grep 'if (params.DRY_RUN) {' <<<"$st" | grep -qF 'continue }' || fail_if "DRY_RUN must start and mark nothing"
 }
-t "[jenkinsfile] Watch merges: off by default, validated MERGED, Helm-add-to-suite queued before marked, DRY_RUN inert" \
+t "[jenkinsfile] Watch merges: on by default, validated MERGED, Helm-add-to-suite queued as a dry run (PUBLISH=false) before marked, DRY_RUN inert" \
   "awk \"/stage\\\\('Watch merges'/,0\" ci/jenkins/pr-watch.Jenkinsfile" test_watch_merges_jenkinsfile
 
 echo

@@ -10,8 +10,10 @@
 //   - Read-only on GitHub (1 API call + git fetch of PR refs per run), no credentials, runs no PR code (only compares
 //     file names) – safe on the built-in node.
 //
-// Piece 9 (WATCH_MERGES ticked): also start Helm-add-to-suite once per PR merged into main (ci/scripts/merge-watch.sh;
-//   its first run only remembers the PRs merged before, it starts none). Read-only too.
+// Piece 9 (WATCH_MERGES, on by default since stage A): also start Helm-add-to-suite once per PR merged into main
+//   (ci/scripts/merge-watch.sh; its first run only remembers the PRs merged before, it starts none). Read-only too.
+//   Stage A: those runs are always DRY RUNS (PUBLISH=false passed explicitly) – they build and check the bot branch
+//   and push nothing. Publishing from the watcher is stage B (not built yet).
 //
 // Jenkins setup (once): New Item -> Pipeline, name Helm-PR-watch, in the same folder as Helm-automation;
 // Pipeline script from SCM: repo https://github.com/avivek-uptycs/kspm-helm-charts.git, branch helm-automation,
@@ -31,8 +33,8 @@ pipeline {
     string(name: 'WATCH_NODE', defaultValue: 'built-in',
            description: 'Node this job runs on. Keep it fixed: the list of started commits lives in its workspace')
     string(name: 'TOOL_IMAGE', defaultValue: 'bparekhuptycs/kspm:helm-ci-tools-1.1', description: 'CI tool image')
-    booleanParam(name: 'WATCH_MERGES', defaultValue: false,
-           description: 'Piece 9: start ADD_JOB once per PR merged into main (its tests go into the suite). Tick only after the job Helm-add-to-suite exists. The first run remembers earlier merges and starts none')
+    booleanParam(name: 'WATCH_MERGES', defaultValue: true,
+           description: 'Piece 9: start ADD_JOB once per PR merged into main, as a DRY RUN (PUBLISH=false: builds and checks the bot branch, pushes nothing). On by default so the 10-minute runs watch too (they always use the defaults). The first run remembers earlier merges and starts none. Untick only for a one-off run')
     string(name: 'ADD_JOB', defaultValue: 'Helm-add-to-suite',
            description: 'Job to start for each merged PR (same folder as this job)')
   }
@@ -96,9 +98,10 @@ pipeline {
             if (params.DRY_RUN) { echo "DRY RUN – would start ${params.ADD_JOB} for merged PR #${n} @ ${sha.substring(0, 7)}"; would++; continue }
             // Queue the run first, remember the merge only after that: a failed start is retried next time.
             build job: params.ADD_JOB, wait: false,
-                  parameters: [string(name: 'PR_NUMBER', value: n), string(name: 'MERGE_SHA', value: sha)]
+                  parameters: [string(name: 'PR_NUMBER', value: n), string(name: 'MERGE_SHA', value: sha),
+                               booleanParam(name: 'PUBLISH', value: false)]   // stage A: always a dry run
             sh "${run} mark ${n} ${sha}"
-            echo "started ${params.ADD_JOB} for merged PR #${n} @ ${sha.substring(0, 7)}"
+            echo "started ${params.ADD_JOB} (dry run) for merged PR #${n} @ ${sha.substring(0, 7)}"
             merged++
           }
           currentBuild.description = (currentBuild.description ?: '') + (params.DRY_RUN ? ", ${would} merge(s) would start" : ", ${merged} merge(s) started")

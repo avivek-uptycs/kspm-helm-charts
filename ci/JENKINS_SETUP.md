@@ -349,14 +349,23 @@ A generated file counts as reviewed when it is committed in `ci/generated/pr-<N>
 3. **Job**: New Item -> `Helm-add-to-suite` -> Pipeline -> Pipeline script from SCM -> Git, repo
    `https://github.com/avivek-uptycs/kspm-helm-charts.git`, branch `*/helm-automation`,
    **Script Path `ci/jenkins/add-to-suite.Jenkinsfile`** -> Save -> **Build Now** once (reads the parameters).
-4. **Watcher**: Helm-PR-watch -> Build with Parameters -> tick **WATCH_MERGES** (and DRY_RUN for the first look).
-   Its first run with WATCH_MERGES only remembers the PRs merged so far (they are in the catalog already).
+4. **Watcher**: nothing to tick. **WATCH_MERGES is on by default** in `ci/jenkins/pr-watch.Jenkinsfile`, because the
+   10-minute runs of Helm-PR-watch always use the parameter **defaults** – ticking a box in Build with Parameters
+   changes only that one run. Jenkins reads a new default only when a run executes the new Jenkinsfile, so after a
+   push that changes it, the change applies from the **next** run (allow ~20 min).
+   The first run that watches only remembers the PRs merged so far as `baseline` (they are in the catalog already)
+   and starts none. That memory is `.cache/merge-watch/state` in the watcher's workspace: if the workspace is wiped,
+   the next run takes a new baseline and a PR merged in between is **not** started – run Helm-add-to-suite for it by
+   hand (11b). To see what it would start without starting anything: Build with Parameters with DRY_RUN ticked.
 
 ### 11b. Run it by hand
 Build with Parameters: `PR_NUMBER` = the merged PR, `MERGE_SHA` = its merge commit on main
 (`git log origin/main --oneline | grep '#<N>'`), **PUBLISH** off = dry run (builds and checks the branch, pushes
-nothing), on = push + fork PR (+ merge when allowed). The watcher starts it with PUBLISH at its default (off) – tick
-the job's PUBLISH default once you trust it (Configure -> parameter PUBLISH -> Default Value).
+nothing), on = push + fork PR (+ merge when allowed). **Stage A: the watcher always starts it with `PUBLISH=false`**
+(passed explicitly, whatever the job's default) – every merged PR gets a dry-run build that shows what the bot would
+push, and nothing is pushed. To publish one of them, rerun it by hand with PUBLISH ticked. Publishing from the watcher
+is stage B (not built yet). Do not change PUBLISH under Configure: this job's Jenkinsfile resets the parameters on
+every run.
 `MAIN_BRANCH` (default `main`) and `BASE_BRANCH` (default `helm-automation`) are only for the end-to-end test on
 throwaway branches of our fork (`UPSTREAM_REPO` = our fork, `MAIN_BRANCH=e2e-main`, `BASE_BRANCH=e2e-<name>`): the bot
 then builds on and merges into that branch, never helm-automation. Any other BASE_BRANCH is refused (job and script).
