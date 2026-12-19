@@ -63,19 +63,26 @@ PR=$(yq -r '.pr // ""' "$SPEC"); SPECJ=$(yq -o=json '.expected_behavior // {}' "
 copy() { mkdir -p "$2"; [ -d "$1/charts" ] && cp -r "$1/charts" "$2/"; mkdir -p "$2/charts"; ln -s "$REPO/ci" "$2/ci"; }
 copy "$A" "$T/pr"; copy "$B" "$T/main"
 
-# meanings <suite file> <tests dir for values paths> <label> -> JSON list (lib/test-meaning.jq)
+# meanings <suite file> <tests dir for values paths> <label> [bypath] -> JSON list (lib/test-meaning.jq)
+#   bypath=1 (check 8 only): a values file of the CHART itself (inside the chart, outside tests/, e.g. ../gke-values.yaml)
+#   counts by its path, not its content – the PR may change its own chart files; that is not an edit of the test
+#   (real PR 61: it changed gke-values.yaml and 19 untouched gke tests looked CHANGED).
 meanings() {
-  local f=$1 d=$2 vf='{}' p
+  local f=$1 d=$2 vf='{}' p rp cdir
+  cdir=$(realpath -m "$d/..")
   while IFS= read -r p; do
     [ -n "$p" ] || continue
-    if [ -f "$d/$p" ]; then vf=$(jq -c --arg p "$p" --argjson v "$(yq -o=json -I0 . "$d/$p" 2>/dev/null || echo '{}')" '.[$p] = ($v // {})' <<<"$vf")
+    rp=$(realpath -m "$d/$p")
+    if [ "${4:-0}" = 1 ] && [[ "$rp" == "$cdir"/* && "$rp" != "$cdir"/tests/* ]]; then
+      vf=$(jq -c --arg p "$p" '.[$p] = {"__chart_file__": $p}' <<<"$vf")
+    elif [ -f "$d/$p" ]; then vf=$(jq -c --arg p "$p" --argjson v "$(yq -o=json -I0 . "$d/$p" 2>/dev/null || echo '{}')" '.[$p] = ($v // {})' <<<"$vf")
     else vf=$(jq -c --arg p "$p" '.[$p] = {"__missing__": $p}' <<<"$vf"); fi
   done < <(yq -r '[.values[]?, .tests[]?.values[]?] | unique | .[]' "$f" 2>/dev/null)
   yq -o=json "$f" 2>/dev/null | jq -c --argjson vf "$vf" --arg file "$3" -f "$LIB/test-meaning.jq"
 }
-existing_meanings() {  # existing_meanings <tree> <chart> -> JSON list of every existing case
+existing_meanings() {  # existing_meanings <tree> <chart> [bypath] -> JSON list of every existing case
   local f d=$1/charts/$2/tests
-  for f in "$d"/*_test.yaml; do [ -f "$f" ] && meanings "$f" "$d" "$(basename "$f")"; done | jq -cs 'add // []'
+  for f in "$d"/*_test.yaml; do [ -f "$f" ] && meanings "$f" "$d" "$(basename "$f")" "${3:-0}"; done | jq -cs 'add // []'
 }
 
 # =============================================================== check 1 ===
@@ -129,9 +136,14 @@ for row in $(jq -r '[.[] | select(.status == "candidate") | "\(.chart)|\(.src)"]
   c=${row%%|*}; s=${row#*|}
   meanings "$s" "$A/charts/$c/tests" "$s" | jq -c --arg c "$c" --arg s "$s" 'to_entries | map(.value + {chart: $c, src: $s, idx: .key})'
 done | jq -cs 'add // []' > "$T/newm.json"
-jq -c --slurpfile nm "$T/newm.json" --argjson ex "$(for c in $CHARTS; do jq -c --arg c "$c" 'map(. + {chart: $c})' "$T/exist-$c.json"; done | jq -cs 'add // []')" '
+# existing meanings go through a FILE: with the real suite (~440 tests) they are far bigger than a command line may be
+# ("Argument list too long" – found on the real PR 61 run, 8b); a failure here is an error, never "no duplicates"
+for c in $CHARTS; do jq -c --arg c "$c" 'map(. + {chart: $c})' "$T/exist-$c.json"; done | jq -cs 'add // []' > "$T/exall.json" \
+  || err "cannot read the existing tests for the duplicate check"
+if jq -c --slurpfile nm "$T/newm.json" --slurpfile exs "$T/exall.json" '
   def dup($a; $b): $a.inputs == $b.inputs and ($b.skip | not) and all($a.asserts[]; . as $x | $b.asserts | index([$x]) != null);
-  reduce range(0; length) as $k (.;
+  $exs[0] as $ex
+  |   reduce range(0; length) as $k (.;
     .[$k] as $c
     | if $c.status != "candidate" then .
       else ([$nm[0][] | select(.chart == $c.chart and .src == $c.src and .idx == $c.idx)][0]) as $m
@@ -141,7 +153,8 @@ jq -c --slurpfile nm "$T/newm.json" --argjson ex "$(for c in $CHARTS; do jq -c -
             | . as $o | [$nm[0][] | select(.chart == $o.chart and .src == $o.src and .idx == $o.idx)][0] as $om
             | select(dup($m; $om)) | "new \($o.src): \($o.it)"]) as $d
       | if $d == [] then . else .[$k] += {status: "duplicate", check: 7, reason: "same meaning as \($d[0])"} end end)' \
-  "$T/cases.json" > "$T/c.tmp" && mv "$T/c.tmp" "$T/cases.json"
+  "$T/cases.json" > "$T/c.tmp"; then mv "$T/c.tmp" "$T/cases.json"
+else err "duplicate check (check 7) failed – duplicates cannot be ruled out"; fi
 
 # ------------------------------------------------ install the candidates ---
 # install <tree> <status filter>: each source suite as charts/<chart>/tests/<inst>, its cases renamed to their vid,
@@ -441,11 +454,13 @@ jq -c --argjson sp "$SPECJ" '. as $cs
 
 # =============================================================== check 8 ===
 for c in $( (ls "$B/charts" 2>/dev/null; ls "$A/charts" 2>/dev/null) | sort -u); do
-  jq -cn --arg c "$c" --argjson b "$(existing_meanings "$B" "$c")" --argjson a "$(existing_meanings "$A" "$c")" -L "$LIB" '
+  existing_meanings "$B" "$c" 1 > "$T/eb-$c.json"; existing_meanings "$A" "$c" 1 > "$T/ea-$c.json"   # files: too big for argv
+  jq -cn --arg c "$c" --slurpfile bf "$T/eb-$c.json" --slurpfile af "$T/ea-$c.json" -L "$LIB" '
     include "test-meaning-rank";
     def pth: (.params | if type == "object" then .path else null end);
     def target: [.template, .documentIndex, .documentSelector, pth];
-    [$b[] | select(.skip | not)] as $bb
+    $bf[0] as $b | $af[0] as $a
+    | [$b[] | select(.skip | not)] as $bb
     | {chart: $c, active_before: ($bb | length), active_after: ([$a[] | select(.skip | not)] | length),
        cases: [$bb[] | . as $x
          | ([$a[] | select(.file == $x.file and .it == $x.it)][0]

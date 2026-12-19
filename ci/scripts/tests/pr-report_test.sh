@@ -150,15 +150,23 @@ s5_9() { good_pr; ai '.behaviour_changes = [{"test":"kubequery.scheduling","decl
   result FAIL "undeclared change"; has "this PR changes existing behaviour (not said in the description): kubequery.scheduling" "named"; }
 t "[section 5] behaviour changed but the description does not say so -> FAIL" s5_9
 s5_10() { good_pr; ai '.rows = [{"id":"sc-01","type":"positive","level":"render","scenario":"bug fixed","status":"written"}]'; rm "$R/cluster-scenarios.txt"; run
-  rc 0 PASS; result PASS "bug fix proved by render tests only"; has "cluster         not run in this build" "honest"; }
+  rc 0 PASS; result PASS "bug fix proved by render tests only"; has "cluster         not run" "honest"; hasnt "PROVED" "nothing claimed"; }
 t "[section 5] bug-fix PR with no new key and no cluster row -> normal result (PASS)" s5_10
 s5_11() { good_pr; run; local a=$REP; run; [ "$a" = "$REP" ] || fail_if "same inputs must give the same report"; result PASS "same commit twice"; }
 t "[section 5] same commit processed twice -> same report" s5_11
 
 # =============================================== decision 2: proof required ===
 d2_noval() { good_pr; rm -r "$R/validate" "$R/ai" "$R/cluster-scenarios.txt"; run; rc 3 INCOMPLETE; result INCOMPLETE "not proven"
-  has "new behaviour not proven: validator not run in this build" "the reason"; has "new tests       not run in this build" "section honest"; has "AI              not used (piece 7 not built)" "AI section"; slack "PR builds are always sent"; }
+  has "new behaviour not proven: validator did not run in this build (Validate stage missing, aborted or timed out)" "the reason"; has "new tests       not run: validator did not run" "section honest"; has "AI              not used (piece 7 not built)" "AI section"; slack "PR builds are always sent"; }
 t "[proof] PR changes charts, validator not run -> INCOMPLETE (decision 2)" d2_noval
+d2_skipwhy() { good_pr; rm -r "$R/validate" "$R/ai"; mkdir -p "$R/validate"; echo "no reviewed tests for PR 61 yet: review the draft" > "$R/validate/skipped.txt"; run
+  result INCOMPLETE "skipped is not proven"; in_sec incomplete "new behaviour not proven: no reviewed tests for PR 61 yet"; }
+t "[8b] validator skipped with a reason (validate/skipped.txt) -> INCOMPLETE showing that reason" d2_skipwhy
+d2_scenwhy() { good_pr; rm "$R/cluster-scenarios.txt"; echo "no cluster scenarios for PR 61 (ci/cluster-cases/pr-61/)" > "$R/cluster-scenarios-skipped.txt"; run
+  result INCOMPLETE "plan has a cluster row"; in_sec incomplete "but none ran – no cluster scenarios for PR 61"; has "cluster         not run: no cluster scenarios for PR 61" "reason in the cluster line"; }
+t "[8b] scenarios skipped with a reason while the plan has a cluster row -> INCOMPLETE showing that reason" d2_scenwhy
+d2_origin() { good_pr; sed -i 's/^  main:    abc/  main:    abc\n  origin:  fork (the PR'"'"'s branch is in someone\/x)/' "$R/chart-under-test.txt"; run; has "origin fork (the PR's branch is in someone/x)" "origin shown"; }
+t "[8b] origin line of chart-under-test.txt shown in the cluster line" d2_origin
 d2_noai() { good_pr; rm -r "$R/ai"; run; result INCOMPLETE "no plan"; has "no scenario plan (AI planner, piece 7, not run)" "the reason"; }
 t "[proof] validator PASS but no AI plan -> INCOMPLETE" d2_noai
 d2_nochange() { good_pr; rm -r "$R/validate" "$R/ai" "$R/cluster-scenarios.txt"; printf 'ok    no chart file changed (only tests/docs) – no spec needed\nSTAGE spec: PASSED\n' > "$R/spec.log"; run

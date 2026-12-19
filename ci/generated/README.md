@@ -9,6 +9,9 @@ How they get here:
    (Laptop: `ci/scripts/generate-tests.sh ci/specs/pr-<N>.yaml` with the branch's charts in `charts/`.)
 2. Review the draft against the spec's `expected_behavior` (checklist at the top of the file). Spec lines the
    draft does not cover (list keys, WARNINGs) -> write those tests by hand in the same file.
+   **Piece 8b:** put the spec line each test proves into its name, e.g. `[spec positive 2]` (`positive` /
+   `negative` / `edge` + the line number in `expected_behavior`). The Validate stage (`ci/scripts/validate-tests.sh`)
+   rejects a test without it; `[baseline-same]` marks a negative / edge test that must also pass on main.
 3. Commit it as `ci/generated/pr-<N>/` on helm-automation, re-run: Generate does nothing, **Unit tests** run the
    generated tests together with ours against the developer branch.
 4. After the PR is merged to main and main is merged into helm-automation, move the file to

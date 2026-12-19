@@ -64,11 +64,17 @@ brk "time without fraction not understood" "without fractional" \
     '(\.[0-9]+)?Z$' '(\.[0-9]+)Z$'
 # ---- which clusters
 brk "any kind cluster swept (prefix check gone)" "other people" \
-    '[[ "${cl:-}" == "$PREFIX"* ]] || continue' 'true'
+    'p=$(pfx "${cl:-}") || continue' 'p=x'
 brk "prefix without the dash (helm-e2 matches helm-e2x…)" "look-alike" \
-    'PREFIX=helm-e2-' 'PREFIX=helm-e2'
+    'PREFIXES="helm-e2- helm-sc-"' 'PREFIXES="helm-e2 helm-sc-"'
 brk "container name not checked" "not named helm-e2" \
-    '[[ "$name" == "$PREFIX"* ]] || BAD[$cl]=1' 'true'
+    '[[ "$name" == "$p"* ]] || BAD[$cl]=1' 'true'
+brk "helm-sc- clusters not swept (piece 8b)" "helm-sc cluster" \
+    'PREFIXES="helm-e2- helm-sc-"' 'PREFIXES="helm-e2-"'
+brk "helm-sc- look-alike swept (prefix without the dash)" "helm-sc look-alike" \
+    'PREFIXES="helm-e2- helm-sc-"' 'PREFIXES="helm-e2- helm-sc"'
+brk "mixed prefixes in one cluster accepted" "mixed prefixes" \
+    'IDS[$cl]+="$id:$name "; PFX[$cl]=$p' 'IDS[$cl]+="$id:$name "; PFX[$cl]=$p; p=helm-'
 brk "containers without kind's label considered" "without kind's label" \
     '--filter "label=$LABEL"' '--filter "name=helm-e2-"'
 # ---- failures never fail the build

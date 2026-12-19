@@ -9,7 +9,8 @@
 #
 # A cluster is removed only when ALL of these hold:
 #   - its node containers carry kind's label io.x-k8s.kind.cluster (made by kind, not some other container)
-#   - the cluster name (label value) AND every container name start with "helm-e2-" (made by fresh-install.sh)
+#   - the cluster name (label value) AND every container name start with the SAME prefix: "helm-e2-" (made by
+#     fresh-install.sh) or "helm-sc-" (made by cluster-scenarios.sh, piece 8b; stage limit 60 min, like Fresh install)
 #   - EVERY node container of the cluster was created more than SWEEP_HOURS ago (default 6)
 # Why age and not "not my build": builds may run at the same time. A live cluster is at most ~65 min old (Fresh install
 # stage limit 60 min + 5 min finally) and a whole build stops after 5 h, so a cluster older than 6 h belongs to no
@@ -31,7 +32,8 @@
 # =============================================================================
 set -uo pipefail
 
-PREFIX=helm-e2-
+PREFIXES="helm-e2- helm-sc-"
+pfx() { local p; for p in $PREFIXES; do [[ "$1" == "$p"* ]] && { echo "$p"; return 0; }; done; return 1; }
 LABEL=io.x-k8s.kind.cluster
 DOCKER=${DOCKER:-docker}
 HOURS=${SWEEP_HOURS:-6}
@@ -68,20 +70,20 @@ if ! LIST=$(d ps -a --filter "label=$LABEL" --format "{{.ID}} {{.Names}} {{.Labe
 fi
 
 # group containers by cluster; keep only clusters whose name AND every container name start with helm-e2-
-declare -A IDS=() BAD=()
+declare -A IDS=() BAD=() PFX=()
 ORDER=()
 while read -r id name cl; do
   [ -n "${id:-}" ] || continue
-  [[ "${cl:-}" == "$PREFIX"* ]] || continue
+  p=$(pfx "${cl:-}") || continue
   [ -n "${IDS[$cl]+x}" ] || ORDER+=("$cl")
-  IDS[$cl]+="$id:$name "
-  [[ "$name" == "$PREFIX"* ]] || BAD[$cl]=1
+  IDS[$cl]+="$id:$name "; PFX[$cl]=$p
+  [[ "$name" == "$p"* ]] || BAD[$cl]=1
 done <<<"$LIST"
 
 REMOVED=0; KEPT=0
 for cl in "${ORDER[@]}"; do
   if [ -n "${BAD[$cl]+x}" ]; then
-    warn "kept $cl: a container of it is not named $PREFIX* (not made by fresh-install.sh?)"; KEPT=$((KEPT + 1)); continue
+    warn "kept $cl: a container of it is not named ${PFX[$cl]}* (not made by fresh-install.sh / cluster-scenarios.sh?)"; KEPT=$((KEPT + 1)); continue
   fi
   ids=(); youngest=""; why=""
   for pair in ${IDS[$cl]}; do
@@ -107,6 +109,6 @@ for cl in "${ORDER[@]}"; do
   fi
 done
 
-if [ ${#ORDER[@]} -eq 0 ]; then say "nothing to sweep (no $PREFIX* kind clusters)"
+if [ ${#ORDER[@]} -eq 0 ]; then say "nothing to sweep (no helm-e2-* / helm-sc-* kind clusters)"
 else say "done: $REMOVED removed, $KEPT kept (minimum age $HOURS h)"; fi
 exit 0

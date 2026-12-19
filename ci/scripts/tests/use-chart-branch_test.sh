@@ -685,6 +685,39 @@ test_jenkinsfile() {
 t "[jenkinsfile] workspace cleaned, branch stage stops build on conflict, snapshots UNSTABLE for branches, summary archived" \
   "grep -n 'git clean\\|use-chart-branch\\|UNSTABLE\\|ci-results' Jenkinsfile" test_jenkinsfile
 
+# ================================================================== ORIGIN ===
+# Piece 8b: cluster scenarios run PR code only when it PROVABLY comes from uptycslabs/kspm-helm-charts. Anything not
+# proven is "fork" (fail closed). The repos here are file:// URLs: REPO_SLUG says which GitHub repo they stand for;
+# GITHUB_API=file://<dir> serves a fake API answer (curl reads file:// URLs).
+api_pr() {  # api_pr <N> <head repo full_name or ""> <head sha>  -> fake GitHub answer for pulls/<N>
+  mkdir -p "$TMPROOT/api/repos/uptycslabs/kspm-helm-charts/pulls"
+  jq -n --arg r "$2" --arg s "$3" '{head: {sha: $s, repo: (if $r == "" then null else {full_name: $r} end)}}' \
+    > "$TMPROOT/api/repos/uptycslabs/kspm-helm-charts/pulls/$1"; }
+run_origin() { OUT=$(cd "$WS" && REPO_SLUG=${SLUGV-uptycslabs/kspm-helm-charts} GITHUB_API="file://$TMPROOT/api" "$SCRIPT" "$@" 2>&1); RC=$?; }
+o_branch() { dev_branch feat main grace_30; SLUGV=Uptycslabs/KSPM-helm-charts run_origin "$(U)" feat; want_rc 0
+  want_in_file ci-results/chart-under-test.txt "origin:  upstream (branch of uptycslabs/kspm-helm-charts)"; }
+t "[origin] branch of uptycslabs/kspm-helm-charts (name case ignored) -> origin: upstream" "REPO_SLUG=uptycslabs/kspm-helm-charts ci/scripts/use-chart-branch.sh <repo> feat" o_branch
+o_pr_up() { dev_pr 7 main grace_30; api_pr 7 uptycslabs/kspm-helm-charts "$(git -C "$UP" rev-parse refs/pull/7/head)"; run_origin "$(U)" pr/7; want_rc 0
+  want_in_file ci-results/chart-under-test.txt "origin:  upstream (the PR's branch is in uptycslabs/kspm-helm-charts)"; }
+t "[origin] PR whose branch is in uptycslabs, same head commit -> origin: upstream" "fake API pulls/7 head.repo = uptycslabs/kspm-helm-charts" o_pr_up
+o_pr_fork() { dev_pr 7 main grace_30; api_pr 7 someone/kspm-helm-charts "$(git -C "$UP" rev-parse refs/pull/7/head)"; run_origin "$(U)" pr/7; want_rc 0
+  want_in_file ci-results/chart-under-test.txt "origin:  fork (the PR's branch is in someone/kspm-helm-charts)"; }
+t "[origin] PR from a fork -> origin: fork, still tested (render checks run)" "fake API pulls/7 head.repo = someone/kspm-helm-charts" o_pr_fork
+o_pr_deleted() { dev_pr 7 main grace_30; api_pr 7 "" "$(git -C "$UP" rev-parse refs/pull/7/head)"; run_origin "$(U)" pr/7
+  want_in_file ci-results/chart-under-test.txt "origin:  fork (the PR's head repo is unknown (deleted fork?))"; }
+t "[origin] PR whose fork was deleted (head.repo null) -> origin: fork" "fake API head.repo null" o_pr_deleted
+o_pr_noapi() { rm -rf "$TMPROOT/api"; dev_pr 7 main grace_30; run_origin "$(U)" pr/7; want_rc 0
+  want_in_file ci-results/chart-under-test.txt "origin:  fork (GitHub API did not answer – cannot prove the PR's branch is in uptycslabs/kspm-helm-charts)"; }
+t "[origin] GitHub API down / rate-limited -> origin: fork (fail closed), the run still goes on" "no fake API answer" o_pr_noapi
+o_pr_moved() { dev_pr 7 main grace_30; api_pr 7 uptycslabs/kspm-helm-charts 1111111111111111111111111111111111111111; run_origin "$(U)" pr/7
+  want_in_file ci-results/chart-under-test.txt "origin:  fork (GitHub's head commit 1111111 is not the fetched"; }
+t "[origin] API head commit differs from the fetched one (PR moved) -> origin: fork" "fake API head.sha differs" o_pr_moved
+o_other() { dev_branch feat main grace_30; SLUGV=someone/kspm-helm-charts run_origin "$(U)" feat
+  want_in_file ci-results/chart-under-test.txt "origin:  fork (repo $(U) is not uptycslabs/kspm-helm-charts)"; }
+t "[origin] CHART_REPO is another repo (a developer fork) -> origin: fork" "REPO_SLUG=someone/kspm-helm-charts" o_other
+o_plain() { dev_branch feat main grace_30; run_script "$(U)" feat; want_in_file ci-results/chart-under-test.txt "origin:  fork (repo $(U) is not uptycslabs"; }
+t "[origin] file:// repo with no slug -> origin: fork (a URL that is not GitHub is never upstream)" "ci/scripts/use-chart-branch.sh file://... feat" o_plain
+
 # ================================================================= SUMMARY ===
 echo
 echo "Chart-branch tests: $PASS passed, $FAILN failed, $((PASS + FAILN)) total"

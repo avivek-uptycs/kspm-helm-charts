@@ -103,6 +103,24 @@ test_multinode() {
 }
 t "[normal] old cluster with 2 nodes -> both containers removed together" "$R" test_multinode
 
+# Piece 8b: cluster-scenarios.sh clusters (helm-sc-<run>-<n>) are swept by the same rules.
+test_sc_old() {
+  box a1 helm-sc-b40-1-control-plane helm-sc-b40-1 $((7 * H)); box a2 helm-sc-b40-1-worker helm-sc-b40-1 $((7 * H))
+  box b1 helm-sc-b41-1-control-plane helm-sc-b41-1 $((1 * H))
+  srun; want_rc 0; want_left "b1"; want_call "docker rm -f -v a1 a2"; want_text "removed helm-sc-b40-1"; want_text "kept helm-sc-b41-1 (age 1 h 0 min"
+}
+t "[normal] helm-sc cluster (cluster scenarios) 7 h old -> removed; 1 h old -> kept" "$R" test_sc_old
+test_sc_lookalike() {
+  box a1 helm-scx-1-control-plane helm-scx-1 $((9 * H)); box b1 helm-sc-control-plane helm-sc $((9 * H))
+  srun; want_rc 0; want_left "a1 b1"; want_no_rm
+}
+t "[which] helm-sc look-alike names (helm-scx-1, helm-sc) -> kept" "$R" test_sc_lookalike
+test_mixed_prefix() {
+  box a1 helm-sc-b40-1-control-plane helm-sc-b40-1 $((9 * H)); box a2 helm-e2-b40-1-worker helm-sc-b40-1 $((9 * H))
+  srun; want_rc 0; want_left "a1 a2"; want_no_rm; want_text "kept helm-sc-b40-1: a container of it is not named helm-sc-*"
+}
+t "[which] helm-sc cluster with a helm-e2 container (mixed prefixes) -> kept" "$R" test_mixed_prefix
+
 # ===================================================================== AGE ===
 # Situation: ages right at the limit. Expect: exactly 6 h kept ("older than" 6 h), 6 h + 1 s removed.
 test_boundary() {

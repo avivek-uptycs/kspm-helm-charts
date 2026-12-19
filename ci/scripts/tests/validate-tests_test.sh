@@ -267,6 +267,25 @@ EOF
   vt "$(suite a "$GOOD_EXTRA")"; verdict "extra given [spec positive 1]" duplicate 7 "an existing test already makes every assert with the same inputs"
   reason_has "extra given [spec positive 1]" "existing base_test.yaml: existing extra test"; }
 t "[dup] new test = subset of an existing test -> DROPPED, names the existing test" "$REPRO '[dup]'" d_exist
+# Real suite size (8b, real PR 61 run): ~440 existing tests made the meanings bigger than a command line may be – jq got
+# "Argument list too long", check 7 then silently found NO duplicate and check 8 errored. 1500 existing tests (> 128 KB of
+# meanings, the per-argument limit) on BOTH sides: the duplicate must still be found, check 8 must still run, no error.
+d_big() {
+  local f i
+  for side in "$B" "$A"; do
+    f=$side/charts/app/tests/big_test.yaml
+    { printf 'suite: big\ntemplates: [cm.yaml]\ntests:\n'
+      for i in $(seq 1 1500); do printf '  - it: "big filler number %s with a long name to make the meaning large"\n    set: {name: "filler-%s"}\n    asserts:\n      - isKind: {of: ConfigMap}\n' "$i" "$i"; done
+      printf '  - it: existing extra test\n    set: {extra: [a]}\n    asserts:\n      - equal: {path: data.extra, value: [a]}\n'
+    } > "$f"
+  done
+  [ "$(wc -c < "$A/charts/app/tests/big_test.yaml")" -gt 131072 ] || fail_if "test setup: the big suite must be > 128 KB"
+  vt "$(suite a "$GOOD_EXTRA" "$GOOD_MODE")"
+  verdict "extra given [spec positive 1]" duplicate 7 "the duplicate of an existing test is still found with a big suite"
+  want '.errors' '[]' "no error with a big existing suite (was: Argument list too long)"
+  hasnt "Argument list too long" "big meanings go through files"
+  want '[.existing[] | select(.chart == "app") | .active_before >= 1500]' '[true]' "check 8 compared the big suite"; }
+t "[dup][big] 1500 existing tests (> 128 KB of meanings) -> duplicate still found, check 8 runs, no error" "$REPRO '[big]'" d_big
 d_more() { vt "$(suite a "$GOOD_EXTRA" '  - it: "extra plus kind [spec positive 1]"
     set: {extra: [a]}
     asserts:
@@ -467,6 +486,28 @@ e_renamed() { sed -i 's/  - it: feat on adds feat/  - it: feat turns on the feat
   vt "$(suite a "$GOOD_EXTRA" "$GOOD_NOEXTRA" "$GOOD_MODE" "$GOOD_PORT")"
   want '[.existing[].cases[]]' '[]' "same file, same inputs, same asserts – only the name changed"; rc 0 "nothing weakened"; }
 t "[existing][edge] existing test renamed, same meaning -> not reported" "$REPRO '[existing]'" e_renamed
+# 8b (real PR 61): an existing test that loads a values file of the CHART (../gke.yaml) which the PR changes is NOT an
+# edited test – the file counts by path in check 8. A values file under tests/ or outside the chart still counts by content.
+e_chartfile() {
+  for side in "$B" "$A"; do
+    printf 'suite: g\ntemplates: [cm.yaml]\ntests:\n  - it: uses the chart file\n    values: [../gke.yaml]\n    asserts:\n      - isKind: {of: ConfigMap}\n' > "$side/charts/app/tests/g_test.yaml"
+  done
+  echo 'name: g-before' > "$B/charts/app/gke.yaml"; printf 'name: g-before\nextra: [x]\n' > "$A/charts/app/gke.yaml"   # the PR changes its chart file
+  vt "$(suite a "$GOOD_EXTRA")"
+  want '[.existing[].cases[] | select(.it == "uses the chart file")]' '[]' "the PR changing its own chart file is not an edit of the test"; }
+t "[existing][edge] existing test loads a chart file (../gke.yaml) the PR changes -> NOT reported as changed" "$REPRO '[existing]'" e_chartfile
+e_testsfile() {
+  for side in "$B" "$A"; do
+    printf 'suite: g\ntemplates: [cm.yaml]\ntests:\n  - it: uses a tests values file\n    values: [v.yaml]\n    asserts:\n      - isKind: {of: ConfigMap}\n' > "$side/charts/app/tests/g_test.yaml"
+  done
+  echo 'name: one' > "$B/charts/app/tests/v.yaml"; echo 'name: two' > "$A/charts/app/tests/v.yaml"
+  vt "$(suite a "$GOOD_EXTRA")"
+  want '[.existing[].cases[] | select(.it == "uses a tests values file") | .result]' '["CHANGED"]' "a values file under tests/ is part of the test: still compared by content"
+  mkdir -p "$B/ci" "$A/ci"; for side in "$B" "$A"; do sed -i 's#values: \[v.yaml\]#values: [../../../ci/o.yaml]#' "$side/charts/app/tests/g_test.yaml"; done
+  echo 'name: one' > "$B/ci/o.yaml"; echo 'name: two' > "$A/ci/o.yaml"
+  vt "$(suite a "$GOOD_EXTRA")"
+  want '[.existing[].cases[] | select(.it == "uses a tests values file") | .result]' '["CHANGED"]' "a values file OUTSIDE the chart (ci/ profiles) is still compared by content"; }
+t "[existing] values file under tests/ or outside the chart differs -> still CHANGED (only chart files count by path)" "$REPRO '[existing]'" e_testsfile
 
 # =============================================================== report ===
 r_out() { vt "$(suite a "$GOOD_EXTRA")"

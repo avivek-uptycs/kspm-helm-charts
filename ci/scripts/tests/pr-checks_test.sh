@@ -585,7 +585,7 @@ test_jenkinsfile_spec() {
   grep -A1 "stage('Spec')" Jenkinsfile | grep -qF "return (env.SPEC_FILE ?: '') != '' || (env.CHART_BRANCH ?: '') != ''" \
     || fail_if "Spec stage must run when SPEC_FILE or CHART_BRANCH is set"
   local order; order=$(grep -o "stage('[A-Za-z ]*')" Jenkinsfile | tr '\n' ' ')
-  local want="stage('Tool image') stage('Chart branch') stage('Spec') stage('Generate') stage('Lint') stage('Unit tests') stage('Snapshots') stage('Schemas') stage('Catalog') stage('Coverage') stage('Mutation') stage('Fresh install') stage('Cluster') "
+  local want="stage('Tool image') stage('Chart branch') stage('Spec') stage('Generate') stage('Lint') stage('Unit tests') stage('Snapshots') stage('Schemas') stage('Catalog') stage('Coverage') stage('Mutation') stage('Validate') stage('Cluster scenarios') stage('Fresh install') stage('Cluster') "
   [ "$order" = "$want" ] || fail_if "stages must be exactly (each once, in this order): $want – got: $order"
 }
 t "[pr][jenkinsfile] Spec stage: with SPEC_FILE or CHART_BRANCH, after Chart branch, before Lint, red on reject, yellow INCOMPLETE without a spec" \
@@ -759,6 +759,31 @@ t "[pr][coverage] COVERAGE_GATE=1: repo as committed -> PASSED; new key without 
   "COVERAGE_GATE=1 ci/scripts/pr-checks.sh coverage (then add probeKnob to values.yaml + a template)" test_coverage_gate
 
 # ================================================================= SUMMARY ===
+# Piece 8b: Validate + Cluster scenarios stages – after Mutation, before Fresh install; only for a CHART_BRANCH build;
+# validate in the tool image, scenarios on the agent; exit 1 red, other non-zero yellow (never green);
+# CLUSTER_SCENARIOS default on; finally removes only THIS build's helm-sc-b<N>- clusters.
+test_jenkinsfile_prove() {
+  local order; order=$(grep -oE "stage\('(Mutation|Validate|Cluster scenarios|Fresh install)'\)" Jenkinsfile | tr '\n' ' ')
+  [ "$order" = "stage('Mutation') stage('Validate') stage('Cluster scenarios') stage('Fresh install') " ] || fail_if "stage order must be Mutation, Validate, Cluster scenarios, Fresh install – got: $order"
+  local v; v=$(sed -n "/stage('Validate')/,/^    }/p" Jenkinsfile)
+  [[ "$v" == *"return (env.CHART_BRANCH ?: '') != ''"* ]] || fail_if "Validate must run only with CHART_BRANCH"
+  [[ "$v" == *"prove('validate', 60)"* ]] || fail_if "Validate must call prove('validate', 60)"
+  local c; c=$(sed -n "/stage('Cluster scenarios')/,/^    }/p" Jenkinsfile)
+  [[ "$c" == *"params.CLUSTER_SCENARIOS != false"* ]] || fail_if "Cluster scenarios must be switchable by CLUSTER_SCENARIOS"
+  [[ "$c" == *"prove('scenarios', 60)"* ]] || fail_if "Cluster scenarios must call prove('scenarios', 60)"
+  [[ "$c" == *'RUN_ID=b${env.BUILD_NUMBER}'* ]] || fail_if "RUN_ID must be b<build> (cluster names helm-sc-b<N>-...)"
+  [[ "$c" == *'docker ps -aq --filter "name=^helm-sc-${RUN_ID}-"'* ]] || fail_if "finally must remove only this build's helm-sc-b<N>- containers"
+  grep -q "booleanParam(name: 'CLUSTER_SCENARIOS', defaultValue: true," Jenkinsfile || fail_if "CLUSTER_SCENARIOS parameter (default on) missing"
+  local p; p=$(sed -n '/^def prove(/,/^}/p' Jenkinsfile)
+  [[ "$p" == *'"\$TOOL_IMAGE" ci/scripts/pr-prove.sh validate'* ]] || fail_if "validate must run in the tool image"
+  [[ "$p" == *"sh(returnStatus: true, script: 'ci/scripts/pr-prove.sh scenarios')"* ]] || fail_if "scenarios must run on the agent (kind needs its Docker)"
+  [[ "$p" == *'if (rc == 1) {'* && "$p" == *'error('* ]] || fail_if "exit 1 must turn the stage red"
+  [[ "$p" == *'} else if (rc != 0) {'* && "$p" == *'unstable('* ]] || fail_if "any other non-zero exit must be yellow (never green)"
+  [[ "$p" != *"withCredentials"* ]] || fail_if "prove must never see credentials (it runs PR code)"
+}
+t "[pr][jenkinsfile] 8b: Validate (tool image) + Cluster scenarios (agent, CLUSTER_SCENARIOS, own clusters removed) after Mutation; 1 red, other yellow, no credentials" \
+  "sed -n \"/stage('Validate')/,/^def prCheck/p\" Jenkinsfile" test_jenkinsfile_prove
+
 echo
 echo "PR check tests: $PASS passed, $FAILN failed, $((PASS + FAILN)) total"
 if [ "$FAILN" -gt 0 ]; then printf '  failed: %s\n' "${FAILED[@]}"; exit 1; fi

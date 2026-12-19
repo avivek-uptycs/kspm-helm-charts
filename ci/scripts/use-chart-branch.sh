@@ -22,6 +22,11 @@
 # Exit codes: 0 = charts replaced, 1 = branch conflicts with main (developer must update it),
 #             2 = usage error / branch, PR, main or chart not found / fetch failed / pr/<N> also exists as a branch,
 #             4 = SUPERSEDED: EXPECT_SHA is set and the branch / PR is no longer at that commit (nothing tested).
+# Origin (piece 8b): the summary says "origin: upstream" only when the code under test is PROVEN to come from
+#   uptycslabs/kspm-helm-charts itself – a branch of that repo, or a PR whose head repo (GitHub API, no login) is that
+#   repo AND whose head commit is the one fetched. Anything else – a fork, another repo URL, a deleted fork, API down /
+#   rate-limited, commit moved – is "origin: fork" (fail closed): cluster scenarios never run fork code (piece 6/8b).
+#   Env: GITHUB_API (default https://api.github.com), UPSTREAM_SLUG (default uptycslabs/kspm-helm-charts).
 # Env: EXPECT_SHA (set by the PR watcher, piece 2): the 40-hex commit this run was started for. If the PR has moved on
 #      since, the run stops (exit 4): only the newest commit of a PR is tested, by the run the watcher starts for it.
 # =============================================================================
@@ -88,11 +93,30 @@ if [ -n "$EXPECT_SHA" ] && [ "$SHA" != "$EXPECT_SHA" ]; then
   exit 4
 fi
 
+# ---- origin: upstream only when proven, else fork (fail closed)
+UPSTREAM_SLUG=${UPSTREAM_SLUG:-uptycslabs/kspm-helm-charts}; GITHUB_API=${GITHUB_API:-https://api.github.com}
+# REPO_SLUG: tests only (their repos are file:// URLs) – what owner/repo the repo URL stands for
+SLUG=${REPO_SLUG:-}; [ -n "$SLUG" ] || SLUG=$(sed -nE 's#^(https://github\.com/|git@github\.com:|ssh://git@github\.com/)([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)$#\2#p' <<<"$REPO_URL" | sed 's/\.git$//')
+if [ "${SLUG,,}" != "${UPSTREAM_SLUG,,}" ]; then ORIGIN=fork; WHY="repo $REPO_URL is not $UPSTREAM_SLUG"
+elif [ -z "$PR" ]; then ORIGIN=upstream; WHY="branch of $UPSTREAM_SLUG"
+else
+  ORIGIN=fork; WHY="GitHub API did not answer – cannot prove the PR's branch is in $UPSTREAM_SLUG"
+  if command -v curl > /dev/null && J=$(curl -fsS --max-time 30 --retry 2 --retry-delay 5 -H 'Accept: application/vnd.github+json' \
+       "$GITHUB_API/repos/$UPSTREAM_SLUG/pulls/$PR" 2>/dev/null); then
+    HR=$(jq -r '.head.repo.full_name // ""' <<<"$J" 2>/dev/null || true); HS=$(jq -r '.head.sha // ""' <<<"$J" 2>/dev/null || true)
+    if [ -z "$HR" ]; then WHY="the PR's head repo is unknown (deleted fork?)"
+    elif [ "${HR,,}" != "${UPSTREAM_SLUG,,}" ]; then WHY="the PR's branch is in $HR"
+    elif [ "$HS" != "$SHA" ]; then WHY="GitHub's head commit ${HS:0:7} is not the fetched ${SHA:0:7} (PR moved)"
+    else ORIGIN=upstream; WHY="the PR's branch is in $UPSTREAM_SLUG"; fi
+  fi
+fi
+
 {
   echo "Testing charts from: $REPO_URL"
   if [ -n "$PR" ]; then echo "  PR:      #$PR ($SRCREF) @ $SHA  \"$SUBJECT\""
   else                  echo "  branch:  $BRANCH @ $SHA  \"$SUBJECT\""; fi
   echo "  main:    $MAINSHA"
+  echo "  origin:  $ORIGIN ($WHY)"
   echo "  tests, snapshots, profiles: helm-automation @ $(g rev-parse --short HEAD)"
 } | tee "$SUMMARY"
 

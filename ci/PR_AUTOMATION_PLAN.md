@@ -526,3 +526,42 @@ limitation: kubequery output changed in all 7 kubequery profiles (new `--disable
 k8sosquery unchanged. Existing tests 442 passed / 16 known-bug skips; coverage passed; mutation 10/10 changed-line breaks
 caught. Found while building: pr-checks.sh wrote `STAGE <s>:` only to the console (report said INCOMPLETE, not PASS) –
 now also in `<stage>.log`. Tests: report 75/75, breaks 59/59 caught, pr-checks 46/46 (one flaky check fixed).
+
+## 18. Piece 8b – validator + cluster scenarios in Jenkins (2026-12-18) – `ci/scripts/pr-prove.sh`
+
+Two new stages after Mutation, only for a `CHART_BRANCH` build (decisions: my recommendations, taken while the user
+was away – easy to change):
+- **Validate** (tool image, no credentials): `pr-prove.sh validate` runs `validate-tests.sh` on main's chart code
+  (`refs/chart-under-test/main`, with OUR tests – existing tests are the same on both sides) vs the PR's combined code,
+  with the spec and the **reviewed** tests `ci/generated/pr-<N>/<chart>_test.yaml`. QA adds `[spec <kind> <n>]` to each
+  test on review (`ci/generated/README.md` step 2); the validator stays strict. Unreviewed Generate drafts are not
+  validated. Green = proved, red = rejected / weakened, yellow = gaps or cannot prove.
+- **Cluster scenarios** (agent, parameter `CLUSTER_SCENARIOS`, default on): `pr-prove.sh scenarios` runs
+  `cluster-scenarios.sh` with `ci/cluster-cases/pr-<N>/*.yaml`. `finally` removes this build's `helm-sc-b<N>-` clusters;
+  `sweep-kind.sh` now also sweeps `helm-sc-*` clusters older than 6 h (same rules as `helm-e2-*`).
+- **Origin** (`use-chart-branch.sh`): `origin: upstream` only when PROVEN – a branch of uptycslabs/kspm-helm-charts, or a
+  PR whose head repo (public GitHub API, no login) is that repo AND whose head commit is the fetched one. Fork, other
+  repo URL, deleted fork, API down / rate-limited, PR moved = `origin: fork` (fail closed) – fork code never runs on a
+  cluster (SKIPPED = PASS WITH LIMITATIONS).
+- Nothing to run → the reason is written (`validate/skipped.txt`, `cluster-scenarios-skipped.txt`) and the report shows
+  it: no spec / no reviewed tests = INCOMPLETE with what to do; no chart change / no scenarios = nothing to prove.
+  Old result files are removed first (no stale PASS); a tool that exits 0 without its result file = exit 2 (yellow).
+- Still required (decision 2 + piece 8): an AI plan – so a chart-changing PR stays INCOMPLETE until piece 7.
+- Note: PR code runs in privileged kind containers on the agent (as Fresh install does) – section 7 recommends an agent
+  without credentials for PR-code stages.
+
+### 18.1 Real check – PR #61 through Chart branch → Spec → Validate → Cluster scenarios → report
+PR #61 is merged, so its situation was rebuilt from a local mirror: main = upstream main just before the merge
+(cbe5524), branch = the PR's head (d5fabbe); `REPO_SLUG` (test-only setting) made origin "upstream" so the scenario
+really ran on kind – the real PR #61 came from a fork, so Jenkins would SKIP its scenario (PASS WITH LIMITATIONS).
+Reviewed tests (scratch only, not committed): 3 tagged tests; spec edge 1 (Protect sidecar) left untested on purpose.
+Result: validator GAPS (3 accepted, breaks 8/8 caught + 4 no output change, block sides 4/4, promises 3/4 – the GAP
+names edge 1, existing 442 → 442, 0 changed); scenario PROVED on kind (main: command/args null, PR: as given), no cluster
+left; report INCOMPLETE (gap + no AI plan; the other chart stages were not run in this rebuild).
+Three real bugs found by this run – each now has a test and a break:
+- validator: with the real suite (~440 tests) the test meanings were too big for a command line ("Argument list too
+  long"): check 8 errored and – worse – check 7 SILENTLY found no duplicate. Now through files; a check 7 failure is an
+  error. Test `[dup][big]` (1500 tests) fails on the old validator, passes now.
+- pr-prove.sh: main's side had no `ci/`, so every existing test reading `../../../ci/values-profiles` looked CHANGED (175).
+- validator check 8: a values file of the chart itself (`../gke-values.yaml`) that the PR changes made 19 untouched gke
+  tests look CHANGED; chart files now count by path in check 8 (tests/ and ci/ files still by content).

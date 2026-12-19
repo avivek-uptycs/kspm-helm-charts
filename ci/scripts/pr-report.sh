@@ -24,6 +24,8 @@
 # Rule (decision 2026-12-18): a PR / branch build that changes chart files must PROVE its new behaviour: validator
 # PASS and an AI plan, else INCOMPLETE ("new behaviour not proven").
 #
+# 8b: validate/skipped.txt and cluster-scenarios-skipped.txt (ci/scripts/pr-prove.sh) give the reason a step did not
+# run; the "origin:" line of chart-under-test.txt is shown with the cluster line.
 # Usage (repo root, in the CI tool image: bash, jq, yq):  ci/scripts/pr-report.sh
 # Environment: RESULTS_DIR (ci-results) · CHART_BRANCH · SPEC_FILE · FRESH_INSTALL_TESTS · CLUSTER_TESTS ·
 #   UPGRADE_TESTS (true/false) · JENKINS_RESULT (SUCCESS/UNSTABLE/FAILURE/ABORTED/NOT_BUILT; empty = local run) ·
@@ -194,7 +196,9 @@ if [ -f "$VJ" ]; then
     jq -e '[.existing[]?.cases[]? | select(.result == "CHANGED")] | length > 0' "$VJ" >/dev/null 2>&1 && \
       while IFS= read -r l; do lim "$l"; done < <(jq -r '.existing[].cases[] | select(.result == "CHANGED") | "existing test changed: \(.file): \(.it)"' "$VJ")
   fi
-elif [ "$CHANGE" = yes ]; then inc "new behaviour not proven: validator not run in this build (piece 8b wires it into Jenkins)"; SECT[new]="not run in this build"
+elif [ "$CHANGE" = yes ]; then
+  why=$(head -1 "$RD/validate/skipped.txt" 2>/dev/null | clean); why=${why:-"validator did not run in this build (Validate stage missing, aborted or timed out)"}
+  inc "new behaviour not proven: $why"; SECT[new]="not run: $why"
 else SECT[new]="none (no chart change)"; fi
 
 # ------------------------------------------------------------ AI plan (piece 7, schema 1) --
@@ -242,8 +246,12 @@ if [ -f "$CS" ]; then
   done < <(sed -n '/^== Cluster scenarios/,/^-- summary/p' "$CS")
   if [ -z "$n" ] || [ "$got" != "$n" ] || [ "$n" = 0 ]; then inc "cluster scenarios: $CS unreadable (expected ${n:-?} scenario(s), found $got)"; fi
   SECT[cluster]=$(printf '%s · ' "${lines[@]+"${lines[@]}"}" | sed 's/ · $//')
-elif [ "$PLAN_CLUSTER" -gt 0 ]; then inc "cluster scenarios: the plan has $PLAN_CLUSTER cluster scenario(s), but none ran"; SECT[cluster]="not run in this build"
-else SECT[cluster]="not run in this build"; fi
+else
+  why=$(head -1 "$RD/cluster-scenarios-skipped.txt" 2>/dev/null | clean); SECT[cluster]="not run${why:+: $why}"
+  [ "$PLAN_CLUSTER" -gt 0 ] && inc "cluster scenarios: the plan has $PLAN_CLUSTER cluster scenario(s), but none ran${why:+ – $why}"
+fi
+ORIG=$(sed -nE 's/^  origin: +((upstream|fork) .*)$/\1/p' "$RD/chart-under-test.txt" 2>/dev/null | head -1 | clean)
+[ -z "$ORIG" ] || SECT[cluster]+=" · origin $ORIG"
 
 # ------------------------------------------------------------ Jenkins result so far --
 case $JR in

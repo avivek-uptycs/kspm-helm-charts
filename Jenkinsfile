@@ -66,6 +66,8 @@ pipeline {
            description: 'E2: Kubernetes versions for the Fresh install stage: 1.30 = same as the QA cluster (~18 min); "1.29 1.30 1.33" = release check (~55 min)')
     booleanParam(name: 'CLUSTER_TESTS', defaultValue: false,
            description: 'E1: Cluster stage on the QA cluster (read-only smoke check + baseline, under the cluster lock). Needs TOOL_IMAGE 1.1 or newer and the Jenkins credential qa-cluster-kubeconfig (Secret file). Waits up to 30 min if another run holds the cluster.')
+    booleanParam(name: 'CLUSTER_SCENARIOS', defaultValue: true,
+           description: 'Piece 8b: for a PR / branch build, run its cluster scenarios (ci/cluster-cases/pr-<N>/) on throwaway kind clusters on this agent – only when its branch is proven to be in uptycslabs (forks never run on a cluster); one cluster at a time, all deleted at the end; never the QA cluster. Off = skipped (the report then says so)')
     booleanParam(name: 'SLACK_NOTIFY', defaultValue: true,
            description: 'Piece 8: send the build report to Slack (Jenkins credential helm-slack-webhook, Secret text) – PR / branch builds always, helm-automation builds only when they FAIL. No credential = skipped; a Slack problem never changes the build result')
     booleanParam(name: 'UPGRADE_TESTS', defaultValue: false,
@@ -175,6 +177,37 @@ pipeline {
     // (coverage.mutations.<chart>) and the stage is red; gate off = report only (skipped). A failed measurement is
     // always red. Runs on every CPU of the agent (count in the log).
     stage('Mutation')  { steps { prCheck('mutation', 'FAILURE', env.MUTATION == 'full' ? 240 : 60) } }
+    // 8b: does the PR PROVE its new behaviour? Validator on main vs the PR with its spec + reviewed tests (tool image, no
+    // credentials). Green = proved, red = a test rejected / existing test weakened, yellow = gaps or cannot prove (no spec,
+    // no reviewed tests: the reason is in the log and in the report).
+    stage('Validate') {
+      when { expression { return (env.CHART_BRANCH ?: '') != '' } }
+      steps { prove('validate', 60) }
+    }
+    // 8b: the PR's cluster scenarios on throwaway kind clusters (agent, like Fresh install) – only uptycslabs code
+    // (origin from the Chart branch stage, unknown = fork). finally removes this build's scenario clusters after an abort.
+    stage('Cluster scenarios') {
+      when { expression { return (env.CHART_BRANCH ?: '') != '' && params.CLUSTER_SCENARIOS != false } }
+      steps {
+        withEnv(["RUN_ID=b${env.BUILD_NUMBER}"]) {
+          script {
+            try {
+              prove('scenarios', 60)
+            } finally {
+              timeout(time: 5, unit: 'MINUTES') {
+                sh '''
+                  left=$(docker ps -aq --filter "name=^helm-sc-${RUN_ID}-")
+                  if [ -n "$left" ]; then
+                    echo "Cluster scenarios: removing this build's kind clusters (left by an abort or timeout)"
+                    docker rm -f -v $left >/dev/null || true
+                  fi
+                '''
+              }
+            }
+          }
+        }
+      }
+    }
     // E2: throwaway kind clusters on this agent, only when asked (FRESH_INSTALL_TESTS). Red when a check fails; known bugs
     // (bug #7) are skipped tests. Before Cluster: it never touches the QA cluster.
     stage('Fresh install') {
@@ -267,6 +300,29 @@ def buildReport() {
       }
     } catch (e) {
       echo 'Slack: no webhook configured (Jenkins credential helm-slack-webhook, Secret text) or not reachable – skipped; build result unchanged'
+    }
+  }
+}
+
+// 8b: ci/scripts/pr-prove.sh validate (tool image) | scenarios (on the agent: kind needs the agent's Docker).
+// Exit 0 green · 1 red · 3 yellow (gaps / cannot prove / only skipped) · anything else yellow (no verdict, never green).
+def prove(String mode, int minutes) {
+  catchError(buildResult: 'FAILURE', stageResult: 'FAILURE') {
+    timeout(time: minutes, unit: 'MINUTES') {
+      int rc
+      if (mode == 'validate') {
+        rc = sh(returnStatus: true, script: """
+          docker run --rm \$DOCKER_RUN_ARGS -u "\$(id -u):\$(id -g)" -v "\$WORKSPACE":/workspace -w /workspace \\
+            -e CHART_BRANCH -e SPEC_FILE "\$TOOL_IMAGE" ci/scripts/pr-prove.sh validate
+        """)
+      } else {
+        rc = sh(returnStatus: true, script: 'ci/scripts/pr-prove.sh scenarios')
+      }
+      if (rc == 1) {
+        error("pr-prove.sh ${mode}: FAILED – see the log above")
+      } else if (rc != 0) {
+        unstable("pr-prove.sh ${mode}: not proven (exit ${rc}) – see the log above; the report names the reason")
+      }
     }
   }
 }

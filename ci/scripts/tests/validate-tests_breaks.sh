@@ -164,6 +164,18 @@ brk "uncovered block side not a gap" "[blocks][neg] changed line with nothing to
 brk "VALIDATE_OUT not written" "[report]" $V \
     'cp "$T/report.json" "$T/report.txt" "$VALIDATE_OUT/"' 'true'
 
+# ---- 8b (real PR 61 run)
+brk "check 8 compares chart files by content again" "chart file (../gke.yaml)" $V \
+    'if [ "${4:-0}" = 1 ] && [[ "$rp" == "$cdir"/* && "$rp" != "$cdir"/tests/* ]]; then' 'if false; then'
+brk "check 8 treats tests/ values files as chart files" "under tests/ or outside" $V \
+    '[[ "$rp" == "$cdir"/* && "$rp" != "$cdir"/tests/* ]]' '[[ "$rp" == "$cdir"/* ]]'
+brk "check 8 treats every values file as a chart file" "under tests/ or outside" $V \
+    '[[ "$rp" == "$cdir"/* && "$rp" != "$cdir"/tests/* ]]' 'true'
+brk "big existing suite via the command line again (check 8)" "[big]" $V \
+    '--slurpfile bf "$T/eb-$c.json" --slurpfile af "$T/ea-$c.json"' '--argjson bf "[$(cat "$T/eb-$c.json")]" --argjson af "[$(cat "$T/ea-$c.json")]"'
+brk "big existing suite via the command line again (check 7)" "[big]" $V \
+    '--slurpfile exs "$T/exall.json"' '--argjson exs "[$(cat "$T/exall.json")]"'
+
 echo
 echo "Validator breaks: $CAUGHT caught, $MISSED missed, $((CAUGHT + MISSED)) total"
 [ "$MISSED" = 0 ] || { printf '  missed: %s\n' "${MISSED_LIST[@]}"; exit 1; }
