@@ -1009,3 +1009,31 @@ Built in `fresh-install.sh` (`ng_run`): per Kubernetes version ONE more cluster,
   `--disable_uptycs_protect`. Feature answered `kubequery.admission-controllers` (one shared word "protect") – we
   judge it a new feature (network-policy isolation): a miss left for piece 7, the rule was not tuned to it.
 - Checks: analyzer tests 28/28, breaks 35/35; benchmark tests 38/38, breaks 52/52; `check` OK; v2 byte-identical.
+
+## Phase F – nightly run + which PR broke it (PROPOSED 2026-12-19, awaiting review)
+Built while the user was away, uncommitted, for review before anything is committed or run in Jenkins
+(`ci/scripts/nightly.sh`, `ci/jenkins/nightly.Jenkinsfile`, `ci/JENKINS_SETUP.md` section 12). Choices to confirm:
+- **What is tested at night:** the LATEST uptycslabs main's chart code with our committed suite (helm-automation) –
+  not helm-automation's own copy of the charts. That is what tells us a merged PR broke something before anyone asks.
+- **Range to search:** main's first-parent merges since `merge-base(helm-automation, main)` = the last main our suite
+  was brought up to date with (piece 9 / by hand). No stored state between nights (Jenkins keeps each night's archive).
+- **Checks:** lint unit snapshots schemas catalog coverage (gate on). Mutation is NOT nightly (hours on this agent);
+  cluster tests are not part of it either (a later step, plan E16).
+- **Every answer is verified, never assumed:** red check repeated once (FLAKY if green); run on the suite's own main
+  (SUITE if red there too – our problem, no PR blamed); otherwise bisect, and the culprit is reported only with BOTH
+  sides seen in this run (culprit red, merge before it green). A probe that cannot run, or MAX_PROBES (10) reached
+  -> INCOMPLETE with the range, no guess.
+- **snapshots / catalog red = BEHIND (yellow), not BROKEN:** main legitimately changes output; until piece 9 adds the
+  PR to the suite these two checks are expected to be red. The nightly names the PR to add.
+- **Colours:** green = all pass · yellow = only FLAKY / BEHIND · red = INFRA / SUITE / BROKEN / INCOMPLETE.
+  Slack only when not green. While piece 9 stage B is off, expect yellow BEHIND nights after output-changing merges.
+- **Known limit:** bisect names ONE green -> red step; if main was broken, fixed and broken again, the next night
+  (after the first is handled) names the next one.
+- **"Cannot run" is not automatically our fault:** a check that cannot run tonight is also run on the suite's own
+  main; if it runs there, a main PR made it unrunnable (real case found in the rehearsal: coverage cannot measure a
+  chart that no longer renders) -> bisected, BROKEN by that PR. Only when it cannot run on either -> INFRA.
+- Checks: nightly tests 35/35; breaks 41/41 (one planted bug at a time, all caught); Jenkinsfile breaks 13/13;
+  Groovy parses. Real rehearsal (tool image, real checks, real uptycslabs main bb0a745 + 3 local fake merges:
+  #9101 template comment, #9102 template that no longer renders, #9103 README): lint / unit / schemas / coverage
+  BROKEN by #9102, snapshots / catalog BEHIND #9101, 27 check runs, ~2.5 min; real main alone: GREEN, 6 runs,
+  no Slack message; workspace unchanged, worktree and probe ref removed.

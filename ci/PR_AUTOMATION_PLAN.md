@@ -201,6 +201,9 @@ The developer merges PR #70 → main is now `c0ffee1`. The watcher sees the merg
 Built (piece 9): step 1 is the Unit stage of the bot branch's check (the PR's moved tests run on the merged main);
 the bot merges by fast-forwarding helm-automation to the checked commit, and only when everything it adds was
 already reviewed by a person (no AI tests, no draft catalog entries) – otherwise the fork PR waits for QA.
+Rollout: proven end to end in our fork on 2026-12-19 (one merged by the bot, one left for QA). Stage A (live): the
+watcher starts Helm-add-to-suite for every real merge as a dry run (`PUBLISH=false`, nothing pushed). Stage B (next,
+not built): a watcher switch that lets those runs publish – only after a real merge's dry run has been read.
 
 `manifest.yaml` (traceability):
 ```yaml
@@ -257,7 +260,7 @@ Each piece: built with tests + breaks as usual, checked for real, shown before t
 | 6 ✅ | Cluster scenarios as data | YAML scenario → kind runner; one cluster at a time; image allow-list; uptycslabs branches only | sc-12-style scenarios pass and fail correctly on kind | no | – | 3 days |
 | 7 | AI planner + gap filler | matrix from the impact report; tests for open rows; limits; pinned model; everything archived; swappable adapter | benchmark score better than rules alone; limits enforced | **yes** | AI approval + key | 4–5 days |
 | 8 ✅ | Report | four results, Jenkins summary + Slack | every row of section 5 reported right (fake runs) | no | Slack channel / webhook | 1 day |
-| 9 (built) | Add to suite | merge → rerun on new main → bot branch → no-weakening → Jenkins → auto-merge: `ci/scripts/merge-watch.sh` (watcher stage "Watch merges") + `ci/scripts/add-to-suite.sh` prepare / check / publish (job Helm-add-to-suite); tests 21 + 60 (+1 watcher Jenkinsfile test), breaks 21/21 + 59/59, Jenkinsfile breaks 7/7 + 9/9 (fake GitHub, local repos, one real render run) | end-to-end on a test PR in our fork | no | bot token for our fork (then the real end-to-end run) | 2 days |
+| 9 ✅ (stage A live, stage B pending) | Add to suite | merge → rerun on new main → bot branch → no-weakening → Jenkins → auto-merge: `ci/scripts/merge-watch.sh` (watcher stage "Watch merges") + `ci/scripts/add-to-suite.sh` prepare / check / publish (job Helm-add-to-suite); tests 21 + 62 (+1 watcher Jenkinsfile test), breaks 21/21 + 62/62, Jenkinsfile breaks 7/7 + 8/8 (fake GitHub, local repos). **End-to-end proven 2026-12-19** on throwaway branches of our fork (`MAIN_BRANCH=e2e-main`, `BASE_BRANCH=e2e-helm-automation`): fake PR 9001 (reviewed test, existing feature) → fork PR #1 merged by the bot, all checks green; fake PR 9002 (draft test, new feature) → fork PR #2 `[needs QA]` left open, base not moved; real helm-automation / main untouched, token masked; test branches deleted after. **Stage A live** (2026-12-19): Helm-PR-watch watches merges by default (baseline 45 PRs) and starts every merged PR as a **dry run** (`PUBLISH=false`). **Stage B pending**: let the watcher publish – decided after the first real merge's dry run is read | end-to-end on a test PR in our fork ✅; stage B: first real merge's dry run reviewed | no | bot token `helm-bot-github-token` ✅ | 2 days |
 | 10 | Go-live check | full benchmark + known-bug catch rate, dry run on live PRs (report only) for 1–2 weeks | agreed numbers reached | yes | – | 1–2 weeks of watching |
 
 **Estimate: 4–6 weeks of building, plus approval waiting time and the dry-run period.** Pieces 1–6 need no
@@ -318,7 +321,7 @@ in the "behaviour changed on purpose" case – always named in the report.
 | 1 | Approval to send PR text + chart code to an AI service (Claude API) | the "understand + fill gaps" part | manager / security | piece 7 |
 | 2 | AI API key, stored as a Jenkins credential | same | whoever holds the AI account | piece 7 |
 | 3 | AI cost limits (per PR, per day) | budget guard | manager | piece 7 |
-| 4 | Bot token: write access to **our fork only** (fine-grained token or GitHub App) | add tests after merge | repo owner (us) | piece 9 |
+| 4 ✅ | Bot token: write access to **our fork only** (fine-grained token or GitHub App) | add tests after merge | repo owner (us) – done: Jenkins credential `helm-bot-github-token` | piece 9 |
 | 5 | Slack channel + incoming webhook | results | team | piece 8 (else Jenkins only) |
 | 6 | Recommended: a separate Jenkins agent for PR-code stages, no credentials on it, ideally cgroup v2 | security; also runs the swap checks the current agent must skip | Jenkins admin | not blocking, strongly advised before go-live |
 | 7 | Optional later: webhook / GitHub App on uptycslabs | instant start + status on the developer's PR | uptycslabs org admin | nothing (polling works) |

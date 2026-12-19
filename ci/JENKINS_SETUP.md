@@ -388,3 +388,36 @@ Rules: one run at a time (each builds on the helm-automation the previous one ma
 only in the Publish stage, inside `add-to-suite.sh publish`, which runs only git and curl on the checked commit; the
 stages before it render main's charts with no credentials. The bot never writes to uptycslabs (refused by the
 script, whatever FORK_SLUG says) and never force-pushes helm-automation.
+
+## 12. Nightly run + which PR broke it (Helm-nightly, Phase F)
+Every night (~02:00) the job **Helm-nightly** tests the **latest uptycslabs `main`** with **our suite** (its checkout
+of `helm-automation`: tests, snapshots, profiles, catalog) – the same checks as every build: lint, unit, snapshots,
+schemas, catalog, coverage (gate on; mutation is not a nightly check). It does not wait for a PR: it finds what changed
+on main since the main our suite was last brought up to date with (`merge-base` of helm-automation and main).
+For every red check it says **why**, and checks each answer instead of assuming it (`ci/scripts/nightly.sh`):
+
+| Status | Meaning | Who acts |
+|---|---|---|
+| `BROKEN` by PR #N | green on the suite's main, red tonight; bisect over main's merges (first-parent, one step = one PR) found the first red merge, and the merge before it is green | the PR's developer / QA |
+| `BEHIND` PR #N | snapshots or catalog red since PR #N: main's output changed / PR not in the catalog yet. Expected until Helm-add-to-suite adds PR #N (piece 9) | QA: add PR #N (Helm-add-to-suite) |
+| `SUITE` | red on the main our suite already has too: our tests / catalog / tool are wrong, not a main PR | us (helm-automation) |
+| `FLAKY` | red, then green when run again on the same main | us: find the unstable test |
+| `INFRA` | the check could not run tonight **and** not on the suite's own main either (tool error, timeout). If it runs on the suite's main, a PR made it unrunnable (e.g. a chart that no longer renders) and it is reported as `BROKEN` by that PR | us / Jenkins admin |
+| `INCOMPLETE` | red, but the culprit was not found (a probe could not run, or MAX_PROBES reached); the range is given | us: rerun / raise MAX_PROBES |
+
+Build colour: green = all checks pass · yellow = only FLAKY / BEHIND · red = anything else. Slack (credential
+`helm-slack-webhook`) only when not green: the red / yellow checks, with the PR. Archived: `ci-results/nightly/`
+(`summary.txt`, `result.json`, one log per check run under `runs/`).
+
+Create it once:
+1. In the folder that holds Helm-automation: **New Item** -> name `Helm-nightly` -> **Pipeline** -> OK (no "Copy from").
+2. Pipeline -> Definition **Pipeline script from SCM** -> **SCM: Git**, repo
+   `https://github.com/avivek-uptycs/kspm-helm-charts.git`, branch `*/helm-automation`,
+   **Script Path `ci/jenkins/nightly.Jenkinsfile`** -> Save.
+3. **Build Now** once. Like every new job, this first build runs with the defaults – a real nightly (read-only: it
+   fetches main without credentials, pushes nothing, uses no cluster). From then on it runs every night by itself.
+
+Time: one pass of all checks on the agent (~the chart stages of a Helm-automation build), plus for each red check: one
+repeat, one run on the suite's main, and at most log2(merges since then) bisect runs (MAX_PROBES caps it, default 10).
+Rules: one nightly at a time; it never changes the workspace's files (a git worktree in `.cache/nightly/wt`, removed at
+the end); bisect names ONE green -> red step – if main was broken, fixed and broken again, a later night names the next.
