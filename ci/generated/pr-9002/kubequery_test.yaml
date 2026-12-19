@@ -1,0 +1,12 @@
+# =============================================================================
+# GENERATED DRAFT – e2e test of piece 9, fake PR 9002: still a draft, so the bot must NOT add it on its own.
+#
+# REVIEW BEFORE COMMITTING (the spec decides what is correct, not this file)
+# =============================================================================
+suite: "kubequery | generated pr-9002: e2e test draft"
+release: {name: kubequery}
+tests:
+  - it: "[gen pr-9002] [spec positive 1] default values -> Deployment labelled app kubequery"
+    templates: [templates/deployment.yaml]
+    asserts:
+      - equal: {path: "metadata.labels.app", value: "kubequery"}

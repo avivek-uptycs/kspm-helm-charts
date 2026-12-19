@@ -1,0 +1,14 @@
+# e2e test of piece 9 (add to suite) – fake PR 9002 on the throwaway branch e2e-main of our fork. Not a real PR.
+pr: 9002
+jira: none
+type: feature
+title: "e2e test: new feature entry (must wait for QA)"
+charts: [kubequery]
+feature: kubequery.e2e-check
+values_keys:
+  kubequery: []
+expected_behavior:
+  positive:
+    - "default values -> Deployment kubequery labelled app kubequery"
+  negative: []
+  edge: []

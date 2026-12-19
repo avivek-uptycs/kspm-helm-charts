@@ -1,0 +1,12 @@
+# =============================================================================
+# e2e test of piece 9 (add to suite) – fake PR 9001, reviewed: the bot may add it to the suite by itself.
+# REVIEWED 2026-12-19 by QA (e2e test)
+# =============================================================================
+suite: "k8sosquery | generated pr-9001: e2e test, DaemonSet unchanged"
+release: {name: k8sosquery}
+tests:
+  - it: "[gen pr-9001] [spec positive 1] default values -> DaemonSet labelled part-of Uptycs"
+    templates: [templates/daemonset.yaml]
+    release: {namespace: uptycs}
+    asserts:
+      - equal: {path: "metadata.labels[\"app.kubernetes.io/part-of\"]", value: "Uptycs"}

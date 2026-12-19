@@ -1,0 +1,14 @@
+# e2e test of piece 9 (add to suite) – fake PR 9001 on the throwaway branch e2e-main of our fork. Not a real PR.
+pr: 9001
+jira: none
+type: refactor
+title: "e2e test: comment-only change in the k8sosquery DaemonSet template (no behaviour change)"
+charts: [k8sosquery]
+feature: k8sosquery.image
+values_keys:
+  k8sosquery: []
+expected_behavior:
+  positive:
+    - "default values -> DaemonSet still labelled app.kubernetes.io/part-of Uptycs"
+  negative: []
+  edge: []
