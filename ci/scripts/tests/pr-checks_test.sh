@@ -545,6 +545,48 @@ test_jenkinsfile_stages_match() {
 t "[pr][jenkinsfile] Jenkinsfile runs exactly the stages pr-checks.sh defines (spec generate lint unit snapshots schemas catalog coverage mutation)" \
   "compare STAGES= in ci/scripts/pr-checks.sh with prCheck('...') in Jenkinsfile" test_jenkinsfile_stages_match
 
+# Situation: Helm-PR-watch starts PR runs with CHART_BRANCH=pr/<N> but no SPEC_FILE; QA has committed ci/specs/pr-<N>.yaml.
+# Expect:    the Jenkinsfile uses that committed spec (specFileFor), a given SPEC_FILE wins, only exact pr/<N> (no leading
+#            zero, nothing after it) is looked up, and SPEC_FILE is computed in the environment (after the checkout) so the
+#            Spec / Generate / Validate stages and the report all see it. Behaviour of specFileFor itself: 8 Groovy cases
+#            run by hand with a fake fileExists (see ci/DECISIONS.md, "SPEC_FILE from the PR number").
+test_jenkinsfile_spec_from_pr() {
+  grep -qF 'SPEC_FILE       = "${specFileFor((params.SPEC_FILE ?: '"''"').trim(), (params.CHART_BRANCH ?: '"''"').trim())}"' Jenkinsfile \
+    || fail_if "environment SPEC_FILE must come from specFileFor(params.SPEC_FILE, params.CHART_BRANCH)"
+  local f; f=$(sed -n '/^String specFileFor(String given, String branch) {/,/^}/p' Jenkinsfile)
+  [ -n "$f" ] || { fail_if "function specFileFor(String given, String branch) missing"; return; }
+  grep -qF 'if (given) { return given }' <<<"$f" || fail_if "a given SPEC_FILE must win"
+  grep -qF 'if (branch ==~ /pr\/[1-9][0-9]*/) {' <<<"$f" || fail_if "only an exact pr/<N> (no leading zero) may be looked up"
+  grep -qF 'String f = "ci/specs/pr-${branch.substring(3)}.yaml"' <<<"$f" || fail_if "the spec path must be ci/specs/pr-<N>.yaml"
+  grep -qF 'if (fileExists(f)) {' <<<"$f" || fail_if "the spec must be used only when it is committed (fileExists)"
+  [ "$(grep -c "return ''" <<<"$f")" = 1 ] || fail_if "no committed spec -> empty SPEC_FILE (exactly one fallback return '')"
+}
+t "[pr][jenkinsfile] CHART_BRANCH=pr/<N> without SPEC_FILE -> the committed ci/specs/pr-<N>.yaml is used (given SPEC_FILE wins)" \
+  "grep -n 'specFileFor' Jenkinsfile" test_jenkinsfile_spec_from_pr
+
+# Situation (review C1): CHART_BRANCH is a fork PR and someone ticks FRESH_INSTALL_TESTS or UPGRADE_TESTS.
+# Expect:    both steps go through ci/scripts/origin-gate.sh first (Fresh install: the whole stage; Cluster: only the
+#            upgrade step – the read-only check still runs); refused (exit 3) = UNSTABLE + reason in the title, never
+#            red-or-green silence; any other exit = error. Behaviour of the gate: ci/scripts/tests/origin-gate_test.sh.
+test_jenkinsfile_origin_gate() {
+  local fstage; fstage=$(sed -n "/stage('Fresh install') {/,/^    }/p" Jenkinsfile)
+  grep -qF "steps { script { if (originGate('fresh-install')) { freshInstall() } } }" <<<"$fstage" \
+    || fail_if "Fresh install must run freshInstall() only when originGate('fresh-install') allows it"
+  [ "$(grep -c 'freshInstall()' Jenkinsfile)" = 1 ] || fail_if "freshInstall() must be called in exactly one place (the gated one)"
+  local cstage; cstage=$(sed -n "/stage('Cluster') {/,/^    }/p" Jenkinsfile)
+  grep -qF "} else if (originGate('upgrade')) {" <<<"$cstage" || fail_if "the upgrade step must be gated by originGate('upgrade')"
+  [ "$(grep -c "'check upgrade'" Jenkinsfile)" = 1 ] || fail_if "'check upgrade' must be set in exactly one (gated) place"
+  local g; g=$(sed -n '/^boolean originGate(String step) {/,/^}/p' Jenkinsfile)
+  [ -n "$g" ] || { fail_if "no function boolean originGate(String step)"; return; }
+  grep -qF 'int rc = sh(returnStatus: true, script: "ci/scripts/origin-gate.sh ${step}")' <<<"$g" || fail_if "originGate must run ci/scripts/origin-gate.sh <step> and read its exit code"
+  grep -qF 'if (rc == 0) { return true }' <<<"$g" || fail_if "only exit 0 may allow the step"
+  grep -qF 'unstable("REFUSED: ${step}' <<<"$g" || fail_if "a refusal must mark the stage/build UNSTABLE with REFUSED"
+  grep -qF 'error("ci/scripts/origin-gate.sh ${step} exited ${rc}")' <<<"$g" || fail_if "any other exit code must be an error"
+  [ "$(grep -c 'return true' <<<"$g")" = 1 ] || fail_if "originGate may return true in exactly one place (rc == 0)"
+}
+t "[pr][jenkinsfile] C1: Fresh install and the QA upgrade run only after ci/scripts/origin-gate.sh allows it (refused = UNSTABLE + reason)" \
+  "grep -n 'originGate' Jenkinsfile" test_jenkinsfile_origin_gate
+
 # Situation: a failing stage must not stop the build before the other checks ran.
 # Expect:    every prCheck runs inside catchError, and logs are archived even on failure (post always).
 test_jenkinsfile_keeps_going() {
@@ -682,9 +724,10 @@ test_jenkinsfile_upgrade() {
   grep -qF "params.UPGRADE_TESTS == true } }" <<<"$cstage" || fail_if "Cluster stage must also run when only UPGRADE_TESTS is ticked"
   grep -qF "String steps = 'check'" <<<"$cstage" || fail_if "the read-only check must always be the first step"
   grep -qF "steps = 'check upgrade'" <<<"$cstage" || fail_if "with UPGRADE_TESTS the steps must be 'check upgrade' (check first)"
-  awk 'index($0, "currentBuild.currentResult == '"'"'FAILURE'"'"'") {f=1} f && index($0, "} else {") {e=1}
+  # C1: the else branch is now "else if (originGate('upgrade'))" – upgrade only when nothing is red AND the gate allows it
+  awk 'index($0, "currentBuild.currentResult == '"'"'FAILURE'"'"'") {f=1} f && index($0, "} else if (originGate('"'"'upgrade'"'"')) {") {e=1}
        e && index($0, "steps = '"'"'check upgrade'"'"'") {print "ok"; exit}' <<<"$cstage" | grep -q ok \
-    || fail_if "upgrade must be added only in the else branch of 'currentBuild.currentResult == FAILURE'"
+    || fail_if "upgrade must be added only in the 'else if (originGate(upgrade))' branch of 'currentBuild.currentResult == FAILURE'"
   grep -qF "UPGRADE_TESTS: SKIPPED – an earlier stage is red" <<<"$cstage" || fail_if "the build must say why the upgrade was skipped"
   ! grep -qE "helm4? (upgrade|rollback)|kubectl " <<<"$cstage" || fail_if "no helm/kubectl in the Jenkinsfile – the scripts do it (tested, same on a laptop)"
   grep -q 'upgrade) ;;\|check|upgrade)' ci/scripts/cluster-run.sh || fail_if "cluster-run.sh does not know the step 'upgrade'"

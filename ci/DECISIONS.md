@@ -1037,3 +1037,30 @@ Built while the user was away, uncommitted, for review before anything is commit
   #9101 template comment, #9102 template that no longer renders, #9103 README): lint / unit / schemas / coverage
   BROKEN by #9102, snapshots / catalog BEHIND #9101, 27 check runs, ~2.5 min; real main alone: GREEN, 6 runs,
   no Slack message; workspace unchanged, worktree and probe ref removed.
+
+## SPEC_FILE from the PR number (2026-12-19)
+Helm-PR-watch starts PR runs with `CHART_BRANCH=pr/<N>` and `PR_SHA` only, so Spec / Generate / Validate never ran
+automatically, even after QA committed `ci/specs/pr-<N>.yaml` (found while writing `ci/FRAMEWORK_GUIDE.md`, limitation L2).
+Decision: the `Jenkinsfile` environment computes `SPEC_FILE` with `specFileFor(params.SPEC_FILE, params.CHART_BRANCH)`:
+a given `SPEC_FILE` wins; else, when `CHART_BRANCH` is exactly `pr/<N>` (no leading zero) and `ci/specs/pr-<N>.yaml`
+exists in the checked-out helm-automation, that spec is used; otherwise empty (a chart change stays INCOMPLETE, as before).
+Proof: 8 Groovy cases with a fake `fileExists` (found / not committed / given wins / branch / empty / `pr/066` / `pr/66/x` /
+`pr/`), static test in `ci/scripts/tests/pr-checks_test.sh` (4 planted Jenkinsfile breaks all caught).
+Still manual: the watcher starts a run only for a new PR commit, so after committing a spec press Build once.
+
+## C1 – origin gate for real-cluster steps (review 2026-12-19)
+Root cause: only Cluster scenarios checked where the code under test comes from (`pr-prove.sh` reads the `origin:` line of
+`ci-results/chart-under-test.txt`). The Jenkinsfile stages **Fresh install** (`when { params.FRESH_INSTALL_TESTS }` →
+`freshInstall()`) and **Cluster** (`UPGRADE_TESTS` → `steps = 'check upgrade'`) ran the workspace charts – a fork PR's
+charts when `CHART_BRANCH=pr/<fork PR>` – on kind on the agent (privileged kind nodes, images chosen by the chart) and on
+the shared QA cluster with a cluster-admin account. Defaults are off and the watcher never sets them: one wrong tick away.
+Decision: new `ci/scripts/origin-gate.sh fresh-install|upgrade` (exit 0 allowed / 3 refused / 2 usage), the same rule as
+scenarios: no `CHART_BRANCH` = our own charts = allowed; otherwise only when `chart-under-test.txt` is about this exact
+branch / PR and says `origin: upstream` (one origin line, use-chart-branch's exact format); everything else refused (fail
+closed). Jenkinsfile `originGate(step)`: Fresh install runs only when allowed; the QA **upgrade** step only when allowed –
+the read-only check still runs. Refused = stage/build UNSTABLE, reason in the title and in `ci-results/<step>-refused.txt`;
+`pr-report.sh` reports it as INCOMPLETE with the reason (never PASS, never the generic "no result").
+Not changed: runs without `CHART_BRANCH`, uptycslabs branches / PRs, the read-only QA check, scenarios.
+Proof: origin-gate tests 19 (incl. a format contract with use-chart-branch.sh), breaks 18/18; report tests +4, breaks +6
+(67/67); Jenkinsfile static test + 8 planted Jenkinsfile breaks caught; `originGate` behaviour in Groovy (rc 0 / 3 / 1,2,127).
+Follow-up (not in C1): check the rendered images against `ci/cluster/image-allowlist.yaml` before install / upgrade.

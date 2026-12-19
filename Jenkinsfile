@@ -6,6 +6,8 @@
 //                        (in this workspace only – nothing is committed or pushed), with OUR tests.
 //                        Branch conflicts with main -> build FAILS, developer must update from main.
 //                        Snapshot differences -> UNSTABLE (yellow): expected for an intended change, review the diff.
+// SPEC_FILE empty + CHART_BRANCH=pr/<N> + ci/specs/pr-<N>.yaml committed -> that spec is used (specFileFor(): runs started
+//                        by Helm-PR-watch pass no SPEC_FILE, so a PR is fully checked as soon as QA commits its spec).
 // SPEC_FILE set       -> D3: check the PR spec (ci/specs/pr-<N>.yaml on helm-automation) against the charts under
 //                        test, right after the Chart branch stage. Rejected spec -> build FAILS (red).
 //                        D4: no committed ci/generated/pr-<N>/ yet -> Generate writes DRAFT tests to the build
@@ -49,7 +51,7 @@ pipeline {
     string(name: 'PR_SHA', defaultValue: '',
            description: 'Set by the job Helm-PR-watch: the exact commit of the PR to test. If the PR has moved on since, this run stops as NOT_BUILT (superseded: only the newest commit is tested). Empty = test whatever the branch / PR is at now')
     string(name: 'SPEC_FILE', defaultValue: '',
-           description: 'PR spec to check, e.g. ci/specs/pr-70.yaml (written by QA on helm-automation, see ci/specs/README.md). Empty = no spec check')
+           description: 'PR spec to check, e.g. ci/specs/pr-70.yaml (written by QA on helm-automation, see ci/specs/README.md). Empty = with CHART_BRANCH=pr/<N> the committed ci/specs/pr-<N>.yaml if there is one, else no spec')
     string(name: 'K8S_VERSIONS', defaultValue: '1.29.0 1.33.0',
            description: 'Kubernetes versions the rendered charts must be valid for (space separated, full versions like 1.33.0)')
     string(name: 'TOOL_IMAGE', defaultValue: 'bparekhuptycs/kspm:helm-ci-tools-1.1',
@@ -84,7 +86,8 @@ pipeline {
   environment {
     CHART_BRANCH    = "${(params.CHART_BRANCH ?: '').trim()}"
     CHART_REPO      = "${(params.CHART_REPO ?: 'https://github.com/uptycslabs/kspm-helm-charts.git').trim()}"
-    SPEC_FILE       = "${(params.SPEC_FILE ?: '').trim()}"
+    // evaluated after the checkout, so the committed specs of helm-automation can be looked up (specFileFor below)
+    SPEC_FILE       = "${specFileFor((params.SPEC_FILE ?: '').trim(), (params.CHART_BRANCH ?: '').trim())}"
     PR_SHA          = "${(params.PR_SHA ?: '').trim()}"
     // params are empty on the very first build of a new job; fall back to the defaults
     K8S_VERSIONS    = "${params.K8S_VERSIONS ?: '1.29.0 1.33.0'}"
@@ -210,9 +213,11 @@ pipeline {
     }
     // E2: throwaway kind clusters on this agent, only when asked (FRESH_INSTALL_TESTS). Red when a check fails; known bugs
     // (bug #7) are skipped tests. Before Cluster: it never touches the QA cluster.
+    // C1 (review 2026-12-19): only helm-automation's own charts or code proven to come from uptycslabs (origin-gate.sh);
+    // anything else is REFUSED – the stage turns yellow and the report says INCOMPLETE with the reason.
     stage('Fresh install') {
       when { expression { return params.FRESH_INSTALL_TESTS == true } }
-      steps { freshInstall() }
+      steps { script { if (originGate('fresh-install')) { freshInstall() } } }
     }
     // E1: QA cluster, only when asked (CLUSTER_TESTS, or UPGRADE_TESTS which needs the check first). Last, so the render
     // checks above report first. Red when the preflight fails (old tool image, no credential), the cluster stays busy
@@ -225,7 +230,8 @@ pipeline {
           if (params.UPGRADE_TESTS == true) {
             if (currentBuild.currentResult == 'FAILURE') {
               echo 'UPGRADE_TESTS: SKIPPED – an earlier stage is red, so this chart is not put on the shared QA cluster. Fix the red stage first; only the read-only check runs.'
-            } else {
+            } else if (originGate('upgrade')) {
+              // C1: the upgrade puts this build's chart code on the shared QA cluster (cluster-admin) – only own / uptycslabs code
               steps = 'check upgrade'
             }
           }
@@ -266,6 +272,21 @@ pipeline {
 // so far (JENKINS_RESULT). A broken report is yellow, never green. Superseded builds (NOT_BUILT) get no report.
 // Slack last, after every step that touches PR code: ci/scripts/slack-send.sh on the agent, the only step that sees the
 // webhook; any Slack problem (no credential, HTTP error, timeout) is only a log line.
+// SPEC_FILE given -> used as it is. Empty and CHART_BRANCH is pr/<N> and helm-automation has ci/specs/pr-<N>.yaml -> that
+// spec (Helm-PR-watch starts PR runs without SPEC_FILE; without this, Spec / Validate never ran automatically even after
+// QA committed the spec). Anything else -> '' (unchanged behaviour: a chart change without a spec is INCOMPLETE).
+String specFileFor(String given, String branch) {
+  if (given) { return given }
+  if (branch ==~ /pr\/[1-9][0-9]*/) {
+    String f = "ci/specs/pr-${branch.substring(3)}.yaml"
+    if (fileExists(f)) {
+      echo "SPEC_FILE empty: using the committed spec ${f} of ${branch}"
+      return f
+    }
+  }
+  return ''
+}
+
 def buildReport() {
   String now = currentBuild.currentResult
   if (now == 'NOT_BUILT') { echo 'Report: superseded by a newer commit – no report, no Slack'; return }
@@ -396,6 +417,19 @@ def clusterRun(String steps, int minutes = 45) {
 // Cluster names start with helm-e2-b<build>-, so the finally block can remove exactly this build's clusters if the build
 // was aborted or timed out before the script could delete them (it deletes them itself on a normal end and on TERM).
 // -v: kind gives every node an unnamed volume for /var (~1 GB, holds the images); without -v it stays behind (E5).
+// C1: ci/scripts/origin-gate.sh <fresh-install|upgrade> on the agent. true = allowed; refused = stage + build UNSTABLE,
+// the reason in the build title and in ci-results/<step>-refused.txt (pr-report.sh: INCOMPLETE); any other exit = error.
+boolean originGate(String step) {
+  int rc = sh(returnStatus: true, script: "ci/scripts/origin-gate.sh ${step}")
+  if (rc == 0) { return true }
+  if (rc == 3) {
+    unstable("REFUSED: ${step} – the code under test is not proven to come from uptycslabs (see the line above)")
+    currentBuild.description = (currentBuild.description ?: '') + " – ${step} REFUSED (not uptycslabs code)"
+    return false
+  }
+  error("ci/scripts/origin-gate.sh ${step} exited ${rc}")
+}
+
 def freshInstall() {
   catchError(buildResult: 'FAILURE', stageResult: 'FAILURE') {
     withEnv(["RUN_ID=b${env.BUILD_NUMBER}", "FRESH_K8S=${params.FRESH_K8S ?: '1.30'}", "FRESH_PREFIX=helm-e2-b${env.BUILD_NUMBER}-"]) {

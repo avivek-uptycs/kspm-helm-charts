@@ -161,8 +161,16 @@ opt_junit() {  # opt_junit <label> <glob...>
   done
   [ "$any" = 1 ] || { inc "$label: asked for, but no result (junit) – did not run or did not finish"; STAGE_LINES+=("$label: no result"); }
 }
-yes_ "${FRESH_INSTALL_TESTS:-}" && opt_junit "fresh install" "$RD/junit-fresh-install.xml"
+# C1: ci/scripts/origin-gate.sh refused to put this code on a real cluster -> <step>-refused.txt holds the reason.
+# The asked-for test did not run: INCOMPLETE with that reason (never "passed", never a silent gap).
+refused() {  # refused <step> <label> – true when the step was refused (reported)
+  local f="$RD/$1-refused.txt"
+  [ -f "$f" ] || return 1
+  inc "$(head -c 400 "$f" | clean) – the asked-for test did not run"; STAGE_LINES+=("$2: REFUSED (not proven uptycslabs code)")
+}
+if yes_ "${FRESH_INSTALL_TESTS:-}"; then refused fresh-install "fresh install" || opt_junit "fresh install" "$RD/junit-fresh-install.xml"; fi
 { yes_ "${CLUSTER_TESTS:-}" || yes_ "${UPGRADE_TESTS:-}"; } && opt_junit "QA cluster" "$RD"/junit-cluster-[!s]*.xml
+if yes_ "${UPGRADE_TESTS:-}"; then refused upgrade "QA cluster upgrade" || true; fi
 
 # ------------------------------------------------------------ chart change? ---
 # A PR / branch build changes behaviour unless the spec stage proved "no chart file changed".

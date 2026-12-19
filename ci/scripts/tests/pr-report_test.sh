@@ -71,7 +71,7 @@ val() { jq -c "$1" "$R/validate/report.json" > "$R/validate/r" && mv "$R/validat
 fail_if() { ERR+="  - $1"$'\n'; }
 run() {
   OUT=$(cd "$T" && RESULTS_DIR="$R" CHART_BRANCH="$CB" SPEC_FILE="$SF" JENKINS_RESULT="$JR" FRESH_INSTALL_TESTS="$FI" \
-        CLUSTER_TESTS="$CT" UPGRADE_TESTS="" SLACK_NOTIFY="$SN" BUILD_URL="https://jenkins/job/x/9/" "$SCRIPT" 2>&1); RC=$?
+        CLUSTER_TESTS="$CT" UPGRADE_TESTS="$UT" SLACK_NOTIFY="$SN" BUILD_URL="https://jenkins/job/x/9/" "$SCRIPT" 2>&1); RC=$?
   REP=$(cat "$R/report.txt" 2>/dev/null)
 }
 rc() { [ "$RC" = "$1" ] || fail_if "exit code must be $1 ($2), got $RC"; }
@@ -87,7 +87,7 @@ noslack() { [ ! -f "$R/slack.json" ] || fail_if "no Slack message may be written
 t() {
   local name=$1 fn=$2
   [ -n "$FILTER" ] && [[ "$name" != *"$FILTER"* ]] && return
-  ERR=""; OUT=""; RC=""; REP=""; CB=""; SF=""; JR=""; FI=""; CT=""; SN=""
+  ERR=""; OUT=""; RC=""; REP=""; CB=""; SF=""; JR=""; FI=""; CT=""; UT=""; SN=""
   T=$(mktemp -d); R=$T/ci-results; mkdir -p "$R"
   "$fn"
   if [ -z "$ERR" ]; then echo "PASS  $name"; PASS=$((PASS + 1)); rm -rf "$T"
@@ -234,6 +234,28 @@ b_fresh() { good_main; FI=true; run; result INCOMPLETE "asked, no result"; has "
 t "[no false PASS] FRESH_INSTALL_TESTS: missing -> INCOMPLETE, failure -> FAIL, pass -> PASS" b_fresh
 b_cluster() { good_main; CT=true; run; result INCOMPLETE "asked, no result"; jx "$R/junit-cluster-lock.xml" lock "pass:a"; run; result PASS "QA cluster passed"; }
 t "[no false PASS] CLUSTER_TESTS: missing -> INCOMPLETE, pass -> PASS" b_cluster
+# C1 (origin-gate.sh): a refused step never looks passed and never looks like "did not finish" – its reason is shown.
+REFUSAL="fresh-install refused: pr/70 is not proven to come from uptycslabs (the PR's branch is in someone/x) – fork / unproven code never runs on a real cluster (only uptycslabs branches and PRs)"
+c1_fresh() { good_main; FI=true; printf '%s\n' "$REFUSAL" > "$R/fresh-install-refused.txt"; run
+  result INCOMPLETE "the asked-for fresh install did not run"; has "pr/70 is not proven to come from uptycslabs" "the reason is shown"
+  has "the asked-for test did not run" "says the test did not run"; hasnt "fresh install: asked for, but no result" "not the generic 'did not finish'"
+  has "fresh install: REFUSED" "stage line says REFUSED"
+  jx "$R/junit-fresh-install.xml" fresh "pass:a"; run; result INCOMPLETE "a stray junit never turns a refusal into PASS"; }
+t "[C1] fresh install REFUSED (fork code) -> INCOMPLETE with the reason, never PASS" c1_fresh
+c1_upgrade() { good_main; UT=true; jx "$R/junit-cluster-check.xml" check "pass:api" "pass:nodes"
+  run; result PASS "control: check passed, upgrade not refused (it ran in another file) -> PASS"
+  printf '%s\n' "${REFUSAL/fresh-install/upgrade}" > "$R/upgrade-refused.txt"; run
+  result INCOMPLETE "check passed but the asked-for upgrade was refused"; has "upgrade refused: pr/70 is not proven" "reason shown"
+  has "QA cluster upgrade: REFUSED" "stage line"; has "QA cluster: passed" "the read-only check still counts"
+  jx "$R/junit-cluster-check.xml" check "fail:cluster.check:api down"; run; result FAIL "a real check failure still wins over INCOMPLETE"; }
+t "[C1] UPGRADE_TESTS refused, read-only check passed -> INCOMPLETE (not PASS); a check failure still FAIL" c1_upgrade
+c1_notasked() { good_main; printf '%s\n' "$REFUSAL" > "$R/fresh-install-refused.txt"; printf '%s\n' "${REFUSAL/fresh-install/upgrade}" > "$R/upgrade-refused.txt"
+  run; result PASS "refusal files of steps nobody asked for are ignored"; hasnt "REFUSED" "not mentioned"; }
+t "[C1] refusal files but FRESH_INSTALL_TESTS / UPGRADE_TESTS not asked -> ignored (PASS)" c1_notasked
+c1_clean() { good_main; FI=true; printf 'x\x07\x1b[31mred\n%s\n' "$(head -c 3000 /dev/zero | tr '\0' a)" > "$R/fresh-install-refused.txt"; run
+  result INCOMPLETE "refused"; ! grep -q $'\x1b' "$R/report.txt" || fail_if "control characters from the reason file reached the report"
+  [ "$(grep -o 'aaaa*' "$R/report.txt" | awk '{print length}' | sort -n | tail -1)" -le 400 ] || fail_if "the reason must be cut to 400 bytes"; }
+t "[C1] refusal reason with control characters / 3000 bytes -> cleaned and cut to 400 bytes" c1_clean
 b_conflict() { good_pr; echo "CONFLICT with main: charts/k8sosquery/values.yaml" >> "$R/chart-under-test.txt"; run; result FAIL "conflict"; has "conflicts with main" "said"; }
 t "[result] PR conflicts with main -> FAIL" b_conflict
 b_catalog() { good_pr; stage catalog "FAILED – the feature catalog on helm-automation needs updating; NOT caused by branch" "fail:x:y"; run; result "PASS WITH LIMITATIONS" "ours"; has "catalog: the feature catalog on helm-automation needs updating" "said"; }
