@@ -31,6 +31,10 @@ pipeline {
            description: 'Our fork (owner/repo) – the bot writes only here; uptycslabs is always refused')
     string(name: 'UPSTREAM_REPO', defaultValue: 'https://github.com/uptycslabs/kspm-helm-charts.git',
            description: 'Where main is read from (read-only)')
+    string(name: 'MAIN_BRANCH', defaultValue: 'main',
+           description: 'Branch of UPSTREAM_REPO that plays "main" (read-only). Keep main; e2e-main only for the end-to-end test in our fork')
+    string(name: 'BASE_BRANCH', defaultValue: 'helm-automation',
+           description: 'Branch of our fork the bot builds on and merges into: helm-automation, or e2e-<name> (throwaway test branch). Anything else is refused')
     string(name: 'TOOL_IMAGE', defaultValue: 'bparekhuptycs/kspm:helm-ci-tools-1.1', description: 'CI tool image')
     string(name: 'DOCKER_RUN_ARGS', defaultValue: '', description: 'Extra "docker run" options, e.g. --network=host')
   }
@@ -50,9 +54,18 @@ pipeline {
           if (!(sha ==~ /[0-9a-f]{40}/)) { error("MERGE_SHA must be 40 lowercase hex characters, got '${sha}'") }
           String upstream = (params.UPSTREAM_REPO ?: '').trim()
           if (!(upstream ==~ /https:\/\/[A-Za-z0-9.\/_-]+/)) { error("bad UPSTREAM_REPO '${upstream}'") }
-          currentBuild.displayName = "#${env.BUILD_NUMBER} PR ${n} @ ${sha.substring(0, 7)}"
-          env.ATS_PR = n; env.ATS_SHA = sha
-          sh "git -c safe.directory='*' fetch --quiet --no-tags ${upstream} +refs/heads/main:refs/add-to-suite/main"
+          String mainBranch = (params.MAIN_BRANCH ?: 'main').trim(), base = (params.BASE_BRANCH ?: 'helm-automation').trim()
+          if (!(mainBranch ==~ /[A-Za-z0-9][A-Za-z0-9._\/-]*/)) { error("bad MAIN_BRANCH '${mainBranch}'") }
+          if (!(base == 'helm-automation' || base ==~ /e2e-[A-Za-z0-9._-]+/)) { error("BASE_BRANCH must be helm-automation or e2e-<name>, got '${base}'") }
+          currentBuild.displayName = "#${env.BUILD_NUMBER} PR ${n} @ ${sha.substring(0, 7)}" + (base == 'helm-automation' ? '' : " -> ${base}")
+          env.ATS_PR = n; env.ATS_SHA = sha; env.ATS_BASE_BRANCH = base
+          sh "git -c safe.directory='*' fetch --quiet --no-tags ${upstream} +refs/heads/${mainBranch}:refs/add-to-suite/main"
+          if (base == 'helm-automation') {
+            env.ATS_BASE_REF = 'HEAD'                      // the job's own checkout of helm-automation
+          } else {                                         // a throwaway test branch of our fork (read-only fetch, no token)
+            sh "git -c safe.directory='*' fetch --quiet --no-tags https://github.com/${forkSlug()}.git +refs/heads/${base}:refs/add-to-suite/base"
+            env.ATS_BASE_REF = 'refs/add-to-suite/base'
+          }
           int rc = sh(returnStatus: true, script: "${dockerRun(false)} ci/scripts/add-to-suite.sh prepare ${n} ${sha}")
           if (rc == 2) { error('add-to-suite prepare: usage / setup error (see the log above)') }
           if (rc == 1) { currentBuild.result = 'FAILURE'; currentBuild.description = 'merge conflict – a person merges main into helm-automation' }
@@ -107,11 +120,17 @@ String decision() {
   return fileExists('ci-results/add-to-suite/decision') ? readFile('ci-results/add-to-suite/decision').trim() : ''
 }
 
-// The tool image, this workspace at /workspace. withToken: pass the env var GH_TOKEN by name only (publish).
-String dockerRun(boolean withToken) {
-  String image = params.TOOL_IMAGE ?: 'bparekhuptycs/kspm:helm-ci-tools-1.1'
+String forkSlug() {
   String fork = (params.FORK_SLUG ?: 'avivek-uptycs/kspm-helm-charts').trim()
   if (!(fork ==~ /[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+/)) { error("bad FORK_SLUG '${fork}'") }
-  return "docker run --rm ${params.DOCKER_RUN_ARGS ?: ''} -u \"\$(id -u):\$(id -g)\" -e HOME=/tmp -e BUILD_URL -e FORK_SLUG=${fork}" +
+  return fork
+}
+
+// The tool image, this workspace at /workspace. withToken: pass the env var GH_TOKEN by name only (publish).
+// BASE_REF / BASE_BRANCH were validated in Prepare.
+String dockerRun(boolean withToken) {
+  String image = params.TOOL_IMAGE ?: 'bparekhuptycs/kspm:helm-ci-tools-1.1'
+  return "docker run --rm ${params.DOCKER_RUN_ARGS ?: ''} -u \"\$(id -u):\$(id -g)\" -e HOME=/tmp -e BUILD_URL -e FORK_SLUG=${forkSlug()}" +
+         " -e BASE_REF=${env.ATS_BASE_REF} -e BASE_BRANCH=${env.ATS_BASE_BRANCH}" +
          (withToken ? ' -e GH_TOKEN' : '') + " -v \"\$WORKSPACE\":/workspace -w /workspace ${image}"
 }

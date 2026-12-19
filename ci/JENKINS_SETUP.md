@@ -357,6 +357,9 @@ Build with Parameters: `PR_NUMBER` = the merged PR, `MERGE_SHA` = its merge comm
 (`git log origin/main --oneline | grep '#<N>'`), **PUBLISH** off = dry run (builds and checks the branch, pushes
 nothing), on = push + fork PR (+ merge when allowed). The watcher starts it with PUBLISH at its default (off) – tick
 the job's PUBLISH default once you trust it (Configure -> parameter PUBLISH -> Default Value).
+`MAIN_BRANCH` (default `main`) and `BASE_BRANCH` (default `helm-automation`) are only for the end-to-end test on
+throwaway branches of our fork (`UPSTREAM_REPO` = our fork, `MAIN_BRANCH=e2e-main`, `BASE_BRANCH=e2e-<name>`): the bot
+then builds on and merges into that branch, never helm-automation. Any other BASE_BRANCH is refused (job and script).
 
 | Result | Meaning | You do |
 |---|---|---|

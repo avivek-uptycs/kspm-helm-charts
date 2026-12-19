@@ -38,7 +38,7 @@
 #      WORK       worktree of the bot branch (default .cache/add-to-suite/pr-<N>)
 #      OUT        results: state.env decision qa-reasons.txt notes.txt checks.txt report.md (default ci-results/add-to-suite)
 #      FORK_SLUG  (publish) default avivek-uptycs/kspm-helm-charts;  FORK_URL default https://github.com/$FORK_SLUG.git
-#      BASE_BRANCH (publish) default helm-automation;  GITHUB_API default https://api.github.com;  BUILD_URL (report)
+#      BASE_BRANCH (publish) default helm-automation; only helm-automation or e2e-<name> (throwaway test branches);  GITHUB_API default https://api.github.com;  BUILD_URL (report)
 #      SNAPSHOT_CMD / CHECK_CMD   tests only: replace "check-snapshots.sh --update" / "pr-checks.sh <stage>"
 #      CHECK_STAGES (default "lint unit snapshots schemas catalog coverage")
 # Exit codes: 0 = done (prepare/check: branch ready, see decision; publish: pushed / nothing to do),
@@ -414,7 +414,8 @@ owner=${FORK_SLUG%%/*}
 [ "${owner,,}" != uptycslabs ] || die "refusing to write to $FORK_SLUG: the bot is read-only on uptycslabs (plan section 7)"
 case "${FORK_URL,,}" in *uptycslabs*) die "refusing to push to $FORK_URL: the bot is read-only on uptycslabs" ;; esac
 case "$FORK_URL" in https://*|file://*) ;; *) die "FORK_URL must be https:// (or file:// in tests), got '$FORK_URL'" ;; esac
-[[ "$BASE_BRANCH" =~ ^[A-Za-z0-9._/-]+$ ]] || die "bad BASE_BRANCH '$BASE_BRANCH'"
+[ "$BASE_BRANCH" = helm-automation ] || [[ "$BASE_BRANCH" =~ ^e2e-[A-Za-z0-9._-]+$ ]] \
+  || die "BASE_BRANCH must be helm-automation or e2e-<name> (throwaway test branch), got '$BASE_BRANCH'"
 case "$DECISION" in
   automerge|needs-qa) ;;
   nothing)  echo "nothing to add for PR #$N – nothing published"; exit 0 ;;

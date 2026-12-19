@@ -124,6 +124,13 @@ brk "check runs on a branch that moved after prepare" "branch changed after prep
 brk "schema cache not shared (downloads again for every worktree)" "all green, no QA reason" \
     ' SCHEMA_CACHE="$ROOT/.cache/kubeconform" \' ' \'
 # ---- publish
+brk "any BASE_BRANCH accepted (bot could write to main / other branches of the fork)" "refuses any BASE_BRANCH" \
+    '[ "$BASE_BRANCH" = helm-automation ] || [[ "$BASE_BRANCH" =~ ^e2e-[A-Za-z0-9._-]+$ ]] \' '[[ "$BASE_BRANCH" =~ ^[A-Za-z0-9._/-]+$ ]] \'
+brk "e2e- without a name accepted" "refuses any BASE_BRANCH" \
+    '[[ "$BASE_BRANCH" =~ ^e2e-[A-Za-z0-9._-]+$ ]] \' '[[ "$BASE_BRANCH" =~ ^e2e-[A-Za-z0-9._-]*$ ]] \'
+brk "fast-forward always to helm-automation (ignores BASE_BRANCH)" "e2e base branch" \
+    'if out=$(gp push "$FORK_URL" "$BOT_COMMIT:refs/heads/$BASE_BRANCH" 2>&1); then' 'if out=$(gp push "$FORK_URL" "$BOT_COMMIT:refs/heads/helm-automation" 2>&1); then'
+
 brk "uptycslabs slug accepted" "refuses uptycslabs" \
     '[ "${owner,,}" != uptycslabs ] || die' 'true || die'
 brk "uptycslabs URL accepted" "refuses uptycslabs" \

@@ -590,6 +590,35 @@ t_pub_rerun() {
 }
 t "publish again after a rerun -> auto-tests/pr-70 updated" "publish, prepare again, publish" t_pub_rerun
 
+t_e2e_base() {
+  local m ha; m=$(pr_merge 70 tmpl)
+  # throwaway base branch e2e-ha in the fork = helm-automation + QA's PR 70 material (helm-automation itself has none)
+  ( cd "$DEV" && git fetch -q "file://$FORK" helm-automation && git checkout -q -B e2e-ha FETCH_HEAD && qa70 && git add -A \
+      && git commit -qm "e2e: QA material" && git push -q "file://$FORK" e2e-ha ) > /dev/null 2>&1 || fail_if "test setup: e2e-ha"
+  workspace; git -C "$WS" fetch -q "file://$FORK" "+refs/heads/e2e-ha:refs/add-to-suite/base" || fail_if "test setup: fetch e2e-ha"
+  ha=$(fork_ref helm-automation)
+  XENV=(BASE_REF=refs/add-to-suite/base BASE_BRANCH=e2e-ha); run prepare 70 "$m"; want_rc 0; want_no_qa
+  want_file 70 charts/k8sosquery/tests/pr70_image_test.yaml
+  run check 70; want_decision automerge
+  GHT=$TOKEN; run publish 70
+  want_rc 0; want_text "MERGED: e2e-ha fast-forwarded"
+  [ "$(fork_ref e2e-ha)" = "$(git -C "$WS" rev-parse auto-tests/pr-70)" ] || fail_if "fork e2e-ha must be fast-forwarded to the checked commit"
+  [ "$(fork_ref helm-automation)" = "$ha" ] || fail_if "the real helm-automation must not change in an e2e run"
+  [ "$(jq -r .base "$GHLOG.body")" = e2e-ha ] && grep -q "base=e2e-ha auth=yes" "$GHLOG" || fail_if "the fork PR must target e2e-ha: $(cat "$GHLOG")"
+}
+t "e2e base branch: built on e2e-ha (BASE_REF), PR into e2e-ha, e2e-ha fast-forwarded, real helm-automation untouched" \
+  "BASE_REF=refs/add-to-suite/base BASE_BRANCH=e2e-ha prepare/check/publish 70" t_e2e_base
+
+t_bad_base() {
+  full70; GHT=$TOKEN; local b
+  for b in main feature-x helm-automation-x e2e- "e2e-a b" refs/heads/helm-automation; do
+    XENV=("BASE_BRANCH=$b"); run publish 70; want_rc 2; want_text "BASE_BRANCH must be helm-automation or e2e-<name>"
+  done
+  [ -z "$(fork_ref auto-tests/pr-70)" ] && [ ! -s "$GHLOG" ] || fail_if "nothing may be pushed or called for a refused BASE_BRANCH"
+}
+t "publish refuses any BASE_BRANCH other than helm-automation or e2e-<name> -> exit 2, nothing pushed, no API call" \
+  "BASE_BRANCH=main publish 70" t_bad_base
+
 # =============================================================== Jenkins job (static: what the job file promises)
 t_jenkinsfile() {
   local J="$REPO/ci/jenkins/add-to-suite.Jenkinsfile" code pub before
@@ -606,8 +635,16 @@ t_jenkinsfile() {
   grep -qF "git -c safe.directory='*' diff --quiet HEAD -- ci/scripts/add-to-suite.sh" <<<"$pub" || fail_if "the job's script must be checked unchanged before the token is used"
   grep -qF "sh \"\${dockerRun(false)} env DRY_RUN=1 ci/scripts/add-to-suite.sh publish" <<<"$pub" || fail_if "PUBLISH off must be a dry run"
   grep -qF "if (!(sha ==~ /[0-9a-f]{40}/))" "$J" && grep -qF "if (!(n ==~ /[1-9][0-9]*/))" "$J" || fail_if "PR_NUMBER / MERGE_SHA must be validated before the shell line"
-  grep -qF "+refs/heads/main:refs/add-to-suite/main" "$J"            || fail_if "main must be fetched into refs/add-to-suite/main (MAIN_REF default)"
   grep -qF "if (d == 'blocked') { currentBuild.result = 'FAILURE' }" "$J" || fail_if "BLOCKED must make the build red"
+  # e2e support: MAIN_BRANCH / BASE_BRANCH, defaults = the real branches, BASE_BRANCH guarded
+  grep -qF "string(name: 'MAIN_BRANCH', defaultValue: 'main'," "$J" && grep -qF "string(name: 'BASE_BRANCH', defaultValue: 'helm-automation'," "$J" \
+    || fail_if "MAIN_BRANCH / BASE_BRANCH must default to main / helm-automation"
+  grep -qF "if (!(base == 'helm-automation' || base ==~ /e2e-[A-Za-z0-9._-]+/)) { error(" "$J" || fail_if "BASE_BRANCH must be guarded: helm-automation or e2e-<name>"
+  grep -qF 'if (!(mainBranch ==~ /[A-Za-z0-9][A-Za-z0-9._\/-]*/)) { error(' "$J" || fail_if "MAIN_BRANCH must be validated before the shell line"
+  grep -qF '${upstream} +refs/heads/${mainBranch}:refs/add-to-suite/main"' "$J" || fail_if "main must be read from MAIN_BRANCH"
+  grep -qF "env.ATS_BASE_REF = 'HEAD'" "$J" && grep -qF '+refs/heads/${base}:refs/add-to-suite/base"' "$J" && grep -qF "env.ATS_BASE_REF = 'refs/add-to-suite/base'" "$J" \
+    || fail_if "helm-automation = the job's checkout; an e2e branch = fetched into refs/add-to-suite/base"
+  grep -qF '" -e BASE_REF=${env.ATS_BASE_REF} -e BASE_BRANCH=${env.ATS_BASE_BRANCH}"' "$J" || fail_if "BASE_REF / BASE_BRANCH must reach the script"
 }
 t "[jenkinsfile] Helm-add-to-suite: PUBLISH off by default, one run at a time, token only in Publish by name, script checked first, inputs validated" \
   "grep -n 'PUBLISH\|withCredentials\|GH_TOKEN\|disableConcurrent' ci/jenkins/add-to-suite.Jenkinsfile" t_jenkinsfile
