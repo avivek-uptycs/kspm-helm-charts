@@ -198,6 +198,10 @@ The developer merges PR #70 → main is now `c0ffee1`. The watcher sees the merg
 3. runs the "no weakening" check and a full Jenkins run on that branch,
 4. green → the bot merges it into `helm-automation`. From now on these 14 tests run on every build.
 
+Built (piece 9): step 1 is the Unit stage of the bot branch's check (the PR's moved tests run on the merged main);
+the bot merges by fast-forwarding helm-automation to the checked commit, and only when everything it adds was
+already reviewed by a person (no AI tests, no draft catalog entries) – otherwise the fork PR waits for QA.
+
 `manifest.yaml` (traceability):
 ```yaml
 pr: 70
@@ -253,7 +257,7 @@ Each piece: built with tests + breaks as usual, checked for real, shown before t
 | 6 ✅ | Cluster scenarios as data | YAML scenario → kind runner; one cluster at a time; image allow-list; uptycslabs branches only | sc-12-style scenarios pass and fail correctly on kind | no | – | 3 days |
 | 7 | AI planner + gap filler | matrix from the impact report; tests for open rows; limits; pinned model; everything archived; swappable adapter | benchmark score better than rules alone; limits enforced | **yes** | AI approval + key | 4–5 days |
 | 8 ✅ | Report | four results, Jenkins summary + Slack | every row of section 5 reported right (fake runs) | no | Slack channel / webhook | 1 day |
-| 9 | Add to suite | merge → rerun on new main → bot branch → no-weakening → Jenkins → auto-merge | end-to-end on a test PR in our fork | no | bot token for our fork | 2 days |
+| 9 (built) | Add to suite | merge → rerun on new main → bot branch → no-weakening → Jenkins → auto-merge: `ci/scripts/merge-watch.sh` (watcher stage "Watch merges") + `ci/scripts/add-to-suite.sh` prepare / check / publish (job Helm-add-to-suite); tests 21 + 60 (+1 watcher Jenkinsfile test), breaks 21/21 + 59/59, Jenkinsfile breaks 7/7 + 9/9 (fake GitHub, local repos, one real render run) | end-to-end on a test PR in our fork | no | bot token for our fork (then the real end-to-end run) | 2 days |
 | 10 | Go-live check | full benchmark + known-bug catch rate, dry run on live PRs (report only) for 1–2 weeks | agreed numbers reached | yes | – | 1–2 weeks of watching |
 
 **Estimate: 4–6 weeks of building, plus approval waiting time and the dry-run period.** Pieces 1–6 need no

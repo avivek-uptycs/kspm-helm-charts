@@ -323,5 +323,51 @@ What you see:
 Rules: one watcher run at a time, pinned to the node `WATCH_NODE` (default `built-in`; its workspace holds the list
 of started commits – keep it fixed, a new node would start each open PR's newest commit once more). A commit is
 remembered only after its run was queued, so a failed start is retried, never lost. Closed or merged PRs are
-forgotten (adding a merged PR's tests to the suite is plan piece 9). GitHub allows 60 API calls an hour without login;
-the watcher uses 6.
+forgotten here (merged PRs are handled by the "Watch merges" stage, section 11). GitHub allows 60 API calls an hour
+without login; the watcher uses 6 (12 with WATCH_MERGES).
+
+## 11. Add a merged PR's tests to the suite (Helm-add-to-suite, plan piece 9)
+After a PR is merged into uptycslabs `main`, the job **Helm-add-to-suite** builds the bot branch `auto-tests/pr-<N>`
+from `helm-automation` of our fork: merges main at the PR's merge commit, updates the snapshots (main's output is
+the truth now), **moves** QA's reviewed `ci/generated/pr-<N>/<chart>_test.yaml` to
+`charts/<chart>/tests/pr<N>_<feature>_test.yaml` (never changes it), adds the PR and the tests to the feature in
+`ci/features/catalog.yaml`, checks it all (no weakening + lint, unit, snapshots, schemas, catalog, coverage), and then
+opens a PR **in our fork** `auto-tests/pr-<N> -> helm-automation`. It merges that PR itself only when everything in it
+was already reviewed by a person, the feature is already in the catalog and every check is green; otherwise the PR
+waits for QA (`[needs QA]` in its title, the reasons in its text).
+
+A generated file counts as reviewed when it is committed in `ci/generated/pr-<N>/` with a line
+`# REVIEWED <date> <who>` and no `REVIEW BEFORE COMMITTING` line left (ci/generated/README.md step 2).
+
+### 11a. One-time setup
+1. **Token** (GitHub, your account): Settings -> Developer settings -> Fine-grained tokens -> Generate:
+   Resource owner = you, **Only select repositories: `avivek-uptycs/kspm-helm-charts`**, permissions
+   **Contents: Read and write**, **Pull requests: Read and write** (Metadata read-only is added by GitHub), nothing else.
+   Expiry: your choice (90 days is a good default – note the date).
+2. **Jenkins credential**: Manage Jenkins -> Credentials -> Global -> Add: Kind **Secret text**, Secret = the token,
+   ID **`helm-bot-github-token`**. Never paste the token anywhere else.
+3. **Job**: New Item -> `Helm-add-to-suite` -> Pipeline -> Pipeline script from SCM -> Git, repo
+   `https://github.com/avivek-uptycs/kspm-helm-charts.git`, branch `*/helm-automation`,
+   **Script Path `ci/jenkins/add-to-suite.Jenkinsfile`** -> Save -> **Build Now** once (reads the parameters).
+4. **Watcher**: Helm-PR-watch -> Build with Parameters -> tick **WATCH_MERGES** (and DRY_RUN for the first look).
+   Its first run with WATCH_MERGES only remembers the PRs merged so far (they are in the catalog already).
+
+### 11b. Run it by hand
+Build with Parameters: `PR_NUMBER` = the merged PR, `MERGE_SHA` = its merge commit on main
+(`git log origin/main --oneline | grep '#<N>'`), **PUBLISH** off = dry run (builds and checks the branch, pushes
+nothing), on = push + fork PR (+ merge when allowed). The watcher starts it with PUBLISH at its default (off) – tick
+the job's PUBLISH default once you trust it (Configure -> parameter PUBLISH -> Default Value).
+
+| Result | Meaning | You do |
+|---|---|---|
+| green, `all reviewed + green – merged` | helm-automation now has the PR's tests (fast-forward, no merge commit) | `git pull fork helm-automation` before your next local change |
+| yellow, `waits for QA review` | fork PR `[needs QA] Add PR #N tests…` lists why (new feature draft, no spec, draft test, a red check…) | review it, fix on the branch or merge it |
+| yellow, `… – not-merged` | helm-automation moved while this ran (it was built on an older one) | rerun the job for the same PR |
+| red, `merge conflict` | main does not merge into helm-automation by itself | `git merge <MERGE_SHA>` on helm-automation by hand, push, rerun |
+| red, `BLOCKED – would weaken the suite` | the bot's own commit changed/deleted a test or catalog entry – a bug in the bot | nothing was pushed; report it (archived `weak.txt`) |
+| green, `nothing to add` | already done by hand | – |
+
+Rules: one run at a time (each builds on the helm-automation the previous one may have moved). The token is used
+only in the Publish stage, inside `add-to-suite.sh publish`, which runs only git and curl on the checked commit; the
+stages before it render main's charts with no credentials. The bot never writes to uptycslabs (refused by the
+script, whatever FORK_SLUG says) and never force-pushes helm-automation.

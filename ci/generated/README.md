@@ -7,16 +7,20 @@ How they get here:
 1. Jenkins run with `SPEC_FILE=ci/specs/pr-<N>.yaml` (and `CHART_BRANCH`). Stage **Generate** writes a DRAFT to
    Build Artifacts `ci-results/generated/pr-<N>/` and the build turns **yellow**.
    (Laptop: `ci/scripts/generate-tests.sh ci/specs/pr-<N>.yaml` with the branch's charts in `charts/`.)
-2. Review the draft against the spec's `expected_behavior` (checklist at the top of the file). Spec lines the
+2. Review the draft against the spec's `expected_behavior` (checklist at the top of the file). When done, replace the
+   `REVIEW BEFORE COMMITTING` header line with `# REVIEWED <date> <who>` – piece 9 only adds a file with that line
+   (and without the old header) to the suite without asking QA again. Spec lines the
    draft does not cover (list keys, WARNINGs) -> write those tests by hand in the same file.
    **Piece 8b:** put the spec line each test proves into its name, e.g. `[spec positive 2]` (`positive` /
    `negative` / `edge` + the line number in `expected_behavior`). The Validate stage (`ci/scripts/validate-tests.sh`)
    rejects a test without it; `[baseline-same]` marks a negative / edge test that must also pass on main.
 3. Commit it as `ci/generated/pr-<N>/` on helm-automation, re-run: Generate does nothing, **Unit tests** run the
    generated tests together with ours against the developer branch.
-4. After the PR is merged to main and main is merged into helm-automation, move the file to
-   `charts/<chart>/tests/pr<N>_<feature>_test.yaml` so it runs on every build, and add it to the feature's
-   `tests:` in `ci/features/catalog.yaml`.
+4. After the PR is merged to main, **piece 9 does this** (job Helm-add-to-suite, `ci/scripts/add-to-suite.sh`,
+   ci/JENKINS_SETUP.md section 11): merges main into helm-automation, moves the file unchanged to
+   `charts/<chart>/tests/pr<N>_<feature>_test.yaml` (feature = the spec's `feature:` without the chart) so it runs on
+   every build, adds it to the feature's `tests:` in `ci/features/catalog.yaml` and leaves
+   `ci/generated/pr-<N>/manifest.yaml` (where the tests came from). By hand: the same steps.
 
 Merged PRs (D5 backfill, and #45): already moved – the `pr<N>_<feature>_test.yaml` files in `charts/*/tests/`.
 
