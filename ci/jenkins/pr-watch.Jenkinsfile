@@ -17,8 +17,8 @@
 //
 // Jenkins setup (once): New Item -> Pipeline, name Helm-PR-watch, in the same folder as Helm-automation;
 // Pipeline script from SCM: repo https://github.com/avivek-uptycs/kspm-helm-charts.git, branch helm-automation,
-// Script Path ci/jenkins/pr-watch.Jenkinsfile. Run it once by hand (DRY_RUN ticked to see what it would start);
-// the 10-minute trigger is active after the first run. See ci/JENKINS_SETUP.md section 10.
+// Script Path ci/jenkins/pr-watch.Jenkinsfile. The first Build Now runs LIVE with the defaults (Jenkins has no
+// parameters until a first run); the 10-minute trigger is active after it. See ci/JENKINS_SETUP.md section 10.
 // =============================================================================
 pipeline {
   agent { label "${params.WATCH_NODE ?: 'built-in'}" }
