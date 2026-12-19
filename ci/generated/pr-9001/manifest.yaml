@@ -1,0 +1,9 @@
+# Written by ci/scripts/add-to-suite.sh (piece 9): where PR #9001's suite tests came from.
+pr: 9001
+merged_into_main: 892685f93e396c2feaf26769be289b66c36c7db4
+spec: ci/specs/pr-9001.yaml
+feature: k8sosquery.image
+written_by: QA (reviewed and committed on helm-automation) – no AI
+tests:
+  - {from: ci/generated/pr-9001/k8sosquery_test.yaml, to: charts/k8sosquery/tests/pr9001_image_test.yaml, tests: 1, reviewed: true}
+cluster_scenarios: none

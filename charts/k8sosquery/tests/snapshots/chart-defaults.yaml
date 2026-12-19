@@ -248,7 +248,7 @@ data:
     --yara_process_limit_mem_used=10485760
 ---
 # Source: k8sosquery/templates/daemonset.yaml
-# Create Uptycs Osquery daemonset
+# Create Uptycs Osquery daemonset (e2e test PR 9001, comment only)
 apiVersion: apps/v1
 kind: DaemonSet
 metadata:

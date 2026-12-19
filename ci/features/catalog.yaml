@@ -38,10 +38,11 @@ features:
     chart: k8sosquery
     title: Customer chooses the osquery image and pull policy
     values: [daemonset.containers.image_name, daemonset.containers.pullPolicy]
-    prs: [1]
+    prs: [1, 9001]
     tests:
       - {file: daemonset_test.yaml, match: "[image] custom registry"}
       - {file: image_tags_test.yaml, match: "image kept as given"}
+      - {file: pr9001_image_test.yaml, match: "[gen pr-9001]"}
     profiles: [default, chart-defaults]
     gaps: []
 
