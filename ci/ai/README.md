@@ -20,10 +20,11 @@ Later option: Helm-PR-watch starts it only when a new PR appears (no empty runs)
 ## Setup (once)
 1. claude.ai: GitHub connected; the **Claude GitHub App installed on `avivek-uptycs/kspm-helm-charts` only** (never on
    uptycslabs – it is read with public access).
-2. Fork → Settings → Rules → Rulesets → new branch ruleset, **Active**, no bypass list, targets `main`,
-   `helm-automation`, `e2e-*`: restrict deletions, block force pushes, **restrict updates** – so the agent can only
-   create `claude/*` branches. (Jenkins' helm-bot pushes to helm-automation: add the Jenkins token's path, or leave
-   `helm-automation` out and rely on the guard – decide when creating the ruleset.)
+2. Fork → Settings → Rules → Rulesets → new branch ruleset `protect-main`, **Active**, **empty bypass list** (the agent
+   pushes under the user's GitHub identity, so an admin bypass would let it through too), targets the default branch
+   (`main`) and `e2e-*`: restrict updates, restrict deletions, block force pushes. `helm-automation` is NOT in it
+   (Jenkins helm-bot pushes there); it is protected by ai-draft-guard.sh and draft-only PRs. For an e2e test that
+   pushes `e2e-*`, set the ruleset to Disabled for the test, then Active again.
 3. Create the scheduled task (Claude Code `/schedule`, or claude.ai/code/routines): environment Default, sources
    the fork, model claude-sonnet-5-5, **no connectors**, prompt:
    `Read ci/ai/draft-tests.md on branch helm-automation and follow it exactly.`
