@@ -1,5 +1,5 @@
 {{- if not (and .Values.daemonset.nodeGroups.enabled .Values.daemonset.nodeGroups.disableDefault) }}
-# Create Uptycs Osquery daemonset
+# Create Uptycs Osquery daemonset (e2e test PR 9001, comment only)
 apiVersion: apps/v1
 kind: DaemonSet
 metadata:
