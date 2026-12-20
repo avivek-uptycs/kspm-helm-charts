@@ -4,8 +4,8 @@
 # answers every read the same way it does for cluster-check.sh). Same cluster folder: $FAKE_CLUSTER_DIR.
 #   fake-upgrade.sh kubectl|helm4|helm3 <args...>
 # Behaves like the real tools where the script relies on it (checked on a kind cluster with Helm 4.3.2, 2026-12-14):
-#   helm4 upgrade --dry-run=server        prints "Release ...", NAME/STATUS/..., "MANIFEST:", the objects, "NOTES:" –
-#                                         the objects come from render-<release>.yaml; saves nothing
+#   helm4 upgrade --dry-run=server        prints "Release ...", NAME/STATUS/..., "HOOKS:", "MANIFEST:", the objects, "NOTES:" –
+#                                         the objects come from render-<release>.yaml (hooks: hooks-<release>.yaml); saves nothing
 #   helm4 upgrade (real)                  adds a revision (deployed, chart = name-version of <chart>/Chart.yaml), the
 #                                         previous deployed one becomes superseded; failure adds a "failed" revision
 #   helm4 rollback <rel> <rev>            adds a revision "Rollback to <rev>" with that revision's chart; puts the
@@ -59,7 +59,8 @@ case "$tool ${pos[0]:-}" in
     if has --dry-run=server; then
       has --hide-secret || { echo "fake: dry-run without --hide-secret would print Secrets" >&2; exit 98; }
       [ -f "$D/fail-render-$name" ] && { cat "$D/fail-render-$name" >&2; exit 1; }
-      printf 'Release "%s" has been upgraded. Happy Helming!\nNAME: %s\nLAST DEPLOYED: Mon Dec 14 12:41:33 2026\nNAMESPACE: %s\nSTATUS: pending-upgrade\nREVISION: 9\nDESCRIPTION: Dry run complete\nTEST SUITE: None\nHOOKS:\nMANIFEST:\n' "$name" "$name" "$ns"
+      printf 'Release "%s" has been upgraded. Happy Helming!\nNAME: %s\nLAST DEPLOYED: Mon Dec 14 12:41:33 2026\nNAMESPACE: %s\nSTATUS: pending-upgrade\nREVISION: 9\nDESCRIPTION: Dry run complete\nTEST SUITE: None\nHOOKS:\n' "$name" "$name" "$ns"
+      cat "$D/hooks-$name.yaml" 2>/dev/null; printf 'MANIFEST:\n'
       cat "$D/render-$name.yaml" 2>/dev/null
       printf '\nNOTES:\nkind: ComplianceRule\nThank you for installing %s. SECRET-IN-NOTES-must-not-be-shown\n' "$name"
       exit 0

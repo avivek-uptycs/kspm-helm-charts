@@ -88,12 +88,12 @@ test_ok() {
   for c in "baseline: healthy before the upgrade" "target chart renders" "known bug #12: Helm 4 upgrade without --force-conflicts" \
            "CRDs in crds/ match the cluster" "upgrade to kubequery-1.3.5 (helm 4)" "healthy after the upgrade" "rollback to revision 3" \
            "back at the baseline after the rollback"; do want_case "$Q $c" pass; done
-  want_counts "14 0 0"
+  want_counts "16 0 0"; want_case "$K images allowed" pass; want_case "$Q images allowed" pass
   [ "$(hist k8sosquery)" = "1:superseded:k8sosquery-1.5.0,2:superseded:k8sosquery-1.5.0,3:superseded:k8sosquery-1.5.0,4:deployed:k8sosquery-1.5.0" ] \
     || fail_if "k8sosquery history: expected an upgrade (3) and a rollback (4) on top of 2, got $(hist k8sosquery)"
   jq -e '.[-1].description == "Rollback to 3"' "$W/api/history-default-kubequery.json" >/dev/null || fail_if "kubequery must be rolled back to revision 3"
 }
-t "[normal] healthy cluster, no rule conflict, CRDs equal -> both releases upgraded, checked, rolled back to their baseline revision; 14 cases pass, exit 0" \
+t "[normal] healthy cluster, no rule conflict, CRDs equal -> both releases upgraded, checked, rolled back to their baseline revision; 16 cases pass, exit 0" \
   "LOCK_HOLDER=me ci/scripts/cluster-run.sh check upgrade" test_ok
 
 # Expect: exactly the safe flags – values reused with the new chart's defaults, --wait, no --force-conflicts while no
@@ -260,9 +260,62 @@ test_render_fails() {
   want_case "$K target chart renders" fail; want_junit "does not render for this release (exit 1) – NOT upgraded"
   want_junit "nil pointer"; want_junit "<redacted>"; want_no_text "QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVphYmNk"
   want_no_call '^helm4 upgrade k8sosquery .*--wait|^helm4 rollback k8sosquery'; want_case "$Q back at the baseline" pass
+  want_case "$K images allowed" missing   # nothing after a failed render runs for that release (not even the image check)
 }
 t "[render] target chart does not render -> FAIL with the error (key-like text <redacted>), k8sosquery NOT upgraded or rolled back, kubequery still tested, exit 1" \
   "helm4 upgrade k8sosquery charts/k8sosquery -n default --reset-then-reuse-values --dry-run=server --hide-secret > /dev/null" test_render_fails
+
+# =============================================================== IMAGES (C1b) ===
+# rimg <release> <image>: the render of <release> also has a Deployment with this image (doc appended to the fake's render)
+rimg() { printf -- '---\napiVersion: apps/v1\nkind: Deployment\nmetadata: {name: c1b, namespace: x}\nspec: {template: {spec: {containers: [{name: c, image: "%s"}]}}}\n' "$2" >> "$W/api/render-$1.yaml"; }
+RUNNING_OSQ=docker.io/bparekhuptycs/kspm:5.23.1.26-k8sosquery-Uptycs-Protect   # what the QA cluster runs (fixture 2026-12-11)
+REFUSED_FILE() { echo "$W/res/upgrade-refused.txt"; }
+
+# Situation: the render keeps the image the QA release already runs (not under docker.io/uptycs/). Expect: allowed as
+# "already running" – the QA cluster's own registry must not block every upgrade.
+test_img_running() {
+  rimg k8sosquery "$RUNNING_OSQ"; up; want_rc 0; want_text "UPGRADE TEST: PASSED"; want_case "$K images allowed" pass
+  want_text "running  $RUNNING_OSQ  (already runs in this release)"; [ ! -f "$(REFUSED_FILE)" ] || fail_if "nothing may be refused"
+}
+t "[images] render keeps the image the release already runs (QA registry) -> allowed as 'running', upgraded, exit 0" \
+  "helm4 upgrade k8sosquery charts/k8sosquery -n default --reset-then-reuse-values --dry-run=server --hide-secret > r.txt; ci/scripts/image-gate.sh check r.txt --helm-output" test_img_running
+test_img_uptycs() { rimg kubequery uptycs/new-sidecar:1; up; want_rc 0; want_case "$Q images allowed" pass; want_text "allowed  docker.io/uptycs/new-sidecar:1"; }
+t "[images] render adds an image under docker.io/uptycs/ -> allowed by the allow-list, upgraded" "-" test_img_uptycs
+
+# Situation: the chart under test adds an image that is neither allowed nor running. Expect: k8sosquery NOT upgraded and
+# not rolled back (never touched), the case skipped with the image named, the reason in ci-results/upgrade-refused.txt
+# (report: INCOMPLETE), kubequery still upgraded and rolled back, exit 0 (nothing failed, nothing to repair).
+test_img_refused() {
+  rimg k8sosquery evil.io/x/miner:1; up; want_rc 0
+  want_case "$K images allowed" skip; want_junit "REFUSED – default/k8sosquery was NOT upgraded: image(s) not allowed: evil.io/x/miner:1"
+  want_no_call '^helm4 upgrade k8sosquery .*--wait|^helm4 rollback k8sosquery'; want_case "$K upgrade to" missing
+  want_call '^helm4 upgrade kubequery .*--wait'; want_case "$Q back at the baseline" pass
+  want_text "UPGRADE TEST: INCOMPLETE – NOT upgraded (image not allowed): default/k8sosquery"; want_no_text "UPGRADE TEST: PASSED"
+  [ "$(cat "$(REFUSED_FILE)" 2>/dev/null)" = "image check REFUSED the QA upgrade of default/k8sosquery (not upgraded): evil.io/x/miner:1 (not in ci/cluster/image-allowlist.yaml)" ] \
+    || fail_if "upgrade-refused.txt must name the release and the image, got: $(cat "$(REFUSED_FILE)" 2>/dev/null)"
+  [ "$(hist k8sosquery)" = "1:superseded:k8sosquery-1.5.0,2:deployed:k8sosquery-1.5.0" ] || fail_if "k8sosquery history must be untouched, got $(hist k8sosquery)"
+}
+t "[images][neg] render adds a not-allowed image -> that release NOT upgraded (skip, named), upgrade-refused.txt, other release still tested, INCOMPLETE line, exit 0" \
+  "helm4 upgrade k8sosquery charts/k8sosquery -n default --reset-then-reuse-values --dry-run=server --hide-secret > r.txt; ci/scripts/image-gate.sh check r.txt --helm-output" test_img_refused
+test_img_newtag() { rimg k8sosquery "${RUNNING_OSQ%:*}:9.9.9"; up; want_case "$K images allowed" skip; want_junit "docker.io/bparekhuptycs/kspm:9.9.9"; want_no_call '^helm4 upgrade k8sosquery .*--wait'; }
+t "[images][neg] a NEW tag of the running image (not on the allow-list) -> refused, not upgraded" "-" test_img_newtag
+test_img_hook() { printf -- '---\napiVersion: batch/v1\nkind: Job\nmetadata: {name: pre, annotations: {helm.sh/hook: pre-upgrade}}\nspec: {template: {spec: {containers: [{name: h, image: "evil.io/x/hook:1"}]}}}\n' > "$W/api/hooks-kubequery.yaml"
+  up; want_case "$Q images allowed" skip; want_junit "evil.io/x/hook:1"; want_no_call '^helm4 upgrade kubequery .*--wait'; }
+t "[images][neg] a not-allowed image in a hook Job (HOOKS: section of the dry-run) -> refused" "-" test_img_hook
+test_img_both() { rimg k8sosquery nginx; rimg kubequery nginx; up; want_rc 0
+  [ -z "$(changing)" ] || fail_if "nothing may be upgraded or rolled back: $(changing)"
+  [ "$(grep -c . "$(REFUSED_FILE)" 2>/dev/null)" = 2 ] || fail_if "upgrade-refused.txt must have one line per release"
+  want_text "NOT upgraded (image not allowed): default/k8sosquery default/kubequery"; want_counts "6 0 2"; }
+t "[images][neg] both releases refused -> nothing changed on the cluster, one line each in upgrade-refused.txt" "-" test_img_both
+test_img_error() { printf 'allowed: [docker.io/uptycs]\n' > "$W/bad-allow.yaml"; export IMAGE_ALLOWLIST=$W/bad-allow.yaml; up; unset IMAGE_ALLOWLIST
+  want_rc 1; want_case "$K images allowed" fail; want_junit "the image check could not run (exit 2) – default/k8sosquery NOT upgraded"
+  [ -z "$(changing)" ] || fail_if "nothing may be upgraded when the check cannot run: $(changing)"; [ ! -f "$(REFUSED_FILE)" ] || fail_if "an error is not a refusal"; }
+t "[images][error] the image check cannot run (broken allow-list) -> FAIL, nothing upgraded, exit 1 (fail closed)" \
+  "IMAGE_ALLOWLIST=<file> ci/scripts/image-gate.sh check r.txt --helm-output" test_img_error
+test_img_secret() { rimg k8sosquery nginx; up
+  ! grep -rq "SECRET-IN" "$W/res" || fail_if "secret text reached a result file"; want_no_text "SECRET-IN"
+  want_no_call 'get manifest|helm4 get'; }
+t "[images][safety] image check reads no manifest/Secret from the cluster, shows no render text" "-" test_img_secret
 
 # ============================================================= UPGRADE ===
 

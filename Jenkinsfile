@@ -238,6 +238,8 @@ pipeline {
           // lock wait (up to 30 min) + check; the upgrade adds up to ~25 min per release in the worst case (helm
           // --timeout 5 min for upgrade and rollback, 5 min each to be healthy again)
           clusterRun(steps, steps.contains('upgrade') ? 90 : 45)
+          // C1b: a release whose render has an image not in the allow-list (and not already running) was NOT upgraded
+          if (steps.contains('upgrade') && fileExists('ci-results/upgrade-refused.txt')) { imageRefused('upgrade') }
         }
       }
     }
@@ -430,12 +432,25 @@ boolean originGate(String step) {
   error("ci/scripts/origin-gate.sh ${step} exited ${rc}")
 }
 
+// C1b: ci/scripts/image-gate.sh refused an image of the chart under test (not in ci/cluster/image-allowlist.yaml): the
+// step did not run (fully). Stage + build UNSTABLE, the reason in the title and in ci-results/<step>-refused.txt
+// (pr-report.sh: INCOMPLETE). Never red: the chart may be fine – adding an image is a reviewed change of the list.
+void imageRefused(String step) {
+  String f = "ci-results/${step}-refused.txt"
+  String why = fileExists(f) ? readFile(f).trim().replaceAll('\\s+', ' ') : 'see the log above'
+  unstable("REFUSED: ${step} – image not allowed: ${why}")
+  currentBuild.description = (currentBuild.description ?: '') + " – ${step} REFUSED (image not allowed)"
+}
+
 def freshInstall() {
   catchError(buildResult: 'FAILURE', stageResult: 'FAILURE') {
     withEnv(["RUN_ID=b${env.BUILD_NUMBER}", "FRESH_K8S=${params.FRESH_K8S ?: '1.30'}", "FRESH_PREFIX=helm-e2-b${env.BUILD_NUMBER}-"]) {
       try {
         // ~18 min per Kubernetes version (3 clusters: Helm 4, Helm 3, node groups); 90 min leaves room for the 3-version check
-        timeout(time: 90, unit: 'MINUTES') { sh 'ci/scripts/fresh-install.sh' }
+        int rc = 0
+        timeout(time: 90, unit: 'MINUTES') { rc = sh(returnStatus: true, script: 'ci/scripts/fresh-install.sh') }
+        // C1b: 3 = REFUSED by the image check (an image not in ci/cluster/image-allowlist.yaml) – yellow, no verdict
+        if (rc == 3) { imageRefused('fresh-install') } else if (rc != 0) { error("ci/scripts/fresh-install.sh exited ${rc}") }
       } finally {
         timeout(time: 5, unit: 'MINUTES') {
           sh '''

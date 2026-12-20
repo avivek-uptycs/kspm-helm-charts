@@ -11,12 +11,15 @@ set -uo pipefail
 SCRIPT=ci/scripts/cluster-upgrade.sh; TESTS=ci/scripts/tests/cluster-upgrade_test.sh; VAR=UPGRADE_SCRIPT
 [ -f "$SCRIPT" ] || { echo "ERROR: run from the repo root" >&2; exit 2; }
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
+export IMAGE_GATE=$PWD/ci/scripts/image-gate.sh   # the copy runs from $TMP: use the real image check (C1b)
 CAUGHT=0; MISSED=0; MISSED_LIST=()
 
 # brk <what it breaks, in words> <tests to run (name part)> <exact old text> <new text>
 # The old text must occur exactly once in the script (plain text, no regex).
+ONLY=${1:-}   # a part of a break description: run only those
 brk() {
   local what=$1 filter=$2 copy="$TMP/$(basename "$SCRIPT")"
+  [ -n "$ONLY" ] && [[ "$what" != *"$ONLY"* ]] && return
   mkdir -p "$TMP/lib"; cp ci/scripts/lib/junit.sh "$TMP/lib/"; cp ci/scripts/cluster-check.sh "$TMP/"   # the copy runs the real check
   local src old=$3 new=$4 rest n=0; src=$(<"$SCRIPT"); rest=$src
   while [[ "$rest" == *"$old"* ]]; do n=$((n + 1)); rest=${rest#*"$old"}; done
@@ -48,7 +51,7 @@ brk "chart folder with another chart upgraded anyway" "another chart than the re
     'if [ "${bchart%-*}" != "${target%-*}" ]; then' 'if false; then'
 brk "missing chart folder goes on" "chart folder missing" '    worst 2; continue' '    worst 2'
 # ---- render + secrets
-brk "render failure still upgrades" "does not render" '    worst 1; out=""; continue' '    worst 1; out=""'
+brk "render failure still upgrades" "does not render" $'    worst 1; out=""; continue\n  fi\n  pass "$T_RENDER"' $'    worst 1; out=""\n  fi\n  pass "$T_RENDER"'
 brk "dry-run without --hide-secret (Secrets printed)" "[normal][safety] flags" \
     '          --dry-run=server --hide-secret 2>"$TMP/err"); hrc=$?' '          --dry-run=server 2>"$TMP/err"); hrc=$?'
 brk "values not reused (customer's values and secrets lost)" "[normal] healthy" \
@@ -103,6 +106,13 @@ brk "unhealthy after rollback is not exit 4" "pods not healthy after the rollbac
 brk "TERM not handled (Jenkins Abort waits for helm --wait)" "[abort]" 'trap aborted TERM INT HUP' 'trap - TERM'
 brk "helm run in the foreground (abort waits up to 5 min)" "[abort]" \
     'run() { "$@" & CHILD=$!; wait "$CHILD"; local rc=$?; CHILD=""; return "$rc"; }' 'run() { "$@"; }'
+# ---- C1b images
+brk "image refusal ignored (upgraded anyway)" "[images]" '       REFUSED+=("$r"); out=""; continue ;;' '       REFUSED+=("$r") ;;'
+brk "running baseline not passed (QA registry refused)" "already runs" ' --helm-output --running "$TMP/running.json" 2>&1); grc=$?' ' --helm-output 2>&1); grc=$?'
+brk "refusal not written to upgrade-refused.txt" "not-allowed image -> that release" '&& printf '"'"'image check REFUSED the QA upgrade of %s (not upgraded): %s\n'"'"' "$r" "$why" >> "$RESULTS_DIR/upgrade-refused.txt"' '&& true'
+brk "image check error -> upgraded anyway" "cannot run" '       worst 1; out=""; continue ;;' '       worst 1 ;;'
+brk "refused run says PASSED" "not-allowed image -> that release" 'if [ "$RC" = 0 ] && [ "${#REFUSED[@]}" -gt 0 ]; then' 'if false; then'
+brk "image check skipped entirely" "[images]" 'gout=$(run "$GATE" check' 'gout=$(true "$GATE" check'
 echo
 echo "Cluster-upgrade breaks: $CAUGHT caught, $MISSED missed, $((CAUGHT + MISSED)) total"
 [ "$MISSED" = 0 ] || { printf '  missed: %s\n' "${MISSED_LIST[@]}"; exit 1; }

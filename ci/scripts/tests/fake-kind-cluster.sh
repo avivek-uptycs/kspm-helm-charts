@@ -12,6 +12,10 @@
 #   kind-create-rc       exit code of kind create (and no cluster)   node-version   node reports this version
 #   node-notready        node is NotReady                            docker-info-rc exit code of docker info
 #   tool-missing-<cmd>   helm4 | helm | kubectl does not run          no-ca          helm template makes no certificate
+# C1b – images: "helm template <rel> charts/<c>" and "helm install|upgrade --dry-run=server" print a fake render with
+#   image uptycs/<rel>:1, plus:  render-image-<rel> (both)  dry-image-<rel> (dry-run only: what a lookup would add)
+#   render-fail (helm template of a chart fails)  dryrun-fail-<rel> (the server dry-run fails)  dryrun-garbage-<rel> (it
+#   prints no HOOKS:/MANIFEST: – the image check cannot read it). */image-gate.sh = the real one
 #   install-fail-<rel>   helm install of <rel> fails                 bug7-fixed     install works into an existing namespace
 #   bug7-other           install into an existing namespace fails with another error
 #   pods-<rel>           pod lines (NAME READY STATUS ...) for that chart's namespace, instead of "1/1 Running"
@@ -210,6 +214,11 @@ ng_cfg() {    # ng_cfg <values file>: what the fake reads from the run's values
     echo "tags=$(sed -n 's/^    tags: "\(.*\)"$/\1/p' "$1")"; } > "$C/ngcfg"
 }
 valfile() { while [ $# -gt 0 ]; do [ "$1" = -f ] && { echo "$2"; return; }; shift; done; }
+# fake_render <release> <extra images, one per line>: the chart's workload (allowed image) + one container per extra image
+fake_render() {
+  printf -- '---\n# Source: %s/templates/workload.yaml\napiVersion: apps/v1\nkind: DaemonSet\nmetadata: {name: %s}\nspec:\n  template:\n    spec:\n      containers:\n      - {name: main, image: "uptycs/%s:1"}\n' "$1" "$1" "$1"
+  local i; while IFS= read -r i; do [ -n "$i" ] && printf '      - {name: extra, image: "%s"}\n' "$i"; done <<<"$2"
+}
 
 case $who in
 # ------------------------------------------------------------------ kind ---
@@ -333,12 +342,25 @@ tool)
     "kubectl version") echo "Client Version: v1.30.14"; exit 0 ;;
     "helm template")
       case " $* " in *" --show-only "*) printf 'apiVersion: apiextensions.k8s.io/v1\nkind: CustomResourceDefinition\nmetadata:\n  name: %s\n' "$GK"; exit 0 ;; esac
+      case ${3:-} in charts/*)   # C1b: a chart render (the fake CA chart is $2 alone)
+        [ -f "$D/render-fail" ] && { echo "Error: template: fake render failure" >&2; exit 1; }
+        fake_render "$2" "$(cat "$D/render-image-$2" 2>/dev/null)"; exit 0 ;; esac
       [ -f "$D/no-ca" ] && { echo "Error: template: parse error"; exit 1; }
       printf -- '---\n# Source: fakeca/templates/ca.yaml\napiVersion: v1\nkind: ConfigMap\ndata:\n  ca.crt: |\n    -----BEGIN CERTIFICATE-----\n    MIIBfakefake\n    -----END CERTIFICATE-----\n'; exit 0 ;;
   esac
+  case $cmd in */image-gate.sh) exec "$cmd" "$@" ;; esac    # C1b: the real image check (needs yq, jq: tool image)
   [ -n "$C" ] && [ -d "$C" ] || { echo "error: no cluster (kubeconfig '${KUBECONFIG:-}')" >&2; exit 1; }
   case $cmd in
   helm|helm4)
+    case " $* " in *" --dry-run=server "*)   # C1b: server dry-run before every install / upgrade – changes nothing
+      [ "$1" = install ] || [ "$1" = upgrade ] || { echo "fake: unexpected dry-run: $*" >&2; exit 9; }
+      case " $* " in *" --hide-secret "*) ;; *) echo "fake: dry-run without --hide-secret would print Secrets" >&2; exit 98 ;; esac
+      [ -f "$D/dryrun-fail-$2" ] && { echo "Error: fake server dry-run failure for $2"; exit 1; }
+      [ -f "$D/dryrun-garbage-$2" ] && { echo "garbage, not helm output"; exit 0; }
+      printf 'NAME: %s\nSTATUS: pending-%s\nDESCRIPTION: Dry run complete\nHOOKS:\nMANIFEST:\n' "$2" "$1"
+      fake_render "$2" "$(cat "$D/render-image-$2" "$D/dry-image-$2" 2>/dev/null)"
+      printf 'NOTES:\nimage: evil.io/notes/never-read:1\n'; exit 0 ;;
+    esac
     case $1 in
       install|upgrade)
         vf=$(valfile "$@")

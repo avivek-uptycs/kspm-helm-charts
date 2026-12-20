@@ -1,7 +1,13 @@
-# Images a cluster scenario (plan piece 6, ci/scripts/cluster-scenarios.sh) may run on a kind cluster.
-# Every image in the chart's rendered output (with the scenario's values, on main and on the PR) must start with
-# one of these prefixes, after normalising Docker Hub names (uptycs/x -> docker.io/uptycs/x, nginx -> docker.io/library/nginx).
-# Anything else -> that scenario is SKIPPED with the image named (PASS WITH LIMITATIONS): a PR or a scenario must
-# not make our agent pull and run arbitrary images. Adding a prefix is a reviewed change to this file.
+# Images the chart under test may run on a real cluster. Read by:
+#   - ci/scripts/cluster-scenarios.sh (plan piece 6, kind): an image not allowed -> that scenario SKIPPED (PASS WITH
+#     LIMITATIONS). Its own prefix match (moves to ci/scripts/image-gate.sh with H5).
+#   - ci/scripts/image-gate.sh (C1b) for Fresh install (kind on the agent) and the QA upgrade (shared QA cluster): an
+#     image not allowed -> REFUSED, the step does not run (report INCOMPLETE, Jenkins yellow). For the QA upgrade an
+#     image that already runs in that release is allowed too (the QA cluster's own registry).
+# Names are compared after normalising Docker Hub names (uptycs/x -> docker.io/uptycs/x, nginx -> docker.io/library/nginx).
+# Each entry, in normalised form, is EITHER a prefix ending in "/" (everything below it, e.g. docker.io/uptycs/) OR one
+# full image with a tag or digest (exact match, e.g. docker.io/library/nginx:1.27). "docker.io/uptycs" without the "/"
+# is rejected (it would also allow docker.io/uptycs-evil/...), as is a whole registry ("ghcr.io/").
+# A PR must not make our agent or the QA cluster pull and run arbitrary images: adding an entry is a reviewed change.
 allowed:
   - docker.io/uptycs/          # the charts' own images (k8sosquery, uptycs-kubequery)

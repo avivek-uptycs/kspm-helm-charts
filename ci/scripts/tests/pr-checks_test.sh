@@ -587,6 +587,30 @@ test_jenkinsfile_origin_gate() {
 t "[pr][jenkinsfile] C1: Fresh install and the QA upgrade run only after ci/scripts/origin-gate.sh allows it (refused = UNSTABLE + reason)" \
   "grep -n 'originGate' Jenkinsfile" test_jenkinsfile_origin_gate
 
+# Situation: C1b – the chart under test renders an image that is not in ci/cluster/image-allowlist.yaml.
+# Expect: Fresh install exit 3 and an upgrade-refused.txt after the QA upgrade make the stage + build UNSTABLE (yellow)
+# with the reason – never red (the chart may be fine), never green; any other non-zero Fresh install exit stays red.
+test_jenkinsfile_image_gate() {
+  local fn; fn=$(sed -n '/^def freshInstall/,/^}/p' Jenkinsfile)
+  grep -qF "if (rc == 3) { imageRefused('fresh-install') } else if (rc != 0) { error(\"ci/scripts/fresh-install.sh exited \${rc}\") }" <<<"$fn" \
+    || fail_if "freshInstall: exit 3 -> imageRefused('fresh-install'), any other non-zero exit -> error (red)"
+  [ "$(grep -c "rc = sh(returnStatus: true, script: 'ci/scripts/fresh-install.sh')" Jenkinsfile)" = 1 ] || fail_if "fresh-install.sh must run in exactly one place (returnStatus, then the rc rule)"
+  ! grep -qE "sh '+ci/scripts/fresh-install.sh'" Jenkinsfile || fail_if "a plain sh 'ci/scripts/fresh-install.sh' would turn the refusal (3) red"
+  local cstage; cstage=$(sed -n "/stage('Cluster') {/,/^    }/p" Jenkinsfile)
+  local a b; a=$(grep -n "clusterRun(steps, " <<<"$cstage" | cut -d: -f1)
+  b=$(grep -nF "if (steps.contains('upgrade') && fileExists('ci-results/upgrade-refused.txt')) { imageRefused('upgrade') }" <<<"$cstage" | cut -d: -f1)
+  [ -n "$a" ] && [ -n "$b" ] && [ "$b" -gt "$a" ] || fail_if "Cluster stage: after clusterRun, an upgrade run with ci-results/upgrade-refused.txt -> imageRefused('upgrade')"
+  local g; g=$(sed -n '/^void imageRefused(String step) {/,/^}/p' Jenkinsfile)
+  [ -n "$g" ] || fail_if "no imageRefused(step) function"
+  grep -qF 'String f = "ci-results/${step}-refused.txt"' <<<"$g" || fail_if "imageRefused must read the reason from ci-results/<step>-refused.txt"
+  grep -qF 'unstable("REFUSED: ${step} – image not allowed: ${why}")' <<<"$g" || fail_if "imageRefused must mark UNSTABLE with the reason"
+  grep -qF "currentBuild.description = (currentBuild.description ?: '') + \" – \${step} REFUSED (image not allowed)\"" <<<"$g" || fail_if "imageRefused must put the refusal in the build title"
+  ! grep -qE "error\(|FAILURE|currentBuild.result" <<<"$g" || fail_if "imageRefused must never make the build red"
+  [ "$(grep -c "imageRefused('" Jenkinsfile)" = 2 ] || fail_if "imageRefused must be called in exactly 2 places (fresh-install, upgrade)"
+}
+t "[pr][jenkinsfile] C1b: image refused (Fresh install exit 3, upgrade-refused.txt after the upgrade) -> UNSTABLE + reason, never red; other Fresh install failures red" \
+  "grep -n 'imageRefused\|returnStatus' Jenkinsfile" test_jenkinsfile_image_gate
+
 # Situation: a failing stage must not stop the build before the other checks ran.
 # Expect:    every prCheck runs inside catchError, and logs are archived even on failure (post always).
 test_jenkinsfile_keeps_going() {
@@ -751,7 +775,7 @@ test_jenkinsfile_fresh() {
     || fail_if "Fresh install stage must run only when FRESH_INSTALL_TESTS is ticked (missing param = off)"
   local fn; fn=$(sed -n '/^def freshInstall/,/^}/p' Jenkinsfile)
   [ -n "$fn" ] || fail_if "no freshInstall() function"
-  grep -qF "timeout(time: 90, unit: 'MINUTES') { sh 'ci/scripts/fresh-install.sh' }" <<<"$fn" \
+  grep -qF "timeout(time: 90, unit: 'MINUTES') { rc = sh(returnStatus: true, script: 'ci/scripts/fresh-install.sh') }" <<<"$fn" \
     || fail_if "the stage must run ci/scripts/fresh-install.sh directly on the agent (not in docker run), with a 90-min limit (3 clusters per Kubernetes version)"
   grep -qF '"RUN_ID=b${env.BUILD_NUMBER}"' <<<"$fn" || fail_if "RUN_ID must be b<build> (cluster names helm-e2-b<build>-...)"
   grep -qF '"FRESH_K8S=${params.FRESH_K8S ?: '"'1.30'"'}"' <<<"$fn" || fail_if "FRESH_K8S must come from the choice, 1.30 when missing"

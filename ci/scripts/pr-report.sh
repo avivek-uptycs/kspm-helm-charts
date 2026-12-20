@@ -163,11 +163,15 @@ opt_junit() {  # opt_junit <label> <glob...>
   [ "$any" = 1 ] || { inc "$label: asked for, but no result (junit) – did not run or did not finish"; STAGE_LINES+=("$label: no result"); }
 }
 # C1: ci/scripts/origin-gate.sh refused to put this code on a real cluster -> <step>-refused.txt holds the reason.
+# C1b: the image check (ci/scripts/image-gate.sh, in fresh-install.sh / cluster-upgrade.sh) writes the same file,
+# its lines starting "image check REFUSED"; for the upgrade, a release can be refused while the others were tested.
 # The asked-for test did not run: INCOMPLETE with that reason (never "passed", never a silent gap).
 refused() {  # refused <step> <label> – true when the step was refused (reported)
   local f="$RD/$1-refused.txt"
   [ -f "$f" ] || return 1
-  inc "$(head -c 400 "$f" | clean) – the asked-for test did not run"; STAGE_LINES+=("$2: REFUSED (not proven uptycslabs code)")
+  local why; why=$(head -c 400 "$f" | clean)
+  inc "$why – the asked-for test did not run"
+  case $why in "image check REFUSED"*) STAGE_LINES+=("$2: REFUSED (image not allowed, C1b)") ;; *) STAGE_LINES+=("$2: REFUSED (not proven uptycslabs code)") ;; esac
 }
 if yes_ "${FRESH_INSTALL_TESTS:-}"; then refused fresh-install "fresh install" || opt_junit "fresh install" "$RD/junit-fresh-install.xml"; fi
 { yes_ "${CLUSTER_TESTS:-}" || yes_ "${UPGRADE_TESTS:-}"; } && opt_junit "QA cluster" "$RD"/junit-cluster-[!s]*.xml

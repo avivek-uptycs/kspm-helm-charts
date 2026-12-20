@@ -289,6 +289,20 @@ c1_upgrade() { good_main; UT=true; jx "$R/junit-cluster-check.xml" check "pass:a
   has "QA cluster upgrade: REFUSED" "stage line"; has "QA cluster: passed" "the read-only check still counts"
   jx "$R/junit-cluster-check.xml" check "fail:cluster.check:api down"; run; result FAIL "a real check failure still wins over INCOMPLETE"; }
 t "[C1] UPGRADE_TESTS refused, read-only check passed -> INCOMPLETE (not PASS); a check failure still FAIL" c1_upgrade
+# C1b: the image check refused (written by fresh-install.sh / cluster-upgrade.sh) – INCOMPLETE naming the image
+IMGREF="image check REFUSED the fresh install (helm4 install kubequery): evil.io/x/lookup:1 (not in ci/cluster/image-allowlist.yaml)"
+c1b_fresh() { good_main; FI=true; printf '%s\n' "$IMGREF" > "$R/fresh-install-refused.txt"
+  jx "$R/junit-fresh-install.xml" fresh "pass:cluster created" "fail:install kubequery:REFUSED: image(s) not allowed"; run
+  rc 3 INCOMPLETE; result INCOMPLETE "image refused = no verdict"; in_sec incomplete "evil.io/x/lookup:1 (not in ci/cluster/image-allowlist.yaml) – the asked-for test did not run"
+  has "fresh install: REFUSED (image not allowed, C1b)" "stage line names the image check"; hasnt "not proven uptycslabs code" "not the origin wording"
+  [ "$(jq '.failures | length' "$R/report.json")" = 0 ] || fail_if "the refused install's red JUnit case must not turn it into FAIL"; }
+t "[C1b] fresh install refused by the image check -> INCOMPLETE naming the image, stage line 'image not allowed', not FAIL" c1b_fresh
+c1b_upgrade() { good_main; UT=true; jx "$R/junit-cluster-check.xml" check "pass:api"
+  jx "$R/junit-cluster-upgrade.xml" upgrade "pass:default/kubequery: upgrade" "skip:default/k8sosquery: images allowed"
+  printf 'image check REFUSED the QA upgrade of default/k8sosquery (not upgraded): nginx (not in ci/cluster/image-allowlist.yaml)\n' > "$R/upgrade-refused.txt"; run
+  result INCOMPLETE "one release not upgraded"; in_sec incomplete "QA upgrade of default/k8sosquery (not upgraded): nginx"
+  has "QA cluster upgrade: REFUSED (image not allowed, C1b)" "stage line"; has "QA cluster: passed" "the other release's results still count"; }
+t "[C1b] QA upgrade: one release refused by the image check, the other tested -> INCOMPLETE naming it" c1b_upgrade
 c1_notasked() { good_main; printf '%s\n' "$REFUSAL" > "$R/fresh-install-refused.txt"; printf '%s\n' "${REFUSAL/fresh-install/upgrade}" > "$R/upgrade-refused.txt"
   run; result PASS "refusal files of steps nobody asked for are ignored"; hasnt "REFUSED" "not mentioned"; }
 t "[C1] refusal files but FRESH_INSTALL_TESTS / UPGRADE_TESTS not asked -> ignored (PASS)" c1_notasked

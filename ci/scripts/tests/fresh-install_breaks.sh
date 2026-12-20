@@ -11,12 +11,15 @@ set -uo pipefail
 SCRIPT=ci/scripts/fresh-install.sh; TESTS=ci/scripts/tests/fresh-install_test.sh; VAR=RUN_SCRIPT
 [ -f "$SCRIPT" ] || { echo "ERROR: run from the repo root" >&2; exit 2; }
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
+export IMAGE_GATE=$PWD/ci/scripts/image-gate.sh   # the copy runs from $TMP: use the real image check (C1b)
 CAUGHT=0; MISSED=0; MISSED_LIST=()
 
 # brk <what it breaks, in words> <tests to run (name part)> <exact old text> <new text>
 # The old text must occur exactly once in the script (plain text, no regex).
+ONLY=${1:-}   # a part of a break description: run only those
 brk() {
   local what=$1 filter=$2 copy="$TMP/$(basename "$SCRIPT")"
+  [ -n "$ONLY" ] && [[ "$what" != *"$ONLY"* ]] && return
   mkdir -p "$TMP/lib"; cp ci/scripts/lib/junit.sh "$TMP/lib/"
   local src old=$3 new=$4 rest n=0; src=$(<"$SCRIPT"); rest=$src
   while [[ "$rest" == *"$old"* ]]; do n=$((n + 1)); rest=${rest#*"$old"}; done
@@ -145,8 +148,8 @@ brk "probe namespace left behind" "normal pod rejected" \
     'tool kubectl delete namespace "$PROBE_NS" --wait=false >/dev/null 2>&1' ':'
 brk "no ConstraintTemplate before the upgrade (impact not shown)" "[protect] normal flow" \
     'if out=$(ct_apply); then
-    if ! out=$(tool "$H" upgrade' 'if true; then
-    if ! out=$(tool "$H" upgrade'
+    if ! out=$(chart_helm "$H" upgrade' 'if true; then
+    if ! out=$(chart_helm "$H" upgrade'
 brk "bug #14 fixed not noticed (stays a skip)" "bug #14 fixed" \
     'fail "$C" "$P4" "bug #14 looks FIXED' 'skip "$C" "$P4" "bug #14 looks FIXED'
 brk "any CRD state counted as bug #14 (other bugs hidden)" "keeps the CRD but loses the ConstraintTemplate" \
@@ -154,7 +157,7 @@ brk "any CRD state counted as bug #14 (other bugs hidden)" "keeps the CRD but lo
       skip "$C" "$P4"' 'elif true; then
       skip "$C" "$P4"'
 brk "failed upgrade counted as bug #14" "helm upgrade fails" \
-    'if ! out=$(tool "$H" upgrade kubequery charts/kubequery -n default --reuse-values 2>&1); then
+    'if ! out=$(chart_helm "$H" upgrade kubequery charts/kubequery -n default --reuse-values 2>&1); then
       fail "$C" "$P4"' 'if false; then
       fail "$C" "$P4"'
 brk "leftover webhook after uninstall not noticed" "uninstall leaves the webhooks" \
@@ -462,6 +465,28 @@ brk "abort leaves the run's clusters" "[abort]" \
     'trap aborted TERM INT HUP' 'trap - TERM'
 brk "exit 0 although a check failed" "kubequery install fails" \
     'if [ "$FAILS" = 0 ]; then say "FRESH INSTALL: PASSED' 'if true; then say "FRESH INSTALL: PASSED'
+# ---- C1b images
+brk "no image check before the clusters" "refused before any cluster" $'img_preflight\n\nsay "fresh install:' $'\nsay "fresh install:'
+brk "node-group value sets not checked before the clusters" "3 node-group value sets" 'for v in "RollingUpdate false 0" "OnDelete false 0" "RollingUpdate true 1"; do' 'for v in "RollingUpdate false 0"; do'
+brk "refused before the clusters, run goes on" "refused before any cluster" $'say "FRESH INSTALL: REFUSED – an image is not in ci/cluster/image-allowlist.yaml (adding one is a reviewed change)"; junit_close; exit 3 ;;' 'true ;;'
+brk "install-time refusal ignored (installed anyway)" "caught by the server dry-run" '    3) img_refuse "$h $verb $rel" "$out"; return 3 ;;' '    3) img_refuse "$h $verb $rel" "$out" ;;'
+brk "node-group installs bypass the image check" "every real install/upgrade" '  chart_helm "$NG_H" "$1" k8sosquery' '  tool "$NG_H" "$1" k8sosquery'
+brk "unversioned-tag install bypasses the image check" "every real install/upgrade" 'out=$(chart_helm "$H" install k8sosquery charts/k8sosquery -n default $(set_args k8sosquery) --set' 'out=$(tool "$H" install k8sosquery charts/k8sosquery -n default $(set_args k8sosquery) --set'
+brk "dry-run without --hide-secret" "normal run -> both image cases" '"$@" --dry-run=server --hide-secret > "$f" 2>&1; then' '"$@" --dry-run=server > "$f" 2>&1; then'
+brk "failed dry-run -> installed unchecked" "server dry-run fails" $'"${verb%e}ed"; return 1
+  fi' $'"${verb%e}ed"; tool "$h" "$verb" "$rel" "$ch" "$@"; return $?
+  fi'
+brk "image check error at install -> installed anyway" "cannot read the dry-run" '"$rc" "${verb%e}ed" "$(tail -3 <<<"$out")"; return 2 ;;' '"$rc" "${verb%e}ed" "$(tail -3 <<<"$out")" ;;'
+brk "run does not stop after a refusal" "caught by the server dry-run" '[ -s "$REFUSED_FILE" ] || run_combo "$v" "$h"' 'run_combo "$v" "$h"'
+brk "refused combo waits for pods" "caught by the server dry-run" $'  if [ -s "$REFUSED_FILE" ]; then say "REFUSED by the image check – this cluster\'s checks stop"; delete_cluster "$N"; CLUSTERS=(); return; fi
+' ''
+brk "refused run exits 0" "caught by the server dry-run" $'  exit 3
+fi
+pass $S "images allowed at every install' $'  exit 0
+fi
+pass $S "images allowed at every install'
+brk "old refusal file kept" "left from before" 'rm -f "$REFUSED_FILE"   # this run' ':   # this run'
+brk "broken allow-list treated as allowed" "broken allow-list" 'out=$(tool "$GATE" check "$m" 2>&1); rc=$?' 'out=$(tool "$GATE" check "$m" 2>&1); rc=$?; [ "$rc" = 2 ] && rc=0'
 echo
 echo "Fresh-install breaks: $CAUGHT caught, $MISSED missed, $((CAUGHT + MISSED)) total"
 [ "$MISSED" = 0 ] || { printf '  missed: %s\n' "${MISSED_LIST[@]}"; exit 1; }

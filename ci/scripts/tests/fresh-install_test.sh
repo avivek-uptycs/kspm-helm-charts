@@ -47,6 +47,8 @@ want_rc()      { [ "$RC" = "$1" ] || ERR+="  - exit code: expected $1, got $RC"$
 want_text()    { grep -qF -- "$1" <<<"$OUT" || ERR+="  - output should contain: $1"$'\n'; }
 want_call()    { grep -qF -- "$1" <<<"$(calls)" || ERR+="  - calls should include: '$1'"$'\n'; }
 want_no_call() { ! grep -qF -- "$1" <<<"$(calls)" || ERR+="  - calls must NOT include: '$1'"$'\n'; }
+# want_no_install <text>: no REAL helm install/upgrade contains it (C1b renders and dry-runs every case first – those don't count)
+want_no_install() { ! grep -E '^tool helm4? (install|upgrade) ' <<<"$(calls)" | grep -v -- '--dry-run=server' | grep -qF -- "$1" || ERR+="  - no real install/upgrade may include: '$1'"$'\n'; }
 want_case()    { local s; s=$(case_state "$1" "$2"); [ "$s" = "$3" ] || ERR+="  - JUnit case '$1 | $2': expected $3, got $s"$'\n'; }
 want_msg()     { grep -qF -- "$3" <<<"$(case_msg "$1" "$2")" || ERR+="  - JUnit case '$1 | $2' message should contain: $3"$'\n'; }
 want_counts()  {   # want_counts <tests> <failures> <skipped>
@@ -102,7 +104,7 @@ R="ci/scripts/fresh-install.sh"
 
 test_ok() {
   frun; want_rc 0
-  want_counts 56 0 10
+  want_counts 58 0 10
   for c in "${NGC[@]}"; do want_case "$CN" "$c" pass; done
   want_case $S "preflight: Docker, tool image, kind, charts" pass; want_case $S "fake certificate made" pass
   local C c
@@ -144,7 +146,7 @@ t "[normal] one cluster at a time (created, used, deleted, then the next); Helm 
 
 test_full() {
   FRESH_K8S="1.29 1.30 1.33" FRESH_HELM=4 frun; want_rc 0
-  want_counts 98 0 15
+  want_counts 100 0 15
   want_call "--name helm-e2-t1-129-h4 --image kindest/node:v1.29.14@sha256:8703bd94ee24e51b778d5556ae310c6c0fa67d761fae6379c8e0bb480e6fea29"
   want_call "--name helm-e2-t1-130-h4 --image kindest/node:v1.30.10@sha256:4de75d0e82481ea846c0ed1de86328d821c1e6a6a91ac37bf804e5313670e507"
   want_call "--name helm-e2-t1-133-h4 --image kindest/node:v1.33.0@sha256:02f73d6ae3f11ad5d543f16736a2cb2a63a300ad60e81dac22099b0b04784a4e"
@@ -341,7 +343,7 @@ test_health_inotify() {
 t "[fail] node journal has 'too many open files' -> 'cluster health' FAILS with the agent's inotify limits" "$R" test_health_inotify
 
 test_uninstall_fail() { touch "$W/uninstall-fail"; FRESH_HELM=4 frun; want_rc 1; want_case $C4 "uninstall" fail; want_msg $C4 "uninstall" "fake failure"; want_no_clusters
-  want_case $C4 "$B6" skip; want_no_call "helm-e2-unversioned"; }
+  want_case $C4 "$B6" skip; want_no_install "helm-e2-unversioned"; }
 t "[fail] helm uninstall fails -> 'uninstall' FAILS, cluster still deleted, #15 skipped (osquery still installed)" "$R" test_uninstall_fail
 
 test_ns_stuck() { touch "$W/ns-stuck"; FRESH_HELM=4 frun; want_rc 1; want_case $C4 "uninstall" fail; want_msg $C4 "uninstall" "namespaces still there 2 s after helm uninstall: uptycs kubequery"; }
@@ -396,7 +398,7 @@ test_p_flow() {
   want_call "tool helm template x charts/kubequery"; want_call "tool kubectl apply -f $W/work/gk-crd.yaml"
   # order: main uninstall -> Protect block -> bug #7; the Protect install only after namespace kubequery is gone
   # the ConstraintTemplate exists BEFORE each upgrade (else bug #14 would not show that customer policies are lost)
-  local got; got=$(grep -E "^tool helm4 (install|uninstall|upgrade) kubequery|^tool kubectl create namespace kubequery|^tool kubectl apply -f .*/(ct|gk-crd)\.yaml" "$W/calls.log" \
+  local got; got=$(grep -v -- '--dry-run=server' "$W/calls.log" | grep -E "^tool helm4 (install|uninstall|upgrade) kubequery|^tool kubectl create namespace kubequery|^tool kubectl apply -f .*/(ct|gk-crd)\.yaml" \
     | sed -E 's/^tool (helm4|kubectl) //; s/ charts.*| -n default.*//; s#apply -f .*/#apply #' | paste -sd'|')
   [ "$got" = "install kubequery|uninstall kubequery|install kubequery|apply ct.yaml|upgrade kubequery|uninstall kubequery|apply gk-crd.yaml|apply ct.yaml|install kubequery|upgrade kubequery|uninstall kubequery|create namespace kubequery|install kubequery" ] \
     || fail_if "order must be: install, uninstall, Protect install, ConstraintTemplate, upgrade, uninstall, customer CRD + ConstraintTemplate, install, upgrade, uninstall, bug #7 – got: $got"
@@ -495,7 +497,7 @@ t "[edge] chart's own Gatekeeper CRD still there after the uninstall (a fix with
 test_p_skip_uninstall() {
   touch "$W/uninstall-fail"; FRESH_HELM=4 frun; want_rc 1
   for p in "$P1" "$P2" "$P3" "$P4" "$P5" "$P6"; do want_case $C4 "$p" skip; done
-  want_msg $C4 "$P1" "not installed and uninstalled cleanly"; grep -q "uptycsProtectDisabled=false" <<<"$(calls)" && fail_if "no Protect install on an unclean cluster"
+  want_msg $C4 "$P1" "not installed and uninstalled cleanly"; grep -v '^tool helm template ' <<<"$(calls)" | grep -q "uptycsProtectDisabled=false" && fail_if "no Protect install (not even its dry-run) on an unclean cluster"
 }
 t "[protect] first uninstall failed -> every Protect check skipped (no Protect install on an unclean cluster)" "$R" test_p_skip_uninstall
 
@@ -527,7 +529,7 @@ test_b_flow() {
   want_call "docker exec helm-e2-t1-130-h4-control-plane ctr -n k8s.io images tag --force docker.io/$OSQ docker.io/uptycs/k8sosquery:helm-e2-unversioned"
   want_call "--set daemonset.containers.image_name=uptycs/k8sosquery:helm-e2-unversioned"
   # order: behaviour while running, before the uninstall; #15 after the uninstall and before Protect; node wiped first
-  local got; got=$(grep -nE "ps -eo args|^tool helm4 uninstall k8sosquery|rm -rf /opt/uptycs/osquery|helm-e2-unversioned$|uptycsProtectDisabled=false" "$W/calls.log" | head -7 | sed -E 's/^[0-9]+://; s/^(docker exec [^ ]+ |tool )//' | cut -c1-40 | paste -sd'|')
+  local got; got=$(grep -v -e '^tool helm template ' -e '--dry-run=server' "$W/calls.log" | grep -nE "ps -eo args|^tool helm4 uninstall k8sosquery|rm -rf /opt/uptycs/osquery|helm-e2-unversioned$|uptycsProtectDisabled=false" | head -7 | sed -E 's/^[0-9]+://; s/^(docker exec [^ ]+ |tool )//' | cut -c1-40 | paste -sd'|')
   [ "$got" = "ps -eo args|helm4 uninstall k8sosquery -n default|rm -rf /opt/uptycs/osquery|ctr -n k8s.io images tag --force docker.|helm4 install k8sosquery charts/k8sosque|helm4 uninstall k8sosquery -n default|helm4 install kubequery charts/kubequery" ] \
     || fail_if "order must be: osqueryd checked while running, uninstall, node wiped, unversioned tag, unversioned install, its uninstall, then Protect – got: $got"
 }
@@ -576,7 +578,7 @@ test_b15_fixed() { touch "$W/bug15-fixed"; beh; want_rc 1; want_case $C4 "$B6" f
 t "[known-bug] bug #15 fixed (CA reaches the node with an unversioned tag) -> FAILS on purpose: make it a normal check, update DECISIONS + Q8" "$R" test_b15_fixed
 test_b15_other() { touch "$W/bug15-other"; beh; want_rc 1; want_case $C4 "$B6" fail; want_msg $C4 "$B6" "neither the known bug #15 nor fixed"; }
 t "[known-bug] unversioned: CA missing but WITHOUT the known copy error -> FAILS (not hidden as #15)" "$R" test_b15_other
-test_b15_tag() { touch "$W/ctr-tag-fail"; beh; want_rc 1; want_case $C4 "$B6" fail; want_msg $C4 "$B6" "could not give the osquery image a tag"; want_no_call "image_name=uptycs/k8sosquery:helm-e2-unversioned"; }
+test_b15_tag() { touch "$W/ctr-tag-fail"; beh; want_rc 1; want_case $C4 "$B6" fail; want_msg $C4 "$B6" "could not give the osquery image a tag"; want_no_install "image_name=uptycs/k8sosquery:helm-e2-unversioned"; }
 t "[behaviour] image cannot be re-tagged on the node -> #15 FAILS, no install tried" "$R" test_b15_tag
 test_b15_notrunning() { touch "$W/unversioned-notrunning"; FRESH_WAIT_SECONDS=1 beh; want_rc 1; want_case $C4 "$B6" fail; want_msg $C4 "$B6" "not Running"; }
 t "[behaviour] unversioned osquery pod never runs -> #15 FAILS (no false known bug)" "$R" test_b15_notrunning
@@ -588,7 +590,7 @@ t "[behaviour] k8sosquery install fails -> its behaviour checks and #15 skipped,
 test_b_notrunning() {
   printf 'uptycs-osquery-x   0/1   ImagePullBackOff   0   4m\n' > "$W/pods-k8sosquery"; FRESH_WAIT_SECONDS=1 FRESH_SETTLE_SECONDS=0 beh; want_rc 1
   want_case $C4 "k8sosquery: pods Running" fail; want_case $C4 "uninstall" pass
-  want_case $C4 "$B1" skip; want_case $C4 "$B6" skip; want_msg $C4 "$B6" "was not running"; want_no_call "helm-e2-unversioned"
+  want_case $C4 "$B1" skip; want_case $C4 "$B6" skip; want_msg $C4 "$B6" "was not running"; want_no_install "helm-e2-unversioned"
 }
 t "[behaviour] osquery pod never runs (e.g. image cannot be pulled) but uninstall is clean -> behaviour checks AND #15 skipped, not a false failure" "$R" test_b_notrunning
 test_b_ref() {
@@ -611,7 +613,7 @@ test_ng_flow() {
   want_call "tool kubectl -n uptycs get pods --watch --output-watch-events -o jsonpath={.type}|{.object.metadata.name}|{.object.spec.nodeName}|{.object.status.phase}|{.object.metadata.deletionTimestamp}"
   want_call "docker rm -f helm-e2-t1-130-ng-watch"; want_call "kind delete cluster --name helm-e2-t1-130-ng"
   # the steps, in order: install, relabel x3, RollingUpdate, OnDelete (switch, upgrade, delete a pod), disableDefault on/off
-  local got; got=$(calls | sed -n 's/^tool helm4 \(install\|upgrade\) k8sosquery charts\/k8sosquery -n default -f [^ ]*ng-values.yaml .*/\1/p; s/^tool kubectl label node helm-e2-t1-130-ng-worker \([^ ]*\).*/label \1/p; s/^tool kubectl -n uptycs delete pod\/\(uptycs-osquery-[a-z]*\)-.*/delete \1/p; s/^docker rm -f .*-watch$/watch stopped/p' | paste -sd',')
+  local got; got=$(calls | grep -v -- '--dry-run=server' | sed -n 's/^tool helm4 \(install\|upgrade\) k8sosquery charts\/k8sosquery -n default -f [^ ]*ng-values.yaml .*/\1/p; s/^tool kubectl label node helm-e2-t1-130-ng-worker \([^ ]*\).*/label \1/p; s/^tool kubectl -n uptycs delete pod\/\(uptycs-osquery-[a-z]*\)-.*/delete \1/p; s/^docker rm -f .*-watch$/watch stopped/p' | paste -sd',')
   [ "$got" = "install,label node-type=large,label node-type-,label node-type=medium,upgrade,upgrade,upgrade,delete uptycs-osquery-large,upgrade,upgrade,watch stopped" ] \
     || fail_if "node-group steps in the wrong order: $got"
   [ -z "$(calls | awk '/^kind create cluster --name helm-e2-t1-130-ng/ {ng=1} ng && /^tool helm (install|upgrade)/')" ] || fail_if "the node-group cluster must use helm4 only"
@@ -649,7 +651,7 @@ test_ng_helm3() {
 t "[nodegroups] FRESH_HELM=3 -> the node-group cluster uses helm (no Helm 4 asked for)" "$NGR" test_ng_helm3
 
 test_ng_off() {
-  FRESH_NODEGROUPS=0 frun; want_rc 0; want_counts 56 0 20
+  FRESH_NODEGROUPS=0 frun; want_rc 0; want_counts 58 0 20
   for c in "${NGC[@]}"; do want_case $CN "$c" skip; want_msg $CN "$c" "turned off (FRESH_NODEGROUPS=0)"; done
   want_no_call "helm-e2-t1-130-ng"
 }
@@ -1126,6 +1128,76 @@ test_abort_ng() {
 t "[abort] Abort while the node-group pod watch runs -> watch container removed, cluster deleted, work files removed" \
   "start $R, press Abort in Jenkins during the node groups" test_abort_ng
 
+
+# ============================================================= C1b: IMAGES ===
+IMG="images allowed (ci/cluster/image-allowlist.yaml)"; IMG2="images allowed at every install (server dry-run)"
+RF() { echo "$W/res/fresh-install-refused.txt"; }
+real_calls() { calls | grep -E '^tool helm4? (install|upgrade) ' | grep -v -- '--dry-run=server'; }
+# Situation: normal run. Expect: both image cases pass; EVERY real install / upgrade comes right after a server dry-run
+# with exactly the same arguments (+ --hide-secret) and an image-gate.sh check of it – nothing unchecked runs.
+test_img_every() {
+  frun; want_rc 0; want_case $S "$IMG" pass; want_case $S "$IMG2" pass; [ ! -f "$(RF)" ] || fail_if "nothing may be refused"
+  local bad n
+  n=$(real_calls | grep -c .); [ "$n" -gt 10 ] || fail_if "expected the real installs/upgrades of a full run (>10), got $n"
+  bad=$(calls | awk '/^tool helm4? (install|upgrade) / { if ($0 ~ / --dry-run=server --hide-secret$/) { dry = $0; sub(/ --dry-run=server --hide-secret$/, "", dry); gate = 0; next }
+                                                         if (!(gate && $0 == dry)) print; dry = ""; gate = 0; next }
+                     /image-gate\.sh check / { if (dry != "") gate = 1; next }')
+  [ -z "$bad" ] || fail_if "install/upgrade WITHOUT an identical server dry-run + image check right before it: $(head -3 <<<"$bad")"
+  want_call "tool helm template k8sosquery charts/k8sosquery -n default"; want_text "allowed  docker.io/uptycs/k8sosquery:1"
+}
+t "[C1b] normal run -> both image cases pass; every real install/upgrade right after an identical server dry-run (--hide-secret) + image check" \
+  "ci/scripts/fresh-install.sh" test_img_every
+test_img_allowed_extra() { echo uptycs/sidecar:2 > "$W/render-image-kubequery"; FRESH_HELM=4 FRESH_NODEGROUPS=0 frun; want_rc 0; want_text "allowed  docker.io/uptycs/sidecar:2"; }
+t "[C1b] chart adds an image under docker.io/uptycs/ -> allowed, run passes" "-" test_img_allowed_extra
+
+# Situation: the chart under test renders an image not in the allow-list. Expect: refused BEFORE any cluster: no kind
+# create, no install, exit 3, reason in fresh-install-refused.txt and the skipped JUnit case, work files removed.
+test_img_preflight_refused() {
+  echo evil.io/x/miner:1 > "$W/render-image-k8sosquery"; frun; want_rc 3
+  want_no_call "kind create"; [ -z "$(calls | grep -E '^tool helm4? (install|upgrade) ')" ] || fail_if "nothing may be installed (not even a dry-run)"
+  want_case $S "$IMG" skip; want_msg $S "$IMG" "REFUSED – no cluster made, nothing installed: evil.io/x/miner:1 (not in ci/cluster/image-allowlist.yaml)"
+  [ "$(cat "$(RF)" 2>/dev/null)" = "image check REFUSED the fresh install (before any cluster): evil.io/x/miner:1 (not in ci/cluster/image-allowlist.yaml)" ] \
+    || fail_if "fresh-install-refused.txt must name the image, got: $(cat "$(RF)" 2>/dev/null)"
+  want_text "FRESH INSTALL: REFUSED"; want_no_clusters; want_no_work
+  want_case $S "$IMG2" missing; ! grep -qF "fresh install: Kubernetes" <<<"$OUT" || fail_if "the run must end right there (it went on to the clusters loop)"
+}
+t "[C1b][neg] chart renders a not-allowed image -> refused before any cluster: no cluster, nothing installed, exit 3, reason file + JUnit" \
+  "helm template k8sosquery charts/k8sosquery > m.yaml; ci/scripts/image-gate.sh check m.yaml" test_img_preflight_refused
+test_img_preflight_ng() { mkdir -p "$W"; FRESH_HELM=4 frun; local first; first=$(calls | grep -n 'kind create' | head -1 | cut -d: -f1)
+  local last_tpl; last_tpl=$(calls | grep -n 'tool helm template k8sosquery charts/k8sosquery -n default -f ' | tail -1 | cut -d: -f1)
+  [ "$(calls | grep -c 'tool helm template k8sosquery charts/k8sosquery -n default -f ')" = 3 ] || fail_if "the 3 node-group value sets must be rendered before any cluster"
+  [ -n "$first" ] && [ -n "$last_tpl" ] && [ "$last_tpl" -lt "$first" ] || fail_if "all renders must come before the first kind create"; }
+t "[C1b] before any cluster: plain, Protect, unversioned tag and the 3 node-group value sets are rendered and checked" "-" test_img_preflight_ng
+
+# Situation: an image only the live render shows (as a lookup would add it) – helm template is clean. Expect: the
+# server dry-run before the install catches it: that install never runs, the run stops (cluster deleted, no 2nd one),
+# exit 3, reason names the call.
+test_img_dry_refused() {
+  echo evil.io/x/lookup:1 > "$W/dry-image-kubequery"; frun; want_rc 3
+  want_case $S "$IMG" pass; want_case $S "$IMG2" skip; want_msg $S "$IMG2" "helm4 install kubequery"
+  [ -z "$(real_calls | grep ' kubequery ')" ] || fail_if "kubequery must never be really installed: $(real_calls | grep ' kubequery ' | head -2)"
+  grep -qF "image check REFUSED the fresh install (helm4 install kubequery): evil.io/x/lookup:1" "$(RF)" 2>/dev/null || fail_if "reason file must name the call and image"
+  [ "$(calls | grep -c '^kind create')" = 1 ] || fail_if "the run must stop: no second cluster, got $(calls | grep -c '^kind create')"
+  want_text "REFUSED by the image check – this cluster's checks stop"; want_text "FRESH INSTALL: REFUSED"; want_no_clusters; want_no_work
+}
+t "[C1b][neg] image only in the live render (lookup) -> caught by the server dry-run: not installed, run stops, exit 3" \
+  "helm4 install kubequery charts/kubequery ... --dry-run=server --hide-secret > d.txt; ci/scripts/image-gate.sh check d.txt --helm-output" test_img_dry_refused
+test_img_dry_fail() { touch "$W/dryrun-fail-k8sosquery"; FRESH_HELM=4 FRESH_NODEGROUPS=0 frun; want_rc 1
+  want_case "$C4" "install k8sosquery" fail; want_msg "$C4" "install k8sosquery" "server dry-run before the image check failed – nothing was installed"
+  [ -z "$(real_calls | grep ' k8sosquery ')" ] || fail_if "k8sosquery must not be installed unchecked"; }
+t "[C1b][fail closed] server dry-run fails -> that install fails with the dry-run error, nothing installed unchecked" "-" test_img_dry_fail
+test_img_dry_garbage() { touch "$W/dryrun-garbage-kubequery"; FRESH_HELM=4 FRESH_NODEGROUPS=0 frun; want_rc 1
+  want_case "$C4" "install kubequery" fail; want_msg "$C4" "install kubequery" "image check could not run (exit 2) – nothing was installed"
+  [ -z "$(real_calls | grep ' kubequery ')" ] || fail_if "kubequery must not be installed when its images cannot be checked"; [ ! -f "$(RF)" ] || fail_if "an error is not a refusal"; }
+t "[C1b][fail closed] the image check cannot read the dry-run at an install -> that install fails, nothing installed, red" "-" test_img_dry_garbage
+test_img_render_fail() { touch "$W/render-fail"; FRESH_HELM=4 FRESH_NODEGROUPS=0 frun; want_rc 0; want_case $S "$IMG" pass
+  want_text "images: not checked before the clusters – a chart does not render"; want_case $S "$IMG2" pass; }
+t "[C1b][edge] helm template fails before the clusters -> said, run goes on, every install still checked (dry-run)" "-" test_img_render_fail
+test_img_gate_error() { printf 'allowed: [docker.io/uptycs]\n' > "$W/a.yaml"; IMAGE_ALLOWLIST=$W/a.yaml frun; want_rc 2
+  want_no_call "kind create"; want_case $S "$IMG" fail; want_msg $S "$IMG" "the image check could not run (exit 2)"; [ ! -f "$(RF)" ] || fail_if "an error is not a refusal"; }
+t "[C1b][error] broken allow-list -> the check cannot run: exit 2, no cluster, red (not a refusal)" "-" test_img_gate_error
+test_img_stale() { echo "old refusal" > "$(RF)"; FRESH_HELM=4 FRESH_NODEGROUPS=0 frun; want_rc 0; [ ! -f "$(RF)" ] || fail_if "a refusal file from before must be removed (this run's verdict only)"; }
+t "[C1b][edge] fresh-install-refused.txt left from before -> removed, run passes" "-" test_img_stale
 
 # ================================================================= SUMMARY ===
 echo

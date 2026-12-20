@@ -1082,3 +1082,52 @@ is REQUIRED (scenarios in `ci/cluster-cases/pr-N/` still run and count). Existin
 validator (WEAKENED = FAIL, CHANGED = PASS WITH LIMITATIONS).
 Proof: report tests 94 (13 new `[C2]`: positive, negative, edge); the 6 whose result C2 changes fail on the old script,
 the other 7 pass on both; breaks: the old "no AI plan accepted" break replaced by 5 C2 breaks.
+
+## C1b – images of the chart under test before Fresh install and the QA upgrade (review 2026-12-20)
+Root cause: C1 decides WHOSE code may run on a real cluster (origin), not WHAT it runs. Only cluster scenarios compared
+the rendered images with `ci/cluster/image-allowlist.yaml`. Fresh install (kind on the agent: privileged nodes) and the
+QA upgrade (shared QA cluster, cluster-admin) pulled whatever image an uptycslabs branch's chart rendered – a new
+sidecar, init container, webhook or hook Job image.
+Decision (user, 2026-12-20, three recommended options):
+1. Refused = INCOMPLETE (yellow), like C1: the chart may be fine, the image is not trusted yet; adding one is a reviewed
+   change of the list. The check cannot run = red (fail closed).
+2. Upgrade baseline: an image that already runs in that QA release is allowed too. The QA cluster runs
+   `docker.io/bparekhuptycs/kspm:…` (fixture 2026-12-11) – not under `docker.io/uptycs/`: the list alone would refuse
+   every upgrade. **Changed from the approved design (safer, same rule):** the running images come from the baseline
+   `cluster-check.sh` records in step 1 (every pod's container image), NOT from `helm get manifest` – the script's
+   safety rule (tested) is that it never reads manifests, and a manifest holds the release's Secrets (enroll secret).
+3. Cluster scenarios keep their own matcher until H5 (shared library).
+Built:
+- `ci/scripts/image-gate.sh check <manifest> [--running <manifest>] [--helm-output]` – exit 0 allowed / 3 refused /
+  2 error. Every `image:` field anywhere (containers, init / ephemeral, Jobs, CronJobs, hooks); Docker Hub names
+  normalised; allow-list entry = prefix ending in `/` or a full image with tag/digest (exact); `docker.io/uptycs` without
+  `/`, a whole registry, a not-normalised entry = broken list (exit 2). Fail closed: map / list / number / null / empty /
+  line break / space / `..` / `//` image = REFUSED; empty or unreadable manifest = exit 2. `--helm-output` reads only
+  HOOKS: + MANIFEST: (NOTES: is not YAML).
+- `cluster-upgrade.sh` step 2b after the render: refused → that release is not upgraded or rolled back (skipped case
+  naming the image, line in `ci-results/upgrade-refused.txt`), the others go on; last line "UPGRADE TEST: INCOMPLETE";
+  exit code unchanged (nothing failed). Check error → FAIL, not upgraded.
+- `fresh-install.sh`: (a) before any cluster, `helm template` of every install the run makes (both charts, Protect, the
+  unversioned tag, the 3 node-group value sets) checked in one go; (b) EVERY install / upgrade goes through `chart_helm`:
+  a server dry-run with exactly the same arguments (`--hide-secret`) on the kind cluster, its images checked, only then
+  the real call. Why (b): `helm template` has no cluster, so `lookup` finds nothing – the charts use lookups (namespaces,
+  compliance CRD, Gatekeeper CRD), and a chart could render an image only when a lookup finds something. Refused → the
+  run stops (cluster deleted, no further cluster), `ci-results/fresh-install-refused.txt`, exit 3. Dry-run fails → that
+  install fails (nothing unchecked runs). Stale refusal file removed at the start.
+- `Jenkinsfile`: `imageRefused(step)` – UNSTABLE + reason in the title, never red; Fresh install exit 3 → it, other
+  non-zero → error (red); Cluster stage: `upgrade-refused.txt` after an upgrade run → it.
+- `pr-report.sh`: the refusal file already gave INCOMPLETE (C1); the stage line now says "REFUSED (image not allowed,
+  C1b)" instead of the origin wording.
+Known limits: image names inside env vars / args / ConfigMaps are not seen (not an `image:` field); the Fresh install
+probe pod `registry.k8s.io/pause:3.10` is ours, not the chart's; a refused Fresh install hides other results of that run
+(no verdict). Not yet run against real kind / the QA cluster (offline proof only).
+Proof: image-gate tests 19, breaks 23/23 (3 gate bugs found by its own tests and fixed: an empty `image: ""` was
+skipped = fail open; two misleading allow-list messages). cluster-upgrade tests 38 (+8; the render-failure test now also
+requires that no later step runs, after its old break was hidden by the new fail-closed image step), breaks 42/42 (+6).
+fresh-install tests 149 (+10; 3 count tests +2 cases; 7 order / "no call" checks now ignore the renders and dry-runs
+every case gets first), breaks 209/209 (+14; 2 old anchors moved to `chart_helm`; the "refused before any cluster"
+test now also requires that the run ends there – its break was hidden by the later checks). report tests 96 (+2), breaks 73/73
+(+2; 2 old C1 anchors updated). pr-checks: new `[jenkinsfile] C1b` test, 7/7 planted Jenkinsfile breaks caught; Jenkinsfile
+parses (Groovy) and a Groovy simulation of the rc / refusal rule (0 nothing, 1/2 red, 3 yellow + reason, reason file
+missing -> "see the log"). Unchanged and still green: cluster-scenarios 50, cluster-run 36. `fresh-install_breaks.sh`
+and `cluster-upgrade_breaks.sh` now take a break-name filter like the other breaks files.

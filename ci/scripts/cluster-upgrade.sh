@@ -10,6 +10,8 @@
 #   1. baseline    cluster-check.sh for this release must pass (healthy before we touch it); records revision, chart,
 #                  images + digests                                   (not healthy -> this release is not touched)
 #   2. render      the target chart renders against the cluster with the release's own values
+#   2b. images     (C1b) every image of that render is in ci/cluster/image-allowlist.yaml or already runs in the
+#                  release (baseline pods) – else REFUSED: not upgraded, reason in $RESULTS_DIR/upgrade-refused.txt
 #                  (helm4 upgrade --dry-run=server: only renders + lookups, sends NOTHING to the API server;
 #                  Secrets hidden, output kept in memory, never printed)
 #   3. bug #12     every ComplianceRule of the render is applied as field manager "helm" with a real SERVER dry-run
@@ -42,7 +44,8 @@
 #   UPGRADE_POLL_SECONDS  10
 #   RESULTS_DIR           ci-results   (JUnit $RESULTS_DIR/junit-cluster-upgrade.xml, evidence in $RESULTS_DIR/cluster/)
 #   CALL_TIMEOUT          60    seconds per kubectl call
-#   KUBECTL / HELM4 / CLUSTER_CHECK   kubectl / helm4 / ci/scripts/cluster-check.sh   (tests use fakes)
+#   KUBECTL / HELM4 / CLUSTER_CHECK / IMAGE_GATE   kubectl / helm4 / ci/scripts/cluster-check.sh / ci/scripts/image-gate.sh
+#                         (tests use fakes; IMAGE_ALLOWLIST is passed on to image-gate.sh)
 #
 # Exit codes: 0 all good · 1 a check failed, every release is back at its baseline · 2 usage or preflight ·
 #             3 cluster API unreachable before anything was changed · 4 a release is NOT back at its baseline
@@ -54,6 +57,7 @@ DIR=$(cd "$(dirname "$0")" && pwd)
 KUBECTL=${KUBECTL:-kubectl}
 HELM4=${HELM4:-helm4}
 CHECK=${CLUSTER_CHECK:-$DIR/cluster-check.sh}
+GATE=${IMAGE_GATE:-$DIR/image-gate.sh}
 RELEASES=${UPGRADE_RELEASES:-"default/k8sosquery default/kubequery"}
 CHARTS_DIR=${CHARTS_DIR:-charts}
 TIMEOUT=${UPGRADE_TIMEOUT:-300}
@@ -78,7 +82,7 @@ done
 TMP=$(mktemp -d)
 mkdir -p "$EVID"
 junit_open "$RESULTS_DIR/junit-cluster-upgrade.xml" "cluster-upgrade"
-RC=0; CHILD=""; CLASS=cluster.upgrade; PHASE=""
+RC=0; CHILD=""; CLASS=cluster.upgrade; PHASE=""; REFUSED=()
 worst() { [ "$1" -gt "$RC" ] && RC=$1; return 0; }
 pass() { junit_pass "$CLASS" "$1"; echo "PASS  $1"; }
 fail() { junit_fail "$CLASS" "$1" "$2" "$2"$'\n'"${3:-}"; echo "FAIL  $1"; echo "  $2"; [ -z "${3:-}" ] || sed 's/^/  /' <<<"$3"; }
@@ -173,6 +177,30 @@ Repro: helm4 upgrade $name $chart -n $ns --reset-then-reuse-values --dry-run=ser
     worst 1; out=""; continue
   fi
   pass "$T_RENDER"
+
+  # ---------------------------------------------------------------- 2b. images (C1b) ---
+  # Every image of the render must be in ci/cluster/image-allowlist.yaml or already run in this release (the
+  # baseline's pods, recorded by cluster-check in step 1 – no manifest or Secret is read). Else REFUSED: this release
+  # is not upgraded, ci-results/upgrade-refused.txt names the image(s) -> report INCOMPLETE, Jenkins yellow.
+  PHASE="$r image check"
+  T_IMG="$T images allowed (ci/cluster/image-allowlist.yaml or already running in the release)"
+  printf '%s\n' "$out" > "$TMP/render.out"
+  jq '[.releases[0].pods[]?.containers[]?.image | select(type == "string") | {image: .}]' "$BEFORE" > "$TMP/running.json" 2>/dev/null \
+    || { echo "      WARNING: the baseline's images could not be read – only the allow-list counts"; echo '[]' > "$TMP/running.json"; }
+  gout=$(run "$GATE" check "$TMP/render.out" --helm-output --running "$TMP/running.json" 2>&1); grc=$?
+  rm -f "$TMP/render.out"
+  gout=$(redact <<<"$gout")
+  case $grc in
+    0) pass "$T_IMG"; sed 's/^/      /' <<<"$gout" ;;
+    3) why=$(tail -1 <<<"$gout"); why=${why#IMAGES: REFUSED: }
+       skip "$T_IMG" "REFUSED – $r was NOT upgraded: image(s) not allowed: $why. Adding an image is a reviewed change of ci/cluster/image-allowlist.yaml"
+       sed 's/^/      /' <<<"$gout"
+       mkdir -p "$RESULTS_DIR" && printf 'image check REFUSED the QA upgrade of %s (not upgraded): %s\n' "$r" "$why" >> "$RESULTS_DIR/upgrade-refused.txt"
+       REFUSED+=("$r"); out=""; continue ;;
+    *) fail "$T_IMG" "the image check could not run (exit $grc) – $r NOT upgraded" "$gout
+Repro: helm4 upgrade $name $chart -n $ns --reset-then-reuse-values --dry-run=server --hide-secret > r.txt; ci/scripts/image-gate.sh check r.txt --helm-output"
+       worst 1; out=""; continue ;;
+  esac
   # the rendered objects, between "MANIFEST:" and "NOTES:"; only ComplianceRules are written out (one file each)
   rm -rf "$TMP/rules"; mkdir -p "$TMP/rules"
   awk -v d="$TMP/rules" '
@@ -323,7 +351,9 @@ Repro: helm4 history $name -n $ns; CHECK_RELEASES=$r ci/scripts/cluster-check.sh
 done
 PHASE=""
 
-if [ "$RC" = 0 ]; then echo "== UPGRADE TEST: PASSED – every release upgraded, checked and rolled back to its baseline"
+if [ "$RC" = 0 ] && [ "${#REFUSED[@]}" -gt 0 ]; then
+  echo "== UPGRADE TEST: INCOMPLETE – NOT upgraded (image not allowed): ${REFUSED[*]}; every other release upgraded, checked and rolled back"
+elif [ "$RC" = 0 ]; then echo "== UPGRADE TEST: PASSED – every release upgraded, checked and rolled back to its baseline"
 elif [ "$RC" = 4 ]; then echo "== UPGRADE TEST: FAILED – a release is NOT back at its baseline: a human must check the cluster (details above)"
 else echo "== UPGRADE TEST: FAILED – see the FAIL lines above; every touched release is back at its baseline"; fi
 bye

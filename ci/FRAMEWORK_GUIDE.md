@@ -129,7 +129,7 @@ Planned (not live): a scheduled Claude cloud agent drafts spec + tests
 | `ci/scripts/pr-report.sh`, `slack-send.sh` | One result per build; Slack |
 | `ci/scripts/fresh-install.sh`, `sweep-kind.sh` | Fresh install tests on kind; cleanup of leftover kind clusters |
 | `ci/scripts/cluster-lock.sh`, `cluster-run.sh`, `cluster-check.sh`, `cluster-upgrade.sh` | QA cluster: lock, smoke check, upgrade + rollback |
-| `ci/cluster/access.yaml`, `make-kubeconfig.sh`, `image-allowlist.yaml` | QA cluster account; images allowed in scenarios |
+| `ci/cluster/access.yaml`, `make-kubeconfig.sh`, `image-allowlist.yaml` | QA cluster account; images allowed on a real cluster (scenarios, Fresh install, QA upgrade – `ci/scripts/image-gate.sh`) |
 | `ci/scripts/pr-watch.sh`, `merge-watch.sh` | Watchers (which PR commits / merges need a run) |
 | `ci/scripts/add-to-suite.sh` | Piece 9: prepare / check / publish the bot branch |
 | `ci/scripts/nightly.sh` | Phase F: nightly run + first-parent bisect |
@@ -391,6 +391,10 @@ docker run --rm -u $(id -u):$(id -g) -e HOME=/tmp -v $PWD:/workspace -w /workspa
 - **Fork code never runs on a cluster:** origin `upstream` only when proven via GitHub API; otherwise `fork`
   (fail closed) → scenarios SKIPPED.
 - **Images in scenarios** must match `ci/cluster/image-allowlist.yaml` (`docker.io/uptycs/` …).
+- **Images before Fresh install / QA upgrade (C1b):** every image the chart under test renders must be in
+  `ci/cluster/image-allowlist.yaml` (upgrade: or already run in that release). Fresh install checks before any cluster
+  and again at every install (server dry-run, so `lookup` sees the cluster); refused → the step stops, INCOMPLETE,
+  yellow, `ci-results/<step>-refused.txt` names the image. The check cannot run → red (fail closed).
 - **Superseded run:** `PR_SHA` set and PR moved → exit 4 → NOT_BUILT, no report, no Slack.
 - **Lock:** one run on the QA cluster; stale after 300 s without renew; BROKEN (rollback failed) blocks every run until a
   human runs `cluster-lock.sh clear`.
@@ -449,7 +453,8 @@ writes the kubeconfig with the CA checked (never `insecure-skip-tls-verify`). Je
 1. `cluster-run.sh` preflight → **lock** (Lease `helm-automation/helm-automation-lock`) + heartbeat every 60 s.
 2. `check` (read-only): API, nodes Ready, rights, releases deployed, Helm 3 and 4 agree, rolled out, pods Running;
    baseline with images + digests (`ci-results/cluster/baseline.json`).
-3. `upgrade` (`UPGRADE_TESTS`): per release – server dry-run, bug #12 probe, CRD diff warning, `helm4 upgrade
+3. `upgrade` (`UPGRADE_TESTS`): per release – server dry-run, image check (C1b: allow-list or already running, else
+   NOT upgraded), bug #12 probe, CRD diff warning, `helm4 upgrade
    --reset-then-reuse-values --wait`, verify, **always `helm4 rollback`**, verify back at the exact baseline (same
    images AND digests). Not back → exit 4 → lock BROKEN.
 4. Release the lock (also on abort).

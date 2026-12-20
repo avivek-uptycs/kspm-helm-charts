@@ -89,7 +89,13 @@
 #   RESULTS_DIR     ci-results – report: $RESULTS_DIR/junit-fresh-install.xml
 #   kind: pinned v0.27.0, downloaded once to .cache/kind/ (KIND_CACHE_DIR) and checked by sha256 every run
 #                   (KIND=<path> to use another binary). Work files: .fresh-install/ (FRESH_WORK), deleted at the end
-# Exit codes: 0 all good (known bugs are skipped tests) · 1 a check failed · 2 usage, or preflight failed
+# C1b – images: no image the chart under test renders may run here unless it is in ci/cluster/image-allowlist.yaml
+#   (ci/scripts/image-gate.sh). Checked twice: before any cluster (helm template of every install this run makes) and at
+#   every install / upgrade (a server dry-run with exactly its arguments on the cluster – lookups as in the real call).
+#   Refused = the run stops, nothing more is installed, $RESULTS_DIR/fresh-install-refused.txt names the image(s),
+#   exit 3 (report: INCOMPLETE, Jenkins yellow). IMAGE_GATE: another image-gate.sh (tests).
+# Exit codes: 0 all good (known bugs are skipped tests) · 1 a check failed · 2 usage, or preflight failed ·
+#             3 REFUSED by the image check (C1b) – no verdict
 # =============================================================================
 set -uo pipefail
 
@@ -131,6 +137,9 @@ CHARTS="k8sosquery kubequery"
 REPRO="FRESH_K8S=<version> FRESH_HELM=<4|3> FRESH_KEEP=1 ci/scripts/fresh-install.sh   (on a machine with Docker; FRESH_KEEP=1 keeps the cluster to look at)"
 
 mkdir -p "$RESULTS_DIR"
+REFUSED_FILE=$RESULTS_DIR/fresh-install-refused.txt; rm -f "$REFUSED_FILE"   # this run's own verdict only
+GATE=${IMAGE_GATE:-$DIR/image-gate.sh}                                       # runs in the tool image (yq, jq)
+IMG_CASE="images allowed (ci/cluster/image-allowlist.yaml)"
 junit_open "$RESULTS_DIR/junit-fresh-install.xml" "fresh-install"
 FAILS=0; KNOWN=0; CLUSTERS=()
 say()  { echo "[$(date +%H:%M:%S)] $*"; }
@@ -234,6 +243,32 @@ set_args() {   # fake values per chart
   esac
 }
 helm_bin() { [ "$1" = 3 ] && echo helm || echo helm4; }
+# ------------------------------------------------------------ C1b: images ---
+img_refuse() {  # img_refuse <where> <image-gate output>: record the refusal for the report (the run stops after it)
+  local why; why=$(tail -1 <<<"$2"); why=${why#IMAGES: REFUSED: }
+  printf 'image check REFUSED the fresh install (%s): %s\n' "$1" "$why" >> "$REFUSED_FILE"
+  echo "REFUSED: image(s) not allowed – $1 not run: $why"
+}
+# chart_helm <helm> install|upgrade <release> <chart dir> <args...>: EVERY chart install / upgrade of this script goes
+# through here. First a server dry-run with exactly these arguments on the current cluster (lookups see what the real
+# call will see; Secrets hidden), its images checked; only when allowed the real call. Refused: exit 3, nothing
+# installed, reason in $REFUSED_FILE. Dry-run fails: its error, exit 1 (the real call would fail the same way – and
+# nothing unchecked runs). Check cannot run: exit 2.
+chart_helm() {
+  local h=$1 verb=$2 rel=$3 ch=$4 f out rc; shift 4
+  f=$WORK/dry-run-$rel.out
+  if ! tool "$h" "$verb" "$rel" "$ch" "$@" --dry-run=server --hide-secret > "$f" 2>&1; then
+    out=$(tail -8 "$f"); rm -f "$f"; printf '%s\n(server dry-run before the image check failed – nothing was %s)\n' "$out" "${verb%e}ed"; return 1
+  fi
+  out=$(tool "$GATE" check "$f" --helm-output 2>&1); rc=$?
+  rm -f "$f"
+  case $rc in
+    0) ;;
+    3) img_refuse "$h $verb $rel" "$out"; return 3 ;;
+    *) printf 'image check could not run (exit %s) – nothing was %s:\n%s\n' "$rc" "${verb%e}ed" "$(tail -3 <<<"$out")"; return 2 ;;
+  esac
+  tool "$h" "$verb" "$rel" "$ch" "$@"
+}
 running() {    # running <ns>: number of pods in Running with all containers ready; 0 when none
   tool kubectl -n "$1" get pods --no-headers 2>/dev/null \
     | awk '{ split($2, r, "/"); if ($3 == "Running" && r[1] == r[2] && r[2] > 0) n++ } END { print n + 0 }'
@@ -281,7 +316,7 @@ protect_checks() {
   local P1=${PROTECT_CASES[0]} P2=${PROTECT_CASES[1]} P3=${PROTECT_CASES[2]} P4=${PROTECT_CASES[3]} P5=${PROTECT_CASES[4]} P6=${PROTECT_CASES[5]}
   ct_write
   # shellcheck disable=SC2046,SC2086
-  if ! out=$(tool "$H" install kubequery charts/kubequery -n default $(set_args kubequery) $PROTECT_SET 2>&1); then
+  if ! out=$(chart_helm "$H" install kubequery charts/kubequery -n default $(set_args kubequery) $PROTECT_SET 2>&1); then
     fail "$C" "$P1" "$H install with Protect on failed" "$(printf '%s' "$out" | tail -8)"
     for o in "$P2" "$P3" "$P4" "$P5" "$P6"; do skip "$C" "$o" "Protect install failed"; done
     tool "$H" uninstall kubequery -n default >/dev/null 2>&1; kq_gone; return
@@ -312,7 +347,7 @@ protect_checks() {
   tool kubectl delete namespace "$PROBE_NS" --wait=false >/dev/null 2>&1
 
   if out=$(ct_apply); then
-    if ! out=$(tool "$H" upgrade kubequery charts/kubequery -n default --reuse-values 2>&1); then
+    if ! out=$(chart_helm "$H" upgrade kubequery charts/kubequery -n default --reuse-values 2>&1); then
       fail "$C" "$P4" "$H upgrade (same chart, same values) failed" "$(printf '%s' "$out" | tail -8)"
     elif [ "$(crd_owner)" = kubequery ] && ct_there; then
       fail "$C" "$P4" "bug #14 looks FIXED: the Gatekeeper CRD and the ConstraintTemplate survive helm upgrade – make this a normal check and update ci/DECISIONS.md (known bugs)"
@@ -348,9 +383,9 @@ protect_checks() {
     fail "$C" "$P6" "could not set up the customer's Gatekeeper CRD + ConstraintTemplate" "$out"; return
   fi
   # shellcheck disable=SC2046,SC2086
-  if ! out=$(tool "$H" install kubequery charts/kubequery -n default $(set_args kubequery) $PROTECT_SET 2>&1); then
+  if ! out=$(chart_helm "$H" install kubequery charts/kubequery -n default $(set_args kubequery) $PROTECT_SET 2>&1); then
     fail "$C" "$P6" "$H install with the customer's Gatekeeper CRD already there failed" "$(printf '%s' "$out" | tail -8)"
-  elif ! out=$(tool "$H" upgrade kubequery charts/kubequery -n default --reuse-values 2>&1); then
+  elif ! out=$(chart_helm "$H" upgrade kubequery charts/kubequery -n default --reuse-values 2>&1); then
     fail "$C" "$P6" "$H upgrade with the customer's Gatekeeper CRD failed" "$(printf '%s' "$out" | tail -8)"
   else
     o=$(crd_owner)
@@ -493,7 +528,7 @@ bug15_check() {   # B6, after k8sosquery was uninstalled and its namespace is go
   if ! out=$(node ctr -n k8s.io images tag --force "$src" "$dst" 2>&1); then
     fail "$C" "$B6" "could not give the osquery image a tag without a version on the node" "$out"; return; fi
   # shellcheck disable=SC2046
-  if ! out=$(tool "$H" install k8sosquery charts/k8sosquery -n default $(set_args k8sosquery) --set "daemonset.containers.image_name=${OSQ_IMAGE%:*}:$UNVERSIONED" 2>&1); then
+  if ! out=$(chart_helm "$H" install k8sosquery charts/k8sosquery -n default $(set_args k8sosquery) --set "daemonset.containers.image_name=${OSQ_IMAGE%:*}:$UNVERSIONED" 2>&1); then
     fail "$C" "$B6" "$H install with the unversioned tag failed" "$(printf '%s' "$out" | tail -8)"; return; fi
   deadline=$((SECONDS + WAIT))
   until [ "$(running "$ns")" -ge 1 ] || [ "$SECONDS" -ge "$deadline" ]; do sleep "$POLL"; done
@@ -540,12 +575,14 @@ run_combo() {   # run_combo <k8s minor> <helm major>
   local -A INSTALLED=() RUNOK=()
   for c in $CHARTS; do
     # shellcheck disable=SC2046
-    if out=$(tool "$H" install "$c" "charts/$c" -n default $(set_args "$c") 2>&1); then
+    if out=$(chart_helm "$H" install "$c" "charts/$c" -n default $(set_args "$c") 2>&1); then
       pass "$C" "install $c"; INSTALLED[$c]=1
     else
       fail "$C" "install $c" "$H install failed" "$(printf '%s' "$out" | tail -8)"
     fi
   done
+  # C1b: an image was refused at the install – stop here (no waiting for pods that never come)
+  if [ -s "$REFUSED_FILE" ]; then say "REFUSED by the image check – this cluster's checks stop"; delete_cluster "$N"; CLUSTERS=(); return; fi
 
   # pods
   local deadline=$((SECONDS + WAIT)) all
@@ -637,7 +674,7 @@ inotify limits on the agent: $(cat /proc/sys/fs/inotify/max_user_watches 2>/dev/
     ns=$(ns_of "$c")
     tool kubectl create namespace "$ns" >/dev/null 2>&1
     # shellcheck disable=SC2046
-    if out=$(tool "$H" install "$c" "charts/$c" -n default $(set_args "$c") 2>&1); then
+    if out=$(chart_helm "$H" install "$c" "charts/$c" -n default $(set_args "$c") 2>&1); then
       fail "$C" "known bug #7 $c: install into an existing namespace" \
         "bug #7 looks FIXED: the install now works when namespace $ns already exists – make this a normal check and update ci/DECISIONS.md (known bugs)"
       tool "$H" uninstall "$c" -n default >/dev/null 2>&1
@@ -703,7 +740,7 @@ V
 }
 ng_helm() {     # ng_helm install|upgrade <rev> <strategy> <disableDefault> <catch-all>
   ng_values "$2" "$3" "$4" "$5" > "$WORK/ng-values.yaml"
-  tool "$NG_H" "$1" k8sosquery charts/k8sosquery -n default -f "$WORK/ng-values.yaml" --set-file "secrets.nginx_secret=$WORK/fake-ca.pem" 2>&1
+  chart_helm "$NG_H" "$1" k8sosquery charts/k8sosquery -n default -f "$WORK/ng-values.yaml" --set-file "secrets.nginx_secret=$WORK/fake-ca.pem" 2>&1
 }
 # ng_pods: one line per osquery pod: node|DaemonSet|uid|rev|phase|deleting|ready|cpu|memory|for (node names without
 # "$N-"; node empty while Pending; for = the node the DaemonSet made the pod for: its node affinity matchFields)
@@ -1070,13 +1107,49 @@ ng_run() {      # ng_run <k8s minor>
   delete_cluster "$N"; CLUSTERS=()
 }
 
+# C1b, before any cluster: every install this run makes, rendered with helm template (no cluster: lookups find nothing –
+# chart_helm checks each real call again with a server dry-run), all images checked in one go.
+img_preflight() {
+  local m=$WORK/images-preflight.yaml v out rc
+  # shellcheck disable=SC2046,SC2086
+  if ! ( for c in $CHARTS; do tool helm template "$c" "charts/$c" -n default $(set_args "$c") || exit 1; done
+         tool helm template kubequery charts/kubequery -n default $(set_args kubequery) $PROTECT_SET || exit 1
+         tool helm template k8sosquery charts/k8sosquery -n default $(set_args k8sosquery) --set "daemonset.containers.image_name=${OSQ_IMAGE%:*}:$UNVERSIONED" || exit 1
+         for v in "RollingUpdate false 0" "OnDelete false 0" "RollingUpdate true 1"; do
+           ng_values 1 $v > "$WORK/ng-images.yaml" && tool helm template k8sosquery charts/k8sosquery -n default -f "$WORK/ng-images.yaml" --set-file "secrets.nginx_secret=$WORK/fake-ca.pem" || exit 1
+         done ) > "$m" 2>"$m.err"; then
+    pass $S "$IMG_CASE"; say "images: not checked before the clusters – a chart does not render ($(head -1 "$m.err")); every install is still checked (server dry-run)"
+    rm -f "$m" "$m.err" "$WORK/ng-images.yaml"; return 0
+  fi
+  out=$(tool "$GATE" check "$m" 2>&1); rc=$?
+  rm -f "$m" "$m.err" "$WORK/ng-images.yaml"
+  case $rc in
+    0) pass $S "$IMG_CASE"; sed 's/^/      /' <<<"$out" ;;
+    3) img_refuse "before any cluster" "$out" >/dev/null; sed 's/^/      /' <<<"$out"
+       skip $S "$IMG_CASE" "REFUSED – no cluster made, nothing installed: $(sed -n 's/^image check REFUSED the fresh install (before any cluster): //p' "$REFUSED_FILE")"
+       say "FRESH INSTALL: REFUSED – an image is not in ci/cluster/image-allowlist.yaml (adding one is a reviewed change)"; junit_close; exit 3 ;;
+    *) fail $S "$IMG_CASE" "the image check could not run (exit $rc) – no cluster made" "$out
+Repro: helm template k8sosquery charts/k8sosquery > m.yaml; ci/scripts/image-gate.sh check m.yaml"
+       junit_close; exit 2 ;;
+  esac
+}
+img_preflight
+
 say "fresh install: Kubernetes $FRESH_K8S x Helm $FRESH_HELM, clusters $PREFIX-*, kind $KIND_VERSION, tool image $TOOL_IMAGE"
-for v in $FRESH_K8S; do for h in $FRESH_HELM; do run_combo "$v" "$h"; done; done
+for v in $FRESH_K8S; do for h in $FRESH_HELM; do [ -s "$REFUSED_FILE" ] || run_combo "$v" "$h"; done; done
 for v in $FRESH_K8S; do
+  [ ! -s "$REFUSED_FILE" ] || break
   if [ "${FRESH_NODEGROUPS:-1}" = 0 ]; then for c in "${NG_CASES[@]}"; do skip "fresh.k8s${v/./-}-nodegroups" "$c" "turned off (FRESH_NODEGROUPS=0)"; done
   else ng_run "$v"; fi
 done
 cleanup
+if [ -s "$REFUSED_FILE" ]; then
+  skip $S "images allowed at every install (server dry-run)" "REFUSED – the run stopped: $(paste -sd';' "$REFUSED_FILE")"
+  junit_close
+  say "FRESH INSTALL: REFUSED – $(paste -sd';' "$REFUSED_FILE") – the run stopped, no verdict (adding an image is a reviewed change of ci/cluster/image-allowlist.yaml)"
+  exit 3
+fi
+pass $S "images allowed at every install (server dry-run)"
 junit_close
 if [ "$FAILS" = 0 ]; then say "FRESH INSTALL: PASSED ($KNOWN known-bug checks skipped)"; exit 0; fi
 say "FRESH INSTALL: FAILED – $FAILS check(s), see the FAIL lines (Test Result page: fresh.*)"; exit 1
