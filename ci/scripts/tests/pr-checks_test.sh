@@ -572,7 +572,7 @@ test_jenkinsfile_origin_gate() {
   local fstage; fstage=$(sed -n "/stage('Fresh install') {/,/^    }/p" Jenkinsfile)
   grep -qF "steps { script { if (originGate('fresh-install')) { freshInstall() } } }" <<<"$fstage" \
     || fail_if "Fresh install must run freshInstall() only when originGate('fresh-install') allows it"
-  [ "$(grep -c 'freshInstall()' Jenkinsfile)" = 1 ] || fail_if "freshInstall() must be called in exactly one place (the gated one)"
+  [ "$(grep -v '^def freshInstall() {' Jenkinsfile | grep -c 'freshInstall()')" = 1 ] || fail_if "freshInstall() must be called in exactly one place (the gated one; its definition line does not count)"
   local cstage; cstage=$(sed -n "/stage('Cluster') {/,/^    }/p" Jenkinsfile)
   grep -qF "} else if (originGate('upgrade')) {" <<<"$cstage" || fail_if "the upgrade step must be gated by originGate('upgrade')"
   [ "$(grep -c "'check upgrade'" Jenkinsfile)" = 1 ] || fail_if "'check upgrade' must be set in exactly one (gated) place"

@@ -349,7 +349,7 @@ test_watch_jenkinsfile() {
   local b m w; b=$(grep -n "build job: params.TARGET_JOB" "$J" | cut -d: -f1); w=$(grep -n "stage('Watch merges')" "$J" | cut -d: -f1)
   m=$(grep -n 'sh "${run} mark ${n} ${sha}"' "$J" | cut -d: -f1 | awk -v b="${b:-0}" '$1 > b' | head -1)
   [ -n "$b" ] && [ -n "$m" ] && { [ -z "$w" ] || [ "$m" -lt "$w" ]; } || fail_if "the commit must be marked AFTER its run was queued (else a failed start is lost)"
-  grep -qF 'if (params.DRY_RUN) { echo "DRY RUN' "$J" && grep -A0 'if (params.DRY_RUN)' "$J" | grep -qF 'continue }' || fail_if "DRY_RUN must start and mark nothing"
+  grep -qF 'if (params.DRY_RUN) { echo "DRY RUN' "$J" && grep -A0 'if (params.DRY_RUN)' "$J" | grep -F 'continue }' >/dev/null || fail_if "DRY_RUN must start and mark nothing"
   local code; code=$(sed 's|//.*$||' "$J")                         # code only, not the comments
   ! grep -qE 'withCredentials|credentials\(' <<<"$code"             || fail_if "the watcher must use no credentials"
   ! grep -qiE 'abort|cancel|stop\(|interrupt' <<<"$code"            || fail_if "the watcher must never cancel or abort another build"
@@ -379,7 +379,7 @@ test_watch_merges_jenkinsfile() {
   local b m d; b=$(grep -n "build job: params.ADD_JOB" <<<"$st" | cut -d: -f1); m=$(grep -n 'sh "${run} mark ${n} ${sha}"' <<<"$st" | cut -d: -f1)
   d=$(grep -n 'if (params.DRY_RUN) {' <<<"$st" | cut -d: -f1)
   [ -n "$b" ] && [ -n "$m" ] && [ "$b" -lt "$m" ] || fail_if "the merge must be marked AFTER its run was queued (else a failed start is lost)"
-  [ -n "$d" ] && [ "$d" -lt "$b" ] && grep 'if (params.DRY_RUN) {' <<<"$st" | grep -qF 'continue }' || fail_if "DRY_RUN must start and mark nothing"
+  [ -n "$d" ] && [ "$d" -lt "$b" ] && grep 'if (params.DRY_RUN) {' <<<"$st" | grep -F 'continue }' >/dev/null || fail_if "DRY_RUN must start and mark nothing"
 }
 t "[jenkinsfile] Watch merges: on by default, validated MERGED, Helm-add-to-suite queued as a dry run (PUBLISH=false) before marked, DRY_RUN inert" \
   "awk \"/stage\\\\('Watch merges'/,0\" ci/jenkins/pr-watch.Jenkinsfile" test_watch_merges_jenkinsfile
