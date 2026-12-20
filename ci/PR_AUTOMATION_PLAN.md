@@ -476,8 +476,9 @@ PASS; every reason is listed, not only the winning one. Output: `report.txt` (co
 `report-result.txt`, and `slack.json` when a message is due. Exit 0 PASS · 1 FAIL · 3 INCOMPLETE · 4 PASS WITH
 LIMITATIONS · 5 superseded · 2 report broken (yellow, never green). Decisions agreed with the user on 2026-12-18:
 - Snapshot output changed on a PR → PASS WITH LIMITATIONS naming each changed profile (on helm-automation: FAIL).
-- A PR / branch build that changes chart files must prove its new behaviour: validator PASS + an AI plan (+ every
-  planned cluster scenario run), else INCOMPLETE "new behaviour not proven". Until piece 8b wires the validator and
+- A PR / branch build that changes chart files must prove its new behaviour: validator PASS (+ every planned cluster
+  scenario run), else INCOMPLETE "new behaviour not proven". Changed by C2 (2026-12-20): the AI plan is optional –
+  checked if `ai/result.json` is there, reported as "not used" if not. Until piece 8b wires the validator and
   cluster scenarios into Jenkins, every such PR build is INCOMPLETE. Tests/docs-only PRs (spec stage: "no chart file
   changed") need no proof.
 - Slack: PR / branch builds always, helm-automation builds only on FAIL; parameter `SLACK_NOTIFY` (default on).
@@ -553,7 +554,7 @@ was away – easy to change):
 - Nothing to run → the reason is written (`validate/skipped.txt`, `cluster-scenarios-skipped.txt`) and the report shows
   it: no spec / no reviewed tests = INCOMPLETE with what to do; no chart change / no scenarios = nothing to prove.
   Old result files are removed first (no stale PASS); a tool that exits 0 without its result file = exit 2 (yellow).
-- Still required (decision 2 + piece 8): an AI plan – so a chart-changing PR stays INCOMPLETE until piece 7.
+- ~~Still required (decision 2 + piece 8): an AI plan~~ – no longer required since C2 (2026-12-20): validator PASS is the proof.
 - Note: PR code runs in privileged kind containers on the agent (as Fresh install does) – section 7 recommends an agent
   without credentials for PR-code stages.
 

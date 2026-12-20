@@ -157,7 +157,8 @@ t "[section 5] same commit processed twice -> same report" s5_11
 
 # =============================================== decision 2: proof required ===
 d2_noval() { good_pr; rm -r "$R/validate" "$R/ai" "$R/cluster-scenarios.txt"; run; rc 3 INCOMPLETE; result INCOMPLETE "not proven"
-  has "new behaviour not proven: validator did not run in this build (Validate stage missing, aborted or timed out)" "the reason"; has "new tests       not run: validator did not run" "section honest"; has "AI              not used (piece 7 not built)" "AI section"; slack "PR builds are always sent"; }
+  has "new behaviour not proven: validator did not run in this build (Validate stage missing, aborted or timed out)" "the reason"; has "new tests       not run: validator did not run" "section honest"; has "AI              not used (no ai/result.json – optional, C2)" "AI section"; slack "PR builds are always sent"
+  [ "$(jq '.incomplete | length' "$R/report.json")" = 1 ] || fail_if "exactly ONE incomplete reason (validator not run) – a missing AI plan is not a second one (C2)"; }
 t "[proof] PR changes charts, validator not run -> INCOMPLETE (decision 2)" d2_noval
 d2_skipwhy() { good_pr; rm -r "$R/validate" "$R/ai"; mkdir -p "$R/validate"; echo "no reviewed tests for PR 61 yet: review the draft" > "$R/validate/skipped.txt"; run
   result INCOMPLETE "skipped is not proven"; in_sec incomplete "new behaviour not proven: no reviewed tests for PR 61 yet"; }
@@ -167,8 +168,47 @@ d2_scenwhy() { good_pr; rm "$R/cluster-scenarios.txt"; echo "no cluster scenario
 t "[8b] scenarios skipped with a reason while the plan has a cluster row -> INCOMPLETE showing that reason" d2_scenwhy
 d2_origin() { good_pr; sed -i 's/^  main:    abc/  main:    abc\n  origin:  fork (the PR'"'"'s branch is in someone\/x)/' "$R/chart-under-test.txt"; run; has "origin fork (the PR's branch is in someone/x)" "origin shown"; }
 t "[8b] origin line of chart-under-test.txt shown in the cluster line" d2_origin
-d2_noai() { good_pr; rm -r "$R/ai"; run; result INCOMPLETE "no plan"; has "no scenario plan (AI planner, piece 7, not run)" "the reason"; }
-t "[proof] validator PASS but no AI plan -> INCOMPLETE" d2_noai
+# ---- C2 (2026-12-20): validator PASS proves a chart PR; the AI plan is optional (checked if there, "not used" if not)
+c2_noai() { good_pr; rm -r "$R/ai" "$R/cluster-scenarios.txt"; run; rc 0 PASS; result PASS "validator PASS is the proof (C2)"
+  has "AI              not used (no ai/result.json – optional, C2)" "AI section says not used"; hasnt "no scenario plan" "old rule gone"
+  hasnt "not proven" "nothing unproven"; has "scenarios       not planned (no AI plan)" "scenarios line honest"; slack "PR builds are always sent"
+  grep -qF ':large_green_circle:' "$R/slack.json" || fail_if "Slack icon must be green for PASS"; }
+t "[C2] chart PR: validator PASS, no AI plan, no cluster scenarios -> PASS (exit 0), AI 'not used'" c2_noai
+c2_noai_dir() { good_pr; rm -r "$R/cluster-scenarios.txt"; rm "$R/ai/result.json"; run; rc 0 PASS; result PASS "empty ai/ folder = no plan"; has "not used (no ai/result.json" "said"; }
+t "[C2][edge] ai/ folder there but no result.json -> same as no plan: PASS" c2_noai_dir
+c2_noai_scen() { good_pr; rm -r "$R/ai"; run; rc 0 PASS; result PASS "scenario proved, no plan"; has "sc-12 runs with the command (sc-command.yaml) PROVED" "scenario still shown"; }
+t "[C2] no AI plan, cluster scenario PROVED -> PASS (scenarios still counted)" c2_noai_scen
+c2_noai_scenskip() { good_pr; rm -r "$R/ai" "$R/cluster-scenarios.txt"; echo "no cluster scenarios for PR 61 (ci/cluster-cases/pr-61/)" > "$R/cluster-scenarios-skipped.txt"; run
+  rc 0 PASS; result PASS "no plan = no cluster row required"; has "cluster         not run: no cluster scenarios for PR 61" "reason shown"; }
+t "[C2] no AI plan, no cluster scenarios (skipped with reason) -> PASS, reason in the cluster line" c2_noai_scenskip
+c2_noai_scenfail() { good_pr; rm -r "$R/ai"; printf '== Cluster scenarios (1, Kubernetes 1.30, origin upstream)
+  FAILS ON PR     sc-12 x (s.yaml)
+      why
+-- summary
+' > "$R/cluster-scenarios.txt"; run
+  rc 1 FAIL; result FAIL "scenario failure still wins"; in_sec failures "cluster scenario sc-12 x (s.yaml): FAILS ON PR"; }
+t "[C2][neg] no AI plan, cluster scenario FAILS ON PR -> FAIL" c2_noai_scenfail
+c2_noai_valfail() { good_pr; rm -r "$R/ai"; val '.result = "FAIL" | .tests[0].status = "rejected" | .tests[0].check = 3 | .tests[0].reason = "passes on main"'; run
+  rc 1 FAIL; result FAIL "validator FAIL"; in_sec failures "new test rejected (check 3)"; }
+t "[C2][neg] no AI plan, validator FAIL -> FAIL" c2_noai_valfail
+c2_noai_gaps() { good_pr; rm -r "$R/ai"; val '.result = "GAPS" | .blocks = [{"status":"NOT COVERED","chart":"kubequery","file":"deployment.yaml","line":40,"condition":"if .Values.x","side":"false"}]'; run
+  rc 3 INCOMPLETE; result INCOMPLETE "gaps"; in_sec incomplete "gap: no test takes kubequery deployment.yaml:40"
+  [ "$(jq '.incomplete | length' "$R/report.json")" = 1 ] || fail_if "only the gap is a reason, not the missing AI plan"; }
+t "[C2][neg] no AI plan, validator GAPS -> INCOMPLETE naming only the gap" c2_noai_gaps
+c2_noai_otherpr() { good_pr; rm -r "$R/ai"; val '.pr = 62'; run; result INCOMPLETE "wrong PR"; in_sec incomplete "validator: report is for PR 62, this build tests PR #61"; }
+t "[C2][neg] no AI plan, validator report for another PR -> INCOMPLETE" c2_noai_otherpr
+c2_noai_nospec() { good_pr; rm -r "$R/ai"; stage spec "INCOMPLETE – the change's new behaviour is not tested yet (no spec)" "pass:x"; run
+  result INCOMPLETE "spec still required"; in_sec incomplete "spec: no spec"; }
+t "[C2][neg] validator PASS, no AI plan, but spec stage INCOMPLETE -> INCOMPLETE" c2_noai_nospec
+c2_noai_changed() { good_pr; rm -r "$R/ai" "$R/cluster-scenarios.txt"; val '.existing = [{"cases":[{"result":"CHANGED","file":"b_test.yaml","it":"y"}]}]'; run
+  rc 4 PWL; result "PASS WITH LIMITATIONS" "existing test changed"; in_sec limitations "existing test changed: b_test.yaml: y"; }
+t "[C2] no AI plan, validator PASS with an existing test changed -> PASS WITH LIMITATIONS naming it" c2_noai_changed
+c2_ai_error() { good_pr; ai '.status = "error" | .error = "timeout"'; run; rc 3 INCOMPLETE; result INCOMPLETE "AI there = checked"; in_sec incomplete "AI: error – timeout"; }
+t "[C2][neg] AI plan there with status error, validator PASS -> INCOMPLETE (checked if present)" c2_ai_error
+c2_ai_empty() { good_pr; : > "$R/ai/result.json"; run; result INCOMPLETE "empty file is not 'not used'"; in_sec incomplete "does not follow schema 1"; }
+t "[C2][edge] ai/result.json there but empty -> INCOMPLETE (present = checked, never 'not used')" c2_ai_empty
+c2_main() { good_main; run; rc 0 PASS; has "AI              not needed (no chart change)" "helm-automation build"; }
+t "[C2] helm-automation build -> AI 'not needed (no chart change)'" c2_main
 d2_nochange() { good_pr; rm -r "$R/validate" "$R/ai" "$R/cluster-scenarios.txt"; printf 'ok    no chart file changed (only tests/docs) – no spec needed\nSTAGE spec: PASSED\n' > "$R/spec.log"; run
   rc 0 PASS; result PASS "nothing to prove"; has "none (no chart change)" "said"; }
 t "[proof] PR changes only tests/docs (spec: no chart file changed) -> PASS without validator" d2_nochange

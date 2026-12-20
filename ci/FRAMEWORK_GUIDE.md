@@ -497,9 +497,10 @@ Rules: order FAIL > INCOMPLETE > PASS WITH LIMITATIONS > PASS; every reason list
 expected stage log ends with `STAGE x: PASSED` and its JUnit report is readable with no failure. `JENKINS_RESULT` can
 only make the report worse. Sections in `report.txt`: existing tests, new tests, scenarios, changed code, cluster, AI.
 
-**Rule that matters today:** a PR/branch build that changes chart files must prove its new behaviour with validator
-PASS **and an AI plan** (`ci-results/ai/result.json`, schema 1, plan section 17), else INCOMPLETE. Nothing produces
-`ai/result.json` yet, so **every chart-changing PR build is at best INCOMPLETE** (see L3).
+**Rule that matters today (C2, 2026-12-20):** a PR/branch build that changes chart files must prove its new behaviour
+with **validator PASS**, else INCOMPLETE. The AI plan (`ci-results/ai/result.json`, schema 1, plan section 17) is
+**optional**: when the file is there it is checked like every other input (errors, limits, open rows, description
+mismatch, planned cluster rows); when it is not, the AI line says "not used" and it is never a reason by itself.
 
 Slack: PR/branch builds always; helm-automation builds only on FAIL; nightly only when not GREEN. Webhook only in
 `slack-send.sh` (curl reads it from stdin; never printed; never fails the build).
@@ -536,8 +537,8 @@ Network: GitHub (uptycslabs public, no login for reads), Docker Hub, kubeconform
   `CHART_BRANCH` + `PR_SHA`, so automatic PR builds skipped Spec/Validate even when QA had committed
   `ci/specs/pr-N.yaml`. Now the `Jenkinsfile` function `specFileFor()` uses that committed spec when `SPEC_FILE` is
   empty and `CHART_BRANCH` is exactly `pr/<N>` (a given `SPEC_FILE` still wins).
-- **L3 – PASS impossible for chart-changing PRs** until something writes `ai/result.json` (pr-report.sh line ~227).
-  The cloud-agent route (piece 7) does **not** write it either.
+- **L3 – PASS impossible for chart-changing PRs** – **FIXED by C2 (2026-12-20):** validator PASS is the proof; the AI
+  plan is optional (checked if present, "not used" if missing).
 - **L4 – Piece 7 not live**; piece 10 not started; piece 9 Stage B not built.
 - **L5 – OpenShift, EKS, AKS, GKE only rendered/schema-checked**, never installed (bug #9 needs real OpenShift).
 - **L6 – Upgrade tests Helm 4 only**, only on main so far; only two fixed releases (`default/k8sosquery`,
@@ -646,8 +647,7 @@ Where to look in Jenkins: the build title (`RESULT: …`), the red stage's last 
    developer pushes).
 2. **Self-test job** (fixes L1): job `Helm-selftest` on every push to helm-automation – all `*_test.sh`; `*_breaks.sh`
    weekly.
-3. **Decide the "AI plan" rule** (fixes L3): either make the cloud agent also write `ai/result.json`, or let
-   "validator PASS + QA-reviewed tests" count as proven. Otherwise no chart PR can ever be green.
+3. ~~Decide the "AI plan" rule~~ – **done** (C2: validator PASS = proven; AI plan optional).
 4. **Retire the old GitHub Actions** (DECISIONS #2) or align their Helm version.
 5. **Delete leftovers**: root `specs/README.md`, `scratch/`, `.cov-debug/`.
 6. **Move the tool image** to an organisation Docker Hub / registry (today a personal repo).

@@ -1064,3 +1064,21 @@ Not changed: runs without `CHART_BRANCH`, uptycslabs branches / PRs, the read-on
 Proof: origin-gate tests 19 (incl. a format contract with use-chart-branch.sh), breaks 18/18; report tests +4, breaks +6
 (67/67); Jenkinsfile static test + 8 planted Jenkinsfile breaks caught; `originGate` behaviour in Groovy (rc 0 / 3 / 1,2,127).
 Follow-up (not in C1): check the rendered images against `ci/cluster/image-allowlist.yaml` before install / upgrade.
+
+## C2 – validator PASS proves a chart PR; AI plan optional (review 2026-12-20)
+Root cause: `pr-report.sh` (AI plan section) added the INCOMPLETE reason "new behaviour not proven: no scenario plan (AI
+planner, piece 7, not run)" whenever a chart-changing PR build had a validator report but no `ci-results/ai/result.json`.
+Nothing writes that file (the cloud-agent route of piece 7 does not either), so every chart PR was at best INCOMPLETE –
+even with validator PASS (guide limitation L3).
+Decision (user, 2026-12-20): when the validator says PASS the PR result is PASS. The AI plan is optional: when the file is
+there it is checked exactly as before (schema, stale commit, error / limit, rows not written, description mismatch,
+undeclared behaviour change, planned cluster rows); when it is missing the AI line says "not used (no ai/result.json –
+optional, C2)" and it is never a reason. An `ai/` folder without `result.json` counts as missing; an EMPTY or broken
+`result.json` counts as present (INCOMPLETE "does not follow schema 1").
+Not changed: validator missing / skipped / GAPS / ERROR / for another PR = INCOMPLETE; validator FAIL = FAIL; spec stage
+INCOMPLETE = INCOMPLETE; cluster scenario results; tests/docs-only PRs; helm-automation builds ("not needed").
+Trade-off accepted: without an AI plan nobody cross-checks the PR description against the code, and no cluster scenario
+is REQUIRED (scenarios in `ci/cluster-cases/pr-N/` still run and count). Existing-test changes are still caught by the
+validator (WEAKENED = FAIL, CHANGED = PASS WITH LIMITATIONS).
+Proof: report tests 94 (13 new `[C2]`: positive, negative, edge); the 6 whose result C2 changes fail on the old script,
+the other 7 pass on both; breaks: the old "no AI plan accepted" break replaced by 5 C2 breaks.

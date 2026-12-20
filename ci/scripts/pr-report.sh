@@ -21,8 +21,9 @@
 #   validate/report.json               ci/scripts/validate-tests.sh (piece 5)
 #   cluster-scenarios.txt              ci/scripts/cluster-scenarios.sh (piece 6)
 #   ai/result.json                     AI planner (piece 7) – schema 1, documented in ci/PR_AUTOMATION_PLAN.md section 17
-# Rule (decision 2026-12-18): a PR / branch build that changes chart files must PROVE its new behaviour: validator
-# PASS and an AI plan, else INCOMPLETE ("new behaviour not proven").
+# Rule (decision 2026-12-18, changed by C2 2026-12-20): a PR / branch build that changes chart files must PROVE its
+# new behaviour with validator PASS, else INCOMPLETE ("new behaviour not proven"). The AI plan is OPTIONAL: checked
+# like every other input when ai/result.json is there, shown as "not used" when it is not (never a reason by itself).
 #
 # 8b: validate/skipped.txt and cluster-scenarios-skipped.txt (ci/scripts/pr-prove.sh) give the reason a step did not
 # run; the "origin:" line of chart-under-test.txt is shown with the cluster line.
@@ -231,8 +232,7 @@ if [ -f "$AJ" ]; then
     PLAN_CLUSTER=$(jq -r '[.rows[] | select(.level == "cluster" and .status == "written")] | length' "$AJ")
     SECT[scen]=$(jq -r '[.rows[] | {t: (.type // "?"), ok: (.status == "written")}] | group_by(.t) | map("\(.[0].t) \([.[] | select(.ok)] | length)/\(length)") | join(" · ")' "$AJ")
   fi
-elif [ "$CHANGE" = yes ]; then
-  [ -f "$VJ" ] && inc "new behaviour not proven: no scenario plan (AI planner, piece 7, not run)"; SECT[ai]="not used (piece 7 not built)"
+elif [ "$CHANGE" = yes ]; then SECT[ai]="not used (no ai/result.json – optional, C2)"   # proof = validator PASS (C2)
 else SECT[ai]="not needed (no chart change)"; fi
 
 # ------------------------------------------------------------ cluster scenarios (piece 6) --
