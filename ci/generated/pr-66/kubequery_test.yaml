@@ -1,0 +1,155 @@
+# REVIEWED 2026-12-21 avivek – AI draft (cloud agent, PR #66 @ 9249e0c), + edge 3 and 4
+# Hand-written from the diff, not run in the cloud session. Spec: ci/specs/pr-66.yaml
+suite: "kubequery | pr-66: network policy remediation permissions and --disable_uptycs_protect flag"
+release: {name: kubequery, namespace: kubequery}
+set:
+  uptycsCloud: acme.uptycs.io
+  isAgentless: false
+  deployment.spec.hostname: ci-cluster
+  deployment.spec.containers.image_name: uptycs/uptycs-kubequery:9.9.9
+tests:
+  - it: "[spec positive 1] Protect enabled -> ClusterRole can get/create/update/delete networkpolicies"
+    template: templates/clusterrole.yaml
+    set:
+      uptycsProtectDisabled: false
+    asserts:
+      - contains:
+          path: rules
+          content:
+            apiGroups: ["networking.k8s.io"]
+            resources: ["networkpolicies"]
+            verbs: ["get", "create", "update", "delete"]
+
+  - it: "[spec positive 2] Protect enabled -> ClusterRole can patch pods"
+    template: templates/clusterrole.yaml
+    set:
+      uptycsProtectDisabled: false
+    asserts:
+      - contains:
+          path: rules
+          content:
+            apiGroups: [""]
+            resources: ["pods"]
+            verbs: ["patch"]
+
+  - it: "[spec positive 3] Protect enabled -> kubequery.flags has --disable_uptycs_protect=false"
+    template: templates/configmap.yaml
+    set:
+      uptycsProtectDisabled: false
+    asserts:
+      - matchRegex: {path: 'data["kubequery.flags"]', pattern: '--disable_uptycs_protect=false'}
+
+  - it: "[spec positive 4] Protect disabled -> kubequery.flags has --disable_uptycs_protect=true"
+    template: templates/configmap.yaml
+    set:
+      uptycsProtectDisabled: true
+    asserts:
+      - matchRegex: {path: 'data["kubequery.flags"]', pattern: '--disable_uptycs_protect=true'}
+
+  - it: "[spec negative 1] [baseline-same] Protect disabled -> no networkpolicies rule and no pods patch rule, eight rules as before"
+    template: templates/clusterrole.yaml
+    set:
+      uptycsProtectDisabled: true
+    asserts:
+      - lengthEqual: {path: rules, count: 8}
+      - notContains:
+          path: rules
+          content:
+            apiGroups: ["networking.k8s.io"]
+            resources: ["networkpolicies"]
+            verbs: ["get", "create", "update", "delete"]
+      - notContains:
+          path: rules
+          content:
+            apiGroups: [""]
+            resources: ["pods"]
+            verbs: ["patch"]
+      - notMatchRegexRaw: {pattern: "networkpolicies"}
+
+  - it: "[spec negative 2] Protect enabled -> no delete on pods, no patch on networkpolicies"
+    template: templates/clusterrole.yaml
+    set:
+      uptycsProtectDisabled: false
+    asserts:
+      - notContains:
+          path: rules
+          content:
+            apiGroups: [""]
+            resources: ["pods"]
+            verbs: ["delete"]
+      - notContains:
+          path: rules
+          content:
+            apiGroups: ["networking.k8s.io"]
+            resources: ["networkpolicies"]
+            verbs: ["patch"]
+      - lengthEqual: {path: rules, count: 10}
+
+  - it: "[spec edge 1] Protect enabled -> original eight rules unchanged and first, new rules last"
+    template: templates/clusterrole.yaml
+    set:
+      uptycsProtectDisabled: false
+    asserts:
+      - equal:
+          path: rules[0]
+          value:
+            apiGroups: ["", "admissionregistration.k8s.io", "apps", "autoscaling", "batch", "events.k8s.io", "networking.k8s.io", "policy", "rbac.authorization.k8s.io", "storage.k8s.io", "apiextensions.k8s.io", "templates.gatekeeper.sh", "constraints.gatekeeper.sh"]
+            resources: ["*"]
+            verbs: ["get", "watch"]
+      - equal:
+          path: rules[7]
+          value:
+            apiGroups: ["compliance.uptycs.io"]
+            resources: ["compliancerules"]
+            verbs: ["create", "update", "patch", "watch"]
+      - equal:
+          path: rules[8]
+          value:
+            apiGroups: ["networking.k8s.io"]
+            resources: ["networkpolicies"]
+            verbs: ["get", "create", "update", "delete"]
+      - equal:
+          path: rules[9]
+          value:
+            apiGroups: [""]
+            resources: ["pods"]
+            verbs: ["patch"]
+
+  - it: "[spec edge 2] Protect enabled -> --disable_uptycs_protect appears exactly once in kubequery.flags"
+    template: templates/configmap.yaml
+    set:
+      uptycsProtectDisabled: false
+    asserts:
+      - matchRegex: {path: 'data["kubequery.flags"]', pattern: '--disable_uptycs_protect=false'}
+      - notMatchRegex: {path: 'data["kubequery.flags"]', pattern: '--disable_uptycs_protect[\s\S]*--disable_uptycs_protect'}
+
+  # Customer: installs without replacing the placeholder (chart default).
+  # Expect:   the flag carries the raw placeholder text and the new rules stay off (string is truthy).
+  # Repro:    helm template kq charts/kubequery -n kubequery --set uptycsCloud=a.uptycs.io | grep -E 'disable_uptycs_protect|networkpolicies'
+  - it: "[spec edge 3] chart placeholder left as is -> flag has the placeholder text, no new ClusterRole rules"
+    template: templates/configmap.yaml
+    asserts:
+      - matchRegex: {path: 'data["kubequery.flags"]', pattern: '--disable_uptycs_protect=_UPTYCS_PROTECT_DISABLED_'}
+  - it: "[spec edge 3] [baseline-same] chart placeholder left as is -> ClusterRole keeps its eight rules"
+    template: templates/clusterrole.yaml
+    asserts:
+      - lengthEqual: {path: rules, count: 8}
+      - notMatchRegexRaw: {pattern: "networkpolicies"}
+
+  # Customer: sets the value as the TEXT "false" (--set-string, or "false" in quotes in a values file).
+  # Expect:   today the flag says false (Protect on) but the rules are NOT rendered: kubequery would be refused
+  #           when it isolates a pod. Locks today's behaviour – question open with the PR #66 developer.
+  # Repro:    helm template kq charts/kubequery -n kubequery --set uptycsCloud=a.uptycs.io --set-string uptycsProtectDisabled=false | grep -E 'disable_uptycs_protect|networkpolicies'
+  - it: "[spec edge 4] uptycsProtectDisabled as the string \"false\" -> flag says false"
+    template: templates/configmap.yaml
+    set:
+      uptycsProtectDisabled: "false"
+    asserts:
+      - matchRegex: {path: 'data["kubequery.flags"]', pattern: '--disable_uptycs_protect=false'}
+  - it: "[spec edge 4] [baseline-same] uptycsProtectDisabled as the string \"false\" -> new ClusterRole rules NOT rendered (today's behaviour)"
+    template: templates/clusterrole.yaml
+    set:
+      uptycsProtectDisabled: "false"
+    asserts:
+      - lengthEqual: {path: rules, count: 8}
+      - notMatchRegexRaw: {pattern: "networkpolicies"}

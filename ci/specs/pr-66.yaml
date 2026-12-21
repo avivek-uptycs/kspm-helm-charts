@@ -1,0 +1,25 @@
+# REVIEWED 2026-12-21 avivek – AI draft (cloud agent, PR #66 @ 9249e0c), + edge 3 and 4
+# PR #66 "CON-7487: Real-time network policy enforcement support in Kubequery Helm chart"
+pr: 66
+jira: CON-7487
+type: feature
+title: "With Uptycs Protect enabled, kubequery can isolate namespaces and pods through NetworkPolicies, and gets the --disable_uptycs_protect flag"
+charts: [kubequery]
+feature: kubequery.network-policy-remediation
+values_keys:
+  kubequery:
+    - uptycsProtectDisabled
+expected_behavior:
+  positive:
+    - "uptycsProtectDisabled false -> ClusterRole has a rule on networking.k8s.io networkpolicies with verbs get, create, update, delete"
+    - "uptycsProtectDisabled false -> ClusterRole has a rule on core pods with the single verb patch"
+    - "uptycsProtectDisabled false -> kubequery.flags in the ConfigMap contains --disable_uptycs_protect=false"
+    - "uptycsProtectDisabled true -> kubequery.flags in the ConfigMap contains --disable_uptycs_protect=true"
+  negative:
+    - "uptycsProtectDisabled true -> ClusterRole has no networkpolicies rule and no pods patch rule (rules identical to before the PR)"
+    - "uptycsProtectDisabled false -> the new rules never grant delete on pods and never grant patch on networkpolicies"
+  edge:
+    - "uptycsProtectDisabled false -> the original eight ClusterRole rules are still first and unchanged, the two new rules come last"
+    - "uptycsProtectDisabled false -> flag --disable_uptycs_protect appears exactly once in kubequery.flags"
+    - "uptycsProtectDisabled left at the chart placeholder _UPTYCS_PROTECT_DISABLED_ -> flag carries that placeholder text, no new ClusterRole rules"
+    - "uptycsProtectDisabled set as the string \"false\" -> flag says false but the new ClusterRole rules are NOT rendered (today's behaviour; asked the developer)"
