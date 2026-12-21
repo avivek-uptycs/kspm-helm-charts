@@ -1224,7 +1224,13 @@ Open: job not yet created in Jenkins; first full nightly run not yet seen.
   `helm-um-*` older than 6 h (agent died).
 - **Rejected:** all releases (≈60 installs, hours), upgrading in place on the QA cluster (shared, one version only),
   a bisect for the nightly matrix (each run ~20 min).
-- **Not yet run on a real kind cluster** (step 4 of H4).
+- **Real run (2026-12-21):** Jenkins #69 was YELLOW, all 6 packages "not matching the sha256": curl without `-L` saved
+  GitHub's redirect as an empty file (the check worked – nothing unverified was installed); fixed in 105ea7b
+  (`-L`, https only, max 5 redirects; empty download named). **Jenkins #70 GREEN: 51/51 checks** – k8sosquery
+  1.5.0 / 1.4.4 / 1.3.13 and kubequery 1.3.5 / 1.2.9 / 1.1.6 each installed, upgraded to helm-automation's charts
+  (k8sosquery 1.5.0, kubequery 1.3.5), healthy, nothing left behind, kubequery CRDs unchanged since 1.1.6, rolled
+  back, healthy; 3 clusters in ~21 min, none left. Bug #12 did not appear (fake tenant: the agent never edits the
+  rules); the known-bug path stays covered by the tests.
 
 ## Piece 7 – draft check + event start of the cloud agent (2026-12-21)
 - **Schedules:** Helm-PR-watch 3 runs a weekday, `TZ=Asia/Kolkata` `H(0-29) 9,12,15 * * 1-5` (was every 10 minutes –
