@@ -626,7 +626,8 @@ tool)
         else ls "$C/ns"; fi ;;
       "create namespace") touch "$C/ns/$3"; echo "namespace/$3 created" ;;
       "delete namespace") rm -f "$C/ns/$3" ;;
-      "logs "*) [ "$ns" = uptycs ] && cat "$C/osqlog" 2>/dev/null; exit 0 ;;
+      # a reader that stops early (broken pipe) kills cat -> exit 141, as it stops a real kubectl; never hidden as exit 0
+      "logs "*) if [ "$ns" = uptycs ] && [ -f "$C/osqlog" ]; then cat "$C/osqlog"; exit $?; fi; exit 0 ;;
       *) echo "fake kubectl: unknown: $*" >&2; exit 9 ;;
     esac ;;
   *) echo "fake tool: unknown command $cmd" >&2; exit 9 ;;
