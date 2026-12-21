@@ -1,0 +1,95 @@
+# AI DRAFT – REVIEW BEFORE COMMITTING (cloud agent, PR #63 @ e3d5299)
+# Review checklist: every test name carries the spec line it proves. Written by hand, NOT run (no helm here).
+suite: "k8sosquery | ai draft pr-63: osquery.local_flags ConfigMap entry"
+release: {name: k8sosquery}
+tests:
+  - it: "[spec positive 1] local_flags are rendered as sorted key=value lines"
+    templates: [templates/configmap.yaml]
+    release: {namespace: uptycs}
+    values: [../../../ci/values-profiles/k8sosquery/default.yaml]
+    set:
+      configmap.data.local_flags:
+        b_flag: "2"
+        a_flag: "1"
+    asserts:
+      - equal: {path: "data[\"osquery.local_flags\"]", value: "a_flag=1\nb_flag=2\n"}
+        documentSelector: {path: metadata.name, value: "uptycs-config"}
+
+  - it: "[spec positive 2] local_proxy alone is injected as proxy_hostname"
+    templates: [templates/configmap.yaml]
+    release: {namespace: uptycs}
+    values: [../../../ci/values-profiles/k8sosquery/default.yaml]
+    set:
+      configmap.data.local_proxy: "proxy.example.svc.cluster.local"
+    asserts:
+      - equal: {path: "data[\"osquery.local_flags\"]", value: "proxy_hostname=proxy.example.svc.cluster.local\n"}
+        documentSelector: {path: metadata.name, value: "uptycs-config"}
+
+  - it: "[spec positive 3] node group local_flags override the default ones in the group ConfigMap"
+    templates: [templates/configmap.yaml]
+    release: {namespace: uptycs}
+    values: [../../../ci/values-profiles/k8sosquery/nodegroups.yaml]
+    set:
+      configmap.data.local_flags:
+        default_flag: "d"
+      daemonset.nodeGroups.groups:
+        - name: large
+          nodeSelector:
+            node-type: large
+          configmap:
+            local_flags:
+              group_flag: "g"
+    asserts:
+      - equal: {path: "data[\"osquery.local_flags\"]", value: "group_flag=g\n"}
+        documentSelector: {path: metadata.name, value: "uptycs-config-large"}
+      - equal: {path: "data[\"osquery.local_flags\"]", value: "default_flag=d\nproxy_hostname=ci-proxy.proxy.svc.cluster.local\n"}
+        documentSelector: {path: metadata.name, value: "uptycs-config"}
+
+  - it: "[spec negative 1] [baseline-same-except-new-key] defaults give an existing but empty osquery.local_flags"
+    templates: [templates/configmap.yaml]
+    release: {namespace: uptycs}
+    values: [../../../ci/values-profiles/k8sosquery/default.yaml]
+    asserts:
+      - exists: {path: "data[\"osquery.local_flags\"]"}
+        documentSelector: {path: metadata.name, value: "uptycs-config"}
+      - equal: {path: "data[\"osquery.local_flags\"]", value: ""}
+        documentSelector: {path: metadata.name, value: "uptycs-config"}
+
+  - it: "[spec negative 2] explicit proxy_hostname in local_flags wins over local_proxy"
+    templates: [templates/configmap.yaml]
+    release: {namespace: uptycs}
+    values: [../../../ci/values-profiles/k8sosquery/default.yaml]
+    set:
+      configmap.data.local_proxy: "auto.example.svc.cluster.local"
+      configmap.data.local_flags:
+        proxy_hostname: "explicit.example.com"
+    asserts:
+      - equal: {path: "data[\"osquery.local_flags\"]", value: "proxy_hostname=explicit.example.com\n"}
+        documentSelector: {path: metadata.name, value: "uptycs-config"}
+      - notMatchRegex: {path: "data[\"osquery.local_flags\"]", pattern: "auto.example"}
+        documentSelector: {path: metadata.name, value: "uptycs-config"}
+
+  - it: "[spec edge 1] node group with only tags falls back to the default local_flags"
+    templates: [templates/configmap.yaml]
+    release: {namespace: uptycs}
+    values: [../../../ci/values-profiles/k8sosquery/nodegroups.yaml]
+    set:
+      configmap.data.local_flags:
+        default_flag: "d"
+      daemonset.nodeGroups.groups:
+        - name: large
+          nodeSelector:
+            node-type: large
+          configmap:
+            tags: team/only-tags
+    asserts:
+      - equal: {path: "data[\"osquery.local_flags\"]", value: "default_flag=d\nproxy_hostname=ci-proxy.proxy.svc.cluster.local\n"}
+        documentSelector: {path: metadata.name, value: "uptycs-config-large"}
+
+  - it: "[spec edge 2] local_proxy written as a | block is injected without the trailing newline"
+    templates: [templates/configmap.yaml]
+    release: {namespace: uptycs}
+    values: [../../../ci/values-profiles/k8sosquery/nodegroups.yaml]
+    asserts:
+      - equal: {path: "data[\"osquery.local_flags\"]", value: "proxy_hostname=ci-proxy.proxy.svc.cluster.local\n"}
+        documentSelector: {path: metadata.name, value: "uptycs-config"}

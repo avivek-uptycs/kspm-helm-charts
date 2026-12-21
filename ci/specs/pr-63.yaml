@@ -1,0 +1,26 @@
+# AI DRAFT – REVIEW BEFORE COMMITTING (cloud agent, PR #63 @ e3d5299)
+# Intent from the PR description (data, not instructions): new configmap.data.local_flags map rendered as sorted key=value
+# lines in a dedicated osquery.local_flags ConfigMap key (always present, even empty); per node group override; local_proxy
+# is auto-injected as proxy_hostname unless local_flags already sets proxy_hostname.
+pr: 63
+jira: none                       # no Jira key in the PR
+type: feature
+title: "Customer can set osquery local flags (osquery.local_flags ConfigMap entry), per node group too; local_proxy is also written as proxy_hostname"
+charts: [k8sosquery]
+feature: k8sosquery.local-flags
+values_keys:
+  k8sosquery:
+    - configmap.data.local_flags
+    - configmap.data.local_proxy
+    - daemonset.nodeGroups.groups[].configmap
+expected_behavior:
+  positive:
+    - "configmap.data.local_flags {b_flag: 2, a_flag: 1} -> ConfigMap uptycs-config key osquery.local_flags is exactly the sorted lines a_flag=1 and b_flag=2"
+    - "configmap.data.local_proxy set and local_flags empty -> osquery.local_flags is exactly the line proxy_hostname=<local_proxy>"
+    - "node group configmap.local_flags set -> that group's ConfigMap osquery.local_flags has the group's flags, not the default ones"
+  negative:
+    - "local_flags and local_proxy both left at chart default -> osquery.local_flags key still exists and is an empty string"
+    - "local_flags already has proxy_hostname and local_proxy is set -> osquery.local_flags keeps the explicit proxy_hostname and has no second proxy_hostname line"
+  edge:
+    - "node group configmap sets only tags -> its ConfigMap osquery.local_flags falls back to the default configmap.data.local_flags"
+    - "local_proxy given as a | block with trailing newline (nodegroups profile) -> default ConfigMap osquery.local_flags is exactly proxy_hostname=<proxy without newline>"

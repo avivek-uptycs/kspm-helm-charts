@@ -1,0 +1,13 @@
+pr: 63
+pr_head: e3d52993877a8979e56933d9746b22620a1d07f4
+model: claude-sonnet-5-5
+check_spec: not run (no tools in the cloud session; Jenkins checks the draft)
+validate: not run (no tools in the cloud session; Jenkins checks the draft)
+notes:
+  - "PR description says entrypoint.sh (in the Docker image, not this repo) must be changed; nothing in the chart tests can cover that (test plan item 4 is unchecked)."
+  - "Feature id k8sosquery.local-flags is NEW and must be added to ci/features/catalog.yaml after merge."
+  - "Template does not trim local_proxy when injecting proxy_hostname (unlike osquery.local_proxy); with a | block value plus other flags this probably leaves a blank line inside osquery.local_flags. Spec edge 2 only covers the single-key case where the trailing newline is clipped; worth a human look."
+  - "The group override uses 'default', so an empty group local_flags {} falls back to the default flags and cannot reset them; not in the spec, not tested."
+  - "Group ConfigMaps exist only when the group configmap is non-empty (unchanged behaviour). Tests replace daemonset.nodeGroups.groups wholesale via set; if helm-unittest merges lists differently, spec positive 3 and edge 1 need a look."
+  - "Spec values_keys lists daemonset.nodeGroups.groups[].configmap; check-spec may only accept keys present in values.yaml (it is only in comments there) - Jenkins will tell."
+  - "Tests have not been run."
