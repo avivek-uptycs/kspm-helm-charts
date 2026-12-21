@@ -253,6 +253,81 @@ test_api_down() {
 t "[error] GitHub API unreachable -> exit 2, nothing started, state unchanged" \
   "GITHUB_API=http://127.0.0.1:9 ci/scripts/pr-watch.sh plan" test_api_down
 
+# ================================================================ reading GitHub: token + plain reasons (lib/github-list.sh)
+# A stand-in for curl (CURL=…): logs its arguments (ARGV) and, with --config -, what it read on stdin (STDIN), then
+# answers like GitHub: FC_CODE (200), FC_REMAIN / FC_RESET (rate-limit headers), FC_BODY ([]), FC_RC (curl exit 0).
+FAKECURL="$TMPROOT/fakecurl"
+cat > "$FAKECURL" <<'FC'
+#!/usr/bin/env bash
+h=""; o=""; cfg=""; all="$*"
+while [ $# -gt 0 ]; do case $1 in -D) h=$2; shift ;; -o) o=$2; shift ;; --config) cfg=$2; shift ;; esac; shift; done
+printf 'ARGV %s\n' "$all" >> "$FC_LOG"
+[ "$cfg" != - ] || printf 'STDIN %s\n' "$(cat)" >> "$FC_LOG"
+[ "${FC_RC:-0}" = 0 ] || { echo "curl: (7) Failed to connect to api.github.com" >&2; exit "$FC_RC"; }
+if [ "${FC_401_TOKEN:-}" = 1 ] && [ "$cfg" = - ]; then printf 'HTTP/2 401\r\n' > "$h"; printf '{"message":"Bad credentials"}' > "$o"; printf 401; exit 0; fi
+{ printf 'HTTP/2 %s\r\n' "${FC_CODE:-200}"
+  [ -z "${FC_REMAIN:-}" ] || printf 'x-ratelimit-remaining: %s\r\n' "$FC_REMAIN"
+  [ -z "${FC_RESET:-}" ] || printf 'X-RateLimit-Reset: %s\r\n' "$FC_RESET"; } > "$h"
+printf '%s' "${FC_BODY:-[]}" > "$o"
+printf '%s' "${FC_CODE:-200}"
+FC
+chmod +x "$FAKECURL"
+TOK=github_pat_11ABCDEF0_secretPART42
+RESET=1766318400; RESET_HM=$(date -u -d "@$RESET" +%H:%M)
+# ghrun [VAR=value ...]: plan reading the PR list through the stand-in (no PULLS_JSON)
+ghrun() { LOG="$TMPROOT/fc-$RANDOM.log"; : > "$LOG"
+  OUT=$(cd "$WS" && env REPO_URL="file://$UP" REPO_SLUG=$SLUG CURL="$FAKECURL" FC_LOG="$LOG" "$@" "$SCRIPT" plan 2>&1); RC=$?; }
+want_log()    { grep -qF -- "$1" "$LOG" || ERR+="  - curl stand-in should have seen: $1 (log: $(tr '\n' ';' < "$LOG"))"$'\n'; }
+want_no_log() { ! grep -qF -- "$1" "$LOG" || ERR+="  - curl stand-in must NOT have seen: $1"$'\n'; }
+keep_state()  { local a; a=$(pr 7 grace); mark 7 "$a"; BEFORE=$(cat "$STATEF"); }
+same_state()  { [ "$(cat "$STATEF")" = "$BEFORE" ] || fail_if "state changed after a failed read"; want_starts 0; }
+
+# Situation: Jenkins gives the read token (GH_READ_TOKEN = credential helm-bot-github-token).
+# Expect:    curl gets it ONLY on stdin as 'header = "Authorization: Bearer …"' with --config -, never in its arguments.
+t_gh_token() { ghrun GH_READ_TOKEN=$TOK; want_rc 0; want_text "0 run(s) to start"
+  want_log "STDIN header = \"Authorization: Bearer $TOK\""; want_log "--config -"; ! grep '^ARGV' "$LOG" | grep -qF "$TOK" || fail_if "the token is in curl's arguments (visible in ps / logs)"; }
+t "[github] read token goes to curl on stdin only (never in its arguments); the list is read" "GH_READ_TOKEN=… CURL=<stand-in> plan" t_gh_token
+# Situation: no token (credential missing, or run by hand).  Expect: read without login, no --config, no stdin.
+t_gh_none() { ghrun; want_rc 0; want_text "0 run(s) to start"; want_no_log "--config"; want_no_log "STDIN"; }
+t "[github] no token -> read without login (no --config, nothing on stdin)" "CURL=<stand-in> plan" t_gh_none
+# Situation: GitHub's hourly limit is used up (403 + x-ratelimit-remaining: 0 + reset time).
+# Expect:    exit 2, the limit said in plain words with the refill time (HH:MM UTC) and which limit; nothing started.
+t_gh_limit() { keep_state; ghrun FC_CODE=403 FC_REMAIN=0 FC_RESET=$RESET; want_rc 2
+  want_text "could not list open PRs from https://api.github.com/repos/uptycslabs/kspm-helm-charts/pulls?state=open&base=main&per_page=100 (nothing started, state unchanged): GitHub's hourly limit for requests without login (60 requests an hour per IP address) is used up – it refills at $RESET_HM UTC"
+  same_state; }
+t "[github] 403 + limit used up, no token -> plain 'hourly limit … without login … refills at HH:MM UTC', nothing started" "FC_CODE=403 FC_REMAIN=0 plan" t_gh_limit
+t_gh_limit_tok() { keep_state; ghrun GH_READ_TOKEN=$TOK FC_CODE=429 FC_REMAIN=0 FC_RESET=$RESET; want_rc 2
+  want_text "GitHub's hourly limit for requests with the token helm-bot-github-token (5000 requests an hour) is used up – it refills at $RESET_HM UTC"; same_state; }
+t "[github] 429 + limit used up with the token -> says the token's limit (5000) and the refill time" "GH_READ_TOKEN=… FC_CODE=429 FC_REMAIN=0 plan" t_gh_limit_tok
+t_gh_limit_noreset() { ghrun FC_CODE=403 FC_REMAIN=0; want_rc 2; want_text "it refills at the full hour UTC"; }
+t "[github] limit used up but no reset header -> 'refills at the full hour'" "FC_CODE=403 FC_REMAIN=0 (no reset) plan" t_gh_limit_noreset
+# Situation: a 403 that is NOT the limit (remaining 42).  Expect: exit 2 with the HTTP code + GitHub's text, no limit claim.
+t_gh_403() { keep_state; ghrun FC_CODE=403 FC_REMAIN=42 FC_BODY='{"message":"Resource protected"}'; want_rc 2
+  want_text 'HTTP 403: {"message":"Resource protected"}'; want_no_text "hourly limit"; same_state; }
+t "[github] 403 with requests left -> 'HTTP 403: <GitHub's text>', never claimed as the limit" "FC_CODE=403 FC_REMAIN=42 plan" t_gh_403
+# Situation: the token is expired / revoked (401). Expect: read again WITHOUT login (PR runs keep starting), exit 0,
+#            "# WARNING: GitHub refused the read token … renew … helm-bot-github-token" for Jenkins (yellow).
+# The stand-in answers 401 only when it got the token on stdin (FC_401_TOKEN=1), so the retry without login gets 200.
+t_gh_401() { local a; a=$(pr 7 grace); list "7 $a"; ghrun GH_READ_TOKEN=$TOK FC_401_TOKEN=1 FC_BODY="$(cat "$PULLS")"; want_rc 0
+  want_text "# WARNING: GitHub refused the read token (HTTP 401: wrong, expired or revoked) – the open PRs were read without login instead (60 requests an hour); renew the Jenkins credential helm-bot-github-token"
+  want_starts 1; [ "$(grep -c '^ARGV' "$LOG")" = 2 ] || fail_if "expected 2 reads (token refused, then without login), got $(grep -c '^ARGV' "$LOG")"
+  [ "$(grep '^ARGV' "$LOG" | tail -1 | grep -c -- '--config')" = 0 ] || fail_if "the second read must be without the token"; }
+t "[github] 401 (token expired) -> read again without login, PR still started, WARNING to renew helm-bot-github-token" "GH_READ_TOKEN=… 401 plan" t_gh_401
+t_gh_401_limit() { keep_state; ghrun GH_READ_TOKEN=$TOK FC_401_TOKEN=1 FC_CODE=403 FC_REMAIN=0; want_rc 2
+  want_text "GitHub's hourly limit for requests without login (60 requests an hour per IP address) is used up"; same_state; }
+t "[github] 401 and the retry without login hits the limit -> exit 2 with the limit reason, nothing started" "GH_READ_TOKEN=… 401 then 403 plan" t_gh_401_limit
+t_gh_500() { ghrun FC_CODE=500 FC_BODY='Server Error'; want_rc 2; want_text "HTTP 500: Server Error"; }
+t "[github] 500 -> exit 2 'HTTP 500: …'" "FC_CODE=500 plan" t_gh_500
+t_gh_net() { keep_state; ghrun FC_RC=7; want_rc 2; want_text "could not reach GitHub (curl exit 7: curl: (7) Failed to connect to api.github.com"; same_state; }
+t "[github] curl cannot connect -> exit 2 'could not reach GitHub (curl exit 7 …)', nothing started" "FC_RC=7 plan" t_gh_net
+# Situation: the token value has characters no GitHub token has (space, quote, newline – could break the config line).
+# Expect:    exit 2 'it was NOT sent', curl never called.
+t_gh_badtok() { local v
+  for v in 'abc def' 'abc"def' $'abc\ndef' 'abc\def'; do ghrun "GH_READ_TOKEN=$v"
+    [ "$RC" = 2 ] && grep -qF "GH_READ_TOKEN has characters no GitHub token has – it was NOT sent" <<<"$OUT" && [ ! -s "$LOG" ] \
+      || fail_if "token '$v': must exit 2 'it was NOT sent' without calling curl (rc $RC)"; done; }
+t "[github] token with space / quote / newline / backslash -> NOT sent, curl not called, exit 2" "GH_READ_TOKEN='abc def' plan" t_gh_badtok
+
 # Situation: the API answers something else than a list (rate-limit message object, HTML, empty).
 # Expect:    exit 2, no START, state unchanged (an error message is never read as "no open PRs").
 test_api_garbage() {
@@ -396,7 +471,7 @@ test_watch_jenkinsfile() {
   grep -qE "cron\\('H/[0-9]+ " "$J" && fail_if "no every-N-minutes timer (too noisy: PRs come 1-3 a month)"
   grep -qF "disableConcurrentBuilds()" "$J"                          || fail_if "two watcher runs at once could start the same commit twice"
   grep -qF "agent { label \"\${params.WATCH_NODE ?: 'built-in'}\" }" "$J" || fail_if "watcher not pinned to one node (its state lives in the workspace)"
-  grep -qF 'ci/scripts/pr-watch.sh' "$J" && grep -qF 'sh(returnStdout: true, script: "${run} plan")' "$J" || fail_if "plan not read from pr-watch.sh"
+  grep -qF 'ci/scripts/pr-watch.sh"' "$J" && grep -qF "String out = readGitHub(run, 'pr-watch.sh', 'Watch PRs')" "$J" || fail_if "plan not read from pr-watch.sh (through readGitHub)"
   grep -qF "if (!(ref ==~ /pr\/[1-9][0-9]*/) || !(sha ==~ /[0-9a-f]{40}/))" "$J" || fail_if "START lines not validated before use"
   grep -qF "build job: params.TARGET_JOB, wait: false," "$J"         || fail_if "run not queued without waiting"
   grep -qF "parameters: [string(name: 'CHART_BRANCH', value: ref), string(name: 'PR_SHA', value: sha)]" "$J" || fail_if "CHART_BRANCH / PR_SHA not passed"
@@ -406,12 +481,40 @@ test_watch_jenkinsfile() {
   [ -n "$b" ] && [ -n "$m" ] && { [ -z "$w" ] || [ "$m" -lt "$w" ]; } || fail_if "the commit must be marked AFTER its run was queued (else a failed start is lost)"
   grep -qF 'if (params.DRY_RUN) { echo "DRY RUN' "$J" && grep -A0 'if (params.DRY_RUN)' "$J" | grep -F 'continue }' >/dev/null || fail_if "DRY_RUN must start and mark nothing"
   local code; code=$(sed 's|//.*$||' "$J" | awk "/stage\\('AI queue'\\)/{exit} 1")   # code only, before stage 'AI queue'
-  ! grep -qE 'withCredentials|credentials\(|GH_TOKEN' <<<"$code"    || fail_if "no credential before stage 'AI queue' (PR runs and merges are started without any)"
+  ! grep -qE 'withCredentials|credentials\(|GH_TOKEN' <<<"$code"    || fail_if "no credential in the stages before 'AI queue' – only readGitHub (the plan read) may get the read token"
   ! grep -qiE 'abort|cancel|stop\(|interrupt' <<<"$code"            || fail_if "the watcher must never cancel or abort another build"
   grep -qF "if (!(max ==~ /[1-9][0-9]?/))" "$J"                     || fail_if "MAX_START not checked before it goes into the shell line"
 }
 t "[jenkinsfile] Helm-PR-watch: 3 runs a weekday (09/12/15 IST), one at a time, pinned node, validated START, queued before marked, DRY_RUN inert, no credentials before 'AI queue', never cancels" \
   "grep -n 'cron\|disableConcurrentBuilds\|build job\|mark\|DRY_RUN' ci/jenkins/pr-watch.Jenkinsfile" test_watch_jenkinsfile
+
+# Situation: the watcher reads GitHub with the bot token (decided 2026-12-21: 60 requests an hour without login ran out).
+# Expect:    function readGitHub: checks pr-watch.sh / merge-watch.sh + lib/github-list.sh are unchanged BEFORE the token;
+#            exactly one withCredentials, helm-bot-github-token as GH_READ_TOKEN, passed to docker by NAME only for the
+#            plan step; credential missing -> unstable + read without login (never red); a failed read stays red.
+#            Used exactly twice (Watch PRs, Watch merges); mark never gets the token.
+test_read_token_jenkinsfile() {
+  local J="${RUN_JENKINSFILE:-$REPO/ci/jenkins/pr-watch.Jenkinsfile}" fn
+  fn=$(sed 's|//.*$||' "$J" | awk '/^String readGitHub\(String run, String script, String stageName\) \{/{f=1} f{print} f&&/^\}/{exit}')
+  [ -n "$fn" ] || { fail_if "function readGitHub(run, script, stage) missing"; return; }
+  local d w; d=$(grep -n "diff --quiet HEAD -- ci/scripts/\${script} ci/scripts/lib/github-list.sh" <<<"$fn" | cut -d: -f1); w=$(grep -n withCredentials <<<"$fn" | cut -d: -f1)
+  [ -n "$d" ] && [ -n "$w" ] && [ "$d" -lt "$w" ] || fail_if "the script and lib/github-list.sh must be checked unchanged BEFORE the token is given out"
+  [ "$(grep -c withCredentials <<<"$fn")" = 1 ] && grep -qF "withCredentials([string(credentialsId: 'helm-bot-github-token', variable: 'GH_READ_TOKEN')])" <<<"$fn" \
+    || fail_if "exactly one withCredentials: helm-bot-github-token as GH_READ_TOKEN"
+  grep -qF "run.replace('docker run --rm ', 'docker run --rm -e GH_READ_TOKEN ') + ' plan'" <<<"$fn" || fail_if "the token must reach docker by NAME (-e GH_READ_TOKEN), for plan only"
+  ! grep -qE '\$\{?(env\.)?GH_READ_TOKEN|GH_READ_TOKEN=' <<<"$fn"        || fail_if "the token value must never be put into a command line"
+  grep -qF 'if (gotToken) { throw err }' <<<"$fn"                        || fail_if "a failed read must stay red (only a missing credential falls back)"
+  grep -qF 'unstable("${stageName}: the Jenkins credential helm-bot-github-token is missing' <<<"$fn" && grep -qF 'out = sh(returnStdout: true, script: "${run} plan")' <<<"$fn" \
+    || fail_if "credential missing -> YELLOW + read without login (never red, never silent)"
+  [ "$(sed 's|//.*$||' "$J" | grep -c 'readGitHub(run, ')" = 2 ] || fail_if "readGitHub must be used exactly twice (Watch PRs, Watch merges)"
+  ! grep -qF 'GH_READ_TOKEN' <<<"$(sed 's|//.*$||' "$J" | awk '/^String readGitHub/{exit} 1')" || fail_if "GH_READ_TOKEN may appear only inside readGitHub (mark and other stages never get it)"
+  grep -qF "if (out.contains('# WARNING: GitHub refused the read token')) {" <<<"$fn" && grep -qF 'unstable("${stageName}: GitHub refused the token helm-bot-github-token (expired or revoked)' <<<"$fn" \
+    || fail_if "token refused (script read without login) -> YELLOW with 'renew it', never silent"
+  grep -qF "(currentBuild.description ? ', ' + currentBuild.description.replaceFirst(/^, /, '') : '')" "$J" \
+    || fail_if "Watch PRs must keep the title note readGitHub set (credential missing) instead of overwriting the title"
+}
+t "[jenkinsfile] read token: readGitHub checks scripts unchanged, then helm-bot-github-token as GH_READ_TOKEN by name for plan only; missing -> yellow + no login; used twice" \
+  "awk '/^String readGitHub/,/^}/' ci/jenkins/pr-watch.Jenkinsfile" test_read_token_jenkinsfile
 
 # Piece 9: stage "Watch merges" (merge-watch.sh) starts Helm-add-to-suite once per merged PR.
 # Expect:    ON by default (WATCH_MERGES – the 10-minute runs only use defaults), plan from merge-watch.sh, every MERGED
@@ -424,7 +527,7 @@ test_watch_merges_jenkinsfile() {
   [ -n "$st" ] || { fail_if "stage 'Watch merges' missing"; return; }
   grep -qF "booleanParam(name: 'WATCH_MERGES', defaultValue: true," "$J" || fail_if "WATCH_MERGES must exist and be ON by default (scheduled runs use the defaults)"
   grep -qF "when { expression { params.WATCH_MERGES } }" <<<"$st"      || fail_if "the stage must only run with WATCH_MERGES"
-  grep -qF 'ci/scripts/merge-watch.sh"' <<<"$st" && grep -qF 'sh(returnStdout: true, script: "${run} plan")' <<<"$st" || fail_if "plan not read from merge-watch.sh"
+  grep -qF 'ci/scripts/merge-watch.sh"' <<<"$st" && grep -qF "String out = readGitHub(run, 'merge-watch.sh', 'Watch merges')" <<<"$st" || fail_if "plan not read from merge-watch.sh (through readGitHub)"
   grep -qF "!(f[1] ==~ /pr\/[1-9][0-9]*/) || !(f[2] ==~ /[0-9a-f]{40}/)" <<<"$st" || fail_if "MERGED lines not validated before use"
   grep -qF "build job: params.ADD_JOB, wait: false," <<<"$st"         || fail_if "Helm-add-to-suite not queued without waiting"
   grep -qF "parameters: [string(name: 'PR_NUMBER', value: n), string(name: 'MERGE_SHA', value: sha)," <<<"$st" || fail_if "PR_NUMBER / MERGE_SHA not passed"
@@ -534,7 +637,7 @@ test_ai_agent_jenkinsfile() {
   grep -qF 'notes.add("PR #${n}: agent started ${mins} min ago, no draft yet")' <<<"$code" || fail_if "WAITING (< 2 h) = a note only, not yellow"
   grep -qE '\berror\("AGENT_REFIRE' <<<"$code" || fail_if "AGENT_REFIRE must be validated"
   [ "$(grep -cE '\berror\(' <<<"$code")" = 3 ] || fail_if "only bad input may be red here (AGENT_REFIRE, unexpected lines) – start problems are yellow"
-  grep -qF "GREEN – all done, nothing needs a person" "$J" && grep -qF "YELLOW – PR runs were started as usual, but one AI step needs a look" "$J" \
+  grep -qF "GREEN – all done, nothing needs a person" "$J" && grep -qF "YELLOW – PR runs were started as usual, but one step needs a look" "$J" \
     && grep -qF "RED – the watcher could not read GitHub / git or hit an error" "$J" || fail_if "the build title must start with the colour's meaning in plain words"
 }
 t "[jenkinsfile] AI agent: LAST stage, URL checked exactly before the token, plan without credential, token by name after unchanged-script check, failures/STUCK yellow, WAITING a note, plain-words title" \

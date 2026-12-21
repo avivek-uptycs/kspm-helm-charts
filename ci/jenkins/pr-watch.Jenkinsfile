@@ -15,7 +15,10 @@
 //     workspace therefore forgets nothing. If merge-watch had to rebuild its memory from the catalog, the run is
 //     YELLOW once (title says so).
 //   - Read-only on uptycslabs (1 API call + git fetch of PR refs per run), runs no PR code (only compares file names)
-//     – safe on the built-in node. The ONLY credential is helm-bot-github-token, and only in the last stage "AI queue".
+//     – safe on the built-in node. Credential helm-bot-github-token: READ use in "Watch PRs" / "Watch merges" (only
+//     their plan step, as GH_READ_TOKEN by name, after checking the scripts are unchanged – GitHub allows 5000 requests
+//     an hour with it instead of 60 per IP address, which ran out on 2026-12-21; missing -> read without login +
+//     YELLOW), WRITE use only in "AI queue". Decided by the user 2026-12-21 (a separate read-only token was offered).
 //
 // Piece 9 (WATCH_MERGES, on by default since stage A): also start Helm-add-to-suite once per PR merged into main
 //   (ci/scripts/merge-watch.sh; its first run only remembers the PRs merged before, it starts none). Read-only too.
@@ -112,7 +115,7 @@ H(0-29) 9,12,15 * * 1-5''') }
           // max is checked to be digits above, image comes from this job's own parameter: safe in the shell line.
           String run = "docker run --rm -u \"\$(id -u):\$(id -g)\" -e MAX_START=${max} -v \"\$WORKSPACE\":/workspace -w /workspace ${image} ci/scripts/pr-watch.sh"
           // Red when GitHub or git cannot be read: nothing is started and nothing remembered then.
-          String out = sh(returnStdout: true, script: "${run} plan").trim()
+          String out = readGitHub(run, 'pr-watch.sh', 'Watch PRs')
           echo out
           List starts = []
           for (String l in out.split('\n')) { if (l.startsWith('START ')) { starts.add(l) } }
@@ -131,7 +134,9 @@ H(0-29) 9,12,15 * * 1-5''') }
             echo "started ${params.TARGET_JOB} for PR #${n} @ ${short7} (${from})"
             started++
           }
-          currentBuild.description = params.DRY_RUN ? "dry run: ${starts.size()} would start" : "${started} started"
+          // first part of the title; keeps a note readGitHub may have set just before (credential missing)
+          currentBuild.description = (params.DRY_RUN ? "dry run: ${starts.size()} would start" : "${started} started") +
+                                     (currentBuild.description ? ', ' + currentBuild.description.replaceFirst(/^, /, '') : '')
         }
       }
     }
@@ -142,7 +147,7 @@ H(0-29) 9,12,15 * * 1-5''') }
           String image = params.TOOL_IMAGE ?: 'bparekhuptycs/kspm:helm-ci-tools-1.1'
           String run = "docker run --rm -u \"\$(id -u):\$(id -g)\" -v \"\$WORKSPACE\":/workspace -w /workspace ${image} ci/scripts/merge-watch.sh"
           // Red when GitHub or git cannot be read: nothing is started and nothing remembered then.
-          String out = sh(returnStdout: true, script: "${run} plan").trim()
+          String out = readGitHub(run, 'merge-watch.sh', 'Watch merges')
           echo out
           // H2: merge-watch had no memory (first run, or memory lost) and rebuilt it from the catalog – it has written it
           // now, so this shows once. Merges the catalog does not list are started as usual; worth a look by QA.
@@ -333,11 +338,39 @@ H(0-29) 9,12,15 * * 1-5''') }
         // the build title says in plain words what the colour means and who acts (ci/JENKINS_SETUP.md section 10)
         String r = currentBuild.currentResult
         String head = r == 'SUCCESS' ? 'GREEN – all done, nothing needs a person' :
-                      r == 'UNSTABLE' ? 'YELLOW – PR runs were started as usual, but one AI step needs a look (reason below; tried again next run)' :
+                      r == 'UNSTABLE' ? 'YELLOW – PR runs were started as usual, but one step needs a look (reason below; tried again next run)' :
                       r == 'ABORTED' ? 'GREY – stopped by hand or by the timeout; the next run continues' :
                       'RED – the watcher could not read GitHub / git or hit an error: nothing new was started or remembered (see the log); it tries again next run'
         currentBuild.description = head + ((currentBuild.description ?: '') ? ' | ' + currentBuild.description : '')
       }
     }
   }
+}
+
+// readGitHub(run, script, stage): the plan step of Watch PRs / Watch merges, which reads the PR list from the GitHub API.
+// It gets the credential helm-bot-github-token as GH_READ_TOKEN – by NAME only (-e GH_READ_TOKEN), and only after
+// checking the script and lib/github-list.sh are this job's own unchanged copies – so GitHub allows 5000 requests an
+// hour instead of 60 per IP address. The script sends it to curl on stdin, never on a command line. Only this step:
+// "mark" and the other stages never see it. Credential missing -> read without login (as before) + YELLOW, never red.
+String readGitHub(String run, String script, String stageName) {
+  sh "git -c safe.directory='*' diff --quiet HEAD -- ci/scripts/${script} ci/scripts/lib/github-list.sh"
+  boolean gotToken = false
+  String out = ''
+  try {
+    withCredentials([string(credentialsId: 'helm-bot-github-token', variable: 'GH_READ_TOKEN')]) {
+      gotToken = true
+      out = sh(returnStdout: true, script: run.replace('docker run --rm ', 'docker run --rm -e GH_READ_TOKEN ') + ' plan')
+    }
+  } catch (err) {
+    if (gotToken) { throw err }                     // the read itself failed: red as before (nothing started)
+    unstable("${stageName}: the Jenkins credential helm-bot-github-token is missing – GitHub was read without login (60 requests an hour) (ci/JENKINS_SETUP.md 11a)")
+    currentBuild.description = (currentBuild.description ?: '') + ", YELLOW: ${stageName} read GitHub without login (credential helm-bot-github-token missing)"
+    out = sh(returnStdout: true, script: "${run} plan")
+  }
+  // the token was refused (expired / revoked): the script read GitHub without login instead – PR runs still start
+  if (out.contains('# WARNING: GitHub refused the read token')) {
+    unstable("${stageName}: GitHub refused the token helm-bot-github-token (expired or revoked) – read without login instead; renew it (ci/JENKINS_SETUP.md 11a)")
+    currentBuild.description = (currentBuild.description ?: '') + ", YELLOW: ${stageName}: token helm-bot-github-token refused – renew it"
+  }
+  return out.trim()
 }

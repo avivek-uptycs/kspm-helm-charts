@@ -24,7 +24,8 @@
 #   ci/scripts/merge-watch.sh plan
 #   ci/scripts/merge-watch.sh mark 66 0123456789abcdef0123456789abcdef01234567
 # Env: REPO_SLUG (default uptycslabs/kspm-helm-charts), REPO_URL (default https://github.com/$REPO_SLUG.git),
-#      GITHUB_API (default https://api.github.com), STATE (default .cache/merge-watch/state),
+#      GITHUB_API (default https://api.github.com), GH_READ_TOKEN (optional, Jenkins: helm-bot-github-token – 5000 API
+#      requests an hour instead of 60; lib/github-list.sh), CURL (tests), STATE (default .cache/merge-watch/state),
 #      CATALOG (default ci/features/catalog.yaml), MAX_START (default 3), PULLS_JSON (tests: read the PR list from this file instead of the API).
 # Output of plan (stdout):  MERGED pr/<N> <merge sha> <title>   – one per Helm-add-to-suite run to start
 #                           # <text>                            – what was decided and why
@@ -42,6 +43,8 @@ CATALOG=${CATALOG:-ci/features/catalog.yaml}
 MAX_START=${MAX_START:-3}
 g() { git -c safe.directory="$PWD" "$@"; }
 die() { echo "ERROR: $*" >&2; exit 2; }
+# shellcheck source=lib/github-list.sh
+. "$(dirname "$0")/lib/github-list.sh"     # gh_list: the PR list, with GH_READ_TOKEN if Jenkins gives it
 usage() { echo "Usage: $0 plan | $0 mark <PR number> <40-hex merge commit>" >&2; exit 2; }
 
 [ -d .git ] || [ -f .git ] || die "run from the repo root of a git checkout"
@@ -89,8 +92,8 @@ if [ -n "${PULLS_JSON:-}" ]; then
   PULLS=$(cat "$PULLS_JSON") || die "cannot read PULLS_JSON=$PULLS_JSON"
 else
   url="$GITHUB_API/repos/$REPO_SLUG/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=50"
-  PULLS=$(curl -fsS --max-time 30 --retry 2 --retry-delay 5 -H 'Accept: application/vnd.github+json' "$url" 2>&1) \
-    || die "could not list closed PRs from $url (nothing started, state unchanged): $(head -c 300 <<<"$PULLS")"
+  gh_list "$url" "closed PRs"     # sets PULLS; exits 2 with a plain reason (limit used up / network / ...)
+  [ -z "$GH_NOTE" ] || echo "# WARNING: $GH_NOTE"     # token refused -> read without login; Jenkins turns yellow
 fi
 # Anything but a JSON list (rate-limit message, HTML, empty answer) must never be read as "nothing merged".
 jq -e 'type == "array"' > /dev/null 2>&1 <<<"$PULLS" \

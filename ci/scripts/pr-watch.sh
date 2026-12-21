@@ -24,7 +24,8 @@
 #   ci/scripts/pr-watch.sh plan
 #   ci/scripts/pr-watch.sh mark 66 9249e0c1ef125e39a53b04d586d0271b9e1a2276
 # Env: REPO_SLUG (default uptycslabs/kspm-helm-charts), REPO_URL (default https://github.com/$REPO_SLUG.git),
-#      GITHUB_API (default https://api.github.com), STATE (default .cache/pr-watch/state),
+#      GITHUB_API (default https://api.github.com), GH_READ_TOKEN (optional, Jenkins: helm-bot-github-token – 5000 API
+#      requests an hour instead of 60; lib/github-list.sh), CURL (tests), STATE (default .cache/pr-watch/state),
 #      MAX_START (default 5), PULLS_JSON (tests: read the PR list from this file instead of the API),
 #      PULLS_OUT (default .cache/pr-watch/pulls.json: where plan saves the PR list it read).
 # Output of plan (stdout):  START pr/<N> <sha> <branch|fork> <title>   – one per run to start
@@ -43,6 +44,8 @@ MAX_START=${MAX_START:-5}
 PULLS_OUT=${PULLS_OUT:-.cache/pr-watch/pulls.json}
 g() { git -c safe.directory="$PWD" "$@"; }
 die() { echo "ERROR: $*" >&2; exit 2; }
+# shellcheck source=lib/github-list.sh
+. "$(dirname "$0")/lib/github-list.sh"     # gh_list: the PR list, with GH_READ_TOKEN if Jenkins gives it
 usage() { echo "Usage: $0 plan | $0 mark <PR number> <40-hex commit>" >&2; exit 2; }
 
 [ -d .git ] || die "run from the repo root of a git checkout"
@@ -88,8 +91,8 @@ if [ -n "${PULLS_JSON:-}" ]; then
   PULLS=$(cat "$PULLS_JSON") || die "cannot read PULLS_JSON=$PULLS_JSON"
 else
   url="$GITHUB_API/repos/$REPO_SLUG/pulls?state=open&base=main&per_page=100"
-  PULLS=$(curl -fsS --max-time 30 --retry 2 --retry-delay 5 -H 'Accept: application/vnd.github+json' "$url" 2>&1) \
-    || die "could not list open PRs from $url (nothing started, state unchanged): $(head -c 300 <<<"$PULLS")"
+  gh_list "$url" "open PRs"     # sets PULLS; exits 2 with a plain reason (limit used up / network / ...)
+  [ -z "$GH_NOTE" ] || echo "# WARNING: $GH_NOTE"     # token refused -> read without login; Jenkins turns yellow
 fi
 # Anything but a JSON list (an error object such as a rate-limit message, HTML, an empty answer) must never be read
 # as "no open PRs" – that would forget every PR.

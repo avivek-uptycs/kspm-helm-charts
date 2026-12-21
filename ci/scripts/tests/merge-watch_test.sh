@@ -337,6 +337,30 @@ t_usage() {
 t "usage errors -> exit 2 (no args, extra args, bad PR number / sha, bad MAX_START, REPO_URL starting with -)" \
   "merge-watch.sh / mark 070 ... / MAX_START=0" t_usage
 
+# ---------------------------------------------------------------- reading GitHub (lib/github-list.sh, shared with pr-watch)
+# A curl stand-in logs its arguments / stdin and answers FC_CODE / FC_REMAIN / FC_RESET (full cases: pr-watch_test [github]).
+FAKECURL="$TMPROOT/fakecurl"
+cat > "$FAKECURL" <<'FC'
+#!/usr/bin/env bash
+h=""; o=""; cfg=""; all="$*"
+while [ $# -gt 0 ]; do case $1 in -D) h=$2; shift ;; -o) o=$2; shift ;; --config) cfg=$2; shift ;; esac; shift; done
+printf 'ARGV %s\n' "$all" >> "$FC_LOG"
+[ "$cfg" != - ] || printf 'STDIN %s\n' "$(cat)" >> "$FC_LOG"
+{ printf 'HTTP/2 %s\r\n' "${FC_CODE:-200}"; [ -z "${FC_REMAIN:-}" ] || printf 'x-ratelimit-remaining: %s\r\n' "$FC_REMAIN"; } > "$h"
+printf '%s' "${FC_BODY:-[]}" > "$o"; printf '%s' "${FC_CODE:-200}"
+FC
+chmod +x "$FAKECURL"
+ghrun() { LOG="$TMPROOT/fc-$RANDOM.log"; : > "$LOG"
+  OUT=$(cd "$WS" && env REPO_URL="file://$UP" REPO_SLUG=$SLUG CURL="$FAKECURL" FC_LOG="$LOG" "$@" "$SCRIPT" plan 2>&1); RC=$?; }
+t_gh_token() { ghrun GH_READ_TOKEN=github_pat_11XYZ_secret9; want_rc 0
+  grep -qF 'STDIN header = "Authorization: Bearer github_pat_11XYZ_secret9"' "$LOG" || fail_if "the token must reach curl on stdin (--config -)"
+  ! grep '^ARGV' "$LOG" | grep -qF github_pat_11XYZ_secret9 || fail_if "the token is in curl's arguments"; }
+t "[github] read token goes to curl on stdin only; the closed-PR list is read" "GH_READ_TOKEN=… CURL=<stand-in> plan" t_gh_token
+t_gh_limit() { baseline; local before; before=$(cat "$STATEF"); ghrun FC_CODE=403 FC_REMAIN=0; want_rc 2
+  want_text "could not list closed PRs from https://api.github.com/repos/uptycslabs/kspm-helm-charts/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=50 (nothing started, state unchanged): GitHub's hourly limit for requests without login (60 requests an hour per IP address) is used up"
+  want_merged 0; [ "$(cat "$STATEF")" = "$before" ] || fail_if "state changed after a failed read"; }
+t "[github] limit used up -> plain 'hourly limit' reason for closed PRs, nothing started, state unchanged" "FC_CODE=403 FC_REMAIN=0 plan" t_gh_limit
+
 echo
 echo "merge-watch tests: $PASS passed, $FAILN failed"
 [ "$FAILN" = 0 ] || { printf '  failed: %s\n' "${FAILED[@]}"; exit 1; }

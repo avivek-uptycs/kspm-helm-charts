@@ -10,6 +10,7 @@ set -uo pipefail
 SCRIPT=ci/scripts/pr-watch.sh; TESTS=ci/scripts/tests/pr-watch_test.sh; VAR=RUN_SCRIPT
 [ -f "$SCRIPT" ] || { echo "ERROR: run from the repo root" >&2; exit 2; }
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
+mkdir -p "$TMP/lib"; cp ci/scripts/lib/github-list.sh "$TMP/lib/"   # the broken copy sources lib/ next to itself
 CAUGHT=0; MISSED=0; MISSED_LIST=()
 
 # brk <what it breaks, in words> <tests to run (name part)> <exact old text> <new text>
@@ -68,8 +69,8 @@ brk "closed PRs never forgotten" "no longer open" \
 # ---- errors: nothing started, state unchanged
 brk "an error object / empty answer read as 'no open PRs' (forgets every PR)" "rate-limit object" \
     $'jq -e \'type == "array"\' > /dev/null 2>&1 <<<"$PULLS" \\\n  || die' $'true \\\n  || die'
-brk "API failure ignored" "unreachable" \
-    '|| die "could not list open PRs from $url' '|| true "could not list open PRs from $url'
+brk "API failure ignored (list read, but no warning printed)" "token expired" \
+    '  [ -z "$GH_NOTE" ] || echo "# WARNING: $GH_NOTE"' '  :'
 brk "one missing PR ref stops every PR" "ref missing" \
     '|| { echo "# WARNING: PR #$n: refs/pull/$n/head could not be fetched' '|| { die "PR #$n: refs/pull/$n/head could not be fetched'
 brk "broken state lines kept" "broken lines" \
@@ -111,7 +112,7 @@ jbrk "AI queue ignores its switch"        "      when { expression { params.AI_Q
 jbrk "AI queue moved before Watch PRs (token present while PR runs start)" \
      "    stage('Watch PRs') {" "    stage('AI queue') { steps { echo 'x' } }
     stage('Watch PRs') {"
-jbrk "token given to an earlier stage"    "          String out = sh(returnStdout: true, script: \"\${run} plan\").trim()
+jbrk "token given to an earlier stage"    "          String out = readGitHub(run, 'pr-watch.sh', 'Watch PRs')
           echo out
           List starts" "          String out = ''
           withCredentials([string(credentialsId: 'helm-bot-github-token', variable: 'GH_TOKEN')]) { out = sh(returnStdout: true, script: \"\${run} plan\").trim() }
@@ -182,6 +183,51 @@ jbrk "H2: failed save silent" \
      "            unstable('Memory: could not be saved" "            if (false) unstable('Memory: could not be saved"
 jbrk "H2: rebuild WARNING not yellow" \
      "          if (out.contains('# WARNING: no state file – memory rebuilt from the catalog')) {" "          if (out.contains('never')) {"
+
+# ---- lib/github-list.sh (reading GitHub: token on stdin, plain reasons) – broken in the copy's lib/ folder
+lbrk() {  # lbrk <what> <tests> <exact old text> <new text>
+  local what=$1 filter=$2 old=$3 new=$4 lib=ci/scripts/lib/github-list.sh src rest n=0 rc
+  src=$(<"$lib"); rest=$src
+  while [[ "$rest" == *"$old"* ]]; do n=$((n + 1)); rest=${rest#*"$old"}; done
+  [ "$n" = 1 ] || { echo "ERROR   break text found $n times (must be exactly 1): lib: $what"; MISSED=$((MISSED + 1)); MISSED_LIST+=("lib: $what (text $n times)"); return; }
+  shopt -u patsub_replacement 2>/dev/null
+  printf '%s\n' "${src/"$old"/"$new"}" > "$TMP/lib/github-list.sh"
+  cp "$SCRIPT" "$TMP/pr-watch.sh"; chmod +x "$TMP/pr-watch.sh"
+  env RUN_SCRIPT="$TMP/pr-watch.sh" timeout 300 "$TESTS" "$filter" > "$TMP/out" 2>&1; rc=$?
+  cp "$lib" "$TMP/lib/github-list.sh"
+  if ! grep -qE '^(PASS|FAIL)  ' "$TMP/out"; then echo "ERROR   no test matches '$filter': lib: $what"; MISSED=$((MISSED + 1)); MISSED_LIST+=("lib: $what (no test ran)"); return; fi
+  if [ "$rc" = 0 ]; then echo "MISSED  lib: $what"; MISSED=$((MISSED + 1)); MISSED_LIST+=("lib: $what")
+  else echo "CAUGHT  lib: $what   by: $(grep '^FAIL' "$TMP/out" | head -1 | sed 's/^FAIL  //' | cut -c1-90)"; CAUGHT=$((CAUGHT + 1)); fi
+}
+lbrk "token in curl's arguments (visible in ps)" "stdin only" '--config - "$url"' '-H "Authorization: Bearer $GH_READ_TOKEN" "$url"'
+lbrk "token not sent at all"              "stdin only"       "printf 'header = \"Authorization: Bearer %s\"\\n' \"\$GH_READ_TOKEN\" |" "printf '' |"
+lbrk "token characters not checked"       "NOT sent"         'if ! [[ "$GH_READ_TOKEN" =~ ^[A-Za-z0-9_]+$ ]]; then' 'if false; then'
+lbrk "limit never recognised"             "limit used up, no token" '{ [ "$code" = 403 ] || [ "$code" = 429 ]; } && [ "$left" = 0 ]' '{ [ "$code" = 403 ] || [ "$code" = 429 ]; } && [ "$left" = x ]'
+lbrk "any 403 claimed as the limit"       "requests left"    '{ [ "$code" = 403 ] || [ "$code" = 429 ]; } && [ "$left" = 0 ]' '{ [ "$code" = 403 ] || [ "$code" = 429 ]; }'
+lbrk "429 not seen as the limit"          "429"              '{ [ "$code" = 403 ] || [ "$code" = 429 ]; }' '[ "$code" = 403 ]'
+lbrk "refill time dropped"                "refills at HH:MM" 'when=$(date -u -d "@$reset" +%H:%M 2>/dev/null)' 'when=""'
+lbrk "wrong limit named with the token"   "5000"             'how="with the token helm-bot-github-token (5000 requests an hour)"' 'how="without login (60 requests an hour per IP address)"'
+lbrk "401 not read again without login (expired token stops PR runs)" "401 (token expired)" 'elif [ "$code" = 401 ] && [ -n "${GH_READ_TOKEN:-}" ]; then' 'elif false; then'
+lbrk "401 fallback without a warning"     "401 (token expired)" '      GH_NOTE="GitHub refused the read token' '      : GH_NOTE="GitHub refused the read token'
+lbrk "401 retry still sends the token"    "401 (token expired)" '      GH_READ_TOKEN="" gh_list "$url" "$what"' '      gh_list "$url" "$what"'
+lbrk "non-2xx answer used as the list"    "500"              'if [ "$rc" = 0 ] && [[ "$code" =~ ^2[0-9][0-9]$ ]]; then' 'if [ "$rc" = 0 ]; then'
+lbrk "network error reason lost"          "cannot connect"   '  if [ "$rc" != 0 ]; then' '  if false; then'
+lbrk "failed read exits 0"                "limit used up, no token" '  echo "ERROR: could not list $what from $url (nothing started, state unchanged): $msg" >&2
+  exit 2' '  echo "ERROR: could not list $what from $url (nothing started, state unchanged): $msg" >&2
+  exit 0'
+
+# ---- read token in the job (function readGitHub)
+jbrk "script not checked before the read token" "  sh \"git -c safe.directory='*' diff --quiet HEAD -- ci/scripts/\${script} ci/scripts/lib/github-list.sh\"
+" ""
+jbrk "read token value pasted into the command" "run.replace('docker run --rm ', 'docker run --rm -e GH_READ_TOKEN ')" "run.replace('docker run --rm ', \"docker run --rm -e GH_READ_TOKEN=\${env.GH_READ_TOKEN} \")"
+jbrk "failed read hidden (falls back silently)" "    if (gotToken) { throw err }" "    // read failed"
+jbrk "missing credential turns the run red"     "    unstable(\"\${stageName}: the Jenkins credential helm-bot-github-token is missing" "    error(\"\${stageName}: the Jenkins credential helm-bot-github-token is missing"
+jbrk "mark gets the read token too"             "            sh \"\${run} mark \${n} \${sha}\"
+            echo \"started \${params.TARGET_JOB}" "            sh \"\${run.replace('docker run --rm ', 'docker run --rm -e GH_READ_TOKEN ')} mark \${n} \${sha}\"
+            echo \"started \${params.TARGET_JOB}"
+jbrk "Watch merges reads without the token"     "String out = readGitHub(run, 'merge-watch.sh', 'Watch merges')" "String out = sh(returnStdout: true, script: \"\${run} plan\").trim()"
+jbrk "refused token not turned yellow"         "  if (out.contains('# WARNING: GitHub refused the read token')) {" "  if (false) {"
+jbrk "title note overwritten by Watch PRs"      "(currentBuild.description ? ', ' + currentBuild.description.replaceFirst(/^, /, '') : '')" "''"
 
 echo
 echo "PR watch breaks: $CAUGHT caught, $MISSED missed, $((CAUGHT + MISSED)) total"

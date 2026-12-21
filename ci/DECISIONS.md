@@ -1273,3 +1273,22 @@ Open: job not yet created in Jenkins; first full nightly run not yet seen.
 - **Open risk, stated plainly:** GitHub would accept a push by the task to `helm-automation` / `ai-queue` (unprotected,
   same identity as Jenkins and the owner). Kept to the draft branch by prompt + instructions + cloud safety check +
   guard, not by GitHub. Recommended: ruleset blocking force push + deletion on both (no bypass).
+
+## Watcher reads GitHub with helm-bot-github-token (2026-12-21)
+- **Seen:** Helm-PR-watch red: `could not list open PRs … 403`. Most likely GitHub's limit for requests without login
+  (60 an hour per IP address, shared with everything behind the Jenkins machine's IP) ran out after many Build Now
+  runs in one day.
+- **Options shown:** (A) leave it (fine at 3 runs a day); (B) read with a token – a separate **read-only** token was
+  recommended (harmless if it leaks), the existing write token offered as the alternative. **User chose the existing
+  `helm-bot-github-token`** ("proceed to use current"), accepting that a write token now also reaches the first two
+  stages.
+- **Built:** `ci/scripts/lib/github-list.sh` (`gh_list`, used by pr-watch.sh and merge-watch.sh): token from
+  `GH_READ_TOKEN` to curl on **stdin** (never argv); characters no GitHub token has -> not sent. Plain reasons: limit
+  used up (which limit, refill time HH:MM UTC), network, HTTP code + GitHub's text. **401 (expired / revoked) -> read
+  again without login** + `# WARNING …` -> job YELLOW "renew it" – an expired token must never stop PR runs (before
+  this change it only affected the AI queue stage). Job: function `readGitHub` – only the plan step gets the token,
+  by name, after `git diff --quiet` on the script + lib; credential missing -> read without login + YELLOW; `mark`
+  and other stages never see it. The YELLOW title wording changed from "one AI step" to "one step" (memory store and
+  token notes are not AI steps).
+- **Limits of the mitigation:** the token is still a write token (Contents + Pull requests on the fork) – the scripts in
+  those stages only parse GitHub's JSON as data and never run PR code; the unchanged-script check runs first.

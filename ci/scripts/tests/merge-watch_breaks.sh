@@ -10,6 +10,7 @@ set -uo pipefail
 SCRIPT=ci/scripts/merge-watch.sh; TESTS=ci/scripts/tests/merge-watch_test.sh; VAR=RUN_SCRIPT
 [ -f "$SCRIPT" ] || { echo "ERROR: run from the repo root" >&2; exit 2; }
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
+mkdir -p "$TMP/lib"; cp ci/scripts/lib/github-list.sh "$TMP/lib/"   # the broken copy sources lib/ next to itself
 CAUGHT=0; MISSED=0; MISSED_LIST=()
 
 # brk <what it breaks, in words> <tests to run (name part)> <exact old text> <new text>
@@ -103,6 +104,10 @@ brk "[H2] catalog read even when the state file exists (a broken catalog stops n
     $'if [ "$FIRST_RUN" = yes ]; then\n  [ -f "$CATALOG" ]' $'if true; then\n  [ -f "$CATALOG" ]'
 brk "[H2] 'no bad entry' grep exit kills the script under set -e" "first run with no merged PRs" \
     "{ grep -vE '^[1-9][0-9]*\$' <<<\"\$IN_CAT\" || true; }" "grep -vE '^[1-9][0-9]*\$' <<<\"\$IN_CAT\""
+
+# ---- reading GitHub through lib/github-list.sh (token on stdin, plain reasons)
+brk "closed PRs read with plain curl again (no token, no plain reason)" "[github]" \
+    'gh_list "$url" "closed PRs"     # sets PULLS; exits 2 with a plain reason (limit used up / network / ...)' 'PULLS=$(curl -fsS --max-time 30 -H '"'"'Accept: application/vnd.github+json'"'"' "$url" 2>&1) || die "could not list closed PRs from $url"'
 
 echo
 echo "merge watch breaks: $CAUGHT caught, $MISSED missed, $((CAUGHT + MISSED)) total"

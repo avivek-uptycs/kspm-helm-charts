@@ -531,7 +531,7 @@ enough disk for kind node images. Agent is cgroup v1 (affects node-group swap ch
 |---|---|---|---|
 | `qa-cluster-kubeconfig` | secret file | Cluster stage | QA cluster, ServiceAccount `helm-automation` (cluster-admin) |
 | `helm-slack-webhook` | secret text | post steps | Slack |
-| `helm-bot-github-token` | secret text | add-to-suite publish | fine-grained token, only the fork (Contents + Pull requests rw) |
+| `helm-bot-github-token` | secret text | add-to-suite publish; Helm-PR-watch: AI queue push + Watch PRs / Watch merges GitHub reads (5000/h instead of 60/h; expired -> yellow, reads without login) | fine-grained token, only the fork (Contents + Pull requests rw) |
 
 Network: GitHub (uptycslabs public, no login for reads), Docker Hub, kubeconform schema download (cached in
 `.cache/kubeconform`), QA API 192.168.144.170:6443.
