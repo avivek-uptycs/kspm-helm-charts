@@ -306,14 +306,17 @@ Each run looks at the open PRs into uptycslabs `main` and starts **Helm-automati
 that changes chart files (`CHART_BRANCH=pr/<N>`, `PR_SHA=<commit>`), each commit once. Read-only on uptycslabs, runs
 no PR code (`ci/scripts/pr-watch.sh`, `ci/jenkins/pr-watch.Jenkinsfile`). Stages in order: Watch PRs · Watch merges ·
 AI drafts (section 14) · AI queue (10a, token `helm-bot-github-token`) · AI agent (10b, token
-`claude-ai-drafts-fire-token`). The two token stages come last: everything before them runs without any credential.
+`claude-ai-drafts-fire-token`). The two writing / starting token stages come last. Watch PRs and Watch merges **read**
+GitHub with `helm-bot-github-token` too (only their read step, passed by name after a check that the scripts are
+unchanged): GitHub then allows 5000 requests an hour instead of 60 per IP address – the 60 ran out on a busy test day
+(2026-12-21). Decided by the user (a separate read-only token was offered; ci/DECISIONS.md).
 
 **What the colour means** – the build title starts with it, in these words:
 
 | Colour | Title starts with | What happened | Who acts |
 |---|---|---|---|
 | GREEN | `GREEN – all done, nothing needs a person` | PR runs / merges / drafts started as needed, AI queue and agent fine | nobody |
-| YELLOW | `YELLOW – PR runs were started as usual, but one AI step needs a look (reason below; tried again next run)` | an AI step (drafts list, queue push, agent start, or "agent started N h ago, no draft") did not work; the reason follows in the title (`YELLOW: …`) | usually nobody (it retries next run); if the same yellow repeats, the person named in the reason (10a / 10b) |
+| YELLOW | `YELLOW – PR runs were started as usual, but one step needs a look (reason below; tried again next run)` | a side step did not work: an AI step (drafts list, queue push, agent start, "agent started N h ago, no draft"), the memory store, or the read token (`token helm-bot-github-token refused – renew it` / `read GitHub without login (credential … missing)`); the reason follows in the title (`YELLOW: …`) | usually nobody (it retries next run); if the same yellow repeats, the person named in the reason (10a / 10b) |
 | RED | `RED – the watcher could not read GitHub / git or hit an error: nothing new was started or remembered` | GitHub or the network failed, or a bad parameter | nobody for one red; repeated red: Jenkins admin (network / GitHub) |
 | GREY | `GREY – stopped by hand or by the timeout` | aborted | nobody; the next run continues |
 
@@ -363,8 +366,16 @@ new workspace forgets nothing. Nothing to set up. What you may see:
 To start from scratch on purpose (rarely needed): delete the file in `$JENKINS_HOME/helm-watch-state/` **and** in the
 workspace – deleting only one of them changes nothing. A commit is
 remembered only after its run was queued, so a failed start is retried, never lost. Closed or merged PRs are
-forgotten here (merged PRs are handled by the "Watch merges" stage, section 11). GitHub allows 60 API calls an hour
-without login; the watcher uses 6 (12 with WATCH_MERGES; the AI queue stage adds none).
+forgotten here (merged PRs are handled by the "Watch merges" stage, section 11). The watcher uses 2 GitHub API calls a
+run (1 per Watch stage, plus curl retries). With the token GitHub allows 5000 an hour; without it (credential missing
+or refused) 60 an hour **per IP address, shared with everything else behind that IP**.
+
+| Watcher log / title | Meaning | What to do |
+|---|---|---|
+| **red**, `could not list open PRs … GitHub's hourly limit for requests without login (60 …) is used up – it refills at HH:MM UTC` | read without token and the shared 60 are gone | wait until HH:MM (UTC), then Build Now; check the credential `helm-bot-github-token` exists |
+| **red**, `… hourly limit for requests with the token helm-bot-github-token (5000 …) is used up` | very unusual (something else uses the same token heavily) | wait until HH:MM; find what uses the token |
+| **yellow**, `token helm-bot-github-token refused – renew it` | the token expired or was revoked; GitHub was read without login, PR runs still started | renew the token (section 11a, step 1–2: same ID) |
+| **red**, `could not reach GitHub (curl exit …)` / `HTTP 5xx` | network or GitHub problem | nothing; the next run tries again |
 
 ### 10a. AI queue: the open PRs for the Claude cloud agent (plan piece 7, ci/ai/README.md)
 The Claude cloud agent cannot read uptycslabs through the GitHub API (its session gets 403), so the stage
@@ -460,7 +471,10 @@ A generated file counts as reviewed when it is committed in `ci/generated/pr-<N>
    **Contents: Read and write**, **Pull requests: Read and write** (Metadata read-only is added by GitHub), nothing else.
    Expiry: your choice (90 days is a good default – note the date).
 2. **Jenkins credential**: Manage Jenkins -> Credentials -> Global -> Add: Kind **Secret text**, Secret = the token,
-   ID **`helm-bot-github-token`**. Never paste the token anywhere else.
+   ID **`helm-bot-github-token`**. Never paste the token anywhere else. Used by: Helm-add-to-suite (publish), the
+   watcher's AI queue (push `ai-queue`), and the watcher's Watch PRs / Watch merges to **read** GitHub (5000 requests
+   an hour instead of 60). When it expires the watcher turns yellow (`token … refused – renew it`) and keeps working
+   without login; renew it here with the same ID.
 3. **Job**: New Item -> `Helm-add-to-suite` -> Pipeline -> Pipeline script from SCM -> Git, repo
    `https://github.com/avivek-uptycs/kspm-helm-charts.git`, branch `*/helm-automation`,
    **Script Path `ci/jenkins/add-to-suite.Jenkinsfile`** -> Save -> **Build Now** once (reads the parameters).
@@ -665,6 +679,7 @@ JUnit case, and must show as INCOMPLETE, never as passed.
 | `setup \| run finished` FAIL "aborted" | the run was stopped (abort, timeout) – results are incomplete | rerun |
 | `install <ver>` INCOMPLETE "does not install ... (not this build's fault)" | the OLD release does not install on this kind (e.g. an old chart vs Kubernetes 1.30) | read the case text; if a release can never install here, tell the chart owners |
 | `install <ver>` INCOMPLETE "download" / "sha256" | package download failed, or the file does not match the index's digest | rerun; a digest mismatch that stays = the release asset changed – find out why, never ignore it |
+| `install <ver>` INCOMPLETE "gave an EMPTY file" | the server answered with nothing (GitHub release downloads are a redirect – followed since Jenkins #69) | rerun; if it stays, open the URL from the message in a browser |
 | `install <ver>` INCOMPLETE "the kind cluster could not be made" | agent problem (disk, memory, privileged containers) | as `cluster created` in section 8c |
 | `install <ver>` / `upgrade to this build` INCOMPLETE "image check: ..." | an image of the released / this build's chart is not in the allow-list (C1b) – nothing installed | as in section 8c |
 | `healthy before upgrade` INCOMPLETE | the released version is not healthy on kind before anything of ours runs (not this build's fault) | case lists the pods |

@@ -106,7 +106,9 @@ for c in $CHARTS; do TARGET[$c]=$(tool yq -r '.version' "$CD/$c/Chart.yaml" 2>/d
 # ----------------------------------------------- 1. released versions ---
 # FROM[<chart>:<i>] = "<version> <sha256> <url>" – i = 1 newest minor line
 declare -A FROM=()
-idx_err=$(curl -fsS --max-time 60 --retry 3 --retry-delay 5 -o "$WORK/index.yaml" "$REPO_URL/index.yaml" 2>&1) \
+# -L: GitHub answers a release download with a redirect (and an EMPTY body) – follow it, https only, at most 5 hops
+CURL_GET=(curl -fsSL --proto-redir "=https" --max-redirs 5 --retry 3 --retry-delay 5)
+idx_err=$("${CURL_GET[@]}" --max-time 60 -o "$WORK/index.yaml" "$REPO_URL/index.yaml" 2>&1) \
   || idx_err="could not download $REPO_URL/index.yaml: $idx_err"
 if [ -z "$idx_err" ]; then
   for c in $CHARTS; do
@@ -135,8 +137,10 @@ fetch() {
   PKG="$CACHE/$c-$v-$d.tgz"
   [ -s "$PKG" ] && [ "$(sha256sum "$PKG" | cut -d' ' -f1)" = "$d" ] && return 0
   rm -f "$PKG"
-  if ! err=$(curl -fsS --max-time 120 --retry 3 --retry-delay 5 -o "$PKG.part" "$u" 2>&1); then
+  if ! err=$("${CURL_GET[@]}" --max-time 120 -o "$PKG.part" "$u" 2>&1); then
     rm -f "$PKG.part"; FETCH_ERR="download of $u failed: $err"; return 1; fi
+  if [ ! -s "$PKG.part" ]; then
+    rm -f "$PKG.part"; FETCH_ERR="download of $u gave an EMPTY file (a redirect not followed, or the server sent nothing)"; return 1; fi
   if [ "$(sha256sum "$PKG.part" | cut -d' ' -f1)" != "$d" ]; then
     rm -f "$PKG.part"; FETCH_ERR="$u does not match the index's sha256 $d"; return 1; fi
   mv "$PKG.part" "$PKG"

@@ -228,6 +228,39 @@ i_digest() {
   ncalls "helm4 install k8sosquery" 0 "a package that fails its digest is never installed"; line PASS kubequery-1.2.0 "rollback to 1.2.0"
 }
 t "[incomplete] released package does not match the index's sha256 -> INCOMPLETE, never installed" "$R '[incomplete]'" i_digest
+# Regression (Jenkins #69, 2026-12-21): GitHub answers a release download with a 302 redirect and an EMPTY body; curl
+# without -L saved 0 bytes and exited 0, so every package "did not match the index's sha256". A fake curl acting like
+# GitHub: without -L (also inside -fsSL) / --location it writes an empty file and exits 0; with it, the real curl runs.
+gh_curl() {
+  local real; real=$(command -v curl); mkdir -p "$T/bin"
+  {
+    echo '#!/usr/bin/env bash'
+    echo 'follow=0; out=""; prev=""'
+    echo 'for a in "$@"; do'
+    echo '  case $a in --location) follow=1 ;; --*) ;; -*L*) follow=1 ;; esac'
+    echo '  [ "$prev" = -o ] && out=$a; prev=$a'
+    echo 'done'
+    echo 'if [ "$follow" = 0 ] && [ -n "$out" ]; then : > "$out"; exit 0; fi   # 302 + empty body, exit 0'
+    echo "exec '$real' \"\$@\""
+  } > "$T/bin/curl"
+  chmod +x "$T/bin/curl"
+}
+i_redirect() { gh_curl; run PATH="$T/bin:$PATH"; rc 0 "downloads behind a redirect must work (curl -L)"
+  line PASS k8sosquery-1.5.0 "install 1.5.0"; hasnt "does not match the index's sha256" "no false digest error"; }
+t "[download] GitHub-style redirect (empty body without -L) -> followed, packages install (regression Jenkins #69)" "$R download" i_redirect
+# a curl that "succeeds" with an empty package (index served normally)
+i_empty() {
+  local real; real=$(command -v curl); mkdir -p "$T/bin"
+  {
+    echo '#!/usr/bin/env bash'
+    echo 'prev=""; for a in "$@"; do [ "$prev" = -o ] && case $a in *.part) : > "$a"; exit 0 ;; esac; prev=$a; done'
+    echo "exec '$real' \"\$@\""
+  } > "$T/bin/curl"
+  chmod +x "$T/bin/curl"
+  run PATH="$T/bin:$PATH"; rc 3 "empty package"; line INCOMPLETE k8sosquery-1.5.0 "install 1.5.0"
+  has "gave an EMPTY file (a redirect not followed, or the server sent nothing)" "named as empty, not as a digest mismatch"
+}
+t "[download] package download gives an empty file -> INCOMPLETE 'EMPTY file', not 'sha256 mismatch'" "$R download" i_empty
 i_missing() { rm -f "$T/repo/k8sosquery-1.4.0.tgz"; run; rc 3 "download failed"; line INCOMPLETE k8sosquery-1.4.0 "install 1.4.0"; has "download of file://" "names the URL"; }
 t "[incomplete] released package cannot be downloaded -> INCOMPLETE for that version, exit 3" "$R '[incomplete]'" i_missing
 i_index() { rm -f "$T/repo/index.yaml"; run; rc 3 "nothing to compare with"; line INCOMPLETE setup "released versions from the Helm repo"; ncalls "kind create" 0 "no cluster for nothing"; }

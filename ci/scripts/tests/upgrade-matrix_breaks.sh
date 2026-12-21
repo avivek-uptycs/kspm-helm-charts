@@ -103,6 +103,10 @@ brk "Slack message never written" "UM_SLACK" \
 brk "last night's Slack message kept" "UM_SLACK" \
     'rm -f "$RESULTS_DIR/slack.json"
 if [ "${UM_SLACK:-0}" = 1 ]' 'if [ "${UM_SLACK:-0}" = 1 ]'
+brk "redirects not followed (no -L: GitHub release downloads are empty)" "redirect" \
+    'CURL_GET=(curl -fsSL --proto-redir' 'CURL_GET=(curl -fsS --proto-redir'
+brk "empty download reported as a digest mismatch" "EMPTY file" \
+    '  if [ ! -s "$PKG.part" ]; then' '  if false; then'
 # ---- verdict
 brk "INCOMPLETE gives exit 0 (looks green)" "[incomplete]" \
     '[ "$INCOMPLETE" -gt 0 ] && exit 3' ':'
