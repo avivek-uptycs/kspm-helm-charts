@@ -295,6 +295,30 @@ t_meanings() {
 }
 t "[plain] every verdict line ends with its colour + next step in plain words; the summary starts with the overall colour + meaning" "$RP '[plain]'" t_meanings
 
+# ================================================================ review link (the agent opens no PR)
+# Situation: the fork is on github.com (here redirected to the local fake fork with git's url.insteadOf).
+# Expect:    a checked draft (READY / GAPS / BROKEN / CONFLICT) gets "review: https://github.com/<fork>/compare/
+#            helm-automation...claude/ai-tests-pr-<N>" on its line and in Slack; SUPERSEDED / REJECTED / ERROR get none;
+#            a fork URL that is not github.com (the local path) gets none.
+gh_fork() { E+=(FORK_URL=https://github.com/o/r.git GIT_CONFIG_COUNT=1 "GIT_CONFIG_KEY_0=url.$F.insteadOf" GIT_CONFIG_VALUE_0=https://github.com/o/r.git); }
+LINK='review: https://github.com/o/r/compare/helm-automation...claude/ai-tests-pr-5'
+t_link() {
+  draft 5; gh_fork; run check 5; want_rc 0; want_sum "^READY .*$LINK\$"
+  jq -r .text "$R/ci-results/ai-draft-check/slack.json" | grep -qF "$LINK" || ERR+="  - the review link is missing in Slack"$'\n'
+  E+=(VAL_RC=3); run check 5; want_sum "^GAPS .*$LINK\$"
+  E=("${E[@]/VAL_RC=3/SPEC_RC=1}"); run check 5; want_sum "^BROKEN .*$LINK\$"
+  E=("${E[@]/SPEC_RC=1/CB_RC=1}"); run check 5; want_sum "^CONFLICT .*$LINK\$"
+}
+t_nolink() {
+  draft 5; gh_fork; E+=(CB_RC=2); run check 5; want_sum "^ERROR "; grep -q 'review:' "$R/ci-results/ai-draft-check/summary.txt" && ERR+="  - ERROR must not get a review link"$'\n'
+  draft 6 "" 'printf "x\n" > ci/scripts/evil.sh'; run check 6; want_sum "^REJECTED "; grep -q 'review:' "$R/ci-results/ai-draft-check/summary.txt" && ERR+="  - REJECTED must not get a review link"$'\n'
+  suite_commit ci/specs/pr-5.yaml 'pr: 5'; run check 5; want_sum "^SUPERSEDED "; grep -q 'review:' "$R/ci-results/ai-draft-check/summary.txt" && ERR+="  - SUPERSEDED must not get a review link"$'\n'
+}
+t_nolink_local() { draft 5; run check 5; want_sum "^READY "; grep -q 'review:' "$R/ci-results/ai-draft-check/summary.txt" && ERR+="  - a non-github.com fork URL must not get a link"$'\n'; true; }
+t "[link] READY / GAPS / BROKEN / CONFLICT line + Slack carry the GitHub compare link for QA (no PR is opened)" "FORK_URL=https://github.com/o/r.git … check 5" t_link
+t "[link] ERROR / REJECTED / SUPERSEDED get no review link" "check 5 with CB_RC=2 / evil.sh / spec committed" t_nolink
+t "[link] fork URL not on github.com (a path) -> no link" "FORK_URL=<path> check 5" t_nolink_local
+
 # ================================================================ the job (static)
 # Situation: someone edits ci/jenkins/ai-draft-check.Jenkinsfile.
 t_jenkinsfile() {

@@ -577,7 +577,7 @@ CPUs free) · `TOOL_IMAGE` · `SLACK_NOTIFY`.
 
 ## 14. Check the AI drafts (Helm-AI-draft-check, plan piece 7)
 The cloud agent writes spec + tests **by hand** (no tool runs in the cloud) and pushes them as branch
-`claude/ai-tests-pr-<N>` of our fork, with a draft PR into helm-automation. **Helm-AI-draft-check** proves whether
+`claude/ai-tests-pr-<N>` of our fork (no pull request). **Helm-AI-draft-check** proves whether
 that draft is usable before QA spends time on it (`ci/scripts/ai-draft-check.sh`, `ci/jenkins/ai-draft-check.Jenkinsfile`):
 our own guard again (the agent's own run is not proof) → only the draft's YAML files on a copy of the current
 helm-automation → the PR's charts (`pr/<N>`) → Spec check → Validator (main vs PR). No credentials, no cluster; the
@@ -597,7 +597,7 @@ Create it once:
 
 | Result | Colour | Means | Who acts, next step |
 |---|---|---|---|
-| READY | GREEN | the draft works: spec accepted, validator PASS | **QA** reviews the draft PR on the fork, edits, replaces `REVIEW BEFORE COMMITTING` with `# REVIEWED <date> <who>`, commits to helm-automation |
+| READY | GREEN | the draft works: spec accepted, validator PASS | **QA** opens the line's `review:` link (GitHub compare page), edits on the branch, replaces `REVIEW BEFORE COMMITTING` with `# REVIEWED <date> <who>`, commits to helm-automation |
 | SUPERSEDED | GREEN | QA already committed files for this PR | nobody; the draft branch can be deleted |
 | (nothing to check) | GREEN | no new AI drafts | nobody |
 | GAPS | YELLOW | the draft works but some spec lines have no test | **QA** adds the missing tests while reviewing |

@@ -12,7 +12,7 @@ reviews everything you produce; you only make DRAFTS. Jenkins checks your draft 
   need only git / jq / yq.
 - **uptycslabs through the GitHub API is refused (403)**: the PR list and descriptions come from the branch
   `ai-queue` of our fork (written by Jenkins). The PR's code comes with `git fetch` (that works).
-- **`gh pr ...` does not work** (GraphQL is blocked); open the pull request with `gh api` (REST), as in Step 5.
+- **No pull request**: you only push the draft branch. Jenkins finds it, checks it and tells QA (with a link to review it).
 
 ## Safety rules (always)
 
@@ -24,8 +24,8 @@ reviews everything you produce; you only make DRAFTS. Jenkins checks your draft 
   Never change `charts/` or anything else.
 - Never write `# REVIEWED` anywhere. Every file stays marked `REVIEW BEFORE COMMITTING`.
 - Push only to the branch `claude/ai-tests-pr-<N>` of the fork `avivek-uptycs/kspm-helm-charts`. Never to
-  `uptycslabs`, never to `main`, `helm-automation` or `ai-queue`. Open the pull request as a **draft**, into
-  `helm-automation`.
+  `uptycslabs`, never to `main`, `helm-automation` or `ai-queue`. One plain push, never `--force`, no tags, and
+  never open a pull request (`gh pr`, `gh api …/pulls`) – the task's prompt allows only this one push.
 - If a step fails and you cannot fix it inside the allowed files within 3 tries, stop and push nothing; say why in
   your final message.
 
@@ -77,7 +77,7 @@ helm-unittest format. Copy the style of the existing tests in `charts/<chart>/te
 - one test per `expected_behavior` line at least; assert the exact rendered values you derived from the templates.
 Keep the files valid YAML. Do not change `charts/`.
 
-## Step 5 – ai-draft.yaml, guard, push, draft PR
+## Step 5 – ai-draft.yaml, guard, push the branch
 
 `ci/generated/pr-<N>/ai-draft.yaml`:
 ```yaml
@@ -95,10 +95,7 @@ git add ci/specs/pr-<N>.yaml ci/generated/pr-<N>/
 git commit -m "AI draft: spec + tests for PR #<N>" -m "AI-Draft-For: pr/<N> <sha>"
 ci/scripts/ai-draft-guard.sh <N>          # must print OK; REJECTED -> fix, never push; exit 2 -> stop, push nothing
 git push origin claude/ai-tests-pr-<N>
-gh api repos/avivek-uptycs/kspm-helm-charts/pulls \
-  -f title="[AI draft] tests for uptycslabs PR #<N>" \
-  -f head=claude/ai-tests-pr-<N> -f base=helm-automation \
-  -f body="<what you covered, the notes, and: Jenkins checks this draft in the tool image; QA reviews, edits, and replaces REVIEW BEFORE COMMITTING with # REVIEWED <date> <who>>" \
-  -F draft=true
 ```
-Final message: PR number and link, files, notes. Then stop.
+The `AI-Draft-For:` line must be the **last line** of the commit message: add nothing after it (no `Co-Authored-By`,
+no session link) – the guard reads it as the message's trailer.
+Final message: the branch name, files, notes. Then stop.

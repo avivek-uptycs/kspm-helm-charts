@@ -72,6 +72,10 @@ brk "branch-moved warning lost"               "branch is now"     '[ "$want" = "
 brk "mark writes twice"                       "[due]"             '  grep -q "^$1 $2\( \|$\)" "$STARTED" 2>/dev/null || echo' '  echo'
 brk "no plain next step on a line"            "[plain]"           '    line+="  => $(meaning "$VERDICT" "$n")"' '    true'
 brk "RED summary says GREEN"                  "[plain]"           '    4|3) overall="RED –' '    9) overall="RED –'
+brk "no review link"                         "[link]"   '      [ -z "$FORK_WEB" ] || line+="  review:' '      true || line+="  review:'
+brk "review link on ERROR / REJECTED"        "[link]"   '    case $VERDICT in READY|GAPS|BROKEN|CONFLICT)' '    case $VERDICT in *)'
+brk "review link for any fork URL"           "[link]"   'FORK_WEB=""; [[ "$FORK_URL" =~' 'FORK_WEB="https://github.com/x/y"; [[ "$FORK_URL" =~'
+brk "review link keeps .git"                 "[link]"   'FORK_WEB="https://github.com/${BASH_REMATCH[1]%.git}"' 'FORK_WEB="https://github.com/${BASH_REMATCH[1]}"'
 brk "no Slack message"                        "[slack]"           "  jq -n --arg t \"\${text:0:3000}\" '{text: \$t}' > \"\$OUT/slack.json\"" "  true"
 
 # ---- the job (ci/jenkins/ai-draft-check.Jenkinsfile), checked by the static [jenkinsfile] test

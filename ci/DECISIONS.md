@@ -1241,3 +1241,20 @@ Open: job not yet created in Jenkins; first full nightly run not yet seen.
 - **Open:** state files live in the jobs' workspaces (`.cache/pr-watch/ai-fired.txt`, `ai-drafts-started.txt`,
   `.cache/ai-draft-check/checked.txt`); a wiped workspace means at most one extra start / check per PR – H2 part 2
   moves them out with the merge-watch state.
+
+## Piece 7 – first real agent run: push blocked -> permission in the task prompt, branch only (2026-12-21)
+- **Seen:** the laptop fire test (HTTP 200) started a real run. The agent drafted PR #63 (spec + tests + notes), the guard
+  first REJECTED its commit (a Co-Authored-By line after `AI-Draft-For`), then said OK; the push + draft-PR command was
+  **blocked by the cloud session's safety check**. Cause: permission came only from `draft-tests.md` (a file), never from
+  the task prompt – the check accepts only the prompt. The fire text ("run Step 1 only") was correctly ignored.
+- **Docs facts (code.claude.com/docs/en/routines):** pushes and PRs are made as the owner's GitHub user; `claude/` is only
+  a default, not enforced – GitHub rules are the only hard limit ("a rule that access can bypass doesn't block a run's
+  push"); fire text is inert unless the prompt opts in.
+- **Decided (user):** branch only – the agent pushes `claude/ai-tests-pr-<N>` and opens **no PR** (one action instead of
+  two, nothing lost: Jenkins checks the branch, Slack carries a GitHub compare `review:` link, QA can open a PR in one
+  click). Task prompt now (a) opts in to exactly `Draft ONLY PR #<N>` from the fire text (else fix 1 never worked) and
+  (b) allows exactly that one plain push after the guard said OK – no other branch, force, tags, PR, merge.
+  `draft-tests.md`: no PR step, `AI-Draft-For` must be the last line.
+- **Open risk, stated plainly:** GitHub would accept a push by the task to `helm-automation` / `ai-queue` (unprotected,
+  same identity as Jenkins and the owner). Kept to the draft branch by prompt + instructions + cloud safety check +
+  guard, not by GitHub. Recommended: ruleset blocking force push + deletion on both (no bypass).

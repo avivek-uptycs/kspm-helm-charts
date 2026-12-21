@@ -46,6 +46,8 @@ g() { git -c safe.directory='*' "$@"; }
 die() { echo "ERROR: $*" >&2; exit 2; }
 
 FORK_URL=${FORK_URL:-https://github.com/avivek-uptycs/kspm-helm-charts.git}
+# where QA reviews a draft (the agent opens no PR): the GitHub compare page of the fork, only for a github.com fork URL
+FORK_WEB=""; [[ "$FORK_URL" =~ ^https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)$ ]] && FORK_WEB="https://github.com/${BASH_REMATCH[1]%.git}"
 CHART_REPO=${CHART_REPO:-https://github.com/uptycslabs/kspm-helm-charts.git}
 MAX_DRAFTS=${MAX_DRAFTS:-5}
 RD=${RESULTS_DIR:-ci-results}
@@ -137,7 +139,7 @@ cleanup() {
 # meaning <verdict> <N>: the colour and the next step in plain words (build title, summary, Slack, JENKINS_SETUP 14)
 meaning() {
   case $1 in
-    READY)      echo "GREEN – the draft works: QA reviews it now (draft PR on the fork)" ;;
+    READY)      echo "GREEN – the draft works: QA reviews it now (review link)" ;;
     SUPERSEDED) echo "GREEN – QA already committed files for this PR: the draft is not needed (its branch can be deleted)" ;;
     GAPS)       echo "YELLOW – the draft works but leaves spec lines untested: QA adds the missing tests while reviewing" ;;
     CONFLICT)   echo "YELLOW – the PR conflicts with main: the developer updates the PR, then check again (DRAFT_PR=$2)" ;;
@@ -161,6 +163,8 @@ run_list() {
     line=$(printf '%-10s PR #%-5s draft %s  %s' "$VERDICT" "$n" "${DSHA:0:7}" "$WHY")
     [ -z "$WARN" ] || line+="  WARNING: $WARN"
     line+="  => $(meaning "$VERDICT" "$n")"
+    case $VERDICT in READY|GAPS|BROKEN|CONFLICT)
+      [ -z "$FORK_WEB" ] || line+="  review: $FORK_WEB/compare/helm-automation...claude/ai-tests-pr-$n" ;; esac
     echo "$line" | tee -a "$OUT/summary.txt"; lines+=("$line")
     s=$(sev "$VERDICT"); [ "$s" -gt "$worst" ] && worst=$s
     if [ "$VERDICT" != ERROR ] && [ -n "$DSHA" ]; then
@@ -177,7 +181,7 @@ run_list() {
   local last text
   last="AI DRAFT CHECK: $overall – $# draft(s): $(printf '%s\n' "${lines[@]}" | awk '{print $1}' | sort | uniq -c | awk '{printf "%s%s %s", (NR>1?", ":""), $1, $2}')"
   echo "$last" | tee -a "$OUT/summary.txt"
-  text="Helm-AI-draft-check: ${last#AI DRAFT CHECK: }"$'\n```\n'"$(printf '%s\n' "${lines[@]}" | cut -c1-400)"$'\n```'
+  text="Helm-AI-draft-check: ${last#AI DRAFT CHECK: }"$'\n```\n'"$(printf '%s\n' "${lines[@]}" | cut -c1-600)"$'\n```'
   [ -z "${BUILD_URL:-}" ] || text+=$'\n'"$BUILD_URL"
   jq -n --arg t "${text:0:3000}" '{text: $t}' > "$OUT/slack.json" 2>/dev/null || echo "WARNING: could not write $OUT/slack.json (no Slack message)"
   return "$(rc_of "$worst")"

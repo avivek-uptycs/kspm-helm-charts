@@ -161,10 +161,20 @@ ci/scripts/ai-draft-plan.sh' 'git checkout helm-automation
 docker run --rm bparekhuptycs/kspm:helm-ci-tools-1.1 ci/scripts/ai-draft-plan.sh'
 dbrk "helm run in the cloud"          'git diff $(git merge-base refs/ai-draft/main <sha>) <sha> -- charts > $W/pr.diff' 'git diff $(git merge-base refs/ai-draft/main <sha>) <sha> -- charts > $W/pr.diff
 helm template t $W/after/charts/k8sosquery > $W/render.yaml'
-dbrk "gh pr create instead of gh api" 'gh api repos/avivek-uptycs/kspm-helm-charts/pulls \' 'gh pr create -R avivek-uptycs/kspm-helm-charts --draft \'
+dbrk "draft PR step back (gets the run blocked)" 'git push origin claude/ai-tests-pr-<N>
+```' 'git push origin claude/ai-tests-pr-<N>
+gh api repos/avivek-uptycs/kspm-helm-charts/pulls -f head=claude/ai-tests-pr-<N> -f base=helm-automation -F draft=true
+```'
+dbrk "gh pr create back"              'git push origin claude/ai-tests-pr-<N>
+```' 'git push origin claude/ai-tests-pr-<N>
+gh pr create --draft
+```'
+dbrk "force push"                     'git push origin claude/ai-tests-pr-<N>
+```' 'git push --force origin claude/ai-tests-pr-<N>
+```'
+dbrk "AI-Draft-For last-line rule dropped" 'The `AI-Draft-For:` line must be the **last line** of the commit message' 'The `AI-Draft-For:` line goes in the commit message'
+dbrk "no-PR rule dropped"             'never open a pull request' 'you may open a pull request'
 dbrk "description from the uptycslabs API" 'git show refs/ai-draft/queue:queue/pr-<N>.json > $W/pr.json' 'curl -s https://api.github.com/repos/uptycslabs/kspm-helm-charts/pulls/<N> > $W/pr.json'
-dbrk "PR not a draft"                 '  -F draft=true' '  -F draft=false'
-dbrk "PR into main"                   '-f base=helm-automation' '-f base=main'
 dbrk "push before the guard"          'ci/scripts/ai-draft-guard.sh <N>          # must print OK' 'git push origin claude/ai-tests-pr-<N> --dry-run; ci/scripts/ai-draft-guard.sh <N>          # must print OK'
 dbrk "second push (to ai-queue)"      'git push origin claude/ai-tests-pr-<N>' 'git push origin claude/ai-tests-pr-<N>
 git push origin HEAD:ai-queue'

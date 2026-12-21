@@ -583,14 +583,14 @@ tool binaries another way was refused by the cloud session's safety check – th
 Jenkins Helm-PR-watch  --reads-->  uptycslabs open PRs (1 API call, as before)
                        stage "AI queue": ai-queue-export.sh -> fork branch ai-queue (queue/pr-<N>.json)
 cloud agent (started by Helm-PR-watch stage AI agent) --reads--> our fork only: ai-queue + helm-automation
-                       --writes--> spec + tests by hand -> ai-draft-guard.sh -> push claude/ai-tests-pr-<N> + draft PR (gh api)
+                       --writes--> spec + tests by hand -> ai-draft-guard.sh -> push claude/ai-tests-pr-<N> (no PR; QA gets a review link)
 Helm-AI-draft-check    --checks--> claude/ai-tests-pr-* in the tool image (guard, check-spec, validate) -> QA reviews
 ```
 
 Built + committed 54d1dd7: `pr-watch.sh` keeps the validated PR list (`.cache/pr-watch/pulls.json`, no second API
 call); `ai-queue-export.sh sync` (orphan branch, commits only on change, never force, token via credential helper);
 Helm-PR-watch stage **AI queue** (last stage, `AI_QUEUE` on, yellow if not updated); `ai-draft-plan.sh` reads the
-queue; `ci/ai/draft-tests.md` uses no docker / helm and opens the draft PR with `gh api` (GraphQL is blocked).
+queue; `ci/ai/draft-tests.md` uses no docker / helm (2026-12-21: no draft PR any more – only the branch push, see DECISIONS).
 Proof: ai-queue-export tests 21 + breaks 30/30, ai-draft tests 47 + breaks 61/61, pr-watch tests 30 + breaks 36/36;
 quick self-test tier 33/33 GREEN (2026-12-21).
 
