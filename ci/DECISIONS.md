@@ -1131,3 +1131,38 @@ test now also requires that the run ends there – its break was hidden by the l
 parses (Groovy) and a Groovy simulation of the rc / refusal rule (0 nothing, 1/2 red, 3 yellow + reason, reason file
 missing -> "see the log"). Unchanged and still green: cluster-scenarios 50, cluster-run 36. `fresh-install_breaks.sh`
 and `cluster-upgrade_breaks.sh` now take a break-name filter like the other breaks files.
+
+## Piece 7 – cloud agent without uptycslabs access, docker or helm: option 2 (2026-12-20)
+Facts (three one-time diagnostic cloud runs, 2026-12-20): the session proxy answers **403** for the GitHub API and web
+of uptycslabs ("GitHub access to this repository is not enabled for this session"); `git fetch` of uptycslabs works;
+GraphQL is blocked for every repo (so `gh pr view/create` fail, `gh api` REST works on the fork); no docker daemon;
+get.helm.sh and GitHub release downloads blocked. A run that tried to pull the tool image's binaries from Docker Hub was
+**refused by the cloud session's own safety check** – that route is rejected for good (not reworded, not split).
+Decision (user, 2026-12-20):
+1. **Option B for the PR list**: Jenkins (Helm-PR-watch, which already reads uptycslabs) writes the open PRs to the
+   fork branch `ai-queue`; the agent reads only our fork. Rejected: adding uptycslabs as a source of the task – cloud
+   pushes go under the user's identity, so the agent would get the user's rights on uptycslabs.
+2. **Option 2 for the tools**: the agent only writes files (git / jq) and opens a draft PR; Jenkins checks the draft
+   branch later in the real tool image. Rejected: a custom cloud environment installing pinned tools (GitHub release
+   downloads still blocked, a second tool setup to keep equal to the image).
+3. Draft PR through `gh api …/pulls -F draft=true` (REST), never GraphQL.
+Safety: the queue export pushes only `refs/heads/ai-queue`, never with force, token by credential name after checking
+the script is the job's unchanged copy; DRY_RUN uses no credential. Fork ruleset `protect-main` (main + `e2e-*`, empty
+bypass list) stops the agent from touching main. The scheduled task stays **paused** until the Jenkins draft check exists.
+
+## H1 – Helm-selftest job + shellcheck (review 2026-12-20, docs 2026-12-21)
+Root cause: 60+ self-test files existed, but nothing ran them – a change to one CI script could break another unseen.
+Decision (user, 2026-12-20): breaks (planted bugs, slow) only in the nightly full tier; quick tier on every push; fix
+all shellcheck warnings and gate on `koalaman/shellcheck:v0.10.0 -S warning`; JOBS=3.
+Built: `ci/scripts/selftest.sh` (run / plan / syntax; every file on its own repo copy, own process group, time limits;
+GREEN only when the summary line, counts, exit code and result lines all agree – a summary that disagrees with its own
+lines is not trusted; no retry), `ci/jenkins/selftest.Jenkinsfile` (pollSCM 5 min + cron 03:00, TIER auto,
+`KUBECONFIG=/nonexistent`, no credentials, Slack only when a tier's result changes). Shellcheck: all warnings fixed,
+two were real bugs (`benchmark.sh`, `validate-tests.sh` `local n=$1 X=…$n`).
+Bug found 2026-12-21 by the first full local run: selftest.sh passed its own `RESULTS_DIR` / `ONLY` / `JOBS` /
+`BASE_REF` to the files it runs, which read the same names – with `RESULTS_DIR=/tmp/st` ~70 tests in 6 files failed
+falsely. Fixed (`env -u …`), test `[env]` + a planted break. Jenkins never set them, so the job was not affected.
+Proof: selftest tests 32, breaks 61/61; quick tier 33/33 GREEN (2026-12-21, validate-schemas needed `--network=host`:
+the laptop's Docker DNS cannot resolve names); 102 scripts shellcheck-clean.
+Open: the shellcheck **gate** is not in the job yet (warnings fixed once, nothing stops new ones); job not yet created
+in Jenkins; first full nightly run not yet seen.

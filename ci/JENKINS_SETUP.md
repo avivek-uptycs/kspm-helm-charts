@@ -442,3 +442,51 @@ Time: one pass of all checks on the agent (~the chart stages of a Helm-automatio
 repeat, one run on the suite's main, and at most log2(merges since then) bisect runs (MAX_PROBES caps it, default 10).
 Rules: one nightly at a time; it never changes the workspace's files (a git worktree in `.cache/nightly/wt`, removed at
 the end); bisect names ONE green -> red step – if main was broken, fixed and broken again, a later night names the next.
+
+## 13. Framework self-tests (Helm-selftest, review item H1)
+The framework's own tests (`ci/scripts/tests/*_test.sh`) and planted-bug suites (`*_breaks.sh`) run by themselves, so a
+change to a CI script that breaks another one is seen at the next push, not weeks later. Job **Helm-selftest**,
+`ci/jenkins/selftest.Jenkinsfile`; the work is done by `ci/scripts/selftest.sh`.
+
+| When | Tier | What runs | Time |
+|---|---|---|---|
+| every push to `helm-automation` (Jenkins polls the fork every 5 min) | **quick** | `bash -n` on every script + every `*_test.sh`, except the 3 slow ones (fresh-install, cluster-scenarios, pr-checks) – those still run when something they use changed since the last green build | ~25 min |
+| every night ~03:00 (after Helm-nightly) | **full** | every `*_test.sh` AND every `*_breaks.sh` | ~3-4 h (estimate, first nightly will tell) |
+
+Safe: it runs only this branch's own code, in the tool image, with **no credentials and no kubeconfig**
+(`KUBECONFIG=/nonexistent`); every file runs on its own copy of the repo, so the workspace is never changed. The network
+stays on: kubeconform inside 4 test files downloads Kubernetes schemas (a cache warm-up step fetches them once per build).
+
+Create it once:
+1. In the folder that holds Helm-automation: **New Item** -> name `Helm-selftest` -> **Pipeline** -> OK.
+2. Pipeline -> Definition **Pipeline script from SCM** -> **SCM: Git**, repo
+   `https://github.com/avivek-uptycs/kspm-helm-charts.git`, branch `*/helm-automation`,
+   **Script Path `ci/jenkins/selftest.Jenkinsfile`** -> Save.
+3. **Build Now** once. The first build runs the **quick** tier with the defaults; from then on it starts by itself.
+
+Run by hand (**Build with Parameters**): `TIER` auto / quick / full · `ONLY` part of a file name (e.g. `image-gate`:
+only those test + breaks files, any tier) · `JOBS` files at the same time (1-8, default 3: leaves 2 of the agent's 5
+CPUs free) · `TOOL_IMAGE` · `SLACK_NOTIFY`.
+
+| Where | Meaning |
+|---|---|
+| Green, title `[quick] GREEN – 33 file(s), … tests/breaks` | every test passed (full: and every planted bug was caught) |
+| **Red**, title `[full] RED – 1 of 60 file(s): x_test.sh (2 failed: …)` | a test failed or a break was missed; Test Result page has one row per test / break |
+| Red, title `… no self-test summary` | a script does not parse (`bash -n`) or selftest.sh could not run – see the log |
+| Slack (credential `helm-slack-webhook`) | only when a tier's result **changes** (green -> red, red -> green); quick and full are compared separately |
+
+### 13a. If it is red
+1. Open `ci-results/selftest/summary.txt` (archived): one line per file, and for a red file its **Repro** command.
+2. Run that command on a laptop from the repo root (always in the tool image – the host has no yq / helm unittest), e.g.
+   `docker run --rm -u $(id -u):$(id -g) -e HOME=/tmp -v $PWD:/workspace -w /workspace bparekhuptycs/kspm:helm-ci-tools-1.1 ci/scripts/tests/image-gate_test.sh`
+   Its full output is also archived as `ci-results/selftest/<file>.log`.
+3. `TIMEOUT after 1800s` = the file hung or was too slow; there is no retry (a flaky test stays red on purpose).
+4. Only a schema test red with `failed downloading schema … network is unreachable` / `Could not resolve host` = the
+   agent (or laptop) could not reach raw.githubusercontent.com – not a code bug. On a laptop whose Docker cannot resolve
+   names, add `--network=host` to the docker command (seen 2026-12-21: Docker's default DNS 8.8.4.4 blocked).
+5. Running `selftest.sh` by hand: its own settings (`RESULTS_DIR`, `ONLY`, `JOBS`, `BASE_REF`) are NOT passed on to the
+   files it runs (fixed 2026-12-21; before, `RESULTS_DIR=/x` made ~70 tests fail falsely).
+
+Not in this job yet: the **shellcheck gate** (approved for H1: `koalaman/shellcheck:v0.10.0 -S warning` on every
+`ci/` script). All 102 scripts are shellcheck-clean today (checked 2026-12-21), but nothing stops a new warning until
+the gate is added (open item, IMPROVEMENTS_CHECKLIST H1).
