@@ -267,6 +267,42 @@ c_bad() {
 }
 t "[cache] a cached package that no longer matches its digest is downloaded again (never installed as is)" "$R '[cache]'" c_bad
 
+# ============================================================= UM_CHARTS_DIR ===
+# Helm-nightly upgrades to tonight's main, unpacked into a folder of the workspace (the workspace charts stay untouched).
+d_dir() {
+  mkdir -p "$T/ws/.night"; mk "$T/ws/.night" k8sosquery 1.7.0; mk "$T/ws/.night" kubequery 1.4.0
+  run UM_LINES=1 UM_CHARTS_DIR=.night; rc 0 "ok"
+  has "k8sosquery: this build 1.7.0" "target version read from UM_CHARTS_DIR"; line PASS k8sosquery-1.5.0 "upgraded to 1.7.0"
+  grep -q "^helm4 upgrade k8sosquery .night/k8sosquery " "$STUB/calls.log" || fail_if "upgrade must use UM_CHARTS_DIR/<chart>"
+  ! grep -q "^helm4 upgrade k8sosquery charts/" "$STUB/calls.log" || fail_if "the workspace charts/ must not be used"
+}
+t "[UM_CHARTS_DIR] upgrade TO the charts in another folder of the repo (tonight's main) – versions, calls, never charts/" "$R UM_CHARTS_DIR" d_dir
+d_bad() {
+  run UM_CHARTS_DIR=../x; rc 2 "outside"; has "UM_CHARTS_DIR must be a folder under the repo" "says why"
+  run UM_CHARTS_DIR=a/../../x; rc 2 "'..' inside"; run UM_CHARTS_DIR=/abs/charts; rc 2 "absolute"
+  run UM_CHARTS_DIR=nope; rc 2 "missing folder"; ncalls "kind create" 0 "nothing made"
+}
+t "[UM_CHARTS_DIR] '..', absolute path or a missing folder -> exit 2, no cluster" "$R UM_CHARTS_DIR" d_bad
+
+# ================================================================ UM_SLACK ===
+# Helm-nightly sends $RESULTS_DIR/slack.json ({text}) – only when not green, naming what failed.
+s_red() {
+  echo "immutable field" > "$STUB/upgrade-fail"; run UM_LINES=1 UM_SLACK=1 BUILD_URL=https://jenkins/job/n/7/; rc 1 "red"
+  local tx; tx=$(jq -r .text "$T/res/slack.json" 2>/dev/null)
+  grep -qF "RED – 2 check(s) failed" <<<"$tx" || fail_if "Slack text must say RED and how many failed, got: $tx"
+  grep -qF "FAIL        upgrade.k8sosquery-1.5.0 | upgrade to this build (1.6.0)" <<<"$tx" || fail_if "Slack text must name the failed check"
+  grep -qF "https://jenkins/job/n/7/" <<<"$tx" || fail_if "Slack text must link the build"
+}
+t "[UM_SLACK] red run with UM_SLACK=1 -> slack.json says RED, names the failed checks, links the build" "$R UM_SLACK" s_red
+s_yellow() { touch "$STUB/install-fail-k8sosquery-1.5.0"; run UM_LINES=1 UM_SLACK=1; rc 3 "yellow"
+  jq -r .text "$T/res/slack.json" 2>/dev/null | grep -qF "YELLOW – 1 check(s) could not be run" || fail_if "Slack text must say YELLOW"; }
+t "[UM_SLACK] something could not be checked -> slack.json says YELLOW" "$R UM_SLACK" s_yellow
+s_green() { mkdir -p "$T/res"; echo '{"text":"old"}' > "$T/res/slack.json"; run UM_LINES=1 UM_SLACK=1; rc 0 "green"
+  [ ! -f "$T/res/slack.json" ] || fail_if "green: no Slack message (and last night's must be gone)"; }
+t "[UM_SLACK] green -> no slack.json (an old one is removed)" "$R UM_SLACK" s_green
+s_off() { echo x > "$STUB/upgrade-fail"; run UM_LINES=1; rc 1 "red"; [ ! -f "$T/res/slack.json" ] || fail_if "without UM_SLACK=1 no Slack message (Helm-automation has its own report)"; }
+t "[UM_SLACK] red without UM_SLACK -> no slack.json" "$R UM_SLACK" s_off
+
 # ============================================================ preflight / usage ===
 p_docker() { echo 1 > "$STUB/docker-info-rc"; run; rc 2 "cannot start"; has "Docker is not reachable" "says why"; ncalls "kind create" 0 "no cluster"; }
 t "[preflight] Docker not reachable -> exit 2, no cluster" "$R '[preflight]'" p_docker

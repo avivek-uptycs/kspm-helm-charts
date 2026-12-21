@@ -58,7 +58,7 @@ brk "index download failure read as 'nothing to do' (no INCOMPLETE)" "index cann
 brk "released version's images not checked" "released version renders an image" \
     'if ! images_ok "$PKG" "$c" "released $c $ver"; then' 'if false; then'
 brk "this build's images not checked" "this build renders an image" \
-    'if ! images_ok "charts/$c" "$c" "this build'"'"'s $c"; then' 'if false; then'
+    'if ! images_ok "$CD/$c" "$c" "this build'"'"'s $c"; then' 'if false; then'
 # ---- install / health
 brk "released version that does not install counted as FAIL (blames this build)" "does not install" \
     'incomplete "$cls" "install $ver" "the released $c $ver does not install' 'fail "$cls" "install $ver" "the released $c $ver does not install'
@@ -70,7 +70,7 @@ brk "unhealthy old release: upgrade still tried" "not healthy before the upgrade
     'incomplete "$cls" "healthy before upgrade" "the released $c $ver is not healthy here (not this build'"'"'s fault): $HEALTH"; continue; fi' 'incomplete "$cls" "healthy before upgrade" "the released $c $ver is not healthy here (not this build'"'"'s fault): $HEALTH"; fi'
 # ---- upgrade
 brk "upgrade without --reset-then-reuse-values (customer's values lost)" "calls:" \
-    'out=$(tool helm4 upgrade "$c" "charts/$c" -n default --reset-then-reuse-values --wait --timeout "${WAIT}s" 2>&1); rc=$?' 'out=$(tool helm4 upgrade "$c" "charts/$c" -n default --wait --timeout "${WAIT}s" 2>&1); rc=$?'
+    'out=$(tool helm4 upgrade "$c" "$CD/$c" -n default --reset-then-reuse-values --wait --timeout "${WAIT}s" 2>&1); rc=$?' 'out=$(tool helm4 upgrade "$c" "$CD/$c" -n default --wait --timeout "${WAIT}s" 2>&1); rc=$?'
 brk "any conflict taken as known bug #12 (and forced)" "not a ComplianceRule" \
     "&& grep -qi 'compliancerule' <<<\"\$out\"" ""
 brk "bug #12: rollback without --force-conflicts" "bug #12" \
@@ -92,6 +92,17 @@ brk "rollback version not checked" "stays on this build" \
     'elif ! deployed "$c" "$c" "$ver"; then' 'elif false; then'
 brk "health after rollback not checked" "after the rollback" \
     'if healthy "$c"; then pass "$cls" "healthy after rollback"; else' 'if true; then pass "$cls" "healthy after rollback"; else'
+brk "UM_CHARTS_DIR ignored (always charts/)" "UM_CHARTS_DIR" \
+    'CD=${UM_CHARTS_DIR:-charts}; CD=${CD%/}' 'CD=charts'
+brk "UM_CHARTS_DIR with '..' accepted (outside the Docker mount)" "UM_CHARTS_DIR" \
+    '[[ "/$CD/" != *"/../"* ]]' 'true'
+brk "Slack message also when green" "UM_SLACK" \
+    'if [ "${UM_SLACK:-0}" = 1 ] && [ $((FAILS + INCOMPLETE)) -gt 0 ]; then' 'if [ "${UM_SLACK:-0}" = 1 ]; then'
+brk "Slack message never written" "UM_SLACK" \
+    'if [ "${UM_SLACK:-0}" = 1 ] && [ $((FAILS + INCOMPLETE)) -gt 0 ]; then' 'if false; then'
+brk "last night's Slack message kept" "UM_SLACK" \
+    'rm -f "$RESULTS_DIR/slack.json"
+if [ "${UM_SLACK:-0}" = 1 ]' 'if [ "${UM_SLACK:-0}" = 1 ]'
 # ---- verdict
 brk "INCOMPLETE gives exit 0 (looks green)" "[incomplete]" \
     '[ "$INCOMPLETE" -gt 0 ] && exit 3' ':'

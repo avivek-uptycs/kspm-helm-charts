@@ -28,6 +28,10 @@
 //                        E4: then kubequery with Uptycs Protect + both admission controllers on the same throwaway
 //                        cluster (webhooks, failurePolicy Ignore, cluster not blocked, known bug #14, customer's own
 //                        Gatekeeper CRD) – only there, never on the shared QA cluster.
+// UPGRADE_MATRIX      -> H4 (default off): Upgrade matrix stage – ci/scripts/upgrade-matrix.sh on THIS agent: the newest
+//                        release of each of the 3 newest minor lines (published Helm repo, sha256 checked) installed on
+//                        a new throwaway kind cluster, upgraded to this build's charts, checked, rolled back. ~15-25 min.
+//                        Same gates as Fresh install (C1 origin, C1b images). Also runs every night in Helm-nightly.
 // UPGRADE_TESTS       -> E3 (default off): in the Cluster stage, after the read-only check: upgrades the releases on the
 //                        QA cluster to the charts of this build (main, or CHART_BRANCH), checks them and ALWAYS rolls back
 //                        (ci/scripts/cluster-upgrade.sh, Helm 4). Skipped when an earlier stage is already red (a broken
@@ -64,6 +68,8 @@ pipeline {
            description: 'D5b gate (on since step 4, every measure at 100%): a values key no test sets, a template branch side no test takes, a template break nothing notices, or a STALE exception turns Coverage / Mutation red. Off = report only (gaps are skipped tests)')
     booleanParam(name: 'FRESH_INSTALL_TESTS', defaultValue: false,
            description: 'E2/E4: Fresh install stage – both charts on brand-new throwaway kind clusters on this agent (Helm 4 and 3), plus kubequery with Protect + admission webhooks, plus k8sosquery node groups + update strategy on a 3-node cluster; never the QA cluster. ~18 min for one Kubernetes version.')
+    booleanParam(name: 'UPGRADE_MATRIX', defaultValue: false,
+           description: 'H4: Upgrade matrix stage – the newest release of each of the 3 newest minor lines (published Helm repo) installed on a throwaway kind cluster on this agent, upgraded to this build\'s charts, checked, rolled back; never the QA cluster. ~15-25 min. Runs every night in Helm-nightly anyway.')
     choice(name: 'FRESH_K8S', choices: ['1.30', '1.29 1.30 1.33'],
            description: 'E2: Kubernetes versions for the Fresh install stage: 1.30 = same as the QA cluster (~18 min); "1.29 1.30 1.33" = release check (~55 min)')
     booleanParam(name: 'CLUSTER_TESTS', defaultValue: false,
@@ -219,6 +225,13 @@ pipeline {
       when { expression { return params.FRESH_INSTALL_TESTS == true } }
       steps { script { if (originGate('fresh-install')) { freshInstall() } } }
     }
+    // H4: released versions -> this build's charts on throwaway kind clusters on this agent, only when asked
+    // (UPGRADE_MATRIX). Red when an upgrade check fails; yellow (INCOMPLETE) when something could not be checked (old
+    // release does not install here, download failed, image refused). Same origin gate as Fresh install.
+    stage('Upgrade matrix') {
+      when { expression { return params.UPGRADE_MATRIX == true } }
+      steps { script { if (originGate('upgrade-matrix')) { upgradeMatrix() } } }
+    }
     // E1: QA cluster, only when asked (CLUSTER_TESTS, or UPGRADE_TESTS which needs the check first). Last, so the render
     // checks above report first. Red when the preflight fails (old tool image, no credential), the cluster stays busy
     // 30 min, the lock is BROKEN, or a check fails. E3: UPGRADE_TESTS adds step upgrade – but only if nothing is red yet.
@@ -299,7 +312,7 @@ def buildReport() {
         docker run --rm \$DOCKER_RUN_ARGS -u "\$(id -u):\$(id -g)" -v "\$WORKSPACE":/workspace -w /workspace \\
           -e CHART_BRANCH -e SPEC_FILE -e BUILD_URL -e JENKINS_RESULT=${now} \\
           -e FRESH_INSTALL_TESTS=${params.FRESH_INSTALL_TESTS} -e CLUSTER_TESTS=${params.CLUSTER_TESTS} \\
-          -e UPGRADE_TESTS=${params.UPGRADE_TESTS} -e SLACK_NOTIFY=${params.SLACK_NOTIFY != false} \\
+          -e UPGRADE_TESTS=${params.UPGRADE_TESTS} -e UPGRADE_MATRIX=${params.UPGRADE_MATRIX} -e SLACK_NOTIFY=${params.SLACK_NOTIFY != false} \\
           "\$TOOL_IMAGE" ci/scripts/pr-report.sh
       """)
     }
@@ -457,6 +470,34 @@ def freshInstall() {
             left=$(docker ps -aq --filter "name=^${FRESH_PREFIX}")
             if [ -n "$left" ]; then
               echo "Fresh install: removing this build's kind clusters (left by an abort or timeout)"
+              docker rm -f -v $left >/dev/null || true
+            fi
+          '''
+        }
+      }
+    }
+  }
+}
+
+// H4: ci/scripts/upgrade-matrix.sh on the agent itself (Docker for kind – not in the tool image, see freshInstall).
+// Exit 0 green · 1 red (an upgrade check failed) · 3 yellow (something could not be checked – the report says
+// INCOMPLETE) · anything else red. Cluster names start with helm-um-b<build>-: the finally block removes exactly this
+// build's clusters (WITH their /var volumes, E5) if the build was aborted before the script deleted them.
+def upgradeMatrix() {
+  catchError(buildResult: 'FAILURE', stageResult: 'FAILURE') {
+    withEnv(["RUN_ID=b${env.BUILD_NUMBER}", "UM_PREFIX=helm-um-b${env.BUILD_NUMBER}-"]) {
+      try {
+        // ~5-8 min per cluster (3 clusters, one at a time); downloads + helm --wait 5 min each leave room
+        int rc = 0
+        timeout(time: 120, unit: 'MINUTES') { rc = sh(returnStatus: true, script: 'ci/scripts/upgrade-matrix.sh') }
+        if (rc == 3) { unstable('Upgrade matrix: INCOMPLETE – something could not be checked (see ci-results/upgrade-matrix.txt)') }
+        else if (rc != 0) { error("ci/scripts/upgrade-matrix.sh exited ${rc}") }
+      } finally {
+        timeout(time: 5, unit: 'MINUTES') {
+          sh '''
+            left=$(docker ps -aq --filter "name=^${UM_PREFIX}")
+            if [ -n "$left" ]; then
+              echo "Upgrade matrix: removing this build's kind clusters (left by an abort or timeout)"
               docker rm -f -v $left >/dev/null || true
             fi
           '''

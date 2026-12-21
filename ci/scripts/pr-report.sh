@@ -18,6 +18,7 @@
 #   chart-under-test.txt               ci/scripts/use-chart-branch.sh (PR / branch, commit, conflict with main)
 #   generated/NEEDS_REVIEW             draft tests generated, not in the suite yet
 #   junit-fresh-install.xml            FRESH_INSTALL_TESTS      junit-cluster-*.xml   CLUSTER_TESTS / UPGRADE_TESTS
+#   upgrade-matrix.txt                 UPGRADE_MATRIX (H4: lines, not JUnit – an INCOMPLETE check is a skipped JUnit case)
 #   validate/report.json               ci/scripts/validate-tests.sh (piece 5)
 #   cluster-scenarios.txt              ci/scripts/cluster-scenarios.sh (piece 6)
 #   ai/result.json                     AI planner (piece 7) – schema 1, documented in ci/PR_AUTOMATION_PLAN.md section 17
@@ -176,6 +177,32 @@ refused() {  # refused <step> <label> – true when the step was refused (report
 if yes_ "${FRESH_INSTALL_TESTS:-}"; then refused fresh-install "fresh install" || opt_junit "fresh install" "$RD/junit-fresh-install.xml"; fi
 { yes_ "${CLUSTER_TESTS:-}" || yes_ "${UPGRADE_TESTS:-}"; } && opt_junit "QA cluster" "$RD"/junit-cluster-[!s]*.xml
 if yes_ "${UPGRADE_TESTS:-}"; then refused upgrade "QA cluster upgrade" || true; fi
+# H4: ci/scripts/upgrade-matrix.sh writes upgrade-matrix.txt – one line per check "  <STATUS> upgrade.<chart>-<from> |
+# <check>[: why]" and "-- <F> failed, <I> could not be checked, <W> warning(s) …". Read from there, NOT from the JUnit file:
+# an INCOMPLETE check is a skipped JUnit case there, which opt_junit would count as "passed".
+upgrade_matrix() {
+  local f=$RD/upgrade-matrix.txt nf ni np=0 nw=0 gf=0 gi=0 l st rest
+  [ -f "$f" ] || { inc "upgrade matrix: asked for, but no result (upgrade-matrix.txt) – did not run or did not finish"; STAGE_LINES+=("upgrade matrix: no result"); return; }
+  read -r nf ni < <(sed -nE 's/^-- ([0-9]+) failed, ([0-9]+) could not be checked, .*/\1 \2/p' "$f" | tail -1)
+  while IFS= read -r l; do
+    [[ "$l" =~ ^\ \ (PASS|FAIL|INCOMPLETE|WARNING)\ +(upgrade\..*)$ ]] || continue
+    st=${BASH_REMATCH[1]}; rest=${BASH_REMATCH[2]}
+    case $st in
+      PASS) np=$((np + 1)) ;;
+      WARNING) nw=$((nw + 1)) ;;
+      FAIL) gf=$((gf + 1)); fail "upgrade matrix: ${rest#upgrade.}" ;;
+      INCOMPLETE) gi=$((gi + 1)); inc "upgrade matrix: ${rest#upgrade.} – not checked" ;;
+    esac
+  done < "$f"
+  if [ -z "${nf:-}" ] || [ "$nf" != "$gf" ] || [ "$ni" != "$gi" ] || [ $((np + gf + gi + nw)) = 0 ]; then
+    inc "upgrade matrix: upgrade-matrix.txt unreadable (summary says ${nf:-?} failed / ${ni:-?} not checked, lines show $gf / $gi)"
+    STAGE_LINES+=("upgrade matrix: unreadable result"); return
+  fi
+  if [ "$gf" -gt 0 ]; then STAGE_LINES+=("upgrade matrix: $gf FAILED, $np passed")
+  elif [ "$gi" -gt 0 ]; then STAGE_LINES+=("upgrade matrix: $gi not checked, $np passed")
+  else STAGE_LINES+=("upgrade matrix: passed ($np checks, $nw warning(s) / known bug(s) – see upgrade-matrix.txt)"); fi
+}
+if yes_ "${UPGRADE_MATRIX:-}"; then refused upgrade-matrix "upgrade matrix" || upgrade_matrix; fi
 
 # ------------------------------------------------------------ chart change? ---
 # A PR / branch build changes behaviour unless the spec stage proved "no chart file changed".

@@ -32,11 +32,12 @@
 #
 # Runs on the agent itself (Docker for kind), NOT inside the tool image; helm/kubectl/yq come from the tool image.
 # Usage (from the repo root):  ci/scripts/upgrade-matrix.sh
-# Environment: UM_REPO_URL (https://uptycslabs.github.io/kspm-helm-charts) · UM_LINES (3, 1-5) · UM_CHARTS
+# Environment: UM_CHARTS_DIR (charts: the charts to upgrade TO – relative, under the repo; Helm-nightly passes tonight's
+#   main) · UM_REPO_URL (https://uptycslabs.github.io/kspm-helm-charts) · UM_LINES (3, 1-5) · UM_CHARTS
 #   ("k8sosquery kubequery") · UM_K8S (1.30) · UM_WAIT (300 s for --wait and for health) · UM_SETTLE (20 s) ·
 #   UM_POLL (10 s) · UM_CACHE (.cache/upgrade-matrix) · UM_WORK (.upgrade-matrix, deleted at the end) · KIND_KEEP=1 ·
 #   TOOL_IMAGE (helm-ci-tools-1.1) · DOCKER_RUN_ARGS · RUN_ID · RESULTS_DIR (ci-results): junit-upgrade-matrix.xml +
-#   upgrade-matrix.txt
+#   upgrade-matrix.txt · UM_SLACK=1: also slack.json ({text}) when not green (Helm-nightly sends it) · BUILD_URL
 # Exit codes: 0 every check passed (warnings / known bugs shown, not counted) · 1 a check failed ·
 #             2 usage, or preflight failed (no cluster made) · 3 nothing failed but something could not be checked
 # =============================================================================
@@ -47,7 +48,11 @@ DIR=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=lib/kind.sh
 . "$DIR/lib/kind.sh"
 [ $# -eq 0 ] || { sed -n '/^# Usage/,/^# Environment/p' "$0" | sed '$d; s/^# \{0,1\}//' >&2; exit 2; }
-[ -d charts ] || { echo "ERROR: run from the repo root (no charts/ here)" >&2; exit 2; }
+CD=${UM_CHARTS_DIR:-charts}; CD=${CD%/}
+# the charts to upgrade TO: a folder under the repo (Docker mounts only $PWD), given relative, no ".."
+[[ "$CD" =~ ^[A-Za-z0-9._][A-Za-z0-9._/-]*$ ]] && [[ "/$CD/" != *"/../"* ]] \
+  || { echo "ERROR: UM_CHARTS_DIR must be a folder under the repo, relative, without '..' – got '$CD'" >&2; exit 2; }
+[ -d "$CD" ] || { echo "ERROR: run from the repo root (no $CD/ here)" >&2; exit 2; }
 
 REPO_URL=${UM_REPO_URL:-https://uptycslabs.github.io/kspm-helm-charts}; REPO_URL=${REPO_URL%/}
 LINES_N=${UM_LINES:-3}; CHARTS=${UM_CHARTS:-k8sosquery kubequery}; K8S=${UM_K8S:-1.30}
@@ -63,7 +68,7 @@ REPRO="KIND_KEEP=1 ci/scripts/upgrade-matrix.sh   (repo root, machine with Docke
 for v in WAIT SETTLE POLL; do [[ "${!v}" =~ ^[0-9]+$ ]] || { echo "ERROR: UM_$v must be a number of seconds, got '${!v}'" >&2; exit 2; }; done
 kind_node_image "$K8S" >/dev/null || { echo "ERROR: UM_K8S: unknown Kubernetes version '$K8S' (known: 1.29 1.30 1.33)" >&2; exit 2; }
 case $WORK in "$PWD"/*) ;; *) echo "ERROR: UM_WORK must be under the repo ($PWD): Docker mounts only that" >&2; exit 2 ;; esac
-for c in $CHARTS; do [ -f "charts/$c/Chart.yaml" ] || { echo "ERROR: charts/$c/Chart.yaml not found" >&2; exit 2; }; done
+for c in $CHARTS; do [ -f "$CD/$c/Chart.yaml" ] || { echo "ERROR: $CD/$c/Chart.yaml not found" >&2; exit 2; }; done
 
 say() { echo "[$(date +%H:%M:%S)] $*"; }
 mkdir -p "$RESULTS_DIR"; junit_open "$RESULTS_DIR/junit-upgrade-matrix.xml" "upgrade-matrix"
@@ -96,7 +101,7 @@ Repro: docker info; docker run --rm $TOOL_IMAGE helm4 version"
   junit_close; printf 'ERROR: preflight failed – no cluster was made:\n%s' "$PRE" >&2; exit 2
 fi
 declare -A TARGET=()
-for c in $CHARTS; do TARGET[$c]=$(tool yq -r '.version' "charts/$c/Chart.yaml" 2>/dev/null); done
+for c in $CHARTS; do TARGET[$c]=$(tool yq -r '.version' "$CD/$c/Chart.yaml" 2>/dev/null); done
 
 # ----------------------------------------------- 1. released versions ---
 # FROM[<chart>:<i>] = "<version> <sha256> <url>" – i = 1 newest minor line
@@ -201,7 +206,7 @@ for i in $(seq 1 "$LINES_N"); do
     read -r ver dig url <<<"${FROM[$c:$i]}"; cls="upgrade.$c-$ver"
     if ! fetch "$c" "$ver" "$dig" "$url"; then incomplete "$cls" "install $ver" "$FETCH_ERR"; continue; fi
     if ! images_ok "$PKG" "$c" "released $c $ver"; then incomplete "$cls" "install $ver" "image check: $IMG_ERR"; continue; fi
-    if ! images_ok "charts/$c" "$c" "this build's $c"; then incomplete "$cls" "upgrade to this build (${TARGET[$c]})" "image check: $IMG_ERR"; continue; fi
+    if ! images_ok "$CD/$c" "$c" "this build's $c"; then incomplete "$cls" "upgrade to this build (${TARGET[$c]})" "image check: $IMG_ERR"; continue; fi
     PK[$c]=$PKG; run+=" $c"
   done
   [ -n "$run" ] || continue
@@ -226,11 +231,11 @@ for i in $(seq 1 "$LINES_N"); do
     pass "$cls" "healthy before upgrade"
     tool helm4 get manifest "$c" -n default > "$WORK/old-$c.yaml" 2>/dev/null
     # upgrade to this build
-    out=$(tool helm4 upgrade "$c" "charts/$c" -n default --reset-then-reuse-values --wait --timeout "${WAIT}s" 2>&1); rc=$?
+    out=$(tool helm4 upgrade "$c" "$CD/$c" -n default --reset-then-reuse-values --wait --timeout "${WAIT}s" 2>&1); rc=$?
     if [ "$rc" != 0 ] && grep -qi 'conflict' <<<"$out" && grep -qi 'compliancerule' <<<"$out"; then
       warn "$cls" "known bug #12: ComplianceRule field-manager conflict" "KNOWN BUG #12: the upgrade was refused for a ComplianceRule conflict (the kubequery agent applies the rules itself) – upgrade and rollback use --force-conflicts, as E3 does (ci/DECISIONS.md)"
       force=(--force-conflicts)
-      out=$(tool helm4 upgrade "$c" "charts/$c" -n default --reset-then-reuse-values --wait --timeout "${WAIT}s" "${force[@]}" 2>&1); rc=$?
+      out=$(tool helm4 upgrade "$c" "$CD/$c" -n default --reset-then-reuse-values --wait --timeout "${WAIT}s" "${force[@]}" 2>&1); rc=$?
     fi
     if [ "$rc" != 0 ]; then
       fail "$cls" "upgrade to this build ($tgt)" "helm4 upgrade from the released $ver failed: $(tail -3 <<<"$out" | tr '\n' ' ')"
@@ -248,11 +253,11 @@ for i in $(seq 1 "$LINES_N"); do
       done < <(comm -23 <(objects "$WORK/old-$c.yaml") <(objects "$WORK/new-$c.yaml"))
       if [ -z "$left" ]; then pass "$cls" "nothing left from $ver"
       else fail "$cls" "nothing left from $ver" "still in the cluster although this build's chart no longer has them: ${left%; }"; fi
-      if [ -d "charts/$c/crds" ]; then
-        d=$(tool kubectl diff -f "charts/$c/crds/" 2>&1); drc=$?
+      if [ -d "$CD/$c/crds" ]; then
+        d=$(tool kubectl diff -f "$CD/$c/crds/" 2>&1); drc=$?
         case $drc in
           0) pass "$cls" "CRDs up to date" ;;
-          1) warn "$cls" "CRDs up to date" "WARNING: the cluster keeps $ver's CRDs (helm never updates crds/ on an upgrade) – customers who upgrade must apply charts/$c/crds/ themselves: $(grep -E '^[-+][^-+]' <<<"$d" | head -4 | tr '\n' ' ')" ;;
+          1) warn "$cls" "CRDs up to date" "WARNING: the cluster keeps $ver's CRDs (helm never updates crds/ on an upgrade) – customers who upgrade must apply $CD/$c/crds/ themselves: $(grep -E '^[-+][^-+]' <<<"$d" | head -4 | tr '\n' ' ')" ;;
           *) incomplete "$cls" "CRDs up to date" "kubectl diff did not run: $(tail -2 <<<"$d" | tr '\n' ' ')" ;;
         esac
       fi
@@ -277,6 +282,15 @@ done
   echo "-- $FAILS failed, $INCOMPLETE could not be checked, $WARNS warning(s) / known bug(s)"
 } | tee "$RESULTS_DIR/upgrade-matrix.txt"
 junit_close
+# UM_SLACK=1 (Helm-nightly): a Slack message when the result is not green – the first FAIL / INCOMPLETE lines
+rm -f "$RESULTS_DIR/slack.json"
+if [ "${UM_SLACK:-0}" = 1 ] && [ $((FAILS + INCOMPLETE)) -gt 0 ]; then
+  verdict=$([ "$FAILS" -gt 0 ] && echo "RED – $FAILS check(s) failed" || echo "YELLOW – $INCOMPLETE check(s) could not be run")
+  text="Helm upgrade matrix (released versions -> $CD): $verdict"$'\n'"$(printf '%s\n' "${REPORT[@]}" | grep -E '^  (FAIL|INCOMPLETE) ' | head -8 | cut -c1-220)"${BUILD_URL:+$'\n'"$BUILD_URL"}
+  tool jq -n --arg t "$text" '{text: $t}' > "$RESULTS_DIR/slack.json" 2>/dev/null \
+    && tool jq -e '.text | length > 0' "$RESULTS_DIR/slack.json" >/dev/null 2>&1 \
+    || { rm -f "$RESULTS_DIR/slack.json"; say "WARNING: the Slack message could not be written"; }
+fi
 [ "$FAILS" -gt 0 ] && exit 1
 [ "$INCOMPLETE" -gt 0 ] && exit 3
 exit 0

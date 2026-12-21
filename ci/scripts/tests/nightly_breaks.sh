@@ -14,6 +14,7 @@ CAUGHT=0; MISSED=0; MISSED_LIST=()
 
 # brk <what it breaks, in words> <tests to run (name part)> <exact old text> <new text>
 # The old text must occur exactly once in the script (plain text, no regex).
+# jbrk: the same for ci/jenkins/nightly.Jenkinsfile (RUN_JENKINSFILE), with the Jenkinsfile test as the filter.
 brk() {
   # shellcheck disable=SC2155  # basename cannot fail
   local what=$1 filter=$2 copy="$TMP/$(basename "$SCRIPT")"
@@ -33,6 +34,19 @@ brk() {
   if [ "$rc" = 0 ]; then echo "MISSED  $what   (tests '$filter' all passed)"; MISSED=$((MISSED + 1)); MISSED_LIST+=("$what")
   else echo "CAUGHT  $what   by: $(grep '^FAIL' "$TMP/out" | head -2 | sed 's/^FAIL  //' | cut -c1-90 | paste -sd '|' -)"; CAUGHT=$((CAUGHT + 1)); fi
 }
+
+jbrk() { local SCRIPT=ci/jenkins/nightly.Jenkinsfile VAR=RUN_JENKINSFILE; brk "$1" "[jenkinsfile]" "$2" "$3"; }
+
+# ---- H4: the Upgrade matrix stage in ci/jenkins/nightly.Jenkinsfile
+jbrk "H4: matrix off by default" "booleanParam(name: 'UPGRADE_MATRIX', defaultValue: true," "booleanParam(name: 'UPGRADE_MATRIX', defaultValue: false,"
+jbrk "H4: upgrades to the workspace charts, not tonight's main" '"UM_CHARTS_DIR=.nightly-um/charts"' '"UM_CHARTS_DIR=charts"'
+jbrk "H4: exit 3 not yellow" "else if (rc == 3) { unstable('Upgrade matrix" "else if (rc == 99) { unstable('Upgrade matrix"
+jbrk "H4: exit 1 not red" "else if (rc == 1) { currentBuild.result = 'FAILURE'; echo 'Upgrade matrix" "else if (rc == 99) { currentBuild.result = 'FAILURE'; echo 'Upgrade matrix"
+jbrk "H4: matrix Slack message not sent" "timeout(time: 2, unit: 'MINUTES') { sh(returnStatus: true, script: 'ci/scripts/slack-send.sh ci-results/nightly/upgrade-matrix/slack.json') }" ":"
+jbrk "H4: matrix note lost from the build title" "if (env.UM_NOTE) { currentBuild.description = (currentBuild.description ?: '') + env.UM_NOTE }" ""
+jbrk "H4: no Slack text asked from the script" '"UM_SLACK=1", ' ''
+jbrk "H4: left-over clusters removed without their volumes" '                    docker rm -f -v $left' '                    docker rm -f $left'
+jbrk "H4: matrix before the checks (main not fetched yet)" "    stage('Upgrade matrix') {" "    stage('Upgrade matrixX') {"
 
 # ---- the answer (bisect)
 brk "culprit = the last GREEN commit instead of the first red one" "PR #2 of 4" \

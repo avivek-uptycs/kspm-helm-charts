@@ -115,6 +115,14 @@ brk "send: quotes / newlines accepted" "http:// or" $S 'case $W in *'"'"'"'"'"'*
 brk "send: backslash accepted" "http:// or" $S "*\$'\\n'*|*'\\'*)" "*\$'\\n'*|NEVER)"
 brk "send: no webhook = error" "no webhook" $S '[ -n "$W" ] || { say "no webhook configured (Jenkins credential helm-slack-webhook) – skipped"; exit 0; }' '[ -n "$W" ] || { say "no webhook configured"; exit 1; }'
 brk "send: curl missing = error" "curl missing" $S 'command -v "$CURL" >/dev/null 2>&1 || { say "WARNING – $CURL not found; nothing sent"; exit 0; }' ':'
+# --- H4 upgrade matrix (upgrade-matrix.txt lines, not JUnit)
+brk "[H4] upgrade matrix not read at all" "[H4]" $R 'if yes_ "${UPGRADE_MATRIX:-}"; then refused upgrade-matrix "upgrade matrix" || upgrade_matrix; fi' ':'
+brk "[H4] missing upgrade-matrix.txt read as passed" "no upgrade-matrix.txt" $R '[ -f "$f" ] || { inc "upgrade matrix: asked for' '[ -f "$f" ] || { return; inc "upgrade matrix: asked for'
+brk "[H4] FAIL line ignored" "upgrade check FAILED" $R 'FAIL) gf=$((gf + 1)); fail "upgrade matrix: ${rest#upgrade.}" ;;' 'FAIL) gf=$((gf + 1)) ;;'
+brk "[H4] INCOMPLETE line ignored (skipped JUnit read as passed)" "could not run (INCOMPLETE line)" $R 'INCOMPLETE) gi=$((gi + 1)); inc "upgrade matrix: ${rest#upgrade.} – not checked" ;;' 'INCOMPLETE) gi=$((gi + 1)) ;;'
+brk "[H4] WARNING counted as a failure" "CRD warning shown" $R 'WARNING) nw=$((nw + 1)) ;;' 'WARNING) nw=$((nw + 1)); fail "upgrade matrix: warning" ;;'
+brk "[H4] summary not cross-checked with its lines" "summary not matching" $R 'if [ -z "${nf:-}" ] || [ "$nf" != "$gf" ] || [ "$ni" != "$gi" ] || [ $((np + gf + gi + nw)) = 0 ]; then' 'if [ -z "${nf:-}" ]; then'
+brk "[H4] refused upgrade matrix read as its (stray) result" "upgrade matrix REFUSED" $R 'refused upgrade-matrix "upgrade matrix" || upgrade_matrix' 'upgrade_matrix'
 
 echo
 echo "Report breaks: $CAUGHT caught, $MISSED missed, $((CAUGHT + MISSED)) total"

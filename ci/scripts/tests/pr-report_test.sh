@@ -71,7 +71,7 @@ val() { jq -c "$1" "$R/validate/report.json" > "$R/validate/r" && mv "$R/validat
 fail_if() { ERR+="  - $1"$'\n'; }
 run() {
   OUT=$(cd "$T" && RESULTS_DIR="$R" CHART_BRANCH="$CB" SPEC_FILE="$SF" JENKINS_RESULT="$JR" FRESH_INSTALL_TESTS="$FI" \
-        CLUSTER_TESTS="$CT" UPGRADE_TESTS="$UT" SLACK_NOTIFY="$SN" BUILD_URL="https://jenkins/job/x/9/" "$SCRIPT" 2>&1); RC=$?
+        CLUSTER_TESTS="$CT" UPGRADE_TESTS="$UT" UPGRADE_MATRIX="$UM" SLACK_NOTIFY="$SN" BUILD_URL="https://jenkins/job/x/9/" "$SCRIPT" 2>&1); RC=$?
   REP=$(cat "$R/report.txt" 2>/dev/null)
 }
 rc() { [ "$RC" = "$1" ] || fail_if "exit code must be $1 ($2), got $RC"; }
@@ -87,7 +87,7 @@ noslack() { [ ! -f "$R/slack.json" ] || fail_if "no Slack message may be written
 t() {
   local name=$1 fn=$2
   [ -n "$FILTER" ] && [[ "$name" != *"$FILTER"* ]] && return
-  ERR=""; OUT=""; RC=""; REP=""; CB=""; SF=""; JR=""; FI=""; CT=""; UT=""; SN=""
+  ERR=""; OUT=""; RC=""; REP=""; CB=""; SF=""; JR=""; FI=""; CT=""; UT=""; UM=""; SN=""
   T=$(mktemp -d); R=$T/ci-results; mkdir -p "$R"
   "$fn"
   if [ -z "$ERR" ]; then echo "PASS  $name"; PASS=$((PASS + 1)); rm -rf "$T"
@@ -274,6 +274,39 @@ b_fresh() { good_main; FI=true; run; result INCOMPLETE "asked, no result"; has "
 t "[no false PASS] FRESH_INSTALL_TESTS: missing -> INCOMPLETE, failure -> FAIL, pass -> PASS" b_fresh
 b_cluster() { good_main; CT=true; run; result INCOMPLETE "asked, no result"; jx "$R/junit-cluster-lock.xml" lock "pass:a"; run; result PASS "QA cluster passed"; }
 t "[no false PASS] CLUSTER_TESTS: missing -> INCOMPLETE, pass -> PASS" b_cluster
+# H4: upgrade-matrix.txt as ci/scripts/upgrade-matrix.sh writes it (an INCOMPLETE check is only a skipped JUnit case)
+umtxt() {  # umtxt <F> <I> <W> <line>...: the report file
+  local nf=$1 ni=$2 nw=$3; shift 3
+  { echo "== Upgrade matrix (released versions from https://x, Kubernetes 1.30, Helm 4)"; echo "  k8sosquery: this build 1.6.0; from 1.5.0"
+    printf '%s\n' "$@"; echo "-- $nf failed, $ni could not be checked, $nw warning(s) / known bug(s)"; } > "$R/upgrade-matrix.txt"
+}
+PL="  PASS        upgrade.k8sosquery-1.5.0 | install 1.5.0"
+h4_missing() { good_main; UM=true; run; result INCOMPLETE "asked, no result"; has "upgrade matrix: asked for, but no result" "said"
+  UM=""; run; result PASS "not asked -> not looked at"; }
+t "[H4] UPGRADE_MATRIX asked but no upgrade-matrix.txt -> INCOMPLETE; not asked -> ignored" h4_missing
+h4_pass() { good_main; UM=true; umtxt 0 0 1 "$PL" "  WARNING     upgrade.kubequery-1.2.0 | CRDs up to date: WARNING: old CRDs"; run
+  result PASS "all checks passed, a warning is not a failure"; has "upgrade matrix: passed (1 checks, 1 warning(s)" "stage line"; }
+t "[H4] all upgrade checks passed (a CRD warning shown, not counted) -> PASS" h4_pass
+h4_fail() { good_main; UM=true; umtxt 1 0 0 "$PL" "  FAIL        upgrade.k8sosquery-1.5.0 | upgrade to this build (1.6.0): helm4 upgrade failed: immutable field"; run
+  rc 1 FAIL; result FAIL "an upgrade break"; in_sec failures "upgrade matrix: k8sosquery-1.5.0 | upgrade to this build (1.6.0): helm4 upgrade failed: immutable field"
+  has "upgrade matrix: 1 FAILED, 1 passed" "stage line"; }
+t "[H4] an upgrade check FAILED -> FAIL naming chart, released version and reason" h4_fail
+h4_inc() { good_main; UM=true; umtxt 0 1 0 "$PL" "  INCOMPLETE  upgrade.k8sosquery-1.4.0 | install 1.4.0: the released k8sosquery 1.4.0 does not install"
+  jx "$R/junit-upgrade-matrix.xml" upgrade-matrix "pass:a" "skip:INCOMPLETE: x"; run
+  rc 3 INCOMPLETE; result INCOMPLETE "a check that could not run is never PASS (even though its JUnit case is only 'skipped')"
+  in_sec incomplete "upgrade matrix: k8sosquery-1.4.0 | install 1.4.0: the released k8sosquery 1.4.0 does not install – not checked"; }
+t "[H4] a check could not run (INCOMPLETE line) -> INCOMPLETE, although JUnit shows it only as skipped" h4_inc
+h4_setup() { good_main; UM=true; umtxt 0 1 0 "  INCOMPLETE  upgrade.setup | released versions from the Helm repo: could not download"; run
+  result INCOMPLETE "no release list = nothing checked"; in_sec incomplete "upgrade matrix: setup | released versions from the Helm repo"; }
+t "[H4] Helm repo index not readable (only the setup line) -> INCOMPLETE" h4_setup
+h4_junk() { good_main; UM=true
+  echo "garbage" > "$R/upgrade-matrix.txt"; run; result INCOMPLETE "no summary"; has "upgrade-matrix.txt unreadable" "said"
+  umtxt 1 0 0 "$PL"; run; result INCOMPLETE "summary says 1 failed, no FAIL line (cut file)"
+  umtxt 0 0 0; run; result INCOMPLETE "no check at all is never PASS"; }
+t "[H4] upgrade-matrix.txt garbage / summary not matching its lines / no check at all -> INCOMPLETE (never PASS)" h4_junk
+h4_refused() { good_main; UM=true; printf '%s\n' "upgrade-matrix refused: pr/70 is not proven to come from uptycslabs – fork / unproven code never runs on a real cluster" > "$R/upgrade-matrix-refused.txt"; umtxt 0 0 0 "$PL"; run
+  result INCOMPLETE "refused (fork code)"; has "upgrade matrix: REFUSED" "stage line"; has "the asked-for test did not run" "says so"; }
+t "[H4][C1] upgrade matrix REFUSED (fork code) -> INCOMPLETE with the reason, a stray result file never makes it PASS" h4_refused
 # C1 (origin-gate.sh): a refused step never looks passed and never looks like "did not finish" – its reason is shown.
 REFUSAL="fresh-install refused: pr/70 is not proven to come from uptycslabs (the PR's branch is in someone/x) – fork / unproven code never runs on a real cluster (only uptycslabs branches and PRs)"
 c1_fresh() { good_main; FI=true; printf '%s\n' "$REFUSAL" > "$R/fresh-install-refused.txt"; run

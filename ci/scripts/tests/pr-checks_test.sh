@@ -651,7 +651,7 @@ test_jenkinsfile_spec() {
   grep -A1 "stage('Spec')" Jenkinsfile | grep -qF "return (env.SPEC_FILE ?: '') != '' || (env.CHART_BRANCH ?: '') != ''" \
     || fail_if "Spec stage must run when SPEC_FILE or CHART_BRANCH is set"
   local order; order=$(grep -o "stage('[A-Za-z ]*')" Jenkinsfile | tr '\n' ' ')
-  local want="stage('Tool image') stage('Chart branch') stage('Spec') stage('Generate') stage('Lint') stage('Unit tests') stage('Snapshots') stage('Schemas') stage('Catalog') stage('Coverage') stage('Mutation') stage('Validate') stage('Cluster scenarios') stage('Fresh install') stage('Cluster') "
+  local want="stage('Tool image') stage('Chart branch') stage('Spec') stage('Generate') stage('Lint') stage('Unit tests') stage('Snapshots') stage('Schemas') stage('Catalog') stage('Coverage') stage('Mutation') stage('Validate') stage('Cluster scenarios') stage('Fresh install') stage('Upgrade matrix') stage('Cluster') "
   [ "$order" = "$want" ] || fail_if "stages must be exactly (each once, in this order): $want – got: $order"
 }
 t "[pr][jenkinsfile] Spec stage: with SPEC_FILE or CHART_BRANCH, after Chart branch, before Lint, red on reject, yellow INCOMPLETE without a spec" \
@@ -790,6 +790,37 @@ test_jenkinsfile_fresh() {
 }
 t "[pr][jenkinsfile] Fresh install stage (E2): off by default, FRESH_K8S choice 1.30 first, script on the agent, 60 min, red, finally removes only this build's clusters" \
   "grep -n 'FRESH\\|freshInstall' Jenkinsfile" test_jenkinsfile_fresh
+
+# Situation: H4 – release check: tick UPGRADE_MATRIX to upgrade the released versions to this build on kind.
+# Expect:    off by default; the stage runs only when ticked and only when originGate('upgrade-matrix') allows it (fork
+#            code never on a cluster); ci/scripts/upgrade-matrix.sh on the agent itself (not docker run: Docker socket =
+#            root), RUN_ID = this build, 120-min limit; exit 3 -> yellow, other non-zero -> red (catchError); a finally
+#            block removes ONLY this build's clusters (prefix helm-um-b<build>- with the dash) WITH their volumes; no QA
+#            credential; the report gets UPGRADE_MATRIX; it comes after Fresh install and before Cluster.
+test_jenkinsfile_upgrade_matrix() {
+  grep -q "booleanParam(name: 'UPGRADE_MATRIX', defaultValue: false," Jenkinsfile || fail_if "no UPGRADE_MATRIX boolean parameter with default false"
+  local st; st=$(sed -n "/stage('Upgrade matrix')/,/^    }/p" Jenkinsfile)
+  grep -qF "when { expression { return params.UPGRADE_MATRIX == true } }" <<<"$st" || fail_if "Upgrade matrix stage must run only when UPGRADE_MATRIX is ticked"
+  grep -qF "steps { script { if (originGate('upgrade-matrix')) { upgradeMatrix() } } }" <<<"$st" || fail_if "Upgrade matrix must run upgradeMatrix() only when originGate('upgrade-matrix') allows it"
+  [ "$(grep -v '^def upgradeMatrix() {' Jenkinsfile | grep -c 'upgradeMatrix()')" = 1 ] || fail_if "upgradeMatrix() must be called in exactly one place (the gated one)"
+  local fn; fn=$(sed -n '/^def upgradeMatrix/,/^}/p' Jenkinsfile)
+  [ -n "$fn" ] || fail_if "no upgradeMatrix() function"
+  grep -qF "timeout(time: 120, unit: 'MINUTES') { rc = sh(returnStatus: true, script: 'ci/scripts/upgrade-matrix.sh') }" <<<"$fn" \
+    || fail_if "the stage must run ci/scripts/upgrade-matrix.sh directly on the agent with a 120-min limit"
+  grep -qF '"RUN_ID=b${env.BUILD_NUMBER}"' <<<"$fn" || fail_if "RUN_ID must be b<build> (cluster names helm-um-b<build>-...)"
+  grep -qF '"UM_PREFIX=helm-um-b${env.BUILD_NUMBER}-"' <<<"$fn" || fail_if "cleanup prefix must be helm-um-b<build>- (with the dash)"
+  grep -qF "if (rc == 3) { unstable(" <<<"$fn" || fail_if "exit 3 (something could not be checked) -> UNSTABLE"
+  grep -qF 'else if (rc != 0) { error("ci/scripts/upgrade-matrix.sh exited ${rc}") }' <<<"$fn" || fail_if "any other non-zero exit -> error (red)"
+  grep -qF "catchError(buildResult: 'FAILURE', stageResult: 'FAILURE')" <<<"$fn" || fail_if "red on failure and the build goes on (catchError)"
+  sed -n '/} finally {/,$p' <<<"$fn" | grep -qF 'docker ps -aq --filter "name=^${UM_PREFIX}"' || fail_if "finally block must find this build's kind containers by name prefix"
+  sed -n '/} finally {/,$p' <<<"$fn" | grep -qF 'docker rm -f -v $left' || fail_if "finally block must remove the left-over containers WITH their volumes"
+  ! grep -qE "credentialsId|KUBECONFIG|docker run" <<<"$fn" || fail_if "upgradeMatrix must not use the QA credential, a kubeconfig or docker run"
+  grep -qF -- '-e UPGRADE_MATRIX=${params.UPGRADE_MATRIX}' Jenkinsfile || fail_if "the report (pr-report.sh) must get UPGRADE_MATRIX, else an asked-for matrix is never checked"
+  local order; order=$(grep -oE "stage\('(Fresh install|Upgrade matrix|Cluster)'\)" Jenkinsfile | paste -sd' ')
+  [ "$order" = "stage('Fresh install') stage('Upgrade matrix') stage('Cluster')" ] || fail_if "order must be Fresh install, Upgrade matrix, Cluster – got: $order"
+}
+t "[pr][jenkinsfile] Upgrade matrix stage (H4): off by default, origin-gated, script on the agent, 120 min, exit 3 yellow / else red, finally removes only this build's clusters, report told" \
+  "grep -n 'UPGRADE_MATRIX\\|upgradeMatrix' Jenkinsfile" test_jenkinsfile_upgrade_matrix
 
 # Situation: E5 – the agent died in the middle of a Fresh install build, so its kind clusters were never deleted.
 # Expect:    EVERY build (not only Fresh install ones) runs ci/scripts/sweep-kind.sh in the first stage, on the agent

@@ -109,6 +109,15 @@ t_contract() {
 t "[contract] use-chart-branch.sh still prints the PR / branch / origin lines the gate reads" \
   "grep -n 'origin:\|PR:  \|branch:' ci/scripts/use-chart-branch.sh" t_contract
 
+# ---------------------------------------------------------------- H4: upgrade-matrix (kind on the agent, like fresh-install)
+t_um() {
+  gate upgrade-matrix; want_allowed upgrade-matrix; want_text "no CHART_BRANCH"
+  CB=pr/61; summary pr 61 "$UP"; gate upgrade-matrix; want_allowed upgrade-matrix
+  CB=pr/70; summary pr 70 "$FORK"; gate upgrade-matrix; want_refused upgrade-matrix "not proven"
+}
+t "[upgrade-matrix] own charts + uptycslabs PR allowed, fork PR refused (reason file upgrade-matrix-refused.txt)" \
+  "CHART_BRANCH=pr/70 (fork) ci/scripts/origin-gate.sh upgrade-matrix" t_um
+
 # ---------------------------------------------------------------- usage
 t_usage() {
   gate; want_rc 2; gate cluster; want_rc 2; gate check; want_rc 2; gate fresh-install upgrade; want_rc 2; gate ""; want_rc 2

@@ -7,7 +7,10 @@
 // our problem) · BROKEN by PR #N (bisect over main's merges) · BEHIND (snapshots / catalog: PR #N not added to the suite
 // yet) · INCOMPLETE (culprit not found). See the header of ci/scripts/nightly.sh.
 // Result: SUCCESS = GREEN · UNSTABLE = YELLOW (only FLAKY / BEHIND) · FAILURE = RED. Slack (credential
-// helm-slack-webhook) only when not GREEN. Read-only: fetches main without credentials, pushes nothing, no cluster.
+// helm-slack-webhook) only when not GREEN. Read-only: fetches main without credentials, pushes nothing.
+// H4 (UPGRADE_MATRIX, on): then tonight's main is the TARGET of ci/scripts/upgrade-matrix.sh – the newest release of
+// each of the 3 newest minor lines upgraded to it on throwaway kind clusters on this agent (never the QA cluster).
+// Red when an upgrade check fails, yellow when something could not be checked; no bisect (each run ~15-25 min).
 //
 // Jenkins setup (once): New Item -> Pipeline, name Helm-nightly, same folder as Helm-automation; Pipeline script from
 // SCM: repo https://github.com/avivek-uptycs/kspm-helm-charts.git, branch helm-automation, Script Path
@@ -27,6 +30,8 @@ pipeline {
     string(name: 'K8S_VERSIONS', defaultValue: '1.29.0 1.33.0', description: 'Kubernetes versions for the schemas check')
     string(name: 'TOOL_IMAGE', defaultValue: 'bparekhuptycs/kspm:helm-ci-tools-1.1', description: 'CI tool image')
     string(name: 'DOCKER_RUN_ARGS', defaultValue: '', description: 'Extra "docker run" options, e.g. --network=host')
+    booleanParam(name: 'UPGRADE_MATRIX', defaultValue: true,
+           description: 'H4: after the checks, upgrade the newest release of each of the 3 newest minor lines (published Helm repo) to tonight\'s main on throwaway kind clusters on this agent (~15-25 min). Red = an upgrade breaks, yellow = something could not be checked')
     booleanParam(name: 'SLACK_NOTIFY', defaultValue: true,
            description: 'Send the summary to Slack when the night is not GREEN (credential helm-slack-webhook, Secret text). No credential = skipped; never changes the result')
   }
@@ -72,6 +77,41 @@ pipeline {
         }
       }
     }
+    // H4: tonight's main (refs/nightly/main, fetched above) unpacked into .nightly-um/ – the workspace's own charts stay
+    // untouched – and used as the target of the upgrade matrix. On the agent itself (Docker for kind, like Fresh install).
+    stage('Upgrade matrix') {
+      when { expression { return params.UPGRADE_MATRIX != false } }   // first build of a new job: params empty = on
+      steps {
+        script {
+          String image = params.TOOL_IMAGE ?: 'bparekhuptycs/kspm:helm-ci-tools-1.1'
+          int rc = 2
+          withEnv(["RUN_ID=n${env.BUILD_NUMBER}", "UM_PREFIX=helm-um-n${env.BUILD_NUMBER}-", "UM_CHARTS_DIR=.nightly-um/charts",
+                   "RESULTS_DIR=ci-results/nightly/upgrade-matrix", "UM_SLACK=1", "TOOL_IMAGE=${image}", "DOCKER_RUN_ARGS=${params.DOCKER_RUN_ARGS ?: ''}"]) {
+            try {
+              sh 'rm -rf .nightly-um && mkdir -p .nightly-um && git -c safe.directory=\'*\' archive refs/nightly/main charts | tar -x -C .nightly-um'
+              timeout(time: 120, unit: 'MINUTES') { rc = sh(returnStatus: true, script: 'ci/scripts/upgrade-matrix.sh') }
+            } finally {
+              timeout(time: 5, unit: 'MINUTES') {
+                sh '''
+                  left=$(docker ps -aq --filter "name=^${UM_PREFIX}")
+                  if [ -n "$left" ]; then
+                    echo "Upgrade matrix: removing this build's kind clusters (left by an abort or timeout)"
+                    docker rm -f -v $left >/dev/null || true
+                  fi
+                  rm -rf .nightly-um
+                '''
+              }
+            }
+          }
+          // the note is added to the build title in post (post writes the title from the nightly summary)
+          env.UM_NOTE = rc == 0 ? '' : " – upgrade matrix ${rc == 1 ? 'RED' : rc == 3 ? 'YELLOW' : 'did not run'}"
+          if (rc == 0) { echo 'Upgrade matrix: every released line upgrades to tonight\'s main' }
+          else if (rc == 3) { unstable('Upgrade matrix: something could not be checked (see ci-results/nightly/upgrade-matrix/upgrade-matrix.txt)') }
+          else if (rc == 1) { currentBuild.result = 'FAILURE'; echo 'Upgrade matrix: an upgrade from a released version to tonight\'s main FAILED' }
+          else { error("upgrade-matrix.sh could not run (exit ${rc}) – nothing checked, see the log above") }
+        }
+      }
+    }
   }
 
   post {
@@ -88,10 +128,12 @@ pipeline {
           }
           currentBuild.description = (lines.length > 0 ? lines[0].replace('Helm nightly: ', '') : '') + (red ? " – ${red}" : '')
         }
-        if (params.SLACK_NOTIFY != false && fileExists('ci-results/nightly/slack.json')) {
+        if (env.UM_NOTE) { currentBuild.description = (currentBuild.description ?: '') + env.UM_NOTE }
+        if (params.SLACK_NOTIFY != false && (fileExists('ci-results/nightly/slack.json') || fileExists('ci-results/nightly/upgrade-matrix/slack.json'))) {
           try {
             withCredentials([string(credentialsId: 'helm-slack-webhook', variable: 'SLACK_WEBHOOK')]) {
               timeout(time: 2, unit: 'MINUTES') { sh(returnStatus: true, script: 'ci/scripts/slack-send.sh ci-results/nightly/slack.json') }
+              timeout(time: 2, unit: 'MINUTES') { sh(returnStatus: true, script: 'ci/scripts/slack-send.sh ci-results/nightly/upgrade-matrix/slack.json') }
             }
           } catch (e) {
             echo 'Slack: no webhook configured (Jenkins credential helm-slack-webhook, Secret text) or not reachable – skipped; build result unchanged'

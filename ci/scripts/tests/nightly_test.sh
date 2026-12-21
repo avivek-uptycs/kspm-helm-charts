@@ -397,7 +397,7 @@ t "a red night then a green night -> old slack.json and old run logs gone (resul
 # ------------------------------------------------------------------ Jenkins job (static)
 # Situation: someone edits ci/jenkins/nightly.Jenkinsfile.
 t_jenkinsfile() {
-  local J="$REPO/ci/jenkins/nightly.Jenkinsfile"
+  local J="${RUN_JENKINSFILE:-$REPO/ci/jenkins/nightly.Jenkinsfile}"   # RUN_JENKINSFILE: a broken copy (nightly_breaks.sh)
   [ -f "$J" ] || { fail_if "ci/jenkins/nightly.Jenkinsfile missing"; return; }
   grep -qF "triggers { cron('H 2 * * *') }" "$J"  || fail_if "must run once a night (cron H 2 * * *)"
   grep -qF "disableConcurrentBuilds()" "$J"       || fail_if "one nightly at a time"
@@ -419,8 +419,25 @@ t_jenkinsfile() {
   awk '/^  post \{/{p=1} !p' "$J" | grep -q withCredentials && fail_if "credentials only in post (Slack), never while main's charts run"
   grep -qF "archiveArtifacts artifacts: 'ci-results/nightly/**'" "$J" || fail_if "results must be archived"
   grep -qiE 'git push|--force' "$J" && fail_if "the nightly job must never push"
+  # H4: upgrade matrix after the checks, tonight's main as the target, on the agent, never touching the workspace charts
+  grep -qF "booleanParam(name: 'UPGRADE_MATRIX', defaultValue: true," "$J" || fail_if "UPGRADE_MATRIX must be on by default (the nightly cron uses the defaults)"
+  local um; um=$(sed -n "/stage('Upgrade matrix')/,/^  post/p" "$J")
+  [ -n "$um" ] || fail_if "no stage 'Upgrade matrix'"
+  [ "$(grep -oE "stage\('(Nightly|Upgrade matrix)'\)" "$J" | paste -sd' ')" = "stage('Nightly') stage('Upgrade matrix')" ] || fail_if "Upgrade matrix must come after Nightly (main is fetched there)"
+  grep -qF "when { expression { return params.UPGRADE_MATRIX != false } }" <<<"$um" || fail_if "the stage must run unless UPGRADE_MATRIX is unticked (empty params on a new job = on)"
+  grep -qF "archive refs/nightly/main charts | tar -x -C .nightly-um" <<<"$um" || fail_if "tonight's main charts must be unpacked into .nightly-um (workspace charts untouched)"
+  grep -qF '"UM_CHARTS_DIR=.nightly-um/charts"' <<<"$um" || fail_if "the matrix must upgrade TO tonight's main (UM_CHARTS_DIR=.nightly-um/charts)"
+  grep -qF '"RESULTS_DIR=ci-results/nightly/upgrade-matrix", "UM_SLACK=1"' <<<"$um" || fail_if "results under ci-results/nightly/upgrade-matrix (archived) with a Slack message"
+  grep -qF "rc = sh(returnStatus: true, script: 'ci/scripts/upgrade-matrix.sh')" <<<"$um" || fail_if "upgrade-matrix.sh must run on the agent itself (Docker for kind), not in docker run"
+  grep -qF "else if (rc == 3) { unstable(" <<<"$um" || fail_if "exit 3 -> UNSTABLE"
+  grep -qF "else if (rc == 1) { currentBuild.result = 'FAILURE'" <<<"$um" || fail_if "exit 1 -> FAILURE"
+  grep -qF 'else { error("upgrade-matrix.sh could not run' <<<"$um" || fail_if "any other exit -> error (never green)"
+  grep -qF '"UM_PREFIX=helm-um-n${env.BUILD_NUMBER}-"' <<<"$um" && grep -qF 'docker rm -f -v $left' <<<"$um" || fail_if "finally must remove only this build's clusters (helm-um-n<build>-) WITH their volumes"
+  grep -qF "slack-send.sh ci-results/nightly/upgrade-matrix/slack.json" "$J" || fail_if "post must send the upgrade matrix's Slack message"
+  grep -qF "if (env.UM_NOTE) { currentBuild.description = (currentBuild.description ?: '') + env.UM_NOTE }" "$J" || fail_if "post must keep the upgrade matrix note in the build title"
+  grep -q withCredentials <<<"$um" && fail_if "no credential in the Upgrade matrix stage"
 }
-t "[jenkinsfile] Helm-nightly: nightly cron, one at a time, validated params passed by name, exit 0/3/1 -> green/yellow/red, Slack credential only in post, archived, never pushes" \
+t "[jenkinsfile] Helm-nightly: nightly cron, one at a time, validated params passed by name, exit 0/3/1 -> green/yellow/red, Slack credential only in post, archived, never pushes; H4 upgrade matrix after it on tonight's main" \
   "grep -n 'cron\|rc ==\|credentialsId\|-e ' ci/jenkins/nightly.Jenkinsfile" t_jenkinsfile
 
 echo
