@@ -9,6 +9,11 @@
 //     stops itself as NOT_BUILT (superseded) – no run cancels another, no PR's run touches another PR's run.
 //   - No duplicates: a commit is remembered (ci/scripts/pr-watch.sh mark) only after its run was queued, in
 //     .cache/pr-watch/state of THIS job's workspace – so the job is pinned to one node (WATCH_NODE).
+//   - H2: the watcher's memory (PR commits, merges, AI drafts, agent starts) is also kept OUTSIDE the workspace, in
+//     $JENKINS_HOME/helm-watch-state/ (ci/scripts/watch-state.sh): copied in by the first stage "Memory" (cannot be
+//     read -> red, nothing started), copied back at the end of every run (atomic; only if "Memory" worked). A wiped
+//     workspace therefore forgets nothing. If merge-watch had to rebuild its memory from the catalog, the run is
+//     YELLOW once (title says so).
 //   - Read-only on uptycslabs (1 API call + git fetch of PR refs per run), runs no PR code (only compares file names)
 //     – safe on the built-in node. The ONLY credential is helm-bot-github-token, and only in the last stage "AI queue".
 //
@@ -85,6 +90,19 @@ H(0-29) 9,12,15 * * 1-5''') }
   }
 
   stages {
+    // H2: the memory first – before anything is started. Red (nothing started) when it cannot be read: running on with
+    // a memory we could not read would start PR runs, merges and the cloud agent a second time.
+    stage('Memory') {
+      steps {
+        script {
+          if (!env.JENKINS_HOME) { error('JENKINS_HOME is not set on this node – the watcher memory cannot be kept (WATCH_NODE: use the built-in node)') }
+          withEnv(["WATCH_STATE_DIR=${env.JENKINS_HOME}/helm-watch-state"]) {
+            sh 'ci/scripts/watch-state.sh restore "$WATCH_STATE_DIR"'
+          }
+          env.WATCH_STATE_RESTORED = 'yes'   // only now may post save the workspace's memory back
+        }
+      }
+    }
     stage('Watch PRs') {
       steps {
         script {
@@ -126,6 +144,12 @@ H(0-29) 9,12,15 * * 1-5''') }
           // Red when GitHub or git cannot be read: nothing is started and nothing remembered then.
           String out = sh(returnStdout: true, script: "${run} plan").trim()
           echo out
+          // H2: merge-watch had no memory (first run, or memory lost) and rebuilt it from the catalog – it has written it
+          // now, so this shows once. Merges the catalog does not list are started as usual; worth a look by QA.
+          if (out.contains('# WARNING: no state file – memory rebuilt from the catalog')) {
+            unstable('Watch merges: the merge memory was missing and was rebuilt from the catalog (see the WARNING line above) – check the merges it started')
+            currentBuild.description = (currentBuild.description ?: '') + ', YELLOW: merge memory rebuilt from the catalog (once)'
+          }
           int merged = 0, would = 0
           for (String line in out.split('\n')) {
             if (!line.startsWith('MERGED ')) { continue }
@@ -294,6 +318,18 @@ H(0-29) 9,12,15 * * 1-5''') }
   post {
     always {
       script {
+        // H2: memory back to $JENKINS_HOME/helm-watch-state – also after a red or aborted run (what was started is
+        // remembered), but never when "Memory" did not work (a stale workspace copy must not overwrite good memory).
+        if (env.WATCH_STATE_RESTORED == 'yes') {
+          int src = 2
+          withEnv(["WATCH_STATE_DIR=${env.JENKINS_HOME}/helm-watch-state"]) {
+            src = sh(returnStatus: true, script: 'ci/scripts/watch-state.sh save "$WATCH_STATE_DIR"')
+          }
+          if (src != 0) {
+            unstable('Memory: could not be saved to $JENKINS_HOME/helm-watch-state – tried again next run')   // never makes a red run better
+            currentBuild.description = (currentBuild.description ?: '') + ', YELLOW: memory NOT saved outside the workspace (see the log)'
+          }
+        }
         // the build title says in plain words what the colour means and who acts (ci/JENKINS_SETUP.md section 10)
         String r = currentBuild.currentResult
         String head = r == 'SUCCESS' ? 'GREEN – all done, nothing needs a person' :

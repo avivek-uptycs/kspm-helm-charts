@@ -109,9 +109,7 @@ jbrk() {  # jbrk <what> <exact old text> <new text>
 jbrk "AI queue off by default"            "booleanParam(name: 'AI_QUEUE', defaultValue: true," "booleanParam(name: 'AI_QUEUE', defaultValue: false,"
 jbrk "AI queue ignores its switch"        "      when { expression { params.AI_QUEUE } }" "      when { expression { true } }"
 jbrk "AI queue moved before Watch PRs (token present while PR runs start)" \
-     "  stages {
-    stage('Watch PRs') {" "  stages {
-    stage('AI queue') { steps { echo 'x' } }
+     "    stage('Watch PRs') {" "    stage('AI queue') { steps { echo 'x' } }
     stage('Watch PRs') {"
 jbrk "token given to an earlier stage"    "          String out = sh(returnStdout: true, script: \"\${run} plan\").trim()
           echo out
@@ -163,6 +161,27 @@ jbrk "FIRE lines not validated"           "if (f.length != 3 || !(f[1] ==~ /pr\/
 jbrk "AI agent not the last stage"        "    stage('AI agent') {" "    stage('AI agent') { steps { echo 'x' } }
     stage('After') { steps { echo 'x' } }
     stage('AI agent2') {"
+# ---- H2 part 2: memory outside the workspace
+jbrk "H2: Memory not the first stage (things started before the memory is back)" \
+     "    stage('Memory') {" "    stage('Memory0') {"
+jbrk "H2: restore failure ignored (returnStatus)" \
+     "            sh 'ci/scripts/watch-state.sh restore \"\$WATCH_STATE_DIR\"'" "            sh(returnStatus: true, script: 'ci/scripts/watch-state.sh restore \"\$WATCH_STATE_DIR\"')"
+jbrk "H2: store inside the workspace" \
+     '          withEnv(["WATCH_STATE_DIR=${env.JENKINS_HOME}/helm-watch-state"]) {
+            sh' '          withEnv(["WATCH_STATE_DIR=${env.WORKSPACE}/helm-watch-state"]) {
+            sh'
+jbrk "H2: unset JENKINS_HOME not refused" \
+     "if (!env.JENKINS_HOME) { error(" "if (false) { error("
+jbrk "H2: restored flag set before the restore" \
+     "          env.WATCH_STATE_RESTORED = 'yes'   // only now" "          // only now"
+jbrk "H2: save even when the restore failed (stale copy overwrites good memory)" \
+     "        if (env.WATCH_STATE_RESTORED == 'yes') {" "        if (true) {"
+jbrk "H2: memory never saved" \
+     "src = sh(returnStatus: true, script: 'ci/scripts/watch-state.sh save \"\$WATCH_STATE_DIR\"')" "src = 0"
+jbrk "H2: failed save silent" \
+     "            unstable('Memory: could not be saved" "            if (false) unstable('Memory: could not be saved"
+jbrk "H2: rebuild WARNING not yellow" \
+     "          if (out.contains('# WARNING: no state file – memory rebuilt from the catalog')) {" "          if (out.contains('never')) {"
 
 echo
 echo "PR watch breaks: $CAUGHT caught, $MISSED missed, $((CAUGHT + MISSED)) total"

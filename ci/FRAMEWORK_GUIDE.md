@@ -132,7 +132,7 @@ Planned (not live): a scheduled Claude cloud agent drafts spec + tests
 | `ci/scripts/upgrade-matrix.sh` | H4: upgrade from released versions (3 newest minor lines) to this build / tonight's main on kind, with rollback |
 | `ci/scripts/cluster-lock.sh`, `cluster-run.sh`, `cluster-check.sh`, `cluster-upgrade.sh` | QA cluster: lock, smoke check, upgrade + rollback |
 | `ci/cluster/access.yaml`, `make-kubeconfig.sh`, `image-allowlist.yaml` | QA cluster account; images allowed on a real cluster (scenarios, Fresh install, QA upgrade – `ci/scripts/image-gate.sh`) |
-| `ci/scripts/pr-watch.sh`, `merge-watch.sh` | Watchers (which PR commits / merges need a run) |
+| `ci/scripts/pr-watch.sh`, `merge-watch.sh`, `watch-state.sh` | Watchers (which PR commits / merges need a run); their memory kept in `$JENKINS_HOME/helm-watch-state/` (H2) |
 | `ci/scripts/add-to-suite.sh` | Piece 9: prepare / check / publish the bot branch |
 | `ci/scripts/nightly.sh` | Phase F: nightly run + first-parent bisect |
 | `ci/scripts/benchmark.sh`, `ci/benchmark/` | Piece 3: answer key of 53 old PRs + 13 known bugs, scores analyzer/generator |

@@ -341,8 +341,27 @@ What you see:
 | Helm-automation title `charts: PR #66 @ 9249e0c` | a run the watcher started; colours as in sections 3 and 6 (no spec yet = yellow INCOMPLETE) |
 | Helm-automation **grey NOT_BUILT**, title `– superseded by a newer commit, not tested` | the developer pushed again before this run fetched the PR; the run for the newer commit tests it. Never cancels another run |
 
-Rules: one watcher run at a time, pinned to the node `WATCH_NODE` (default `built-in`; its workspace holds the list
-of started commits – keep it fixed, a new node would start each open PR's newest commit once more). A commit is
+Rules: one watcher run at a time, pinned to the node `WATCH_NODE` (default `built-in` – keep it there: the memory
+store below is on the Jenkins machine).
+
+**Memory outside the workspace (H2).** The watcher remembers what it started in 4 files of its workspace: the PR
+commits (`.cache/pr-watch/state`), the merges (`.cache/merge-watch/state`), the AI drafts checked
+(`.cache/pr-watch/ai-drafts-started.txt`) and the PRs the cloud agent was started for (`.cache/pr-watch/ai-fired.txt` –
+lost, the agent would be started **again for every PR**). They are also kept in **`$JENKINS_HOME/helm-watch-state/`**
+(made by the job, mode 700; `ci/scripts/watch-state.sh`): the first stage **Memory** copies them in, the end of every
+run (also a red or aborted one) copies them back, atomically. So "Wipe Out Current Workspace", a disk cleanup or a
+new workspace forgets nothing. Nothing to set up. What you may see:
+
+| Where | Meaning | What to do |
+|---|---|---|
+| log `memory: … restored from the store (N line(s))` / `… saved` | normal | nothing |
+| log `memory: …: none in the store yet – the workspace copy is used and saved at the end` | first run after H2 part 2 | nothing |
+| **red** in stage Memory (`cannot make the store folder`, `is not a readable plain file`, `is not readable and writable`, `JENKINS_HOME is not set`) | the memory could not be read – **nothing was started** (it would start things twice) | Jenkins admin: fix the folder's owner / mode (`ls -la $JENKINS_HOME/helm-watch-state`), then Build Now |
+| **yellow**, title `memory NOT saved outside the workspace` | this run's memory is still in the workspace, not in the store | same check; the next run saves it again |
+| **yellow once**, title `merge memory rebuilt from the catalog` | the merge memory was missing in both places (first run ever, or the store was lost) and was rebuilt from the catalog | QA: look at the merges it started (normally none) |
+
+To start from scratch on purpose (rarely needed): delete the file in `$JENKINS_HOME/helm-watch-state/` **and** in the
+workspace – deleting only one of them changes nothing. A commit is
 remembered only after its run was queued, so a failed start is retried, never lost. Closed or merged PRs are
 forgotten here (merged PRs are handled by the "Watch merges" stage, section 11). GitHub allows 60 API calls an hour
 without login; the watcher uses 6 (12 with WATCH_MERGES; the AI queue stage adds none).
@@ -449,11 +468,11 @@ A generated file counts as reviewed when it is committed in `ci/generated/pr-<N>
    timed runs of Helm-PR-watch always use the parameter **defaults** – ticking a box in Build with Parameters
    changes only that one run. Jenkins reads a new default only when a run executes the new Jenkinsfile, so after a
    push that changes it, the change applies from the **next** run (allow ~20 min).
-   The watcher's memory is `.cache/merge-watch/state` in its workspace. When that file is missing (the first run, or
-   the workspace was wiped) the memory is rebuilt from `ci/features/catalog.yaml` (review item H2): a merged PR the
+   The watcher's memory is `.cache/merge-watch/state` in its workspace, kept also in `$JENKINS_HOME/helm-watch-state/`
+   (section 10, H2 part 2). When it is missing in both (the first run, or the store was lost) the memory is rebuilt from `ci/features/catalog.yaml` (review item H2): a merged PR the
    catalog lists (`prs:` or `not_features`) counts as handled (`baseline`), one it does not list is started like any
    new merge – so a PR merged while the memory was lost is **not** lost. The log then shows `# WARNING: no state file
-   – memory rebuilt from the catalog …`. No / broken / empty catalog: the stage stops (exit 2), nothing is started and
+   – memory rebuilt from the catalog …` and the watcher run is yellow once. No / broken / empty catalog: the stage stops (exit 2), nothing is started and
    no memory is written. A merge still waiting for QA (its fork PR not merged yet) may be started once more after a
    wipe – harmless, Helm-add-to-suite reruns give the same branch. To see what it would start without starting
    anything: Build with Parameters with DRY_RUN ticked.

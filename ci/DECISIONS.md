@@ -1192,9 +1192,18 @@ Open: job not yet created in Jenkins; first full nightly run not yet seen.
   deterministic – the grep -q race fixed 2026-12-21).
 - **Rejected:** memory on a git branch of the fork (token write every 10 min), Jenkins archived artifacts (lost with old
   builds, extra plugin).
-- **Part 2 (next, after the piece-7 draft-check commit of pr-watch.Jenkinsfile):** Helm-PR-watch copies both state files
-  in from / back to `$JENKINS_HOME/helm-watch-state/` (outside the workspace, atomic copy back), and the build turns
-  UNSTABLE once when the rebuild WARNING appears.
+- **Part 2 (built 2026-12-21):** `ci/scripts/watch-state.sh restore|save` + Helm-PR-watch stage **Memory** (first) and
+  `post { always }`. Kept in `$JENKINS_HOME/helm-watch-state/` (made with mode 700): **4 files, not 2** – piece 7 added
+  `ai-drafts-started.txt` and `ai-fired.txt`; losing the latter would start the cloud agent again for every PR.
+  - restore: the store is the truth (saved at the end of every run); a file the store does not have keeps the
+    workspace copy (first run after the switch). Cannot read -> **red, nothing started** (fail closed: running on
+    would start PR runs / merges / the agent twice).
+  - save: always (also red / aborted runs), atomic (temp file in the store + mv), never deletes a store file, refuses a
+    non-file in its place; **only when restore worked** (else a stale workspace copy overwrites good memory). Failure
+    -> YELLOW + title note. Only the 4 fixed files; the store may not be inside the workspace.
+  - merge-watch's rebuild WARNING -> YELLOW once (merge-watch writes its memory at the end of plan).
+  - Not merged line by line (union): the store copy is always at least as new as the workspace's, and a union of
+    merge-watch states could hold two statuses for one PR.
 
 ## H4 – upgrade matrix from released chart versions on kind (review 2026-12-21)
 - **Problem:** E3 upgrades only what the QA cluster runs. An upgrade from an older RELEASED version (what customers

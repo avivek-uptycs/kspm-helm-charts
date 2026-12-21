@@ -540,6 +540,37 @@ test_ai_agent_jenkinsfile() {
 t "[jenkinsfile] AI agent: LAST stage, URL checked exactly before the token, plan without credential, token by name after unchanged-script check, failures/STUCK yellow, WAITING a note, plain-words title" \
   "awk \"/stage\\\\('AI agent'/,0\" ci/jenkins/pr-watch.Jenkinsfile" test_ai_agent_jenkinsfile
 
+# H2 part 2: the watcher's memory is kept in $JENKINS_HOME/helm-watch-state (ci/scripts/watch-state.sh).
+# Expect:    stage 'Memory' is the FIRST stage (before anything is started) and runs watch-state.sh restore into
+#            $JENKINS_HOME/helm-watch-state, red (plain sh, not returnStatus) when it fails, and refuses an unset
+#            JENKINS_HOME; post ALWAYS saves, but only when 'Memory' worked (WATCH_STATE_RESTORED) – before the title is
+#            written; a failed save = YELLOW + title note; merge-watch's rebuild WARNING turns the run YELLOW once.
+test_memory_jenkinsfile() {
+  local J="${RUN_JENKINSFILE:-$REPO/ci/jenkins/pr-watch.Jenkinsfile}"
+  local first; first=$(grep -o "stage('[^']*')" "$J" | head -1)
+  [ "$first" = "stage('Memory')" ] || fail_if "stage 'Memory' must be the FIRST stage – the memory is needed before anything is started (got $first)"
+  local mem; mem=$(sed -n "/stage('Memory')/,/stage('Watch PRs')/p" "$J")
+  grep -qF "sh 'ci/scripts/watch-state.sh restore \"\$WATCH_STATE_DIR\"'" <<<"$mem" || fail_if "'Memory' must run watch-state.sh restore with a plain sh (a failure = red, nothing started)"
+  grep -qF 'withEnv(["WATCH_STATE_DIR=${env.JENKINS_HOME}/helm-watch-state"])' <<<"$mem" || fail_if "the store must be \$JENKINS_HOME/helm-watch-state"
+  grep -qF "if (!env.JENKINS_HOME) { error(" <<<"$mem" || fail_if "an unset JENKINS_HOME must be red, never a guessed folder"
+  local after; after=$(sed -n "/sh 'ci\/scripts\/watch-state.sh restore/,\$p" <<<"$mem" | grep -c "env.WATCH_STATE_RESTORED = 'yes'")
+  [ "$after" = 1 ] || fail_if "WATCH_STATE_RESTORED may only be set AFTER the restore worked"
+  local post; post=$(sed -n '/^  post {/,$p' "$J")
+  grep -qF "if (env.WATCH_STATE_RESTORED == 'yes') {" <<<"$post" || fail_if "post must save only when 'Memory' worked (a stale workspace copy must not overwrite good memory)"
+  grep -qF "src = sh(returnStatus: true, script: 'ci/scripts/watch-state.sh save \"\$WATCH_STATE_DIR\"')" <<<"$post" || fail_if "post must run watch-state.sh save (returnStatus: a failed save must not hide the run's result)"
+  sed -n '/if (src != 0) {/,/^          }/p' <<<"$post" | grep -qE "^            unstable\('Memory: could not be saved" \
+    && grep -qF "', YELLOW: memory NOT saved outside the workspace (see the log)'" <<<"$post" || fail_if "a failed save (src != 0) = YELLOW (unstable, unconditionally) with a title note"
+  local s h; s=$(grep -n "watch-state.sh save" <<<"$post" | head -1 | cut -d: -f1); h=$(grep -n "String head = r ==" <<<"$post" | cut -d: -f1)
+  [ -n "$s" ] && [ -n "$h" ] && [ "$s" -lt "$h" ] || fail_if "the save must come before the title is written (its YELLOW must show in the title)"
+  grep -qF "always {" <<<"$post" || fail_if "the save must be in post { always } (also after a red / aborted run)"
+  local wm; wm=$(sed -n "/stage('Watch merges')/,/stage('AI drafts')/p" "$J")
+  grep -qF "if (out.contains('# WARNING: no state file – memory rebuilt from the catalog')) {" <<<"$wm" \
+    && grep -qF "unstable('Watch merges: the merge memory was missing" <<<"$wm" || fail_if "merge-watch's rebuild WARNING must turn the run YELLOW"
+  grep -qF '# WARNING: no state file – memory rebuilt from the catalog' "$REPO/ci/scripts/merge-watch.sh" || fail_if "merge-watch.sh no longer prints the rebuild WARNING the job looks for"
+}
+t "[jenkinsfile] Memory (H2): first stage restores \$JENKINS_HOME/helm-watch-state (red if not), post always saves only after a good restore, before the title; rebuild WARNING yellow" \
+  "grep -n 'Memory\\|watch-state\\|WATCH_STATE' ci/jenkins/pr-watch.Jenkinsfile" test_memory_jenkinsfile
+
 echo
 echo "PR watch tests: $PASS passed, $FAILN failed, $((PASS + FAILN)) total"
 if [ "$FAILN" -gt 0 ]; then printf '  failed: %s\n' "${FAILED[@]}"; exit 1; fi
