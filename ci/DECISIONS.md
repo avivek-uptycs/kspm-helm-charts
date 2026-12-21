@@ -1196,6 +1196,27 @@ Open: job not yet created in Jenkins; first full nightly run not yet seen.
   in from / back to `$JENKINS_HOME/helm-watch-state/` (outside the workspace, atomic copy back), and the build turns
   UNSTABLE once when the rebuild WARNING appears.
 
+## H4 – upgrade matrix from released chart versions on kind (review 2026-12-21)
+- **Problem:** E3 upgrades only what the QA cluster runs. An upgrade from an older RELEASED version (what customers
+  run) could break – renamed object, immutable field, removed key – with every check green.
+- **Decided (user, 2026-12-21):** the newest release of each of the **3 newest minor lines** per chart (`UM_LINES`,
+  1–5), from the published Helm repo `uptycslabs.github.io/kspm-helm-charts` (packages = GitHub release assets, sha256
+  from the index checked every run, cached). Pre-releases not used. Runs **every night** on tonight's main (Helm-nightly,
+  `git archive refs/nightly/main charts` -> `UM_CHARTS_DIR`) and by hand with the Helm-automation checkbox
+  `UPGRADE_MATRIX` (**default off**: ~15–25 min).
+- **How:** one new kind cluster per line (both charts share it), Helm 4, Kubernetes 1.30: install released -> healthy ->
+  `helm upgrade --reset-then-reuse-values` -> version / healthy / nothing left / CRD diff -> rollback to revision 1 ->
+  healthy. Bug #12 (ComplianceRule conflict) = known-bug skip + `--force-conflicts`, as E3. CRD difference = WARNING
+  (helm never updates `crds/`). An old release that does not install here = INCOMPLETE (not this build's fault).
+  Images through image-gate (C1b); fork code refused (C1 step `upgrade-matrix`).
+- **Result never a false PASS:** pr-report.sh reads `upgrade-matrix.txt` (FAIL -> FAIL, INCOMPLETE -> INCOMPLETE,
+  summary line cross-checked with the lines, no check at all = INCOMPLETE), not the JUnit file (skipped = "passed").
+- **Cleanup:** `finally` removes `helm-um-b<build>-` / `helm-um-n<build>-` with volumes; sweep-kind.sh also sweeps
+  `helm-um-*` older than 6 h (agent died).
+- **Rejected:** all releases (≈60 installs, hours), upgrading in place on the QA cluster (shared, one version only),
+  a bisect for the nightly matrix (each run ~20 min).
+- **Not yet run on a real kind cluster** (step 4 of H4).
+
 ## Piece 7 – draft check + event start of the cloud agent (2026-12-21)
 - **Schedules:** Helm-PR-watch 3 runs a weekday, `TZ=Asia/Kolkata` `H(0-29) 9,12,15 * * 1-5` (was every 10 minutes –
   noisy for 1-3 PRs a month); Build Now stays the instant path. Helm-AI-draft-check: started by the watcher + safety

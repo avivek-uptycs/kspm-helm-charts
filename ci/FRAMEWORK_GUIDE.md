@@ -54,7 +54,8 @@ Autopilot, EKS with IRSA, AKS, OpenShift, with/without Uptycs Protect, with node
 3. **Requires every chart change to be described and proven**: a spec per PR (`ci/specs/pr-<N>.yaml`), generated +
    reviewed tests (`ci/generated/pr-<N>/`), a validator that proves each new test really tests the change
    (`ci/scripts/validate-tests.sh`), and cluster scenarios on throwaway clusters (`ci/scripts/cluster-scenarios.sh`).
-4. **Real cluster tests**: fresh installs on throwaway `kind` clusters (`ci/scripts/fresh-install.sh`) and in-place
+4. **Real cluster tests**: fresh installs on throwaway `kind` clusters (`ci/scripts/fresh-install.sh`), upgrades from
+   the released versions on kind (`ci/scripts/upgrade-matrix.sh`), and in-place
    upgrade + rollback on the shared QA cluster under a lock (`ci/scripts/cluster-run.sh`, `cluster-upgrade.sh`).
 5. **Automation around PRs**: a watcher starts a build for every new PR commit (`Helm-PR-watch`), merged PRs get their
    tests moved into the suite by a bot (`Helm-add-to-suite`), a nightly run tests the latest main and names the PR
@@ -128,6 +129,7 @@ Planned (not live): a scheduled Claude cloud agent drafts spec + tests
 | `ci/scripts/pr-prove.sh` | Jenkins wrapper for validator + scenarios |
 | `ci/scripts/pr-report.sh`, `slack-send.sh` | One result per build; Slack |
 | `ci/scripts/fresh-install.sh`, `sweep-kind.sh` | Fresh install tests on kind; cleanup of leftover kind clusters |
+| `ci/scripts/upgrade-matrix.sh` | H4: upgrade from released versions (3 newest minor lines) to this build / tonight's main on kind, with rollback |
 | `ci/scripts/cluster-lock.sh`, `cluster-run.sh`, `cluster-check.sh`, `cluster-upgrade.sh` | QA cluster: lock, smoke check, upgrade + rollback |
 | `ci/cluster/access.yaml`, `make-kubeconfig.sh`, `image-allowlist.yaml` | QA cluster account; images allowed on a real cluster (scenarios, Fresh install, QA upgrade – `ci/scripts/image-gate.sh`) |
 | `ci/scripts/pr-watch.sh`, `merge-watch.sh` | Watchers (which PR commits / merges need a run) |
@@ -159,6 +161,7 @@ pr-checks.sh <stage> ─► ci-results/<stage>.log  (last line "STAGE x: PASSED|
 pr-prove.sh validate ─► validate-tests.sh ─► ci-results/validate/report.json
 pr-prove.sh scenarios ─► cluster-scenarios.sh ─► ci-results/cluster-scenarios.txt + junit
 fresh-install.sh ─► junit-fresh-install.xml
+upgrade-matrix.sh ─► upgrade-matrix.txt + junit-upgrade-matrix.xml
 cluster-run.sh   ─► junit-cluster-*.xml + ci-results/cluster/
        │
 pr-report.sh (reads ALL of the above) ─► report.txt / report.json / report-result.txt / slack.json
@@ -182,6 +185,7 @@ slack-send.sh (only step with the webhook) ─► Slack
 | E3 | Upgrade + always rollback on the QA cluster | ✅ | Jenkins #38 SUCCESS (bug #12 reported as known-bug skip) |
 | E4 | Protect / webhooks / Gatekeeper on kind | ✅ | Jenkins #40 |
 | E5 | Sweeper for leftover kind clusters | ✅ | Jenkins (fd7cb10) "nothing to sweep" |
+| H4 | Upgrade matrix from released versions on kind (PR build checkbox + nightly) | 🟡 built, tests green; not yet run on real kind | DECISIONS "H4" |
 | Step 15 | Behaviour tests on nodes, node groups, update strategies | ✅ (some cases skipped on cgroup v1 agent) | Jenkins #56 GREEN: 56 cases = 42 pass + 14 skip |
 | Piece 1 | `CHART_BRANCH=pr/<N>` | ✅ | Real PRs #66, #64 fetched |
 | Piece 2 | Helm-PR-watch | ✅ live | First run started builds for PR #66, #63 |

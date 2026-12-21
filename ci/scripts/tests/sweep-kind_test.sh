@@ -120,6 +120,19 @@ test_mixed_prefix() {
   srun; want_rc 0; want_left "a1 a2"; want_no_rm; want_text "kept helm-sc-b40-1: a container of it is not named helm-sc-*"
 }
 t "[which] helm-sc cluster with a helm-e2 container (mixed prefixes) -> kept" "$R" test_mixed_prefix
+# H4: upgrade-matrix.sh clusters (helm-um-b<build>-<n> from Helm-automation, helm-um-n<build>-<n> from Helm-nightly)
+# are swept by the same rules – an agent that died in the middle of a matrix run leaves them behind.
+test_um_old() {
+  box a1 helm-um-b40-1-control-plane helm-um-b40-1 $((7 * H)); box c1 helm-um-n12-2-control-plane helm-um-n12-2 $((8 * H))
+  box b1 helm-um-b41-1-control-plane helm-um-b41-1 $((1 * H))
+  srun; want_rc 0; want_left "b1"; want_text "removed helm-um-b40-1"; want_text "removed helm-um-n12-2"; want_text "kept helm-um-b41-1 (age 1 h 0 min"
+}
+t "[normal] helm-um cluster (upgrade matrix, PR build and nightly) 7-8 h old -> removed; 1 h old -> kept" "$R" test_um_old
+test_um_lookalike() {
+  box a1 helm-umx-1-control-plane helm-umx-1 $((9 * H)); box b1 helm-um-control-plane helm-um $((9 * H))
+  srun; want_rc 0; want_left "a1 b1"; want_no_rm
+}
+t "[which] helm-um look-alike names (helm-umx-1, helm-um) -> kept" "$R" test_um_lookalike
 
 # ===================================================================== AGE ===
 # Situation: ages right at the limit. Expect: exactly 6 h kept ("older than" 6 h), 6 h + 1 s removed.

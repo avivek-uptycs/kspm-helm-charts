@@ -236,8 +236,8 @@ that is left over.
 | `node groups: never two osquery pods running on one node` red | at some moment one node ran two osquery pods (a pod being deleted counts until its containers stopped) – the case names node and pods | both write the node's osquery folder: chart bug (podAntiAffinity / maxSurge) – do not merge. "not a pod change" / "saw no pod being replaced" = the watch itself broke: rerun |
 
 Left-over clusters (should not happen, but a killed agent could leave some). **Every build removes them by itself**
-(E5): the first stage runs `ci/scripts/sweep-kind.sh`, which removes `helm-e2-*` kind clusters whose nodes are all
-older than 6 h, with their volumes (log lines `sweep: ...`; a `sweep: WARNING` never fails the build). A cluster
+(E5): the first stage runs `ci/scripts/sweep-kind.sh`, which removes `helm-e2-*` (Fresh install), `helm-sc-*`
+(cluster scenarios) and `helm-um-*` (upgrade matrix, section 15) kind clusters whose nodes are all older than 6 h, with their volumes (log lines `sweep: ...`; a `sweep: WARNING` never fails the build). A cluster
 kept on the agent with `FRESH_KEEP=1` is removed too once it is older than 6 h. To look or clean up sooner by hand:
 ```bash
 SWEEP_DRY_RUN=1 ci/scripts/sweep-kind.sh                       # what the sweep would remove now
@@ -512,6 +512,14 @@ Create it once:
 3. **Build Now** once. Like every new job, this first build runs with the defaults – a real nightly (read-only: it
    fetches main without credentials, pushes nothing, uses no cluster). From then on it runs every night by itself.
 
+**Upgrade matrix (H4, section 15)** – after the checks, the stage **Upgrade matrix** upgrades the newest release of each
+of the 3 newest minor lines to **tonight's main** (`git archive` of the fetched main into `.nightly-um/`, removed after;
+the workspace's own charts are not touched) on throwaway kind clusters on this agent – so this agent needs **Docker**,
+like the one that runs Fresh install. On by default (`UPGRADE_MATRIX`, untick to skip). Red = an upgrade from a
+released version breaks, yellow = something could not be checked; the build title gets ` – upgrade matrix RED/YELLOW`,
+and Slack gets its own message with the failing lines. No bisect for it (~15–25 min per run). Archived:
+`ci-results/nightly/upgrade-matrix/` (`upgrade-matrix.txt`, `junit-upgrade-matrix.xml`).
+
 Time: one pass of all checks on the agent (~the chart stages of a Helm-automation build), plus for each red check: one
 repeat, one run on the suite's main, and at most log2(merges since then) bisect runs (MAX_PROBES caps it, default 10).
 Rules: one nightly at a time; it never changes the workspace's files (a git worktree in `.cache/nightly/wt`, removed at
@@ -602,3 +610,58 @@ A `WARNING: PR #5 moved on since the draft …` on a line means the developer pu
 draft may miss the newest change. Slack (credential `helm-slack-webhook`) gets every run that checked a draft, never
 an empty one. Archived: `ci-results/ai-draft-check/` (`summary.txt`, per PR `guard.log`, `chart-branch.log`,
 `spec.log`, `validate.log`, `validate/`).
+
+## 15. Upgrade matrix from released versions (review item H4)
+E3 (section 9) only upgrades what the QA cluster happens to run. Customers run **released** versions, and an upgrade
+from an older release can break even when every other check is green (a renamed object, an immutable field, a removed
+key). `ci/scripts/upgrade-matrix.sh` checks exactly that, on **throwaway kind clusters on the agent, never the QA
+cluster**.
+
+**What it does.** From the published Helm repo (`https://uptycslabs.github.io/kspm-helm-charts/index.yaml` – what
+customers install) it takes, per chart, the newest release of each of the **3 newest minor lines** (today k8sosquery
+1.5.0 1.4.4 1.3.13, kubequery 1.3.5 1.2.9 1.1.6; pre-releases are not used). Each package is downloaded once into
+`.cache/upgrade-matrix/` and its sha256 checked against the index every run. Line *i* of both charts shares cluster
+*i* (`helm-um-<run>-<i>`, Kubernetes 1.30, Helm 4, one at a time). Per chart: install the released version (fake
+values) → healthy → `helm upgrade --reset-then-reuse-values` to this build's charts (what a customer does) → upgraded
+to the new version → healthy → nothing of the old release left behind → CRDs up to date → `helm rollback` to the
+released version → healthy. Images are checked against `ci/cluster/image-allowlist.yaml` first (C1b).
+
+**Where it runs.**
+- **Helm-automation**: tick `UPGRADE_MATRIX` (default off); stage **Upgrade matrix** after Fresh install. Fork /
+  unproven code is refused (C1, `origin-gate.sh upgrade-matrix`) – the report says INCOMPLETE with the reason.
+- **Helm-nightly**: every night on tonight's main (section 12), on by default.
+
+Nothing to set up beyond Docker on the agent (kind is downloaded like for Fresh install). Time ~15–25 min (3 clusters);
+limit 120 min. **Abort** is safe: the `finally` step removes this build's `helm-um-b<build>-` / `helm-um-n<build>-`
+containers with their volumes; an agent that died is covered by the sweep of the next build (section 8).
+
+**Result:** `ci-results/upgrade-matrix.txt` (one line per check, JUnit class `upgrade.<chart>-<released version>`) and
+`junit-upgrade-matrix.xml`. The report reads the text file, not the JUnit: a check that could not run is a *skipped*
+JUnit case, and must show as INCOMPLETE, never as passed.
+
+| Case / message | Meaning | What to do |
+|---|---|---|
+| `setup \| preflight: Docker, tool image, kind` FAIL | the run could not start (no Docker, tool image, kind download / sha256) – no cluster made | as `preflight` in section 8c |
+| `setup \| released versions from the Helm repo` INCOMPLETE | index.yaml could not be downloaded / read | network of the agent; rerun |
+| `setup \| run finished` FAIL "aborted" | the run was stopped (abort, timeout) – results are incomplete | rerun |
+| `install <ver>` INCOMPLETE "does not install ... (not this build's fault)" | the OLD release does not install on this kind (e.g. an old chart vs Kubernetes 1.30) | read the case text; if a release can never install here, tell the chart owners |
+| `install <ver>` INCOMPLETE "download" / "sha256" | package download failed, or the file does not match the index's digest | rerun; a digest mismatch that stays = the release asset changed – find out why, never ignore it |
+| `install <ver>` INCOMPLETE "the kind cluster could not be made" | agent problem (disk, memory, privileged containers) | as `cluster created` in section 8c |
+| `install <ver>` / `upgrade to this build` INCOMPLETE "image check: ..." | an image of the released / this build's chart is not in the allow-list (C1b) – nothing installed | as in section 8c |
+| `healthy before upgrade` INCOMPLETE | the released version is not healthy on kind before anything of ours runs (not this build's fault) | case lists the pods |
+| `upgrade to this build (<ver>)` FAIL | **the upgrade from a released version breaks** – helm's error is in the case (immutable field, ...) | chart problem: do not merge; repro below |
+| `known bug #12: ComplianceRule field-manager conflict` WARNING (skipped) | kubequery applies the rules itself, so helm's upgrade conflicts; upgrade and rollback retried with `--force-conflicts`, as E3 | nothing, while bug #12 exists |
+| `upgraded to <ver>` FAIL | helm reports success but the release is not at this build's version | chart / helm problem |
+| `healthy after upgrade` FAIL | pods not Running+ready after the upgrade, or not still so `UM_SETTLE` s later | chart problem; case lists the pods |
+| `nothing left from <ver>` FAIL | objects of the old release still exist after the upgrade (not marked `helm.sh/resource-policy: keep`) – listed | chart problem: a customer keeps stale objects |
+| `CRDs up to date` WARNING (skipped) | `crds/` of this build differ from the cluster's – helm never updates CRDs on upgrade, so customers keep the old ones | not a failure; tell the chart owners if the new CRD is needed |
+| `CRDs up to date` INCOMPLETE | `kubectl diff` itself did not run | rerun; read the case text |
+| `rollback to <ver>` / `healthy after rollback` FAIL | the customer's way back does not work (rollback is done also after a failed upgrade) | chart problem: do not merge |
+
+Repro on a laptop (Docker needed, from the repo root; `KIND_KEEP=1` keeps the clusters to look at, `UM_LINES=1` only
+the newest line):
+```bash
+UM_LINES=1 KIND_KEEP=1 ci/scripts/upgrade-matrix.sh
+docker rm -f -v $(docker ps -aq --filter name=^helm-um-)    # afterwards: remove the kept clusters
+```
+
