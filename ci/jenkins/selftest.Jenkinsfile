@@ -9,6 +9,9 @@
 // one row per test / break on the Test Result page, repro command per red file). No retry: a flaky test stays red.
 // Safe: runs only this branch's own code, in the tool image, with no credentials and no kubeconfig. Network stays on:
 // kubeconform (schema checks inside 4 test files) downloads Kubernetes schemas from GitHub.
+// Shellcheck gate (both tiers, ~10 s): every tracked ci/*.sh, -S warning, image pinned by digest, no network, workspace
+// read-only, no credentials. Its result is the "shellcheck" row of selftest.sh (fail closed there) – the self-tests still
+// run after a shellcheck failure, so one build shows both.
 // Slack (credential helm-slack-webhook) only when the result of a tier changes (green -> red or red -> green).
 //
 // Jenkins setup (once): New Item -> Pipeline, name Helm-selftest, same folder as Helm-automation; Pipeline script from
@@ -31,6 +34,11 @@ pipeline {
   triggers {
     pollSCM('H/5 * * * *')   // every push to helm-automation (the fork cannot call this Jenkins)
     cron('H 3 * * *')        // the nightly full tier, after Helm-nightly (~02:00)
+  }
+
+  environment {
+    // same digest as SC_IMAGE in ci/scripts/selftest.sh (its repro lines); a re-pushed tag cannot change the result
+    SHELLCHECK_IMAGE = 'koalaman/shellcheck:v0.10.0@sha256:2097951f02e735b613f4a34de20c40f937a6c8f18ecb170612c88c34517221fb'
   }
 
   options {
@@ -66,12 +74,16 @@ pipeline {
             sh(returnStatus: true, script: 'docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -e "K8S_VERSIONS=1.29.0 1.30.0 1.33.0"' +
                ' -e RESULTS_DIR=/tmp/warm -v "$WORKSPACE":/workspace -w /workspace "$TOOL_IMAGE" ci/scripts/validate-schemas.sh > /dev/null 2>&1')
           }
+          // shellcheck gate (H1): list = every tracked ci/*.sh; output + exit code go to selftest.sh (the "shellcheck" row)
+          int scRc = sh(returnStatus: true, script: 'mkdir -p ci-results/shellcheck && git ls-files "ci/*.sh" > ci-results/shellcheck/files.txt' +
+                        ' && docker run --rm --network=none -u "$(id -u):$(id -g)" -v "$WORKSPACE":/workspace:ro -w /workspace "$SHELLCHECK_IMAGE"' +
+                        ' -S warning -f gcc $(cat ci-results/shellcheck/files.txt) > ci-results/shellcheck/out.txt 2>&1')
           int rc
           // values go in through the environment: -e NAME takes the value from withEnv, never pasted into the command.
           // no kubeconfig, no credentials: the self-tests use fakes only (network only for kubeconform's schema download)
-          withEnv(["TIER=${tier}", "ONLY=${only}", "JOBS=${jobs}", "BASE_REF=${base}", "TOOL_IMAGE=${image}"]) {
+          withEnv(["TIER=${tier}", "ONLY=${only}", "JOBS=${jobs}", "BASE_REF=${base}", "TOOL_IMAGE=${image}", "SHELLCHECK_RC=${scRc}"]) {
             rc = sh(returnStatus: true, script: 'docker run --rm --init -u "$(id -u):$(id -g)" -e HOME=/tmp' +
-                    ' -e KUBECONFIG=/nonexistent -e ONLY -e JOBS -e BASE_REF -e TOOL_IMAGE -e BUILD_URL' +
+                    ' -e KUBECONFIG=/nonexistent -e ONLY -e JOBS -e BASE_REF -e TOOL_IMAGE -e BUILD_URL -e SHELLCHECK_RC -e SHELLCHECK_IMAGE' +
                     ' -v "$WORKSPACE":/workspace -w /workspace "$TOOL_IMAGE" sh -c \'ci/scripts/selftest.sh syntax && ci/scripts/selftest.sh run "$0"\' "$TIER"')
           }
           if (rc == 0) { currentBuild.result = 'SUCCESS' }
@@ -114,7 +126,7 @@ pipeline {
         }
       }
       junit testResults: 'ci-results/selftest/junit.xml', allowEmptyResults: true
-      archiveArtifacts artifacts: 'ci-results/selftest/**', allowEmptyArchive: true
+      archiveArtifacts artifacts: 'ci-results/selftest/**, ci-results/shellcheck/**', allowEmptyArchive: true
     }
   }
 }

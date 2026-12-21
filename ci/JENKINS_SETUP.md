@@ -452,6 +452,7 @@ change to a CI script that breaks another one is seen at the next push, not week
 |---|---|---|---|
 | every push to `helm-automation` (Jenkins polls the fork every 5 min) | **quick** | `bash -n` on every script + every `*_test.sh`, except the 3 slow ones (fresh-install, cluster-scenarios, pr-checks) – those still run when something they use changed since the last green build | ~25 min |
 | every night ~03:00 (after Helm-nightly) | **full** | every `*_test.sh` AND every `*_breaks.sh` | ~3-4 h (estimate, first nightly will tell) |
+| both tiers, before the tests | **shellcheck gate** | `koalaman/shellcheck:v0.10.0` (pinned by digest) `-S warning` on every tracked `ci/*.sh` – no network, workspace read-only, no credentials; result = one row `shellcheck` in the verdict | ~10 s |
 
 Safe: it runs only this branch's own code, in the tool image, with **no credentials and no kubeconfig**
 (`KUBECONFIG=/nonexistent`); every file runs on its own copy of the repo, so the workspace is never changed. The network
@@ -470,8 +471,10 @@ CPUs free) · `TOOL_IMAGE` · `SLACK_NOTIFY`.
 
 | Where | Meaning |
 |---|---|
-| Green, title `[quick] GREEN – 33 file(s), … tests/breaks` | every test passed (full: and every planted bug was caught) |
+| Green, title `[quick] GREEN – 33 file(s), … tests/breaks, shellcheck clean (102 scripts)` | every test passed (full: and every planted bug was caught) |
 | **Red**, title `[full] RED – 1 of 60 file(s): x_test.sh (2 failed: …)` | a test failed or a break was missed; Test Result page has one row per test / break |
+| Red, title `… shellcheck (1 finding(s) in 1 file(s): ci/scripts/x.sh:12:1: warning: … [SC2034])` | a script has a shellcheck **warning** (or error). Info / style notes (e.g. SC2086 unquoted `$x`) do not count. Fix it, or add a `# shellcheck disable=SCxxxx` with the reason on the line above |
+| Red, `shellcheck … not trusted` / `could not run (exit N)` | the gate did not give a clean proof: image not pulled (exit 125), bad options (3), output while exit 0, the list of checked scripts differs from the repo's tracked `ci/*.sh` – never counted as green |
 | Red, title `… no self-test summary` | a script does not parse (`bash -n`) or selftest.sh could not run – see the log |
 | Slack (credential `helm-slack-webhook`) | only when a tier's result **changes** (green -> red, red -> green); quick and full are compared separately |
 
@@ -484,9 +487,8 @@ CPUs free) · `TOOL_IMAGE` · `SLACK_NOTIFY`.
 4. Only a schema test red with `failed downloading schema … network is unreachable` / `Could not resolve host` = the
    agent (or laptop) could not reach raw.githubusercontent.com – not a code bug. On a laptop whose Docker cannot resolve
    names, add `--network=host` to the docker command (seen 2026-12-21: Docker's default DNS 8.8.4.4 blocked).
-5. Running `selftest.sh` by hand: its own settings (`RESULTS_DIR`, `ONLY`, `JOBS`, `BASE_REF`) are NOT passed on to the
+5. Shellcheck row red: `ci-results/shellcheck/out.txt` (archived) holds every finding as `file:line:col: warning: … [SCxxxx]`;
+   the summary's Repro line runs the same pinned image on a laptop.
+6. Running `selftest.sh` by hand: its own settings (`RESULTS_DIR`, `ONLY`, `JOBS`, `BASE_REF`) are NOT passed on to the
    files it runs (fixed 2026-12-21; before, `RESULTS_DIR=/x` made ~70 tests fail falsely).
-
-Not in this job yet: the **shellcheck gate** (approved for H1: `koalaman/shellcheck:v0.10.0 -S warning` on every
-`ci/` script). All 102 scripts are shellcheck-clean today (checked 2026-12-21), but nothing stops a new warning until
-the gate is added (open item, IMPROVEMENTS_CHECKLIST H1).
+   Without `SHELLCHECK_RC` there is no shellcheck row (only the job sets it).

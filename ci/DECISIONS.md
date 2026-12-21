@@ -1164,5 +1164,16 @@ Bug found 2026-12-21 by the first full local run: selftest.sh passed its own `RE
 falsely. Fixed (`env -u …`), test `[env]` + a planted break. Jenkins never set them, so the job was not affected.
 Proof: selftest tests 32, breaks 61/61; quick tier 33/33 GREEN (2026-12-21, validate-schemas needed `--network=host`:
 the laptop's Docker DNS cannot resolve names); 102 scripts shellcheck-clean.
-Open: the shellcheck **gate** is not in the job yet (warnings fixed once, nothing stops new ones); job not yet created
-in Jenkins; first full nightly run not yet seen.
+Shellcheck gate (built 2026-12-21, user approved the design): the job runs `koalaman/shellcheck:v0.10.0` pinned by
+digest, `-S warning -f gcc`, on every tracked `ci/*.sh` (`--network=none`, workspace `:ro`, no credentials), in both
+tiers, before the tests. Its exit code (`SHELLCHECK_RC`, by name), output and file list go to `selftest.sh`, which adds
+ONE row `shellcheck` to the verdict, summary, JUnit and Slack – chosen over a separate stage so the title and Slack can
+never say GREEN while shellcheck is red. Fail closed: GREEN only with exit 0 + empty output + the list equal to the
+repo's tracked `ci/*.sh`; exit 1 + findings = RED with them; everything else (exit 0 with output, exit 1 unreadable,
+2-4 / 125, not a number, missing file, subset list) = RED "not trusted". The tests still run after a red shellcheck.
+`-S warning` means info notes (SC2086) do not fail it – as approved.
+Proof: selftest tests 47 (+15 `[shellcheck]`, `[jenkinsfile]` +13 checks), breaks 92/92 (+20 script, +11 job); Groovy
+parse OK; real run on a copy of the repo with the Jenkinsfile's exact commands: clean -> GREEN "102 scripts clean";
+one planted SC2034 warning -> exit 1, RED row with file:line, JUnit failure, Slack text, repro reproduces it. The gate
+caught 2 real directive-parse errors in its own new test file (comments starting `# shellcheck …`) before commit.
+Open: job not yet created in Jenkins; first full nightly run not yet seen.

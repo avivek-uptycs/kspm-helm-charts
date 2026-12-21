@@ -26,6 +26,14 @@
 # "<file>: ran completely"), slack.json (the message; the job sends it only when the tier's result changes).
 # Last line: "SELFTEST: GREEN – …" or "SELFTEST: RED – …".
 #
+# Shellcheck row (H1 gate): when SHELLCHECK_RC is set, the job has run shellcheck (SHELLCHECK_IMAGE, -S warning -f gcc)
+# on the scripts listed in SHELLCHECK_FILES (default $RESULTS_DIR/shellcheck/files.txt), output in SHELLCHECK_OUT
+# (default $RESULTS_DIR/shellcheck/out.txt). selftest.sh adds one row "shellcheck", in every tier and with ONLY too.
+# Fail closed – GREEN only when: the exit code is 0, the output is empty, and the list is exactly the repo's tracked
+# ci/*.sh files (not empty). Exit 1 with findings = RED with the findings; anything else (exit 0 with output, exit 1
+# with no readable finding, exit 2-4 / other, a code that is not a number, a missing file, a list that differs) = RED
+# "not trusted". SHELLCHECK_RC not set (a run by hand) = no row.
+#
 # Env: JOBS (1-8, default 3) · ONLY (part of a file name: run only matching files, any tier) · BASE_REF (git ref of
 # the last tested commit, quick tier) · TEST_TIMEOUT (s, default 1800) · BREAKS_TIMEOUT (s, default 5400) ·
 # SLOW (default "fresh-install cluster-scenarios pr-checks") · SELFTEST_DIR (default ci/scripts/tests) ·
@@ -43,6 +51,10 @@ SLOW=${SLOW:-fresh-install cluster-scenarios pr-checks}
 TEST_TIMEOUT=${TEST_TIMEOUT:-1800}
 BREAKS_TIMEOUT=${BREAKS_TIMEOUT:-5400}
 IMAGE=${TOOL_IMAGE:-bparekhuptycs/kspm:helm-ci-tools-1.1}
+# the shellcheck image of the H1 gate – pinned by digest (a re-pushed tag cannot change the result); the job uses the same
+SC_IMAGE=${SHELLCHECK_IMAGE:-koalaman/shellcheck:v0.10.0@sha256:2097951f02e735b613f4a34de20c40f937a6c8f18ecb170612c88c34517221fb}
+SC_OUT=${SHELLCHECK_OUT:-$RD/shellcheck/out.txt}
+SC_FILES=${SHELLCHECK_FILES:-$RD/shellcheck/files.txt}
 SHARED='^(ci/scripts/lib/|ci/scripts/tests/fake-|ci/scripts/tests/fixtures/|charts/|ci/cluster/|ci/cluster-cases/|Jenkinsfile$|ci/jenkins/)'
 
 usage() { sed -n '4,8p' "$SELF" | sed 's/^# \{0,1\}//' >&2; exit 2; }
@@ -50,6 +62,10 @@ die()   { echo "ERROR: $*" >&2; exit 2; }
 
 repro() {  # repro <file name>
   echo "docker run --rm -u \$(id -u):\$(id -g) -e HOME=/tmp -v \$PWD:/workspace -w /workspace $IMAGE $DIR/$1"
+}
+
+sc_repro() {
+  echo "docker run --rm --network=none -v \$PWD:/workspace:ro -w /workspace $SC_IMAGE -S warning -f gcc \$(git ls-files 'ci/*.sh')"
 }
 
 # ------------------------------------------------------------------ which files
@@ -115,8 +131,9 @@ one() {
   fi
   start=$(date +%s)
   # selftest's OWN settings are not passed on: the scripts under test read RESULTS_DIR / ONLY / JOBS / BASE_REF too
+  # (SHELLCHECK_* only belong to the shellcheck row)
   # (RESULTS_DIR=/x for selftest made ~70 tests look in /x instead of ci-results and fail, 2026-12-21)
-  ( cd "$w" && exec env -u RESULTS_DIR -u ONLY -u JOBS -u BASE_REF setsid bash "$DIR/$f" ) > "$OUT/$f.log" 2>&1 &
+  ( cd "$w" && exec env -u RESULTS_DIR -u ONLY -u JOBS -u BASE_REF -u SHELLCHECK_RC -u SHELLCHECK_OUT -u SHELLCHECK_FILES -u SHELLCHECK_IMAGE setsid bash "$DIR/$f" ) > "$OUT/$f.log" 2>&1 &
   pid=$!
   ( trap 'kill "$sp" 2>/dev/null; exit 0' TERM
     sleep "$to" & sp=$!; wait "$sp"
@@ -155,6 +172,32 @@ judge() {
   V=GREEN
 }
 
+# ------------------------------------------------------------------ verdict of the shellcheck gate
+# judge_sc: sets SC_V (GREEN|RED), SC_N (scripts checked), SC_WHY. Fail closed: GREEN only with proof.
+SC_V=""; SC_N=0; SC_WHY=""
+judge_sc() {
+  local rc=$SHELLCHECK_RC n files want got
+  SC_V=RED; SC_N=0; SC_WHY=""
+  [[ "$rc" =~ ^[0-9]+$ ]] || { SC_WHY="shellcheck could not run: exit code '$rc' is not a number – not trusted"; return; }
+  [ -f "$SC_FILES" ] && [ -r "$SC_FILES" ] || { SC_WHY="no list of checked scripts ($SC_FILES, exit $rc) – not trusted"; return; }
+  [ -f "$SC_OUT" ] && [ -r "$SC_OUT" ] || { SC_WHY="shellcheck could not run: no output file $SC_OUT (exit $rc) – not trusted"; return; }
+  SC_N=$(grep -c . "$SC_FILES")
+  [ "$SC_N" -gt 0 ] || { SC_WHY="the list of checked scripts is empty – nothing was checked"; return; }
+  want=$(git ls-files 'ci/*.sh' 2>/dev/null | sort); got=$(grep . "$SC_FILES" | sort)
+  [ -n "$want" ] && [ "$want" = "$got" ] || {
+    SC_WHY="checked $SC_N script(s), but the repo has $(grep -c . <<<"$want") tracked ci/*.sh – the list differs ($( { grep -vxF -f <(echo "$got") <<<"$want" | sed 's/^/missing /'; grep -vxF -f <(echo "$want") <<<"$got" | sed 's/^/extra /'; } | head -3 | paste -sd ';' - | sed 's/;/; /g')) – not trusted"; return; }
+  n=$(grep -cE '^[^:]+:[0-9]+:[0-9]+: (error|warning|note|style): ' "$SC_OUT")
+  case $rc in
+    0) if grep -q '[^[:space:]]' "$SC_OUT"; then SC_WHY="exit 0 but it printed output ($(grep -m1 . "$SC_OUT" | cut -c1-90)) – not trusted"
+       else SC_V=GREEN; fi ;;
+    1) if [ "$n" -gt 0 ]; then
+         files=$(grep -oE '^[^:]+:[0-9]+:[0-9]+: (error|warning|note|style): ' "$SC_OUT" | cut -d: -f1 | sort -u | wc -l)
+         SC_WHY="$n finding(s) in $files file(s): $(grep -E '^[^:]+:[0-9]+:[0-9]+: (error|warning|note|style): ' "$SC_OUT" | head -3 | cut -c1-110 | paste -sd ';' - | sed 's/;/; /g')"
+       else SC_WHY="exit 1 but no finding could be read ($(grep -m1 . "$SC_OUT" | cut -c1-90)) – not trusted"; fi ;;
+    *) SC_WHY="shellcheck could not run (exit $rc): $(grep -m1 . "$SC_OUT" | cut -c1-110)" ;;
+  esac
+}
+
 # ------------------------------------------------------------------ JUnit
 write_junit() {
   # shellcheck source=lib/junit.sh
@@ -181,6 +224,11 @@ write_junit() {
     if [ "$V" = GREEN ]; then junit_pass "$cls" "$f: ran completely"
     else junit_fail "$cls" "$f: ran completely" "$WHY" "$(tail -40 "$OUT/$f.log")"$'\n'"Repro: $(repro "$f")"; fi
   done
+  if [ -n "$SC_V" ]; then
+    if [ "$SC_V" = GREEN ]; then junit_pass selftest.shellcheck "shellcheck: every tracked ci/*.sh clean (-S warning)"
+    else junit_fail selftest.shellcheck "shellcheck: every tracked ci/*.sh clean (-S warning)" "$SC_WHY" \
+           "$(head -40 "$SC_OUT" 2>/dev/null)"$'\n'"Repro: $(sc_repro)"; fi
+  fi
   junit_close
 }
 
@@ -207,11 +255,17 @@ run() {
     if [ "$V" = GREEN ]; then printf 'GREEN  %-40s %5s  %ss\n' "$f" "$N" "$secs" >> "$OUT/summary.txt"
     else red+=("$f ($WHY)"); printf 'RED    %-40s %5s  %ss  %s\n         Repro: %s\n' "$f" "$N" "$secs" "$WHY" "$(repro "$f")" >> "$OUT/summary.txt"; fi
   done
+  local scnote="" scrow=0
+  if [ -n "${SHELLCHECK_RC+x}" ]; then
+    judge_sc; scrow=1
+    if [ "$SC_V" = GREEN ]; then printf 'GREEN  %-40s %5s  scripts clean\n' shellcheck "$SC_N" >> "$OUT/summary.txt"; scnote=", shellcheck clean ($SC_N scripts)"
+    else red+=("shellcheck ($SC_WHY)"); printf 'RED    %-40s %5s  %s\n         Repro: %s\n' shellcheck "$SC_N" "$SC_WHY" "$(sc_repro)" >> "$OUT/summary.txt"; fi
+  fi
   write_junit
   echo; cat "$OUT/summary.txt"; echo
   local last
-  if [ "${#red[@]}" = 0 ]; then last="SELFTEST: GREEN – $nfiles file(s), $total tests/breaks, tier $tier"
-  else last="SELFTEST: RED – ${#red[@]} of $((nfiles + ${#PLAN_RED[@]})) file(s): $(printf '%s; ' "${red[@]}" | sed 's/; $//')"; fi
+  if [ "${#red[@]}" = 0 ]; then last="SELFTEST: GREEN – $nfiles file(s), $total tests/breaks$scnote, tier $tier"
+  else last="SELFTEST: RED – ${#red[@]} of $((nfiles + ${#PLAN_RED[@]} + scrow)) file(s): $(printf '%s; ' "${red[@]}" | sed 's/; $//')"; fi
   echo "$last" | tee -a "$OUT/summary.txt"
   write_slack "$tier" "$last"
   [ "${#red[@]}" = 0 ]

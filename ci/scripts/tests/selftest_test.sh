@@ -19,9 +19,22 @@ PASS=0; FAILN=0; FAILED=()
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 # the job's own settings (Jenkins passes them into this container) must not leak into the fake runs
 unset ONLY JOBS BASE_REF SLOW TEST_TIMEOUT BREAKS_TIMEOUT SELFTEST_DIR RESULTS_DIR TOOL_IMAGE BUILD_URL
+unset SHELLCHECK_RC SHELLCHECK_OUT SHELLCHECK_FILES SHELLCHECK_IMAGE
 G=(git -c user.name=t -c user.email=t@t -c init.defaultBranch=main -c commit.gpgsign=false)
 
 # ------------------------------------------------------------------ fake repo
+# for the shellcheck-gate tests – scjob <rc> <output> [list]: what the job leaves behind (list default: the fake repo's tracked ci/*.sh); sets E
+SCDIG='koalaman/shellcheck:v0.10.0@sha256:2097951f02e735b613f4a34de20c40f937a6c8f18ecb170612c88c34517221fb'
+scjob() {
+  mkdir -p "$R/ci-results/shellcheck"
+  printf '%s' "$2" > "$R/ci-results/shellcheck/out.txt"
+  if [ $# -ge 3 ]; then printf '%s' "$3" > "$R/ci-results/shellcheck/files.txt"
+  else "${G[@]}" -C "$R" ls-files 'ci/*.sh' > "$R/ci-results/shellcheck/files.txt"; fi
+  E=(JOBS=3 "SHELLCHECK_RC=$1")
+}
+NSC() { "${G[@]}" -C "$R" ls-files 'ci/*.sh' | wc -l | tr -d ' '; }
+W1='ci/scripts/helper.sh:3:5: warning: foo is referenced but not assigned. [SC2154]'
+W2='ci/scripts/helper.sh:7:1: warning: Quote this to prevent word splitting. [SC2046]'
 newrepo() {
   R=$T/repo; rm -rf "$R"; mkdir -p "$R/ci/scripts/tests" "$R/ci/scripts/lib" "$R/charts/x"
   printf '#!/usr/bin/env bash\necho script\n' > "$R/ci/scripts/fresh-install.sh"
@@ -129,11 +142,11 @@ t_only() {
 }
 t "[only] ONLY=<part of a name> runs just the matching files, breaks included even in quick" "$RP only" t_only
 t_noleak() {  # a file that fails when it sees any of selftest's own settings
-  suite a_test.sh 'for v in RESULTS_DIR ONLY JOBS BASE_REF; do [ -z "${!v+x}" ] || { echo "FAIL  sees $v=${!v}"; echo "x tests: 0 passed, 1 failed, 1 total"; exit 1; }; done; echo "PASS  clean env"; echo "x tests: 1 passed, 0 failed, 1 total"'
-  commit; E=(RESULTS_DIR=ci-results ONLY=a_ JOBS=2 BASE_REF=HEAD); st run quick
+  suite a_test.sh 'for v in RESULTS_DIR ONLY JOBS BASE_REF SHELLCHECK_RC SHELLCHECK_OUT SHELLCHECK_FILES SHELLCHECK_IMAGE; do [ -z "${!v+x}" ] || { echo "FAIL  sees $v=${!v}"; echo "x tests: 0 passed, 1 failed, 1 total"; exit 1; }; done; echo "PASS  clean env"; echo "x tests: 1 passed, 0 failed, 1 total"'
+  commit; scjob 0 ''; E=(RESULTS_DIR=ci-results ONLY=a_ JOBS=2 BASE_REF=HEAD SHELLCHECK_RC=0 SHELLCHECK_OUT=ci-results/shellcheck/out.txt SHELLCHECK_FILES=ci-results/shellcheck/files.txt SHELLCHECK_IMAGE=x/sc:1); st run quick
   want_rc 0; want_text "SELFTEST: GREEN"; grep -q 'sees ' "$R/ci-results/selftest/a_test.sh.log" 2>/dev/null && fail_if "a_test.sh saw a selftest setting: $(grep -o 'sees [^ ]*' "$R/ci-results/selftest/a_test.sh.log")"
 }
-t "[env] selftest's own RESULTS_DIR / ONLY / JOBS / BASE_REF are NOT passed to the files it runs (they read them too)" "$RP '[env]'" t_noleak
+t "[env] selftest's own RESULTS_DIR / ONLY / JOBS / BASE_REF / SHELLCHECK_* are NOT passed to the files it runs (they read them too)" "$RP '[env]'" t_noleak
 
 slowrepo() {  # a fast test, the slow fresh-install test (names helper.sh), and a base commit
   good a_test.sh; suite fresh-install_test.sh "# uses ci/scripts/helper.sh
@@ -289,6 +302,73 @@ t_syntax() {
 }
 t "[syntax] bash -n over every ci/ script: OK -> 0; a broken one is named -> 1" "$RP syntax" t_syntax
 
+# ================================================================ shellcheck gate (the job's result -> one row, fail closed)
+# Situation: the Jenkins job ran shellcheck on every tracked ci/*.sh and passes SHELLCHECK_RC; output and list are files.
+want_scred() { want_rc 1; want_text "SELFTEST: RED"; want_sum "^RED +shellcheck .*$1"; want_sum "Repro: docker run --rm --network=none -v \\\$PWD:/workspace:ro -w /workspace $SCDIG"; want_ju 'name="shellcheck: every tracked ci/*.sh clean (-S warning)"><failure'; }
+
+t_sc_clean() {
+  good a_test.sh; commit; scjob 0 ''; st run quick
+  want_rc 0; want_text "SELFTEST: GREEN – 1 file(s), 2 tests/breaks, shellcheck clean ($(NSC) scripts), tier quick"
+  want_sum "^GREEN +shellcheck +$(NSC) +scripts clean"; want_ju 'classname="selftest.shellcheck" name="shellcheck: every tracked ci/*.sh clean (-S warning)"'
+  grep -q 'selftest.shellcheck.*<failure' <<<"$(JU)" && fail_if "a clean shellcheck must not be a JUnit failure"
+}
+t "[shellcheck] exit 0, no output, list = every tracked ci/*.sh -> GREEN row 'shellcheck clean (N scripts)', exit 0" "$RP '[shellcheck] exit 0, no'" t_sc_clean
+
+t_sc_find() {
+  good a_test.sh; commit; scjob 1 "$W1"$'\n'"$W2"$'\n'; st run quick
+  want_scred "2 finding\(s\) in 1 file\(s\): ci/scripts/helper.sh:3:5: warning"
+  want_ran a_test.sh; want_sum '^GREEN +a_test.sh'
+  want_text "RED – 1 of 2 file(s): shellcheck (2 finding(s)"
+  want_ju 'SC2046'; grep -q 'shellcheck' "$R/ci-results/selftest/slack.json" 2>/dev/null || fail_if "the Slack message must name the shellcheck row"
+}
+t "[shellcheck] exit 1 with 2 warnings -> RED row with count, files, first findings, digest-pinned repro; tests still run; JUnit + Slack name it" "$RP '[shellcheck] exit 1 with'" t_sc_find
+
+t_sc_rc0out() { good a_test.sh; commit; scjob 0 "$W1"$'\n'; st run quick; want_scred "exit 0 but it printed output.*not trusted"; }
+t "[shellcheck] exit 0 but output printed -> RED 'not trusted' (never GREEN on a code alone)" "$RP 'exit 0 but output'" t_sc_rc0out
+
+t_sc_rc1none() { good a_test.sh; commit; scjob 1 $'something odd\n'; st run quick; want_scred "exit 1 but no finding could be read \(something odd\)"; }
+t "[shellcheck] exit 1 but no readable finding -> RED 'not trusted'" "$RP 'no readable finding'" t_sc_rc1none
+
+t_sc_rc3() { good a_test.sh; commit; scjob 3 $'shellcheck: unrecognized option\n'; st run quick; want_scred "could not run \(exit 3\): shellcheck: unrecognized option"; }
+t "[shellcheck] exit 3 (bad options) -> RED 'could not run' with its first line" "$RP 'exit 3 (bad'" t_sc_rc3
+
+t_sc_rc125() { good a_test.sh; commit; scjob 125 $'docker: Error response from daemon: pull access denied\n'; st run quick; want_scred "could not run \(exit 125\): docker: Error"; }
+t "[shellcheck] exit 125 (image not pulled / docker error) -> RED 'could not run'" "$RP 'exit 125'" t_sc_rc125
+
+t_sc_nan() {
+  good a_test.sh; commit; scjob x ''; E=(JOBS=3 SHELLCHECK_RC=abc); st run quick; want_scred "exit code 'abc' is not a number"
+  E=(JOBS=3 SHELLCHECK_RC=); st run quick; want_scred "exit code '' is not a number"
+}
+t "[shellcheck] SHELLCHECK_RC 'abc' or empty -> RED (not a number, not trusted)" "$RP 'not a number'" t_sc_nan
+
+t_sc_noout() { good a_test.sh; commit; scjob 0 ''; rm "$R/ci-results/shellcheck/out.txt"; st run quick; want_scred "no output file ci-results/shellcheck/out.txt \(exit 0\)"; }
+t "[shellcheck] exit 0 but no output file -> RED 'could not run'" "$RP 'no output file'" t_sc_noout
+
+t_sc_nolist() { good a_test.sh; commit; scjob 0 ''; rm "$R/ci-results/shellcheck/files.txt"; st run quick; want_scred "no list of checked scripts"; }
+t "[shellcheck] no list of checked scripts -> RED" "$RP 'no list'" t_sc_nolist
+
+t_sc_empty() { good a_test.sh; commit; scjob 0 '' ''; st run quick; want_scred "list of checked scripts is empty"; }
+t "[shellcheck] empty list (nothing was checked) + exit 0 -> RED" "$RP 'empty list'" t_sc_empty
+
+t_sc_subset() {
+  good a_test.sh; commit; scjob 0 '' $'ci/scripts/fresh-install.sh\n'; st run quick
+  want_scred "checked 1 script\(s\), but the repo has $(NSC) tracked ci/\*.sh – the list differs \(missing ci/scripts/helper.sh"
+  scjob 0 '' "$("${G[@]}" -C "$R" ls-files 'ci/*.sh')"$'\nci/scripts/not-in-git.sh\n'; st run quick; want_scred "extra ci/scripts/not-in-git.sh"
+}
+t "[shellcheck] list missing a tracked script, or naming one not in git -> RED 'list differs' (a gate on a subset proves nothing)" "$RP 'list missing'" t_sc_subset
+
+t_sc_unset() { good a_test.sh; commit; scjob 1 "$W1"; E=(JOBS=3); st run quick; want_rc 0; want_no "shellcheck"; ! grep -q shellcheck <<<"$(SUM)$(JU)" || fail_if "no SHELLCHECK_RC -> no shellcheck row anywhere"; }
+t "[shellcheck] SHELLCHECK_RC not set (run by hand) -> no row, verdict as before" "$RP 'not set (run'" t_sc_unset
+
+t_sc_only() { good a_test.sh; good b_test.sh; commit; scjob 1 "$W1"; E+=(ONLY=b_); st run quick; want_scred "1 finding"; want_notran a_test.sh; }
+t "[shellcheck] the row is judged with ONLY too (a filtered build cannot hide a red gate)" "$RP 'with ONLY too'" t_sc_only
+
+t_sc_image() { good a_test.sh; commit; scjob 1 "$W1"; E+=(SHELLCHECK_IMAGE=reg.example/sc:9@sha256:abc); st run quick; want_sum "Repro: docker run --rm --network=none .* reg.example/sc:9@sha256:abc -S warning -f gcc"; }
+t "[shellcheck] SHELLCHECK_IMAGE from the job is the image in the repro line" "$RP 'image in the repro'" t_sc_image
+
+t_sc_full() { good a_test.sh; goodb a_breaks.sh; commit; scjob 1 "$W1"; st run full; want_scred "1 finding"; want_ran a_breaks.sh; }
+t "[shellcheck] full tier: row judged, breaks still run" "$RP 'full tier: row'" t_sc_full
+
 # ================================================================ Jenkins job (static)
 # Situation: someone edits ci/jenkins/selftest.Jenkinsfile.
 t_jenkinsfile() {
@@ -307,9 +387,25 @@ t_jenkinsfile() {
   grep -qF -- "-e KUBECONFIG=/nonexistent" <<<"$main" || fail_if "no kubeconfig may reach the self-tests"
   # every docker run (schema-cache warm-up + the tests) may mount the workspace and nothing else
   local mounts; mounts=$(grep -oE -- ' -v +[^ ]+' <<<"$main" | sort -u)
-  [ "$mounts" = ' -v "$WORKSPACE":/workspace' ] || fail_if "only the workspace may be mounted, found: $(tr '\n' ' ' <<<"$mounts")"
-  grep -qF -- ' -e ONLY -e JOBS -e BASE_REF -e TOOL_IMAGE -e BUILD_URL' <<<"$main" || fail_if "values must reach docker by NAME, never pasted into the command"
-  grep -qF 'withEnv(["TIER=${tier}", "ONLY=${only}", "JOBS=${jobs}", "BASE_REF=${base}", "TOOL_IMAGE=${image}"])' "$J" || fail_if "validated values must be put in the environment"
+  [ "$mounts" = $' -v "$WORKSPACE":/workspace\n -v "$WORKSPACE":/workspace:ro' ] || fail_if "only the workspace may be mounted (shellcheck: read-only), found: $(tr '\n' ' ' <<<"$mounts")"
+  # the H1 shellcheck gate
+  local dig; dig=$(grep -oE "koalaman/shellcheck:v0\.10\.0@sha256:[0-9a-f]{64}" "$J" | sort -u)
+  [ -n "$dig" ] && [ "$(grep -c . <<<"$dig")" = 1 ] || fail_if "shellcheck image must be koalaman/shellcheck:v0.10.0 pinned by ONE sha256 digest, found: '$dig'"
+  grep -qF "SC_IMAGE=\${SHELLCHECK_IMAGE:-$dig}" "$REPO/ci/scripts/selftest.sh" || fail_if "the job's shellcheck digest must equal selftest.sh's default (repro lines)"
+  grep -qF "SHELLCHECK_IMAGE = '$dig'" <<<"$main" || fail_if "SHELLCHECK_IMAGE must be set in environment {} (by name, not pasted)"
+  local sc; sc=$(grep -A2 'int scRc = sh(returnStatus: true' <<<"$main" | tr -d '\n')
+  [ -n "$sc" ] || fail_if "the shellcheck step must run (int scRc = sh(returnStatus: true …)) – its exit code is judged by selftest.sh"
+  grep -qF 'git ls-files "ci/*.sh" > ci-results/shellcheck/files.txt' <<<"$sc" || fail_if "shellcheck must check every tracked ci/*.sh and write the list"
+  grep -qF -- 'docker run --rm --network=none ' <<<"$sc" || fail_if "shellcheck must run with --network=none"
+  grep -qF -- '-v "$WORKSPACE":/workspace:ro' <<<"$sc" || fail_if "shellcheck must mount the workspace read-only"
+  grep -qF -- '"$SHELLCHECK_IMAGE"' <<<"$sc" || fail_if "shellcheck must use the pinned \$SHELLCHECK_IMAGE"
+  grep -qF -- ' -S warning -f gcc $(cat ci-results/shellcheck/files.txt) > ci-results/shellcheck/out.txt 2>&1' <<<"$sc" || fail_if "shellcheck: -S warning, gcc format, every listed file, output (stdout+stderr) to ci-results/shellcheck/out.txt"
+  grep -qF '"SHELLCHECK_RC=${scRc}"' <<<"$main" && grep -qF -- ' -e SHELLCHECK_RC -e SHELLCHECK_IMAGE' <<<"$main" || fail_if "the shellcheck exit code + image must reach selftest.sh by NAME"
+  [ "$(grep -n 'int scRc' <<<"$main" | cut -d: -f1)" -gt "$(grep -n "git clean -ffdxq" <<<"$main" | cut -d: -f1)" ] 2>/dev/null || fail_if "shellcheck must run after git clean (else its files are wiped)"
+  [ "$(grep -n 'int scRc' <<<"$main" | cut -d: -f1)" -lt "$(grep -n 'selftest.sh syntax && ci/scripts/selftest.sh run' <<<"$main" | cut -d: -f1)" ] 2>/dev/null || fail_if "shellcheck must run before selftest.sh (which judges it)"
+  grep -qF "archiveArtifacts artifacts: 'ci-results/selftest/**, ci-results/shellcheck/**'" "$J" || fail_if "shellcheck output must be archived"
+  grep -qF -- ' -e ONLY -e JOBS -e BASE_REF -e TOOL_IMAGE -e BUILD_URL -e SHELLCHECK_RC' <<<"$main" || fail_if "values must reach docker by NAME, never pasted into the command"
+  grep -qF 'withEnv(["TIER=${tier}", "ONLY=${only}", "JOBS=${jobs}", "BASE_REF=${base}", "TOOL_IMAGE=${image}", "SHELLCHECK_RC=${scRc}"])' "$J" || fail_if "validated values must be put in the environment"
   grep -qF "ci/scripts/selftest.sh syntax && ci/scripts/selftest.sh run" "$J" || fail_if "must run the syntax check, then the tier"
   grep -qF "sh 'git clean -ffdxq -e .cache/'" <<<"$main" || fail_if "clean workspace, but keep the schema cache .cache/"
   grep -qF -- '-e "K8S_VERSIONS=1.29.0 1.30.0 1.33.0"' <<<"$main" && grep -qF 'ci/scripts/validate-schemas.sh > /dev/null 2>&1' <<<"$main" \
@@ -324,10 +420,10 @@ t_jenkinsfile() {
   grep -qF "if (changed && params.SLACK_NOTIFY != false && fileExists('ci-results/selftest/slack.json'))" "$J" || fail_if "Slack only when the result changed"
   grep -qF "boolean changed = (prev == null) ? nowRed : ((prev.result != 'SUCCESS') != nowRed)" "$J" || fail_if "changed = red/green differs from the last build of the same tier (first build: only when red)"
   grep -qF "junit testResults: 'ci-results/selftest/junit.xml'" "$J" || fail_if "JUnit rows must be published"
-  grep -qF "archiveArtifacts artifacts: 'ci-results/selftest/**'" "$J" || fail_if "results must be archived"
+  grep -qF "archiveArtifacts artifacts: 'ci-results/selftest/**" "$J" || fail_if "results must be archived"
   grep -qiE 'git push|--force' "$J" && fail_if "the selftest job must never push"
 }
-t "[jenkinsfile] Helm-selftest: push poll + nightly cron, auto tier, validated params by name, no kubeconfig / extra mounts, 0/1/other -> green/red/error, Slack only on change, JUnit + archive" \
+t "[jenkinsfile] Helm-selftest: push poll + nightly cron, auto tier, validated params by name, no kubeconfig / extra mounts, shellcheck gate (digest, no network, read-only, by name), 0/1/other -> green/red/error, Slack only on change, JUnit + archive" \
   "grep -n 'pollSCM\|cron\|rc ==\|credentialsId\|-e \|network' ci/jenkins/selftest.Jenkinsfile" t_jenkinsfile
 
 echo

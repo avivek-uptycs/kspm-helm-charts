@@ -40,7 +40,7 @@ brk "no BASE_REF -> slow tests skipped"      "BASE_REF or"        'if [ "$base_o
 brk "unknown BASE_REF not named"             "BASE_REF or"        'elif ! git rev-parse -q --verify "${BASE_REF}^{commit}" >/dev/null 2>&1; then base_ok=0; why="BASE_REF $BASE_REF not found"' 'elif false; then :'
 brk "plan runs the files"                    "[plan]"             '  plan)   [[ "${2:-}" =~ ^(quick|full)$ ]] && [ $# = 2 ] || usage; plan "$2"; exit 0 ;;' '  plan)   [[ "${2:-}" =~ ^(quick|full)$ ]] && [ $# = 2 ] || usage; run "$2"; exit 0 ;;'
 brk "quick tests start before slow ones"     "[order]"            'FILES=("${slow_first[@]}" "${rest[@]}")' 'FILES=("${rest[@]}" "${slow_first[@]}")'
-brk "selftest settings leak into the files" "[env]"              'exec env -u RESULTS_DIR -u ONLY -u JOBS -u BASE_REF setsid bash' 'exec setsid bash'
+brk "selftest settings leak into the files" "[env]"              'exec env -u RESULTS_DIR -u ONLY -u JOBS -u BASE_REF -u' 'exec env -u'
 brk "breaks file without tests accepted"     "without its test"   'if [[ "$f" == *_breaks.sh ]] && [ ! -e "$DIR/${n}_test.sh" ]; then' 'if false; then'
 brk "nothing to run = GREEN"                 "[usage] bad tier"   '[ "${#FILES[@]}" -gt 0 ] || [ "${#PLAN_RED[@]}" -gt 0 ] || die' 'true || die'
 # ---- running
@@ -66,6 +66,27 @@ brk "no Slack message written"               "[slack]"            '  write_slack
 brk "Slack text without the red files"       "[slack]"            '  [ -z "$reds" ] || text+=' '  false && text+='
 brk "failure details missing in JUnit"       "FAIL line"          '{ gsub(/\\/, "\\\\"); gsub(/\t/, " "); d = d $0 "\\n"; next }' '{ next }'
 brk "no repro in the summary"                "FAIL line"          "         Repro: %s\\n' \"\$f\" \"\$N\" \"\$secs\" \"\$WHY\" \"\$(repro \"\$f\")\"" "\\n' \"\$f\" \"\$N\" \"\$secs\" \"\$WHY\""
+# ---- shellcheck row (H1 gate)
+brk "shellcheck row never judged"            "[shellcheck] exit 1 with"  '    judge_sc; scrow=1' '    SC_V=GREEN; scrow=1'
+brk "red shellcheck does not fail the run"   "[shellcheck] exit 1 with"  '    else red+=("shellcheck ($SC_WHY)");' '    else true;'
+brk "shellcheck exit code alone trusted"     "exit 0 but output"         '    0) if grep -q '"'"'[^[:space:]]'"'"' "$SC_OUT"; then' '    0) if false; then'
+brk "findings counted but GREEN"            "[shellcheck] exit 1 with"       '         SC_WHY="$n finding(s) in' '         SC_V=GREEN; SC_WHY="$n finding(s) in'
+brk "exit 1 without findings = GREEN"        "no readable finding"       '       else SC_WHY="exit 1 but no finding could be read' '       else SC_V=GREEN; SC_WHY="exit 1 but no finding could be read'
+brk "other exit codes = GREEN"               "exit 3 (bad"               '    *) SC_WHY="shellcheck could not run (exit $rc)' '    *) SC_V=GREEN; SC_WHY="shellcheck could not run (exit $rc)'
+brk "non-number exit code accepted"          "not a number"              '[[ "$rc" =~ ^[0-9]+$ ]] || { SC_WHY=' 'true || { SC_WHY='
+brk "missing output file accepted"           "no output file"            '[ -f "$SC_OUT" ] && [ -r "$SC_OUT" ] ||' 'true ||'
+brk "missing list accepted"                  "no list"                   '[ -f "$SC_FILES" ] && [ -r "$SC_FILES" ] ||' 'true ||'
+brk "empty list accepted"                    "empty list"                '[ "$SC_N" -gt 0 ] || { SC_WHY=' 'true || { SC_WHY='
+brk "subset list accepted"                   "list missing"              '[ -n "$want" ] && [ "$want" = "$got" ] ||' 'true ||'
+brk "no detail which script is missing"      "list missing"              """sed 's/^/missing /'""" """sed 's/^/x /'"""
+brk "row skipped with ONLY"                  "with ONLY too"             '  if [ -n "${SHELLCHECK_RC+x}" ]; then' '  if [ -n "${SHELLCHECK_RC+x}" ] && [ -z "${ONLY:-}" ]; then'
+brk "row shown when not set"                 "not set (run"              '  if [ -n "${SHELLCHECK_RC+x}" ]; then' '  if true; then'
+brk "no repro for shellcheck"                "[shellcheck] exit 1 with"  '"$SC_WHY" "$(sc_repro)" >> "$OUT/summary.txt"' '"$SC_WHY" "" >> "$OUT/summary.txt"'
+brk "repro image not pinned"                 "[shellcheck] exit 1 with"  'SC_IMAGE=${SHELLCHECK_IMAGE:-koalaman/shellcheck:v0.10.0@sha256:' 'SC_IMAGE=${SHELLCHECK_IMAGE:-koalaman/shellcheck:latest #'
+brk "job image ignored in repro"             "image in the repro"        'SC_IMAGE=${SHELLCHECK_IMAGE:-' 'SC_IMAGE=${NOPE:-'
+brk "no shellcheck JUnit row"                "[shellcheck] exit 1 with"  '  if [ -n "$SC_V" ]; then' '  if false; then'
+brk "GREEN row hidden from the verdict"      "[shellcheck] exit 0, no"   'scnote=", shellcheck clean ($SC_N scripts)"' 'scnote=""'
+brk "SHELLCHECK_* leak into the files"       "[env]"                     ' -u SHELLCHECK_RC -u SHELLCHECK_OUT -u SHELLCHECK_FILES -u SHELLCHECK_IMAGE setsid' ' setsid'
 # ---- usage / syntax
 brk "JOBS not limited to 1-8"                "[usage] bad tier"   '[[ "$JOBS" =~ ^[1-8]$ ]] ||' '[[ "$JOBS" =~ ^[0-9]+$ ]] ||'
 brk "extra arguments accepted"               "[usage] bad tier"   '  run)    [[ "${2:-}" =~ ^(quick|full)$ ]] && [ $# = 2 ] || usage' '  run)    [[ "${2:-}" =~ ^(quick|full)$ ]] || usage'
@@ -85,6 +106,17 @@ jbrk() {  # jbrk <what> <exact old text> <new text>
   if [ $? = 0 ]; then echo "MISSED  job: $what   (tests '[jenkinsfile]' all passed)"; MISSED=$((MISSED + 1)); MISSED_LIST+=("job: $what")
   else echo "CAUGHT  job: $what   by: $(grep '^  - ' "$TMP/out" | head -1 | cut -c5-84)"; CAUGHT=$((CAUGHT + 1)); fi
 }
+jbrk "shellcheck step removed"         "          int scRc = sh(returnStatus: true," "          int scRc = 0; sh(returnStatus: true,"
+jbrk "shellcheck with network"         " && docker run --rm --network=none -u" " && docker run --rm -u"
+jbrk "shellcheck mount writable"       "-v \"\$WORKSPACE\":/workspace:ro -w /workspace \"\$SHELLCHECK_IMAGE\"" "-v \"\$WORKSPACE\":/workspace -w /workspace \"\$SHELLCHECK_IMAGE\""
+jbrk "shellcheck image by tag only"    "SHELLCHECK_IMAGE = 'koalaman/shellcheck:v0.10.0@sha256:2097951f02e735b613f4a34de20c40f937a6c8f18ecb170612c88c34517221fb'" "SHELLCHECK_IMAGE = 'koalaman/shellcheck:v0.10.0'"
+jbrk "shellcheck image pasted"         "/workspace \"\$SHELLCHECK_IMAGE\"'" "/workspace koalaman/shellcheck:stable'"
+jbrk "shellcheck on a subset"          "git ls-files \"ci/*.sh\" > ci-results" "git ls-files \"ci/scripts/*.sh\" > ci-results"
+jbrk "shellcheck severity lowered"     " -S warning -f gcc" " -S error -f gcc"
+jbrk "shellcheck stderr lost"          "ci-results/shellcheck/out.txt 2>&1')" "ci-results/shellcheck/out.txt')"
+jbrk "shellcheck rc not passed"        ", \"SHELLCHECK_RC=\${scRc}\"])" "])"
+jbrk "shellcheck rc not to docker"     " -e SHELLCHECK_RC -e SHELLCHECK_IMAGE'" " -e SHELLCHECK_IMAGE'"
+jbrk "shellcheck output not archived"  "'ci-results/selftest/**, ci-results/shellcheck/**'" "'ci-results/selftest/**'"
 jbrk "no push trigger"                 "    pollSCM('H/5 * * * *')" "    // no poll"
 jbrk "no nightly run"                  "    cron('H 3 * * *')" "    // no cron"
 jbrk "two runs at once"                "    disableConcurrentBuilds()" "    // concurrent"
@@ -106,7 +138,7 @@ jbrk "another credential"              "credentialsId: 'helm-slack-webhook', var
 jbrk "Slack on every run"              "if (changed && params.SLACK_NOTIFY" "if (params.SLACK_NOTIFY"
 jbrk "change compared wrongly"         "((prev.result != 'SUCCESS') != nowRed)" "nowRed"
 jbrk "no JUnit"                        "      junit testResults: 'ci-results/selftest/junit.xml', allowEmptyResults: true" ""
-jbrk "results not archived"            "      archiveArtifacts artifacts: 'ci-results/selftest/**', allowEmptyArchive: true" ""
+jbrk "results not archived"            "      archiveArtifacts artifacts: 'ci-results/selftest/**, ci-results/shellcheck/**', allowEmptyArchive: true" ""
 jbrk "schema cache wiped every build"  "git clean -ffdxq -e .cache/'" "git clean -ffdxq'"
 jbrk "schema cache not warmed"         "ci/scripts/validate-schemas.sh > /dev/null 2>&1" "true > /dev/null 2>&1"
 jbrk "job pushes"                      "          int rc" "          sh 'git push origin HEAD'
