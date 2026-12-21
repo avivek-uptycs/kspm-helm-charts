@@ -29,7 +29,6 @@ set -uo pipefail
 CATALOG=${CATALOG:-ci/features/catalog.yaml}
 MAIN_REF=${MAIN_REF:-origin/main}
 PROFILES=ci/values-profiles/profiles.yaml
-CHARTS="k8sosquery kubequery"
 # shellcheck source=lib/junit.sh
 . "$(dirname "$0")/lib/junit.sh"
 

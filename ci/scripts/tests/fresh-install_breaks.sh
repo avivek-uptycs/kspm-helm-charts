@@ -18,6 +18,7 @@ CAUGHT=0; MISSED=0; MISSED_LIST=()
 # The old text must occur exactly once in the script (plain text, no regex).
 ONLY=${1:-}   # a part of a break description: run only those
 brk() {
+  # shellcheck disable=SC2155  # basename cannot fail
   local what=$1 filter=$2 copy="$TMP/$(basename "$SCRIPT")"
   [ -n "$ONLY" ] && [[ "$what" != *"$ONLY"* ]] && return
   mkdir -p "$TMP/lib"; cp ci/scripts/lib/junit.sh "$TMP/lib/"
@@ -218,6 +219,8 @@ brk "RBAC: delete rights no longer checked" "may delete pods" \
     '"no delete - pods default" ' ''
 brk "#15: node not wiped first (stale CA hides the bug)" "normal flow" \
     '  node rm -rf "$OSQ_DIR"   ' '  :   '
+brk "#15: known copy error looked up with 'osq_logs | grep -qF' again (broken pipe on a long log -> false FAIL)" "200 KB of log" \
+    "osq_logs | grep -F \"can't stat '/etc/osquery/cert/ca.crt'\" >/dev/null; then" "osq_logs | grep -qF \"can't stat '/etc/osquery/cert/ca.crt'\"; then"
 brk "#15: bug fixed not reported" "bug #15 fixed" \
     'elif grep -q "BEGIN CERTIFICATE" <<<"$chart" && [ "$node_v" = "$chart" ]; then' 'elif false; then'
 brk "#15: any missing CA taken as the known bug (copy error not required)" "WITHOUT the known copy error" \

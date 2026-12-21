@@ -76,10 +76,10 @@ crun()    { "$RUN" "$@" > "$W/out" 2>&1; RC=$?; OUT=$(cat "$W/out"); }
 # crun_bg + abort_when <lock.log line>: start the run, send TERM (Jenkins Abort) as soon as that line appears
 crun_bg() { "$RUN" "$@" > "$W/out" 2>&1 & RUN_PID=$!; }
 abort_when() {
-  local i; for i in $(seq 100); do grep -qx "$1" "$W/lock.log" 2>/dev/null && break; sleep 0.1; done
+  for _ in $(seq 100); do grep -qx "$1" "$W/lock.log" 2>/dev/null && break; sleep 0.1; done
   grep -qx "$1" "$W/lock.log" || fail_if "test setup: '$1' never happened"
   T0=$SECONDS; kill -TERM "$RUN_PID"
-  for i in $(seq 100); do kill -0 "$RUN_PID" 2>/dev/null || break; sleep 0.1; done
+  for _ in $(seq 100); do kill -0 "$RUN_PID" 2>/dev/null || break; sleep 0.1; done
   TOOK=$((SECONDS - T0)); kill -0 "$RUN_PID" 2>/dev/null && { kill -9 "$RUN_PID"; fail_if "run did not stop within 10 s of the abort"; }
   wait "$RUN_PID"; RC=$?; OUT=$(cat "$W/out")
 }
@@ -316,7 +316,7 @@ test_usage() {
   crun; want_rc 2
   crun install; want_rc 2; want_text "unknown step 'install'"
   crun check nope; want_rc 2
-  LOCK_HOLDER= crun check; want_rc 2; want_text "LOCK_HOLDER is not set"
+  LOCK_HOLDER='' crun check; want_rc 2; want_text "LOCK_HOLDER is not set"
   [ -z "$(log)" ] || fail_if "a usage error must not touch the lock"
 }
 t "[usage] no step / unknown step / no LOCK_HOLDER -> exit 2, lock never touched" "ci/scripts/cluster-run.sh install" test_usage
@@ -398,7 +398,7 @@ t "[real-lock] real cluster-lock.sh + fake API: run-B holds the lock (alive) -> 
 test_real_heartbeat() {
   real_lock; echo 7 > "$W/check-sleep"          # step takes 7 s, lease is 3 s: only the heartbeat keeps the lock
   crun_bg check
-  local i; for i in $(seq 50); do grep -qx "check started" "$W/lock.log" 2>/dev/null && break; sleep 0.1; done
+  for _ in $(seq 50); do grep -qx "check started" "$W/lock.log" 2>/dev/null && break; sleep 0.1; done
   OUT2=$(LOCK_HOLDER=run-B LOCK_WAIT_SECONDS=5 "$CLUSTER_LOCK" acquire 2>&1); RC2=$?   # waits 5 s > lease, sees renewals
   wait "$RUN_PID"; RC=$?; OUT=$(cat "$W/out")
   want_rc 0

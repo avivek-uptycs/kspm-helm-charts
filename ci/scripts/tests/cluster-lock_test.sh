@@ -404,7 +404,7 @@ t "[heartbeat] lock taken away while the run works -> heartbeat exits 5 and writ
 # Situation: heartbeat is stopped by the run (TERM). Expect: exits 0 quickly.
 test_heartbeat_stop() {
   lock run-A acquire
-  LOCK_HOLDER=run-A "$LOCK" heartbeat > "$W/hb" 2>&1 & local pid=$!; BGPIDS+=($pid)
+  LOCK_HOLDER=run-A "$LOCK" heartbeat > "$W/hb" 2>&1 & local pid=$!; BGPIDS+=("$pid")
   sleep $((R + 1)); kill -TERM "$pid"   # lands during a renew or a pause – both must stop within a second
   local i; for i in $(seq 1 15); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
   ! kill -0 "$pid" 2>/dev/null || fail_if "heartbeat still running 1.5 s after TERM"

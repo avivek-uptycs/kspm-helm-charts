@@ -123,6 +123,7 @@ t "[access] access.yaml = Namespace + ServiceAccount + token Secret + ONE cluste
 # Situation: Kubernetes must accept the file. Expect: valid against the 1.30 schemas (the QA cluster's version).
 test_access_schema() {
   local out
+  mkdir -p "$REPO/.cache/kubeconform"   # a clean checkout (Jenkins, Helm-selftest) has no schema cache yet
   out=$(kubeconform -strict -summary -kubernetes-version 1.30.0 -cache "$REPO/.cache/kubeconform" "$ACCESS" 2>&1) \
     || { if grep -q "failed downloading\|no such host\|dial tcp" <<<"$out"; then echo "  (schema download not possible here – checked by kind/name instead)"; else fail_if "kubeconform: $out"; fi; }
 }

@@ -104,6 +104,7 @@ if [ -f "$EXCEPTIONS" ]; then
     if [ -z "$m" ] || [ -z "$c" ] || [ -z "$item" ] || [ -z "$cat" ] || [ -z "${reason// }" ]; then
       echo "FAIL  $what: every exception needs measure, chart, item, category and a reason"; bad_exc=1; continue
     fi
+    # shellcheck disable=SC2194  # the constant list is the subject on purpose: "is $m one of these words?"
     case " keys branches mutations " in *" $m "*) ;; *) echo "FAIL  $what: unknown measure '$m' (known: keys, branches, mutations)"; bad_exc=1 ;; esac
     case $c in k8sosquery|kubequery) ;; *) echo "FAIL  $what: unknown chart '$c'"; bad_exc=1 ;; esac
     case " $CATEGORIES " in *" $cat "*) ;; *) echo "FAIL  $what: unknown category '$cat' (known: $CATEGORIES)"; bad_exc=1 ;; esac

@@ -167,7 +167,7 @@ EOF
       fi
       nt=$(names_of "$f" | grep -c .)
       [ "$nt" -gt 0 ] || qa "$GEN/$b has no tests"
-      if names_of "$f" | grep -qF "[gen pr-$N]"; then match="[gen pr-$N]"; else match=$(names_of "$f" | head -1); fi
+      if names_of "$f" | grep -F "[gen pr-$N]" >/dev/null; then match="[gen pr-$N]"; else match=$(names_of "$f" | head -1); fi
       gw mv "$GEN/$b" "$dest" || die "git mv $GEN/$b failed"
       MOVED+=("$chart"$'\t'"$to"$'\t'"$match"$'\t'"$GEN/$b"$'\t'"$nt"$'\t'"$reviewed")
       note "moved $GEN/$b -> $dest ($nt tests, reviewed: $reviewed)"
@@ -290,6 +290,7 @@ fi
 
 # ---------------------------------------------------------------------------- state of an earlier prepare
 [ -f "$OUT/state.env" ] && [ -f "$OUT/decision" ] || die "no prepared branch for PR #$N in $OUT – run prepare first"
+# shellcheck disable=SC2034  # SNAPSHOTS is part of the state file and filled by printf -v below (not read yet)
 PR="" MERGE="" BASE="" MERGED="" MAIN_IN="" BOT_COMMIT="" SNAPSHOTS=""
 while IFS='=' read -r k v; do
   v=${v#\"}; v=${v%\"}

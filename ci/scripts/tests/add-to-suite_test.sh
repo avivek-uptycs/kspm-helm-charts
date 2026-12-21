@@ -146,6 +146,7 @@ run() { # run <subcommand> [args]: runs in the workspace with the fakes
           ${GHT:+GH_TOKEN=$GHT} "${XENV[@]}" "$SCRIPT" "$@" 2>&1); RC=$?
 }
 prep70() { local m; m=$(pr_merge 70 "${1:-tmpl}"); qa_commit qa70; workspace; run prepare 70 "$m"; MERGE70=$m; }
+# shellcheck disable=SC2120  # callers may pass extra prep70 options
 full70() { prep70 "$@"; run check 70; }
 
 cat_get() { git -C "$WS" show "auto-tests/pr-$1:ci/features/catalog.yaml" | yq -r "$2"; }
@@ -287,6 +288,17 @@ t_match_plain() {
 }
 t "tests without '[gen pr-70]' -> catalog match = the first test's name" "generated file with hand-written names" t_match_plain
 
+# Regression (2026-12-21): "names_of | grep -qF" under pipefail – grep -q stopped at the first match, names_of got a
+# broken pipe, the 'if' was false and the catalog got the first test's full name (1 in 6 runs with 2 tests). 3000 test
+# names (> the 64 KB pipe buffer) make that broken pipe certain, so the old code fails here EVERY time.
+t_match_many() {
+  local m; m=$(pr_merge 70 tmpl)
+  qamany() { qa70; local i; for i in $(seq 1 3000); do printf '  - it: "[gen pr-70] long generated case number %04d"\n    asserts: [{hasDocuments: {count: 1}}]\n' "$i"; done >> ci/generated/pr-70/k8sosquery_test.yaml; }
+  qa_commit qamany; workspace; run prepare 70 "$m"
+  want_rc 0; want_cat 70 '.features[] | select(.id == "k8sosquery.image") | .tests[-1].match' "[gen pr-70]"
+}
+t "3002 '[gen pr-70]' tests (names > 64 KB) -> catalog match is still '[gen pr-70]' (no broken-pipe race)" "generated file with 3002 [gen pr-70] tests" t_match_many
+
 # =============================================================== prepare: needs QA
 t_draft() {
   local m; m=$(pr_merge 70 tmpl); qad() { spec 70 k8sosquery.image; gen 70 k8sosquery draft; }
@@ -376,7 +388,7 @@ t_rerun() {
   prep70; local first; first=$(git -C "$WS" rev-parse auto-tests/pr-70)
   echo junk > "$WS/.cache/add-to-suite/pr-70/junk.txt"; run prepare 70 "$MERGE70"
   want_rc 0; want_decision prepared; [ ! -e "$WS/.cache/add-to-suite/pr-70/junk.txt" ] || fail_if "a rerun must start from a fresh worktree"
-  [ "$(git -C "$WS" rev-parse auto-tests/pr-70^{tree})" = "$(git -C "$WS" rev-parse "$first^{tree}")" ] || fail_if "a rerun must build the same tree"
+  [ "$(git -C "$WS" rev-parse "auto-tests/pr-70^{tree}")" = "$(git -C "$WS" rev-parse "$first^{tree}")" ] || fail_if "a rerun must build the same tree"
 }
 t "rerun of prepare -> fresh worktree, same result" "prepare 70 twice" t_rerun
 

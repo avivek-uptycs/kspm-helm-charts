@@ -403,10 +403,10 @@ t "[rollback] latest revision after the rollback shows another chart -> 'back' F
 
 test_abort() {
   on upgrade-hang
-  "$UP" > "$W/out" 2>&1 & local pid=$! i
-  for i in $(seq 100); do grep -q '^helm4 upgrade k8sosquery .*--wait' "$W/api/calls.log" 2>/dev/null && break; sleep 0.1; done
+  "$UP" > "$W/out" 2>&1 & local pid=$!
+  for _ in $(seq 100); do grep -q '^helm4 upgrade k8sosquery .*--wait' "$W/api/calls.log" 2>/dev/null && break; sleep 0.1; done
   local t0=$SECONDS; kill -TERM $pid
-  for i in $(seq 50); do kill -0 $pid 2>/dev/null || break; sleep 0.1; done
+  for _ in $(seq 50); do kill -0 $pid 2>/dev/null || break; sleep 0.1; done
   kill -0 $pid 2>/dev/null && { kill -9 $pid; fail_if "did not stop within 5 s of TERM"; }
   wait $pid; RC=$?; OUT=$(cat "$W/out")
   want_rc 1; [ $((SECONDS - t0)) -le 3 ] || fail_if "abort took $((SECONDS - t0)) s – helm --wait can take 5 min, TERM must be handled at once"

@@ -15,6 +15,7 @@ CAUGHT=0; MISSED=0; MISSED_LIST=()
 # brk <what it breaks, in words> <tests to run (name part)> <exact old text> <new text>
 # The old text must occur exactly once in the script (plain text, no regex).
 brk() {
+  # shellcheck disable=SC2155  # basename cannot fail
   local what=$1 filter=$2 copy="$TMP/$(basename "$SCRIPT")"
   local src old=$3 new=$4 rest n=0; src=$(<"$SCRIPT"); rest=$src
   while [[ "$rest" == *"$old"* ]]; do n=$((n + 1)); rest=${rest#*"$old"}; done
@@ -79,6 +80,52 @@ brk "mark accepts a leading zero" "mark with missing" \
     '[[ "$2" =~ ^[1-9][0-9]*$ ]] || die "PR number must be digits' '[[ "$2" =~ ^[0-9]+$ ]] || die "PR number must be digits'
 brk "title tabs/newlines break the START line" "title with tab" \
     '(.title | gsub("[\t\r\n]"; " "))' '.title'
+
+# ---- saved PR list for the stage "AI queue"
+brk "PR list not saved" "saved to .cache/pr-watch/pulls.json" \
+    'tmp_pulls=$(mktemp "$PULLS_OUT.XXXXXX") && printf' 'tmp_pulls=$(mktemp "$PULLS_OUT.XXXXXX") && false && printf'
+brk "PULLS_OUT ignored (fixed path)" "PULLS_OUT=other" \
+    'PULLS_OUT=${PULLS_OUT:-.cache/pr-watch/pulls.json}' 'PULLS_OUT=.cache/pr-watch/pulls.json'
+brk "list saved before it is checked (a bad answer overwrites the good list)" "last good saved list" \
+    $'load_state\nif [ -n "${PULLS_JSON:-}" ]; then' $'load_state\n[ -n "${PULLS_JSON:-}" ] && mkdir -p "$(dirname "$PULLS_OUT")" && cp "$PULLS_JSON" "$PULLS_OUT"\nif [ -n "${PULLS_JSON:-}" ]; then'
+brk "temp file left next to the saved list" "no temp file left" \
+    '&& mv -f "$tmp_pulls" "$PULLS_OUT"' '&& cp -f "$tmp_pulls" "$PULLS_OUT"'
+brk "a failed save ignored (directory target)" "saving the list fails" \
+    '[ ! -d "$PULLS_OUT" ] || die "could not save the PR list' '[ ! -d "$PULLS_OUT" ] || true "could not save the PR list'
+
+# ---- the Jenkins job (ci/jenkins/pr-watch.Jenkinsfile), checked by the static [jenkinsfile] tests
+JF=ci/jenkins/pr-watch.Jenkinsfile
+jbrk() {  # jbrk <what> <exact old text> <new text>
+  local what=$1 old=$2 new=$3 src rest n=0
+  src=$(<"$JF"); rest=$src
+  while [[ "$rest" == *"$old"* ]]; do n=$((n + 1)); rest=${rest#*"$old"}; done
+  [ "$n" = 1 ] || { echo "ERROR   break text found $n times (must be exactly 1): job: $what"; MISSED=$((MISSED + 1)); MISSED_LIST+=("job: $what (text $n times)"); return; }
+  shopt -u patsub_replacement 2>/dev/null
+  printf '%s\n' "${src/"$old"/"$new"}" > "$TMP/pr-watch.Jenkinsfile"
+  RUN_JENKINSFILE=$TMP/pr-watch.Jenkinsfile "$TESTS" "[jenkinsfile]" > "$TMP/out" 2>&1
+  if [ $? = 0 ]; then echo "MISSED  job: $what   (tests '[jenkinsfile]' all passed)"; MISSED=$((MISSED + 1)); MISSED_LIST+=("job: $what")
+  else echo "CAUGHT  job: $what   by: $(grep '^  - ' "$TMP/out" | head -1 | cut -c5-84)"; CAUGHT=$((CAUGHT + 1)); fi
+}
+jbrk "AI queue off by default"            "booleanParam(name: 'AI_QUEUE', defaultValue: true," "booleanParam(name: 'AI_QUEUE', defaultValue: false,"
+jbrk "AI queue ignores its switch"        "      when { expression { params.AI_QUEUE } }" "      when { expression { true } }"
+jbrk "AI queue moved before Watch PRs (token present while PR runs start)" \
+     "  stages {
+    stage('Watch PRs') {" "  stages {
+    stage('AI queue') { steps { echo 'x' } }
+    stage('Watch PRs') {"
+jbrk "token given to an earlier stage"    "          String out = sh(returnStdout: true, script: \"\${run} plan\").trim()
+          echo out
+          List starts" "          String out = ''
+          withCredentials([string(credentialsId: 'helm-bot-github-token', variable: 'GH_TOKEN')]) { out = sh(returnStdout: true, script: \"\${run} plan\").trim() }
+          echo out
+          List starts"
+jbrk "token value pasted into the command" "(params.DRY_RUN ? ' -e DRY_RUN=1' : ' -e GH_TOKEN')" "(params.DRY_RUN ? ' -e DRY_RUN=1' : \" -e GH_TOKEN=\${env.GH_TOKEN}\")"
+jbrk "export script not checked before the token" "            sh \"git -c safe.directory='*' diff --quiet HEAD -- ci/scripts/ai-queue-export.sh\"
+" ""
+jbrk "DRY_RUN uses the token"             "            rc = sh(returnStatus: true, script: export)          // no credential in a dry run" "            withCredentials([string(credentialsId: 'helm-bot-github-token', variable: 'GH_TOKEN')]) { rc = sh(returnStatus: true, script: export) }"
+jbrk "DRY_RUN pushes"                     "(params.DRY_RUN ? ' -e DRY_RUN=1' : ' -e GH_TOKEN')" "(params.DRY_RUN ? ' -e GH_TOKEN' : ' -e GH_TOKEN')"
+jbrk "failed export turns the watcher red" "            unstable(rc == 1 ?" "            error(rc == 1 ?"
+jbrk "export reads another list"          "ci/scripts/ai-queue-export.sh sync .cache/pr-watch/pulls.json\"" "ci/scripts/ai-queue-export.sh sync /tmp/pulls.json\""
 
 echo
 echo "PR watch breaks: $CAUGHT caught, $MISSED missed, $((CAUGHT + MISSED)) total"

@@ -217,7 +217,7 @@ for chart in $(yq '.values_keys | keys | .[]' "$SPEC"); do
           echo "    asserts:"
         } >> "$TESTS"
         NA=0
-        while IFS=$'\t' read -r what tpl kind api dname pjson pstr aval bval; do
+        while IFS=$'\t' read -r what tpl kind api dname _ pstr aval bval; do
           sel="        template: $tpl"
           [ -n "$dname" ] && sel+=$'\n'"        documentSelector: {path: metadata.name, value: $(jq -Rn --arg s "$dname" '$s')}"
           doc="{kind: $kind, apiVersion: $api, name: $(jq -Rn --arg s "$dname" '$s'), any: true}"

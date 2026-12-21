@@ -25,6 +25,10 @@ N=$1
 BASE_REF=${BASE_REF:-origin/helm-automation}
 g rev-parse --git-dir > /dev/null 2>&1 || die "run from the repo root of a git checkout"
 command -v yq > /dev/null || die "yq is needed"
+# yq must behave as this guard expects (the cloud machine's yq is an unknown build): refuse broken YAML and read a value.
+# A guard that cannot check must never say OK, so otherwise: stop, nothing may be pushed.
+{ ! yq -e 'true' > /dev/null 2>&1 <<<'a: [unclosed' && [ "$(yq -r '.pr' 2>/dev/null <<<'pr: 5')" = 5 ]; } \
+  || die "yq on this machine does not work as expected (accepts broken YAML or cannot read a value) – nothing may be pushed"
 BASE=$(g rev-parse -q --verify "$BASE_REF^{commit}") || die "BASE_REF '$BASE_REF' is not a commit"
 HEAD=$(g rev-parse -q --verify HEAD) || die "no HEAD commit"
 

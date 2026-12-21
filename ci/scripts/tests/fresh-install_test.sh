@@ -578,6 +578,11 @@ test_b15_fixed() { touch "$W/bug15-fixed"; beh; want_rc 1; want_case $C4 "$B6" f
 t "[known-bug] bug #15 fixed (CA reaches the node with an unversioned tag) -> FAILS on purpose: make it a normal check, update DECISIONS + Q8" "$R" test_b15_fixed
 test_b15_other() { touch "$W/bug15-other"; beh; want_rc 1; want_case $C4 "$B6" fail; want_msg $C4 "$B6" "neither the known bug #15 nor fixed"; }
 t "[known-bug] unversioned: CA missing but WITHOUT the known copy error -> FAILS (not hidden as #15)" "$R" test_b15_other
+# Regression (2026-12-21): "osq_logs | grep -qF" under pipefail – grep -q stops at the copy error, kubectl logs gets a
+# broken pipe, the elif is false and #15 would FAIL as "neither known nor fixed". A log bigger than the pipe buffer makes
+# that certain with the old code.
+test_b15_long() { touch "$W/bug15-long-log"; beh; want_rc 0; want_case $C4 "$B6" skip; want_msg $C4 "$B6" "KNOWN BUG #15"; }
+t "[known-bug] unversioned: copy error followed by ~200 KB of log -> still skipped as KNOWN BUG #15 (no broken-pipe race)" "$R" test_b15_long
 test_b15_tag() { touch "$W/ctr-tag-fail"; beh; want_rc 1; want_case $C4 "$B6" fail; want_msg $C4 "$B6" "could not give the osquery image a tag"; want_no_install "image_name=uptycs/k8sosquery:helm-e2-unversioned"; }
 t "[behaviour] image cannot be re-tagged on the node -> #15 FAILS, no install tried" "$R" test_b15_tag
 test_b15_notrunning() { touch "$W/unversioned-notrunning"; FRESH_WAIT_SECONDS=1 beh; want_rc 1; want_case $C4 "$B6" fail; want_msg $C4 "$B6" "not Running"; }
@@ -932,7 +937,6 @@ test_ng_handoff_two() {
 t "[nodegroups] handover: the old pod is not deleted (two live pods for the node) / the new pod is made for another node -> FAILS" "$NGR" test_ng_handoff_two
 
 CTL_ON="tool kubectl label node helm-e2-t1-130-ng-worker2 helm-e2-control="   # + variant + " --overwrite"
-CTL_OFF="tool kubectl label node helm-e2-t1-130-ng-worker2 helm-e2-control-"
 CTL_V0="v0 plain: image pause, hostPID, hostNetwork, grace 30 s"
 CTL_V1="v1 + hostIPC"
 CTL_V2="v2 + privileged, osquery's mounts (node / read-only at /host, hostPath /opt/uptycs/osquery, secret + configmap), cpu/memory limits"
@@ -1101,7 +1105,7 @@ t "[nodegroups] the watch saw nothing -> FAILS (it did not run the whole time)" 
 # ===================================================================== ABORT ===
 
 test_abort() {
-  echo 2 > "$W/slow-helm4"; FRESH_HELM=4
+  echo 2 > "$W/slow-helm4"
   (cd "$REPO" && FRESH_HELM=4 "$RUN") > "$W/out" 2>&1 & local pid=$!
   local i; for i in $(seq 100); do grep -q "^kind create" "$W/calls.log" 2>/dev/null && break; sleep 0.1; done
   sleep 0.5; kill -TERM "$pid"

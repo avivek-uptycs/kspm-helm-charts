@@ -149,6 +149,7 @@ branches_chart() {   # $1 = chart; writes $TMP/br.<chart>.result and prints the 
   { grep -v '^E' "$W/inst.rec"; grep '^E' "$W/base.rec"; } > "$W/cov.rec"
   : > "$W/bytest.tsv"   # every test per block side (piece 5 validator); the coverage numbers do not use it
   awk -v bytest="$W/bytest.tsv" -f "$lib/branch-cov.awk" "$W/table.tsv" "$W/map.tsv" "$W/cov.rec" > "$W/cov.tsv"
+  # shellcheck disable=SC2034  # KEEP_TMP is read by the caller's EXIT trap (check-coverage.sh)
   if grep -q '^UNMAPPED' "$W/cov.tsv"; then
     echo "ERROR: a {{ fail }} line is inside no block – cannot count it:"; grep '^UNMAPPED' "$W/cov.tsv" >&2; KEEP_TMP=1; return 2
   fi
@@ -180,8 +181,8 @@ branches_main() {
     branches_chart "$chart"; local rc=$?
     if [ "$rc" != 0 ]; then RC_B=2; line="$chart branches: NOT MEASURED (self-check failed)"; echo "$line"; lines+=("$line"); continue; fi
     local W="$TMP/br.$chart" nbl=0 ncov=0 nmiss=0 nnr=0 nexl=0 nexc=0 nstale=0 sides_tot=0 sides_cov=0
-    local id file ln kind sides helper excl sl endl cond reached seen miss by item exc
-    while IFS=$'\t' read -r id file ln kind sides helper excl sl endl cond reached seen miss by; do
+    local file ln kind sides helper excl cond reached seen miss by item exc
+    while IFS=$'\t' read -r _ file ln kind sides helper excl _ _ cond reached seen miss by; do
       nbl=$((nbl + 1))
       [ "$seen" = - ] && seen=""; [ "$miss" = - ] && miss=""; [ "$by" = - ] && by=""; [ "$helper" = - ] && helper=""
       item="$file:$ln $cond"
@@ -245,6 +246,7 @@ branches_main() {
     echo "$line"; echo; lines+=("$line")
     if [ "$GATE" = 1 ] && [ $((nmiss + nnr + nstale)) -gt 0 ] && [ "$RC_B" = 0 ]; then RC_B=1; fi
   done
+  # shellcheck disable=SC2034  # printed by the caller (check-coverage.sh)
   TOTAL_LINE=("${lines[@]}")
   return "$RC_B"
 }

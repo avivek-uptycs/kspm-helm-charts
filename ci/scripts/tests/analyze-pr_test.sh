@@ -25,7 +25,8 @@ set -uo pipefail
 REPO=$(pwd)
 [ -f "$REPO/ci/scripts/analyze-pr.sh" ] || { echo "ERROR: run from the repo root" >&2; exit 2; }
 SCRIPT=$(cd "$(dirname "${RUN_SCRIPT:-ci/scripts/analyze-pr.sh}")" && pwd)/$(basename "${RUN_SCRIPT:-analyze-pr.sh}")
-export ANALYZE_AWK=$(cd "$(dirname "${RUN_AWK:-ci/scripts/lib/template-lines.awk}")" && pwd)/$(basename "${RUN_AWK:-template-lines.awk}")
+ANALYZE_AWK=$(cd "$(dirname "${RUN_AWK:-ci/scripts/lib/template-lines.awk}")" && pwd)/$(basename "${RUN_AWK:-template-lines.awk}")
+export ANALYZE_AWK
 FILTER=${1:-}
 PASS=0; FAILN=0; FAILED=()
 
@@ -262,6 +263,7 @@ t "[template][new-block][neg] existing block with a changed opening line -> inne
 # Situation: the PR REMOVES a block 'if .Values.feat.enabled' that read name (still read elsewhere).
 # Expect: feat.enabled only (mirror of the new-block rule).
 test_removed_block() {
+  # shellcheck disable=SC2066  # one copy today; a loop so more copies can be added
   for d in "$B"; do cat >> "$d/charts/app/templates/cm.yaml" <<'EOF'
 {{- if .Values.feat.enabled }}
   n2: {{ .Values.name }}

@@ -11,24 +11,30 @@
 #   - its newest commit changes chart files (not only charts/<chart>/tests/, .helmignore or *.md) compared with main.
 # Oldest PR first; at most MAX_DRAFTS per run (the rest: next run).
 #
-# It only READS: the GitHub API (1 call, no login), git refs of the PRs / main (refs/pull/<N>/head) and the fork's branch
-# list. It never runs anything from a PR. Writes nothing but refs/ai-draft/* in the local git repo.
+# The PR list comes from the branch ai-queue of OUR FORK (queue/pr-<N>.json, written every 10 minutes by the Jenkins
+# job Helm-PR-watch, ci/scripts/ai-queue-export.sh): the cloud agent's session cannot read uptycslabs through the
+# GitHub API (403 "GitHub access to this repository is not enabled for this session"), but it can read our fork and
+# git-fetch uptycslabs' public refs. A missing ai-queue branch or a broken queue file is an ERROR (exit 2), never
+# "no PRs". If Jenkins stops, the queue gets old: a PR closed meanwhile may still get a draft (QA ignores it); the
+# commit drafted is still the PR's newest (refs/pull/<N>/head is fetched from uptycslabs).
 #
-# Usage (repo root = a checkout of our fork's helm-automation; needs curl, jq, git):
+# It only READS: the fork's ai-queue branch and branch list, git refs of the PRs / main (refs/pull/<N>/head). No GitHub
+# API call. It never runs anything from a PR. Writes nothing but refs/ai-draft/* in the local git repo.
+#
+# Usage (repo root = a checkout of our fork's helm-automation; needs jq, git):
 #   ci/scripts/ai-draft-plan.sh
 # Env: REPO_SLUG   (uptycslabs/kspm-helm-charts) where the PRs are     REPO_URL (https://github.com/$REPO_SLUG.git)
 #      FORK_URL    (the "origin" remote's URL) our fork, where the draft branches live
 #      BASE_REF    (HEAD) helm-automation as checked out                MAX_DRAFTS (1) drafts per run, 1-9
-#      GITHUB_API  (https://api.github.com)                             PULLS_JSON  tests: the PR list from a file
+#      PULLS_JSON  tests only: the PR list from a file instead of the fork's ai-queue
 # Output (stdout): DRAFT pr/<N> <head sha> <title>   – one per PR to draft now
 #                  # <text>                          – what was decided and why
-# Exit: 0 = ok (maybe nothing to draft) · 2 = usage error, or GitHub / git could not be read (nothing to draft).
+# Exit: 0 = ok (maybe nothing to draft) · 2 = usage error, or the queue / git could not be read (nothing to draft).
 # =============================================================================
 set -uo pipefail
 
 REPO_SLUG=${REPO_SLUG:-uptycslabs/kspm-helm-charts}
 REPO_URL=${REPO_URL:-https://github.com/$REPO_SLUG.git}
-GITHUB_API=${GITHUB_API:-https://api.github.com}
 BASE_REF=${BASE_REF:-HEAD}
 MAX_DRAFTS=${MAX_DRAFTS:-1}
 g() { git -c safe.directory='*' "$@"; }
@@ -46,9 +52,19 @@ BASE=$(g rev-parse -q --verify "$BASE_REF^{commit}") || die "BASE_REF '$BASE_REF
 if [ -n "${PULLS_JSON:-}" ]; then
   PULLS=$(cat "$PULLS_JSON") || die "cannot read PULLS_JSON=$PULLS_JSON"
 else
-  url="$GITHUB_API/repos/$REPO_SLUG/pulls?state=open&base=main&per_page=100&sort=created&direction=asc"
-  PULLS=$(curl -fsS --max-time 30 --retry 2 --retry-delay 5 -H 'Accept: application/vnd.github+json' "$url" 2>&1) \
-    || die "could not list open PRs from $url: $(head -c 300 <<<"$PULLS")"
+  # the fork's ai-queue: every queue/pr-<N>.json must be a JSON object whose number is <N>
+  out=$(g fetch --quiet --no-tags -- "$FORK_URL" "+refs/heads/ai-queue:refs/ai-draft/queue" 2>&1) \
+    || die "could not read the AI queue (branch ai-queue of $FORK_URL – written by Jenkins Helm-PR-watch, stage 'AI queue'): $(head -c 300 <<<"$out")"
+  PULLS=$(g ls-tree --name-only refs/ai-draft/queue queue/ 2>/dev/null | while IFS= read -r f; do
+      [[ "$f" =~ ^queue/pr-([1-9][0-9]*)\.json$ ]] || continue
+      n=${BASH_REMATCH[1]}
+      g show "refs/ai-draft/queue:$f" | jq -ec --argjson n "$n" 'if type == "object" and .number == $n then . else error("x") end' 2>/dev/null \
+        || echo "BROKEN $f"
+    done)
+  broken=$(grep '^BROKEN ' <<<"$PULLS" | head -3 | cut -d' ' -f2 | paste -sd ' ' -)
+  [ -z "$broken" ] || die "broken file(s) in the AI queue (not a JSON object with the number of its name): $broken"
+  PULLS=$(jq -sc . <<<"$PULLS") || die "the AI queue could not be read as JSON"
+  echo "# PR list from the fork's ai-queue @ $(g rev-parse --short refs/ai-draft/queue): $(jq length <<<"$PULLS") open PR(s)"
 fi
 jq -e 'type == "array"' > /dev/null 2>&1 <<<"$PULLS" || die "the PR list is not what GitHub returns: $(head -c 300 <<<"$PULLS")"
 LIST=$(jq -r '[.[] | select(.base.ref == "main" and .state == "open")] | sort_by(.number) | .[]

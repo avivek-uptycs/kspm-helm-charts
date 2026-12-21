@@ -324,6 +324,7 @@ t "a worktree left by a crashed earlier run is replaced, not reused" "leftover .
 t_twice() {
   merge 1 noop; merge 2 +BREAK-unit; CHECKS=$ONLY_UNIT; run run; local a; a=$(jget .checks[0].culprit)
   : > "$FAKE_LOG"; run run; want_rc 1; want_culprit unit "$a"
+  # shellcheck disable=SC2010  # our own log names (no spaces)
   [ "$(ls "$RD/runs" | grep -c '\.log$')" = "$(runs_of unit)" ] || fail_if "old run logs must be cleared (OUT rewritten each night)"
 }
 t "running twice gives the same answer, results folder rewritten (no stale logs)" "nightly.sh run; nightly.sh run" t_twice
@@ -388,6 +389,7 @@ t_old_results() {
   [ -f "$RD/slack.json" ] || fail_if "test setup: first night should be red with a Slack message"
   CHECKS=lint; run run
   want_rc 0; want_result GREEN; want_no_slack
+  # shellcheck disable=SC2010  # our own log names (no spaces)
   ls "$RD/runs" | grep -q -- '-unit-' && fail_if "logs of last night's unit runs must be gone"
 }
 t "a red night then a green night -> old slack.json and old run logs gone (results folder rewritten)" "night 1 red, night 2 CHECKS=lint" t_old_results

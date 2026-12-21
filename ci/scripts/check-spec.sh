@@ -203,7 +203,7 @@ if [ "$(q 'has("expected_behavior")')" = true ]; then
       [ "$n" -gt 0 ] || ! in_list "$k" "$NEED" || err "expected_behavior.$k is empty – a $TYPE needs at least one $k line"
       i=0
       while [ "$i" -lt "$n" ]; do
-        line=$(q ".expected_behavior.$k[$i]"); tag=$(q ".expected_behavior.$k[$i] | tag"); i=$((i + 1))
+        line=$(q ".expected_behavior.${k}[$i]"); tag=$(q ".expected_behavior.${k}[$i] | tag"); i=$((i + 1))
         if [ "$tag" != "!!str" ]; then err "expected_behavior.$k line $i must be a sentence in quotes (got $tag '$line')"; continue; fi
         if [[ "$line" =~ ^\<.*\>$ ]] || grep -qiE '\b(TODO|TBD|FIXME|XXX)\b|\.\.\.' <<<"$line"; then
           err "expected_behavior.$k line $i is a placeholder ('$line') – write what the chart must render"

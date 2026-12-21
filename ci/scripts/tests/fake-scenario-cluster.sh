@@ -117,8 +117,8 @@ kubectl)
     jq -c --arg n "$names" '[.[] | select(.metadata.name as $x | ($n | split("\n") | index($x)) | not)]' "$D/crds.json" > "$D/crds.tmp" && mv "$D/crds.tmp" "$D/crds.json"; exit 0
   fi
   [ "${1:-}" = get ] || exit 0
-  what=$2; shift 2; ns="" fs="" out="" nohead=""
-  while [ $# -gt 0 ]; do case $1 in -n) ns=$2; shift ;; -A) ;; --field-selector) fs=${2#metadata.name=}; shift ;; -o) out=$2; shift ;; --no-headers) nohead=1 ;; *) [ -z "${pos:-}" ] && pos=$1 ;; esac; shift; done
+  what=$2; shift 2; ns="" fs="" out=""
+  while [ $# -gt 0 ]; do case $1 in -n) ns=$2; shift ;; -A) ;; --field-selector) fs=${2#metadata.name=}; shift ;; -o) out=$2; shift ;; --no-headers) ;; *) [ -z "${pos:-}" ] && pos=$1 ;; esac; shift; done
   case $what in
     nodes)
       if [ "$out" = json ]; then jq -c '{items: [.[] | {metadata: {name, labels}, spec: {taints}}]}' "$D/nodes.json"

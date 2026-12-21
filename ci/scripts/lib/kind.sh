@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # =============================================================================
 # lib/kind.sh – the kind helpers of plan piece 6 (ci/scripts/cluster-scenarios.sh), copied from fresh-install.sh
 # (which stays untouched while its Jenkins job is green; merging the two is a later step). Sourced, not run.
@@ -48,6 +49,7 @@ kind_preflight() {
     fi
   fi
   [ -n "$pre" ] || "$KIND" version >/dev/null 2>&1 || pre+="  - kind '${KIND:-}' does not run"$'\n'
+  # shellcheck disable=SC2034  # read by the caller (cluster-scenarios.sh)
   KIND_PRE=$pre
 }
 # kind_fake_ca <out pem>: a self-signed fake CA from helm's own genCA (kubequery panics on an empty caCert)

@@ -376,7 +376,7 @@ gen_run() {  # gen_run <code dir> <spec> <out dir> -> <out dir>.rc, .log
   rm -rf "$r"
 }
 one_pr() {
-  local n=$1 P=$W/pr-$n
+  local n=$1; local P=$W/pr-$n   # two locals: in ONE local, $n would still be the caller's n
   # no future information: only features created BEFORE this PR, and no prs: lists
   jq -c --argjson n "$n" '[.[] | select(((.prs // []) | min // 99999) < $n) | {id, chart, title, values: (.values // [])}]' "$W/catalog.json" > "$P/catalog.json"
   read -r before after < <(jq -r --argjson n "$n" '.prs[] | select(.pr == $n) | "\(.before) \(.after)"' "$KEYJ")
@@ -406,7 +406,7 @@ wait
 
 # ============================================ measure 5: mutations (opt-in) ===
 mut_pr() {
-  local n=$1 M=$W/pr-$n/mut c out notests=""
+  local n=$1; local M=$W/pr-$n/mut c out notests=""   # two locals (see one_pr)
   mkdir -p "$M"; cp -r "$W/pr-$n/before/charts" "$M/"; ci_copy "$M"
   (cd "$M" && git init -q && git add -A && git -c user.email=bench@local -c user.name=bench commit -qm before) || return
   rm -rf "$M/charts"; cp -r "$W/pr-$n/after/charts" "$M/"
@@ -423,6 +423,7 @@ mut_pr() {
         > "$M/charts/$c/tests/placeholder_test.yaml"
     fi
   done
+  # shellcheck disable=SC2046  # one argument per chart
   out=$(cd "$M" && MUTATION_BASE=HEAD EXCEPTIONS=/nonexistent MUTATION_JOBS=1 ci/scripts/check-coverage.sh mutations $(jq -r '.charts[]' "$W/spec-$n.json") 2>&1)
   # "<chart> mutations: K/T killed (..) – X mutants, U by a unit test, S by the snapshot check only (...), V survived"
   sed -nE 's/^([a-z0-9-]+) mutations: [0-9]+\/[0-9]+ killed .* ([0-9]+) mutants, ([0-9]+) by a unit test, ([0-9]+) by the snapshot check only.*, ([0-9]+) survived.*/\1 \3 \4 \5/p' <<<"$out" \

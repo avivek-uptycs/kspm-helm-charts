@@ -539,7 +539,7 @@ test_apply_every_real_mutant() {
     for f in charts/$c/templates/*; do
       b=0; case $(basename "$f") in compliance_rule_default_config.yaml|templates.gatekeeper.sh_constrainttemplate.yaml) b=1 ;; esac
       orig_md5=$(md5sum < "$f")
-      while IFS=$'\t' read -r file ln col off len kind helper repl orig ctx; do
+      while IFS=$'\t' read -r file ln _ off len kind _ repl orig _; do
         n=$((n + 1)); [ "$repl" = - ] && repl=""
         if ! MUT_REPL="$repl" MUT_ORIG="$orig" awk -v file="$file" -v mode=apply -v off="$off" -v len="$len" -f "$MUT" "$f" > out.tmp 2> err.tmp \
            || [ "$(md5sum < out.tmp)" = "$orig_md5" ]; then

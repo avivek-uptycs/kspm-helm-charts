@@ -7,13 +7,21 @@
 //     stops itself as NOT_BUILT (superseded) – no run cancels another, no PR's run touches another PR's run.
 //   - No duplicates: a commit is remembered (ci/scripts/pr-watch.sh mark) only after its run was queued, in
 //     .cache/pr-watch/state of THIS job's workspace – so the job is pinned to one node (WATCH_NODE).
-//   - Read-only on GitHub (1 API call + git fetch of PR refs per run), no credentials, runs no PR code (only compares
-//     file names) – safe on the built-in node.
+//   - Read-only on uptycslabs (1 API call + git fetch of PR refs per run), runs no PR code (only compares file names)
+//     – safe on the built-in node. The ONLY credential is helm-bot-github-token, and only in the last stage "AI queue".
 //
 // Piece 9 (WATCH_MERGES, on by default since stage A): also start Helm-add-to-suite once per PR merged into main
 //   (ci/scripts/merge-watch.sh; its first run only remembers the PRs merged before, it starts none). Read-only too.
 //   Stage A: those runs are always DRY RUNS (PUBLISH=false passed explicitly) – they build and check the bot branch
 //   and push nothing. Publishing from the watcher is stage B (not built yet).
+//
+// Piece 7 (AI_QUEUE, on by default): stage "AI queue" hands the open PRs to the scheduled Claude cloud agent, which
+//   cannot read uptycslabs itself: ci/scripts/ai-queue-export.sh writes queue/pr-<N>.json (title, description, head
+//   commit, ...) from the PR list Watch PRs just read (.cache/pr-watch/pulls.json, no second API call) to the branch
+//   ai-queue of our fork and pushes it (never --force, never another branch). Token: helm-bot-github-token, passed to
+//   docker by NAME only, and only after checking the export script is this job's own unchanged copy. A failed push
+//   makes the run UNSTABLE (tried again in 10 minutes); it never stops PR runs from starting (earlier stages).
+//   DRY_RUN: the export runs with DRY_RUN=1 and no credential (shows what it would push).
 //
 // Jenkins setup (once): New Item -> Pipeline, name Helm-PR-watch, in the same folder as Helm-automation;
 // Pipeline script from SCM: repo https://github.com/avivek-uptycs/kspm-helm-charts.git, branch helm-automation,
@@ -37,6 +45,8 @@ pipeline {
            description: 'Piece 9: start ADD_JOB once per PR merged into main, as a DRY RUN (PUBLISH=false: builds and checks the bot branch, pushes nothing). On by default so the 10-minute runs watch too (they always use the defaults). The first run remembers earlier merges and starts none. Untick only for a one-off run')
     string(name: 'ADD_JOB', defaultValue: 'Helm-add-to-suite',
            description: 'Job to start for each merged PR (same folder as this job)')
+    booleanParam(name: 'AI_QUEUE', defaultValue: true,
+           description: 'Piece 7: write the open PRs (title, description, head commit) to branch ai-queue of our fork for the scheduled Claude cloud agent. Needs the credential helm-bot-github-token. On by default (the 10-minute runs use the defaults). With DRY_RUN: shows what it would push, no credential')
   }
 
   triggers { cron('H/10 * * * *') }
@@ -105,6 +115,34 @@ pipeline {
             merged++
           }
           currentBuild.description = (currentBuild.description ?: '') + (params.DRY_RUN ? ", ${would} merge(s) would start" : ", ${merged} merge(s) started")
+        }
+      }
+    }
+    stage('AI queue') {
+      when { expression { params.AI_QUEUE } }
+      steps {
+        script {
+          String image = params.TOOL_IMAGE ?: 'bparekhuptycs/kspm:helm-ci-tools-1.1'
+          String export = "docker run --rm -u \"\$(id -u):\$(id -g)\" -e HOME=/tmp -e BUILD_URL" +
+                          (params.DRY_RUN ? ' -e DRY_RUN=1' : ' -e GH_TOKEN') +
+                          " -v \"\$WORKSPACE\":/workspace -w /workspace ${image} ci/scripts/ai-queue-export.sh sync .cache/pr-watch/pulls.json"
+          int rc
+          if (params.DRY_RUN) {
+            rc = sh(returnStatus: true, script: export)          // no credential in a dry run
+          } else {
+            // the script that gets the token must be this job's own, unchanged by anything earlier in the run
+            sh "git -c safe.directory='*' diff --quiet HEAD -- ci/scripts/ai-queue-export.sh"
+            withCredentials([string(credentialsId: 'helm-bot-github-token', variable: 'GH_TOKEN')]) {
+              // -e GH_TOKEN passes the NAME; docker takes the value from the environment (never in the command line)
+              rc = sh(returnStatus: true, script: export)
+            }
+          }
+          if (rc != 0) {
+            // never red: PR runs were already started above; the queue is simply tried again in 10 minutes
+            unstable(rc == 1 ? 'AI queue: the fork could not be read or the push failed – tried again next run'
+                             : 'AI queue: setup error (see the log above) – no queue update')
+          }
+          currentBuild.description = (currentBuild.description ?: '') + (rc == 0 ? ', AI queue ok' : ', AI queue NOT updated')
         }
       }
     }

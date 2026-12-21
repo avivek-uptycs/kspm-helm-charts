@@ -50,7 +50,7 @@ CLASS=cluster.check
 . "$(dirname "$0")/lib/junit.sh"
 # same reason as in cluster-lock.sh: without a writable discovery cache every kubectl call costs 3 requests
 if [ -z "${KUBECACHEDIR:-}" ] && ! mkdir -p "${HOME:-/}/.kube/cache" 2>/dev/null; then
-  export KUBECACHEDIR="${TMPDIR:-/tmp}/kube-cache-$(id -u)"
+  KUBECACHEDIR="${TMPDIR:-/tmp}/kube-cache-$(id -u)"; export KUBECACHEDIR
 fi
 
 [ $# -eq 0 ] || { sed -n '/^# Run it/,/^# Exit codes/p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }

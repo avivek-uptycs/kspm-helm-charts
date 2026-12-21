@@ -15,6 +15,7 @@ CAUGHT=0; MISSED=0; MISSED_LIST=()
 # brk <what it breaks, in words> <tests to run (name part)> <exact old text> <new text>
 # The old text must occur exactly once in the script (plain text, no regex).
 brk() {
+  # shellcheck disable=SC2155  # basename cannot fail
   local what=$1 filter=$2 copy="$TMP/$(basename "$SCRIPT")"
   local src old=$3 new=$4 rest n=0; src=$(<"$SCRIPT"); rest=$src
   while [[ "$rest" == *"$old"* ]]; do n=$((n + 1)); rest=${rest#*"$old"}; done
@@ -180,6 +181,8 @@ brk "automerge does not merge" "publish automerge" \
     '  if out=$(gp push "$FORK_URL" "$BOT_COMMIT:refs/heads/$BASE_BRANCH" 2>&1); then' '  if out=$(true); then'
 brk "rerun cannot update the bot branch (no force on auto-tests/)" "after a rerun" \
     'if ! out=$(gp push --force "$FORK_URL"' 'if ! out=$(gp push "$FORK_URL"'
+brk "catalog match by 'names_of | grep -qF' again (broken pipe under pipefail -> first test's full name)" "3002" \
+    'if names_of "$f" | grep -F "[gen pr-$N]" >/dev/null; then' 'if names_of "$f" | grep -qF "[gen pr-$N]"; then'
 brk "API failure ignored (merge without a PR)" "refuses the PR" \
     '  resp=$(api POST "/pulls" "$body") || { echo "ERROR: could not open the fork PR' '  resp=$(api POST "/pulls" "$body") || { true "ERROR: could not open the fork PR'
 

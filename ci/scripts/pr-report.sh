@@ -274,6 +274,7 @@ case $JR in
   *) inc "unknown Jenkins result '$(printf '%s' "$JR" | clean)'" ;;
 esac
 # no expected input at all = nothing proven
+# shellcheck disable=SC2010  # our own file names (no spaces / newlines)
 [ -n "$(ls -A "$RD" 2>/dev/null | grep -vE '^(report|slack)')" ] || inc "no result files in $RD – nothing ran"
 
 # ------------------------------------------------------------ result ---------

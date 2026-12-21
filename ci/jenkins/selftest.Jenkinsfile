@@ -1,0 +1,120 @@
+// =============================================================================
+// Helm-selftest – review item H1: the framework's own self-tests run automatically. ci/scripts/selftest.sh does the work.
+//
+// Every push to helm-automation (Jenkins polls the fork every 5 min – GitHub cannot reach this Jenkins): tier QUICK =
+// bash -n on every script + every ci/scripts/tests/*_test.sh except the slow ones (Fresh install, cluster-scenarios,
+// pr-checks), which still run when something they use changed since the last green build. ~20-25 min.
+// Every night (~03:00, after Helm-nightly): tier FULL = every *_test.sh AND every *_breaks.sh (planted bugs). ~3-4 h.
+// Result: SUCCESS = every test passed and every break was caught · FAILURE = anything else (summary in the build title,
+// one row per test / break on the Test Result page, repro command per red file). No retry: a flaky test stays red.
+// Safe: runs only this branch's own code, in the tool image, with no credentials and no kubeconfig. Network stays on:
+// kubeconform (schema checks inside 4 test files) downloads Kubernetes schemas from GitHub.
+// Slack (credential helm-slack-webhook) only when the result of a tier changes (green -> red or red -> green).
+//
+// Jenkins setup (once): New Item -> Pipeline, name Helm-selftest, same folder as Helm-automation; Pipeline script from
+// SCM: repo https://github.com/avivek-uptycs/kspm-helm-charts.git, branch helm-automation, Script Path
+// ci/jenkins/selftest.Jenkinsfile. The first Build Now runs the quick tier. See ci/JENKINS_SETUP.md section 13.
+// =============================================================================
+pipeline {
+  agent any
+
+  parameters {
+    choice(name: 'TIER', choices: ['auto', 'quick', 'full'],
+           description: 'auto = full when started by the nightly timer, else quick. quick = tests (slow ones only when changed); full = all tests + all breaks')
+    string(name: 'ONLY', defaultValue: '', description: 'Optional: part of a file name (e.g. image-gate) – run only those test / breaks files, any tier')
+    string(name: 'JOBS', defaultValue: '3', description: 'Files run at the same time (1-8). 3 leaves 2 of the agent\'s 5 CPUs free')
+    string(name: 'TOOL_IMAGE', defaultValue: 'bparekhuptycs/kspm:helm-ci-tools-1.1', description: 'CI tool image')
+    booleanParam(name: 'SLACK_NOTIFY', defaultValue: true,
+           description: 'Tell Slack when a tier turns red or green again (credential helm-slack-webhook, Secret text). No credential = skipped; never changes the result')
+  }
+
+  triggers {
+    pollSCM('H/5 * * * *')   // every push to helm-automation (the fork cannot call this Jenkins)
+    cron('H 3 * * *')        // the nightly full tier, after Helm-nightly (~02:00)
+  }
+
+  options {
+    disableConcurrentBuilds()   // a push during the nightly run waits; nothing is lost
+    timeout(time: 6, unit: 'HOURS')
+    buildDiscarder(logRotator(numToKeepStr: '60'))
+  }
+
+  stages {
+    stage('Self-tests') {
+      steps {
+        script {
+          // params are empty on the very first build of a new job: fall back to the defaults
+          String tier = (params.TIER ?: 'auto').trim()
+          if (tier == 'auto') {
+            tier = currentBuild.getBuildCauses('hudson.triggers.TimerTrigger$TimerTriggerCause') ? 'full' : 'quick'
+          }
+          String only = (params.ONLY ?: '').trim()
+          String jobs = (params.JOBS ?: '3').trim()
+          String image = (params.TOOL_IMAGE ?: 'bparekhuptycs/kspm:helm-ci-tools-1.1').trim()
+          // the last green build's commit: quick runs a slow test only when something it uses changed since then
+          String base = (env.GIT_PREVIOUS_SUCCESSFUL_COMMIT ?: '').trim()
+          if (!(tier ==~ /quick|full/)) { error("TIER must be auto, quick or full, got '${tier}'") }
+          if (!(only ==~ /[A-Za-z0-9_.-]*/)) { error("ONLY: letters, digits, . _ - only, got '${only}'") }
+          if (!(jobs ==~ /[1-8]/)) { error("JOBS must be 1-8, got '${jobs}'") }
+          if (!(image ==~ /[A-Za-z0-9][A-Za-z0-9._\/:@-]*/)) { error("bad TOOL_IMAGE '${image}'") }
+          if (!(base ==~ /([0-9a-f]{40})?/)) { base = '' }   // unknown -> selftest.sh runs the slow tests too
+          currentBuild.description = "[${tier}${only ? ' ONLY=' + only : ''}] running"
+          sh 'git clean -ffdxq -e .cache/'   // keep the kubeconform schema cache between builds
+          // warm the schema cache once (the Kubernetes versions the self-tests use); every per-file copy gets it.
+          // Its result does not matter here (a download problem shows up in the tests that need it).
+          withEnv(["TOOL_IMAGE=${image}"]) {
+            sh(returnStatus: true, script: 'docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -e "K8S_VERSIONS=1.29.0 1.30.0 1.33.0"' +
+               ' -e RESULTS_DIR=/tmp/warm -v "$WORKSPACE":/workspace -w /workspace "$TOOL_IMAGE" ci/scripts/validate-schemas.sh > /dev/null 2>&1')
+          }
+          int rc
+          // values go in through the environment: -e NAME takes the value from withEnv, never pasted into the command.
+          // no kubeconfig, no credentials: the self-tests use fakes only (network only for kubeconform's schema download)
+          withEnv(["TIER=${tier}", "ONLY=${only}", "JOBS=${jobs}", "BASE_REF=${base}", "TOOL_IMAGE=${image}"]) {
+            rc = sh(returnStatus: true, script: 'docker run --rm --init -u "$(id -u):$(id -g)" -e HOME=/tmp' +
+                    ' -e KUBECONFIG=/nonexistent -e ONLY -e JOBS -e BASE_REF -e TOOL_IMAGE -e BUILD_URL' +
+                    ' -v "$WORKSPACE":/workspace -w /workspace "$TOOL_IMAGE" sh -c \'ci/scripts/selftest.sh syntax && ci/scripts/selftest.sh run "$0"\' "$TIER"')
+          }
+          if (rc == 0) { currentBuild.result = 'SUCCESS' }
+          else if (rc == 1) { currentBuild.result = 'FAILURE' }
+          else { error("selftest.sh could not run (exit ${rc}) – nothing proven, see the log above") }
+        }
+      }
+    }
+  }
+
+  post {
+    always {
+      script {
+        // "[quick]", "[full]" or "[quick ONLY=x]": builds are compared only with builds of the same key
+        String key = (currentBuild.description ?: '').replaceAll(/^(\[[^\]]*\]).*$/, '$1')
+        if (fileExists('ci-results/selftest/summary.txt')) {
+          String[] lines = readFile('ci-results/selftest/summary.txt').trim().split('\n')
+          String last = lines[lines.length - 1].replace('SELFTEST: ', '')
+          currentBuild.description = (currentBuild.description ?: '').replace(' running', '') + ' ' + (last.length() > 300 ? last.substring(0, 300) + ' …' : last)
+        } else {
+          currentBuild.description = (currentBuild.description ?: '').replace(' running', '') + ' – no self-test summary (a script does not parse, or it could not run): see the log'
+        }
+        // Slack only when this tier's result changed: compare with the last finished build of the SAME tier
+        // (a green push build after a red night does not mean the breaks are fixed).
+        boolean nowRed = currentBuild.currentResult != 'SUCCESS'
+        def prev = currentBuild.previousBuild
+        int steps = 0
+        while (prev != null && steps < 30 && !(key && (prev.description ?: '').startsWith(key))) {
+          prev = prev.previousBuild; steps++
+        }
+        boolean changed = (prev == null) ? nowRed : ((prev.result != 'SUCCESS') != nowRed)
+        if (changed && params.SLACK_NOTIFY != false && fileExists('ci-results/selftest/slack.json')) {
+          try {
+            withCredentials([string(credentialsId: 'helm-slack-webhook', variable: 'SLACK_WEBHOOK')]) {
+              timeout(time: 2, unit: 'MINUTES') { sh(returnStatus: true, script: 'ci/scripts/slack-send.sh ci-results/selftest/slack.json') }
+            }
+          } catch (e) {
+            echo 'Slack: no webhook configured (Jenkins credential helm-slack-webhook, Secret text) or not reachable – skipped; build result unchanged'
+          }
+        }
+      }
+      junit testResults: 'ci-results/selftest/junit.xml', allowEmptyResults: true
+      archiveArtifacts artifacts: 'ci-results/selftest/**', allowEmptyArchive: true
+    }
+  }
+}

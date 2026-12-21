@@ -118,6 +118,7 @@ for arg in "$@"; do
                    elif $bs and $tags[0].kind == "positive" then "[baseline-same] is allowed only on negative or edge lines (a positive line is new behaviour)"
                    else null end)}]} end' <<<"$sj") || fmt='{"file":"cannot read the suite"}'
   fi
+  # shellcheck disable=SC1010  # "fi" here is a jq variable name, not the shell keyword
   jq -c --arg chart "$chart" --arg src "$src" --arg inst "$inst" --argjson fi "$fno" --argjson f "$fmt" '
     . + (if $f.file then [{vid: "VT-\($fi)-0", chart: $chart, src: $src, inst: $inst, it: "(whole file)", tags: [], baseline_same: false,
                            status: "rejected", check: 1, reason: $f.file}]
@@ -321,7 +322,7 @@ eq_check() {  # eq_check <chart> <mutated chart dir> <tpl|values> <work prefix> 
   else return 1; fi   # never reached: no input set runs this code -> stays a gap
 }
 mut_worker() {  # mut_worker <n>: run the breaks in todo.<n>; results in res.<n>: id <TAB> status <TAB> killers
-  local n=$1 cd="$T/mw$n/charts/$CH" id kind a1 a2 a3 a4 a5 rest killers why
+  local n=$1; local cd="$T/mw$n/charts/$CH" id kind a1 a2 a3 a4 a5 rest killers why   # two locals: in ONE local, $n would still be the caller's n
   while IFS=$'\t' read -r id kind a1 a2 a3 a4 a5 rest; do
     if ! mut_apply "$cd" "$kind" "$a1" "$a2" "$a3" "$a4" "$a5"; then printf '%s\tHARNESS\t-\n' "$id" >> "$T/res.$n"
     else

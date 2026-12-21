@@ -53,7 +53,7 @@ A=helm-automation   # annotation prefix
 # kubectl keeps its API discovery cache in ~/.kube/cache. In the CI container HOME is "/" (not writable), so every call
 # re-did discovery: 3 requests instead of 1, ~1.5 s instead of ~0.9 s per call (measured laptop -> QA cluster 2026-12-11).
 if [ -z "${KUBECACHEDIR:-}" ] && ! mkdir -p "${HOME:-/}/.kube/cache" 2>/dev/null; then
-  export KUBECACHEDIR="${TMPDIR:-/tmp}/kube-cache-$(id -u)"
+  KUBECACHEDIR="${TMPDIR:-/tmp}/kube-cache-$(id -u)"; export KUBECACHEDIR
 fi
 
 usage() { sed -n '/^# Usage/,/^# Environment/p' "$0" | sed '$d; s/^# \{0,1\}//' >&2; exit 2; }
@@ -182,8 +182,7 @@ cmd_acquire() {
 # renew: 0 renewed (or BROKEN and ours: nothing to renew) · 5 not ours · 3 API problem
 cmd_renew() {
   need_holder
-  local try
-  for try in 1 2 3 4 5; do
+  for _ in 1 2 3 4 5; do
     read_lock || { echo "ERROR: lock LOST – $NS/$NAME no longer exists" >&2; return 5; }
     [ "$L_HOLDER" = "$HOLDER" ] || { echo "ERROR: lock LOST – now held by ${L_HOLDER:-nobody} (state $L_STATE), not $HOLDER" >&2; return 5; }
     [ "$L_STATE" != broken ] || return 0
@@ -219,8 +218,7 @@ cmd_heartbeat() {
 
 cmd_release() {
   need_holder
-  local try
-  for try in 1 2 3 4 5; do
+  for _ in 1 2 3 4 5; do
     read_lock || { log "no lock $NS/$NAME – nothing to release"; return 0; }
     if [ "$L_HOLDER" != "$HOLDER" ]; then
       log "WARNING: not releasing – the lock is held by ${L_HOLDER:-nobody} (state $L_STATE), not by $HOLDER"; return 0
@@ -236,8 +234,7 @@ cmd_broken() {
   need_holder
   local reason=${1:-}
   [ -n "$reason" ] || { echo "ERROR: give the reason, e.g. cluster-lock.sh broken \"rollback of kubequery failed\"" >&2; exit 2; }
-  local try
-  for try in 1 2 3 4 5; do
+  for _ in 1 2 3 4 5; do
     read_lock || { echo "ERROR: cannot mark BROKEN – no lock $NS/$NAME (we do not hold it)" >&2; exit 5; }
     [ "$L_HOLDER" = "$HOLDER" ] || { echo "ERROR: cannot mark BROKEN – held by ${L_HOLDER:-nobody}, not $HOLDER" >&2; exit 5; }
     replace_lock '.spec.renewTime = $t | .metadata.annotations = ((.metadata.annotations // {}) | .[$a+"/state"] = "broken" | .[$a+"/reason"] = $r)' \
@@ -258,8 +255,8 @@ cmd_status() {
 }
 
 cmd_clear() {
-  local try was
-  for try in 1 2 3 4 5; do   # a live heartbeat may renew between our read and write (Conflict): read and decide again
+  local was
+  for _ in 1 2 3 4 5; do   # a live heartbeat may renew between our read and write (Conflict): read and decide again
     read_lock || { log "no lock $NS/$NAME – nothing to clear"; return 0; }
     case $L_STATE in
       free) log "lock is already free"; return 0 ;;

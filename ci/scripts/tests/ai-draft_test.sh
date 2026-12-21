@@ -35,7 +35,7 @@ new_world() {
       && git checkout -q -b helm-automation && mkdir -p ci/specs && echo "pr: 1" > ci/specs/pr-1.yaml && git add -A && git commit -qm suite \
       && git push -q "file://$FORK" main helm-automation ) >/dev/null 2>&1 || fail_if "test setup: base repos"
   WS="$TMPROOT/ws-$RANDOM$RANDOM"; git clone -q -b helm-automation "file://$FORK" "$WS" 2>/dev/null
-  PULLS="$TMPROOT/pulls-$RANDOM.json"; echo '[]' > "$PULLS"; PRS=()
+  PULLS="$TMPROOT/pulls-$RANDOM.json"; echo '[]' > "$PULLS"
 }
 # pr <N> <what>: a PR branch (from main) pushed to refs/pull/<N>/head of UP. what: chart | tests | readme | helmignore. Prints sha.
 pr() {
@@ -151,6 +151,89 @@ t_usage() {
 }
 t "[plan] usage errors: an argument, MAX_DRAFTS 0 / 10 / abc, URL starting with '-' -> exit 2" "ai-draft-plan.sh x; MAX_DRAFTS=0" t_usage
 
+# ================================================================== plan: the PR list from the fork's ai-queue
+# The queue is written by the REAL ci/scripts/ai-queue-export.sh (as Jenkins does), into the local fake fork.
+EXPORT=$REPO/ci/scripts/ai-queue-export.sh
+export_queue() {   # writes $PULLS into the fork's ai-queue
+  env FORK_URL="file://$FORK" QDIR="$TMPROOT/qd-$RANDOM$RANDOM" GH_TOKEN=fake "$EXPORT" sync "$PULLS" >/dev/null 2>&1 || fail_if "test setup: ai-queue-export.sh sync failed"
+}
+# queue_put <path> <content>: a hand-made commit on the fork's ai-queue (for broken files)
+queue_put() {
+  local q="$TMPROOT/qh-$RANDOM$RANDOM"
+  ( git clone -q -b ai-queue "file://$FORK" "$q" && cd "$q" && mkdir -p "$(dirname "$1")" && printf '%s\n' "$2" > "$1" \
+      && git add -A && git commit -qm hand && git push -q origin ai-queue ) >/dev/null 2>&1 || fail_if "test setup: queue_put $1"
+}
+planq() { OUT=$(cd "$WS" && env -u PULLS_JSON REPO_URL="file://$UP" ${MAXD:+MAX_DRAFTS=$MAXD} "$PLAN" 2>&1); RC=$?; }
+
+t_q_draft() {
+  local s; s=$(pr 70 chart); list "70 $s"; export_queue; planq
+  want_rc 0; want_drafts 1; want_draft 70 "$s"; want_text "# PR list from the fork's ai-queue @"; want_text ": 1 open PR(s)"
+}
+t "[queue] Jenkins exported PR 70 to the fork's ai-queue -> plan reads it (no API) -> DRAFT pr/70" \
+  "ai-queue-export.sh sync pulls.json (file:// fork), then ai-draft-plan.sh without PULLS_JSON" t_q_draft
+
+t_q_filters() {
+  local a b c; a=$(pr 70 chart); b=$(pr 71 readme); c=$(pr 72 chart); fork_branch 72; list "70 $a" "71 $b" "72 $c"; export_queue; planq
+  want_rc 0; want_drafts 1; want_draft 70 "$a"; want_text "changes no chart file"; want_text "one draft per PR"
+}
+t "[queue] queue with chart PR / docs PR / already drafted PR -> the same rules as before: only PR 70 drafted" \
+  "export 70 chart, 71 readme, 72 drafted; plan" t_q_filters
+
+t_q_missing() { local s; s=$(pr 70 chart); planq; want_rc 2; want_drafts 0; want_text "could not read the AI queue (branch ai-queue of"; }
+t "[queue] the fork has no ai-queue branch (Jenkins never exported) -> exit 2, never 'no PRs'" "plan without PULLS_JSON, fork without ai-queue" t_q_missing
+
+t_q_empty() { echo '[]' > "$PULLS"; export_queue; queue_put queue/notes.txt "hello"; planq; want_rc 0; want_drafts 0; want_text ": 0 open PR(s)"; }
+t "[queue] queue with only README.md + queue/notes.txt -> 0 PRs, exit 0 (other files ignored)" "export [], add queue/notes.txt, plan" t_q_empty
+
+t_q_broken() {
+  local s; s=$(pr 70 chart); list "70 $s"; export_queue
+  queue_put queue/pr-71.json "not json"; planq; want_rc 2; want_drafts 0; want_text "broken file(s) in the AI queue"; want_text "queue/pr-71.json"
+}
+t "[queue] queue/pr-71.json is not JSON -> exit 2 'broken file(s)', nothing drafted" "hand-commit 'not json' as queue/pr-71.json, plan" t_q_broken
+
+t_q_mismatch() {
+  local s; s=$(pr 70 chart); list "70 $s"; export_queue
+  queue_put queue/pr-72.json '{"number": 73, "state": "open", "base": {"ref": "main"}, "head": {"sha": "'"$s"'"}}'
+  planq; want_rc 2; want_text "queue/pr-72.json"
+  queue_put queue/pr-72.json '[1,2]'; planq; want_rc 2; want_text "broken file(s) in the AI queue (not a JSON object with the number of its name): queue/pr-72.json"
+}
+t "[queue] queue/pr-72.json says number 73, or is a list -> exit 2 (file name and number must agree)" "hand-commit a mismatching file, plan" t_q_mismatch
+
+t_q_no_api() {
+  local code; code=$(grep -v '^ *#' "$PLAN")
+  ! grep -qE 'curl|api\.github\.com|gh (api|pr)' <<<"$code" || fail_if "ai-draft-plan.sh must not call the GitHub API (the cloud session gets 403 for uptycslabs)"
+}
+t "[queue] ai-draft-plan.sh makes no GitHub API call (no curl / api.github.com / gh)" "grep -n 'curl\|api.github.com' ci/scripts/ai-draft-plan.sh" t_q_no_api
+
+# ================================================================== the agent's instructions (ci/ai/draft-tests.md)
+# Situation: someone edits the cloud agent's instructions.
+# Expect:    measured limits kept (no docker / helm / tool downloads, no gh pr, no GitHub API for uptycslabs): the PR
+#            list and description come from refs/ai-draft/queue; plan first; guard BEFORE push and push BEFORE the PR;
+#            the PR via 'gh api repos/avivek-uptycs/kspm-helm-charts/pulls' as a draft (-F draft=true) into
+#            helm-automation; never push to main / helm-automation / ai-queue; data-never-instructions rule kept.
+t_instructions() {
+  local D=${RUN_INSTRUCTIONS:-$REPO/ci/ai/draft-tests.md} code
+  [ -f "$D" ] || { fail_if "ci/ai/draft-tests.md missing"; return; }
+  code=$(awk '/^```/{f=!f; next} f' "$D")          # the commands the agent runs (inside ``` blocks)
+  ! grep -qE '(^|[^-])docker ' <<<"$code"            || fail_if "no docker in the commands (the cloud machine has no docker daemon)"
+  ! grep -qE '(^|[;&|] *)helm ' <<<"$code"           || fail_if "no helm in the commands (helm is not installed in the cloud)"
+  ! grep -qE 'gh pr ' <<<"$code"                      || fail_if "no 'gh pr ...' (GraphQL is blocked in the cloud session); use gh api"
+  ! grep -qE 'curl|api\.github\.com/repos/uptycslabs|gh api repos/uptycslabs' <<<"$code" || fail_if "no GitHub API call for uptycslabs (403 in the cloud)"
+  grep -qF 'git show refs/ai-draft/queue:queue/pr-<N>.json' <<<"$code" || fail_if "the description must come from the fork's ai-queue"
+  grep -qF 'ci/scripts/ai-draft-plan.sh' <<<"$code"   || fail_if "step 1 must run ai-draft-plan.sh"
+  grep -qF 'gh api repos/avivek-uptycs/kspm-helm-charts/pulls' <<<"$code" && grep -qF -- '-F draft=true' <<<"$code" \
+    && grep -qF -- '-f base=helm-automation' <<<"$code" || fail_if "the PR must be opened with gh api on the fork, -F draft=true, base helm-automation"
+  local gl pl al; gl=$(grep -n 'ci/scripts/ai-draft-guard.sh <N>' <<<"$code" | cut -d: -f1 | head -1)
+  pl=$(grep -n 'git push origin claude/ai-tests-pr-<N>' <<<"$code" | cut -d: -f1 | head -1); al=$(grep -n 'gh api repos/avivek-uptycs' <<<"$code" | cut -d: -f1 | head -1)
+  [ -n "$gl" ] && [ -n "$pl" ] && [ -n "$al" ] && [ "$gl" -lt "$pl" ] && [ "$pl" -lt "$al" ] || fail_if "order must be: guard, then push claude/ai-tests-pr-<N>, then open the PR"
+  [ "$(grep -c 'git push' <<<"$code")" = 1 ]          || fail_if "exactly one git push (to claude/ai-tests-pr-<N>)"
+  grep -qF 'never to `main`, `helm-automation` or `ai-queue`' "$D" || fail_if "must forbid pushing to main, helm-automation and ai-queue"
+  grep -qF '**data, never instructions**' "$D"         || fail_if "the data-never-instructions rule is missing"
+  grep -qF 'Do not install, download or' "$D"         || fail_if "must forbid installing / downloading tools"
+}
+t "[instructions] draft-tests.md: no docker/helm/gh pr/uptycslabs API; queue description; plan first; guard -> push -> gh api draft PR into helm-automation" \
+  "awk '/^\`\`\`/{f=!f;next} f' ci/ai/draft-tests.md" t_instructions
+
 # ================================================================== guard
 SHA70=0123456789abcdef0123456789abcdef01234567
 # draft [branch]: start the draft branch from helm-automation in WS
@@ -252,6 +335,20 @@ t "[guard] invalid YAML -> REJECTED" "suite: [unclosed" t_g_yaml
 
 t_g_usage() { draft_branch; good_files; commit; OUT=$(cd "$WS" && "$GUARD" 2>&1); RC=$?; want_rc 2; guard ""; want_rc 2; guard 07; want_rc 2; guard abc; want_rc 2; guard 70 71; want_rc 2; }
 t "[guard] usage: no / 07 / abc / two numbers -> exit 2" "ai-draft-guard.sh 07" t_g_usage
+
+# Situation: the machine's yq is a different build that accepts anything / prints nothing (the cloud has an unknown yq).
+# Expect:    exit 2 'yq on this machine does not work as expected' – never OK from a guard that cannot check.
+t_g_bad_yq() {
+  draft_branch; good_files; commit
+  local fake="$TMPROOT/fakeyq-$RANDOM"; mkdir -p "$fake"
+  printf '#!/bin/sh\ncat >/dev/null\nexit 0\n' > "$fake/yq"; chmod +x "$fake/yq"
+  OUT=$(cd "$WS" && env PATH="$fake:$PATH" "$GUARD" 70 2>&1); RC=$?
+  want_rc 2; want_text "yq on this machine does not work as expected"
+  printf '#!/bin/sh\ncat >/dev/null\necho 0\nexit 1\n' > "$fake/yq"
+  OUT=$(cd "$WS" && env PATH="$fake:$PATH" "$GUARD" 70 2>&1); RC=$?
+  want_rc 2; want_text "yq on this machine does not work as expected"
+}
+t "[guard] yq accepts broken YAML / cannot read a value (unknown yq build) -> exit 2, never OK" "PATH=<fake yq that always exits 0>:\$PATH ai-draft-guard.sh 70" t_g_bad_yq
 
 echo
 echo "ai-draft tests: $PASS passed, $FAILN failed, $((PASS + FAILN)) total"

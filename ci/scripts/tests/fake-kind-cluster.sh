@@ -44,6 +44,7 @@
 # objects in c/<cluster>/obj/<ns>/<name>.<key>; osquery's log in c/<cluster>/osqlog. Switches:
 #   bug16-fixed        chart writes osquery.proxy -> .local_flags holds the proxy     proxy-other   .local_flags holds another proxy
 #   bug15-fixed        unversioned tag: the CA still reaches the node                  bug15-other   unversioned: CA missing, no cp error
+#   bug15-long-log     unversioned: the cp error followed by ~200 KB of log (more than a pipe holds)
 #   node-ca-wrong      node ca.crt differs from the chart's    node-flags-missing  no osquery.flags on the node
 #   tags-lost          no tags on the node                     no-swdir            DaemonSet has no SOFTWARE_DIR
 #   osqueryd-gone      no osqueryd process                     osqueryd-no-certs   osqueryd without --tls_server_certs
@@ -112,6 +113,8 @@ osq_start() {   # what the osquery image's start script does on install (see ci/
   mkdir -p "$E"; : > "$C/osqlog"
   if [ "${img##*:}" = "$UNV" ] && [ ! -f "$D/bug15-fixed" ]; then
     [ -f "$D/bug15-other" ] || printf "mkdir: can't create directory '/etc/osquery/cert': Read-only file system\ncp: can't stat '/etc/osquery/cert/ca.crt': No such file or directory\n" >> "$C/osqlog"
+    # bug15-long-log: ~200 KB of log AFTER the copy error (> 64 KB pipe buffer: "logs | grep -q" would hit a broken pipe)
+    if [ -f "$D/bug15-long-log" ]; then for i in $(seq 1 2000); do printf 'I1221 10:00:00.000000 osqueryd: long log line %04d ........................................\n' "$i"; done >> "$C/osqlog"; fi
   elif [ -f "$D/node-ca-wrong" ]; then echo WRONG > "$E/ca.crt"
   else printf '%s' "$ca" > "$E/ca.crt"; fi
   printf '%s' "__UPTYCS_SECRET__" > "$E/uptycs.secret"
@@ -162,6 +165,7 @@ ng_replace() {  # ng_replace <node> <old pod> <new DaemonSet or "">: the order o
 ng_hang() {   # ng_hang: a label change with ng-remove-hangs – per node, the pod that is not being deleted and belongs to
   # another DaemonSet: Pending -> gone at once, Running -> marked for deletion, stays; then a Pending pod of the right one
   local n want f p ds u
+  # shellcheck disable=SC2045  # the fake's own file names (no spaces); ls gives the order
   for n in $(ls "$C/nodes"); do
     want=$(ng_want "$n"); p=""
     for f in "$C"/pods/*; do [ -f "$f" ] || continue
@@ -184,6 +188,7 @@ ng_reconcile() {   # ng_reconcile <why: helm|label|delete>
   rev=$(sed -n 's/^rev=//p' "$C/ngcfg"); strat=$(sed -n 's/^strategy=//p' "$C/ngcfg")
   [ -f "$D/ng-rolling-keeps" ] && [ "$strat" = RollingUpdate ] && strat=OnDelete
   [ -f "$D/ng-ondelete-replaces" ] && [ "$strat" = OnDelete ] && strat=RollingUpdate
+  # shellcheck disable=SC2045  # the fake's own file names (no spaces); ls gives the order
   for n in $(ls "$C/nodes"); do
     want=$(ng_want "$n"); p=$(grep -l "^$n|" "$C"/pods/* 2>/dev/null | head -1); p=${p##*/}
     if [ -z "$p" ]; then
@@ -449,6 +454,7 @@ tool)
         if [ -d "$C/nodes" ]; then
           v=$(cat "$D/node-version" 2>/dev/null || cat "$C/version"); k=$(( $(cat "$C/nodes-calls" 2>/dev/null || echo 0) + 1 )); echo "$k" > "$C/nodes-calls"
           ws=Ready; { [ -f "$D/ng-workers-notready" ] || { [ -f "$D/ng-workers-ready-after" ] && [ "$k" -le "$(cat "$D/ng-workers-ready-after")" ]; }; } && ws=NotReady
+          # shellcheck disable=SC2045  # the fake's own file names (no spaces); ls gives the order
           for n in $(ls "$C/nodes"); do st=Ready; [ "$n" = control-plane ] || st=$ws; echo "$(basename "$C")-$n   $st   x   1m   $v   $(cat "$C/nodes/$n")"; done; exit 0
         fi
         st=Ready; [ -f "$D/node-notready" ] && st=NotReady
@@ -485,6 +491,7 @@ tool)
             for p in "$C"/pods/*; do [ -f "$p" ] || continue; IFS='|' read -r a _ _ _ _ f _ < "$p"; echo "$(basename "$p")   $(basename "$C")-$a   2026-12-16T06:43:50Z   ${f:-<none>}"; done; exit 0
           fi
           # -o name: reverse name order, so "the first pod" is not by chance the one a check wants
+          # shellcheck disable=SC2045  # the fake's own file names (no spaces); ls gives the order
           if [[ " $* " == *" -o name "* ]]; then for p in $(ls -r "$C/pods"); do echo "pod/$p"; done; exit 0; fi
         fi
         if [[ " $* " == *" -o jsonpath="* ]]; then [ -f "$D/restarts" ] && echo 3 || echo 0; exit 0; fi

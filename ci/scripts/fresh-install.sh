@@ -304,6 +304,7 @@ ct_write() {   # a ConstraintTemplate, as a customer (or Uptycs) would create on
 }
 ct_apply() {   # ct_apply: CRD Established, then the ConstraintTemplate created; prints the error on failure
   tool kubectl wait --for=condition=Established "crd/$GK_CRD" --timeout=60s >/dev/null 2>&1
+  # shellcheck disable=SC2069  # on purpose: kubectl's errors go to the caller's $( ), its normal output is dropped
   tool kubectl apply -f "$WORK/ct.yaml" 2>&1 >/dev/null
 }
 ct_there() { tool kubectl get constrainttemplate helm-e4-demo >/dev/null 2>&1; }
@@ -539,7 +540,7 @@ bug15_check() {   # B6, after k8sosquery was uninstalled and its namespace is go
     fail "$C" "$B6" "osquery pod with the unversioned tag not Running after $WAIT s" "$(tool kubectl -n "$ns" get pods 2>&1)"
   elif grep -q "BEGIN CERTIFICATE" <<<"$chart" && [ "$node_v" = "$chart" ]; then
     fail "$C" "$B6" "bug #15 looks FIXED: with a tag without a version the CA now reaches the node – make this a normal check and update ci/DECISIONS.md (known bugs) and Q8"
-  elif [ -z "$node_v" ] && osq_logs | grep -qF "can't stat '/etc/osquery/cert/ca.crt'"; then
+  elif [ -z "$node_v" ] && osq_logs | grep -F "can't stat '/etc/osquery/cert/ca.crt'" >/dev/null; then
     skip "$C" "$B6" "KNOWN BUG #15: tag without a version -> chart mounts the CA at the old path /etc/osquery, the image cannot copy it, osquery has NO CA on a new node (cannot verify Uptycs TLS) – see ci/DECISIONS.md, Q8"
     KNOWN=$((KNOWN + 1))
   else
@@ -678,7 +679,7 @@ inotify limits on the agent: $(cat /proc/sys/fs/inotify/max_user_watches 2>/dev/
       fail "$C" "known bug #7 $c: install into an existing namespace" \
         "bug #7 looks FIXED: the install now works when namespace $ns already exists – make this a normal check and update ci/DECISIONS.md (known bugs)"
       tool "$H" uninstall "$c" -n default >/dev/null 2>&1
-    elif printf '%s' "$out" | grep -qiE "exists and cannot be imported|already exists"; then
+    elif printf '%s' "$out" | grep -iE "exists and cannot be imported|already exists" >/dev/null; then
       skip "$C" "known bug #7 $c: install into an existing namespace" \
         "KNOWN BUG #7: install fails when namespace $ns already exists (namespace.yaml looks up the literal \".Values.namespace\") – see ci/DECISIONS.md"
       KNOWN=$((KNOWN + 1))

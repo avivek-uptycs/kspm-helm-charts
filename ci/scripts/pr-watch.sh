@@ -9,6 +9,9 @@
 #           A commit that changes no chart file (only tests/, .helmignore, *.md, or nothing under charts/) is
 #           remembered and not looked at again. At most MAX_START runs per call; the rest start on the next call.
 #           PRs no longer open (closed or merged) are dropped from the state.
+#           It also saves the PR list it read (a valid JSON list only, written atomically) to $PULLS_OUT, so the
+#           stage "AI queue" (ci/scripts/ai-queue-export.sh) uses the same answer and needs no second API call.
+#           A failed run never overwrites the last good list.
 #   mark <N> <sha> – Jenkins calls this right after it started the run for PR <N> at <sha>; only then is the commit
 #           remembered. A run that could not be started is therefore tried again on the next call (no commit is lost);
 #           a commit that was started is never started twice (no duplicate builds).
@@ -22,7 +25,8 @@
 #   ci/scripts/pr-watch.sh mark 66 9249e0c1ef125e39a53b04d586d0271b9e1a2276
 # Env: REPO_SLUG (default uptycslabs/kspm-helm-charts), REPO_URL (default https://github.com/$REPO_SLUG.git),
 #      GITHUB_API (default https://api.github.com), STATE (default .cache/pr-watch/state),
-#      MAX_START (default 5), PULLS_JSON (tests: read the PR list from this file instead of the API).
+#      MAX_START (default 5), PULLS_JSON (tests: read the PR list from this file instead of the API),
+#      PULLS_OUT (default .cache/pr-watch/pulls.json: where plan saves the PR list it read).
 # Output of plan (stdout):  START pr/<N> <sha> <branch|fork> <title>   – one per run to start
 #                           # <text>                                   – what was decided and why
 # State file: one line per PR: "<N> <sha> started|nochart".
@@ -36,6 +40,7 @@ REPO_URL=${REPO_URL:-https://github.com/$REPO_SLUG.git}
 GITHUB_API=${GITHUB_API:-https://api.github.com}
 STATE=${STATE:-.cache/pr-watch/state}
 MAX_START=${MAX_START:-5}
+PULLS_OUT=${PULLS_OUT:-.cache/pr-watch/pulls.json}
 g() { git -c safe.directory="$PWD" "$@"; }
 die() { echo "ERROR: $*" >&2; exit 2; }
 usage() { echo "Usage: $0 plan | $0 mark <PR number> <40-hex commit>" >&2; exit 2; }
@@ -96,6 +101,11 @@ LIST=$(jq -r --arg slug "$REPO_SLUG" '
   | .[] | select(.base.ref == "main" and .state == "open")
   | [ (.number|tostring), .head.sha, (.head.repo.full_name // ""), (.title | gsub("[\t\r\n]"; " ")) ] | @tsv' <<<"$PULLS" 2>&1) \
   || die "the PR list is not what GitHub returns (nothing started, state unchanged): $(head -c 300 <<<"$LIST")"
+# The list is valid: save it for the stage "AI queue" (temp file + rename: a reader never sees half a file).
+mkdir -p "$(dirname "$PULLS_OUT")"
+[ ! -d "$PULLS_OUT" ] || die "could not save the PR list to $PULLS_OUT: it is a directory (nothing started, state unchanged)"
+tmp_pulls=$(mktemp "$PULLS_OUT.XXXXXX") && printf '%s\n' "$PULLS" > "$tmp_pulls" && mv -f "$tmp_pulls" "$PULLS_OUT" \
+  || { rm -f "${tmp_pulls:-}"; die "could not save the PR list to $PULLS_OUT (nothing started, state unchanged)"; }
 count=$(jq 'length' <<<"$PULLS")
 [ "$count" -lt 100 ] || echo "# WARNING: 100 or more open PRs – only the first page (100) is looked at"
 

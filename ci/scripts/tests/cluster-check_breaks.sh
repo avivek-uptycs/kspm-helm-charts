@@ -15,6 +15,7 @@ CAUGHT=0; MISSED=0; MISSED_LIST=()
 
 # brk <what it breaks, in words> <tests to run (name part)> <sed expression on the script>
 brk() {
+  # shellcheck disable=SC2155  # basename cannot fail
   local what=$1 filter=$2 expr=$3 copy="$TMP/$(basename "$SCRIPT")"
   mkdir -p "$TMP/lib"; cp ci/scripts/lib/junit.sh "$TMP/lib/"
   cp "$SCRIPT" "$copy"; chmod +x "$copy"; sed -i "$expr" "$copy"

@@ -329,6 +329,59 @@ test_title_tabs() {
 }
 t "[start] title with tab and newline -> still one START line" "title \"Line1\\tTab\\nLine2\", plan" test_title_tabs
 
+# ================================================================ SAVED PR LIST (for the stage "AI queue")
+
+# Situation: a normal plan run with two open PRs.
+# Expect:    .cache/pr-watch/pulls.json holds exactly the list GitHub returned (same JSON), no temp file left over.
+test_pulls_saved() {
+  local a b; a=$(pr 7 grace); b=$(pr 8 grace); list "7 $a" "8 $b"
+  run plan
+  local f="$WS/.cache/pr-watch/pulls.json"
+  want_rc 0
+  [ -f "$f" ] || { fail_if "plan did not save the PR list to .cache/pr-watch/pulls.json"; return; }
+  [ "$(jq -S . "$f" 2>/dev/null)" = "$(jq -S . "$PULLS")" ] || fail_if "saved list differs from the list GitHub returned"
+  [ -z "$(find "$WS/.cache/pr-watch" -name 'pulls.json.*')" ] || fail_if "temp file left next to pulls.json"
+}
+t "[queue] valid PR list -> saved to .cache/pr-watch/pulls.json unchanged, no temp file left" \
+  "list PR 7 + 8, plan, jq -S . .cache/pr-watch/pulls.json" test_pulls_saved
+
+# Situation: PULLS_OUT points somewhere else (Jenkins could move it).
+# Expect:    the list is saved there.
+test_pulls_out_env() {
+  local a; a=$(pr 7 grace); list "7 $a"
+  OUT=$(cd "$WS" && env REPO_URL="file://$UP" REPO_SLUG=$SLUG PULLS_JSON="$PULLS" PULLS_OUT=other/list.json "$SCRIPT" plan 2>&1); RC=$?
+  want_rc 0
+  [ "$(jq -S . "$WS/other/list.json" 2>/dev/null)" = "$(jq -S . "$PULLS")" ] || fail_if "PULLS_OUT ignored"
+}
+t "[queue] PULLS_OUT=other/list.json -> list saved there" "PULLS_OUT=other/list.json ci/scripts/pr-watch.sh plan" test_pulls_out_env
+
+# Situation: a good run saved the list; then the API is down, then it answers garbage (rate-limit object, HTML, empty).
+# Expect:    exit 2 each time and the last GOOD list stays exactly as it was (never overwritten, never deleted) –
+#            the AI queue must never be emptied because GitHub had a bad minute.
+test_pulls_kept_on_error() {
+  local a body; a=$(pr 7 grace); list "7 $a"; run plan
+  local f="$WS/.cache/pr-watch/pulls.json" good; good=$(cat "$f" 2>/dev/null)
+  [ -n "$good" ] || { fail_if "first plan did not save the list"; return; }
+  OUT=$(cd "$WS" && env REPO_URL="file://$UP" GITHUB_API=http://127.0.0.1:9 "$SCRIPT" plan 2>&1); RC=$?
+  want_rc 2; [ "$(cat "$f" 2>/dev/null)" = "$good" ] || fail_if "API down changed or removed the saved list"
+  for body in '{"message":"API rate limit exceeded"}' '<html>oops</html>' ''; do
+    printf '%s' "$body" > "$PULLS"; run plan
+    want_rc 2; [ "$(cat "$f" 2>/dev/null)" = "$good" ] || fail_if "bad answer changed the saved list: $body"
+  done
+}
+t "[queue] API down / rate-limit / HTML / empty -> exit 2, last good saved list unchanged" \
+  "plan (saves), then GITHUB_API=http://127.0.0.1:9 plan, compare .cache/pr-watch/pulls.json" test_pulls_kept_on_error
+
+# Situation: the list cannot be saved (the target is a directory).
+# Expect:    exit 2 'could not save the PR list', nothing started, state unchanged.
+test_pulls_save_fails() {
+  local a; a=$(pr 7 grace); list "7 $a"; mkdir -p "$WS/.cache/pr-watch/pulls.json"
+  run plan
+  want_rc 2; want_text "could not save the PR list"; want_starts 0; want_no_state 7
+}
+t "[queue] saving the list fails -> exit 2, nothing started, state unchanged" \
+  "mkdir .cache/pr-watch/pulls.json, plan" test_pulls_save_fails
+
 # ================================================================ JENKINSFILE (Helm-PR-watch)
 
 # Situation: someone edits ci/jenkins/pr-watch.Jenkinsfile.
@@ -336,7 +389,7 @@ t "[start] title with tab and newline -> still one START line" "title \"Line1\\t
 #            queued (no waiting, no cancelling) BEFORE the commit is marked, DRY_RUN starts and marks nothing,
 #            no credentials used, CHART_BRANCH=pr/<N> + PR_SHA passed.
 test_watch_jenkinsfile() {
-  local J="$REPO/ci/jenkins/pr-watch.Jenkinsfile"
+  local J="${RUN_JENKINSFILE:-$REPO/ci/jenkins/pr-watch.Jenkinsfile}"   # RUN_JENKINSFILE: a broken copy (pr-watch_breaks.sh)
   [ -f "$J" ] || { fail_if "ci/jenkins/pr-watch.Jenkinsfile missing"; return; }
   grep -qF "triggers { cron('H/10 * * * *') }" "$J"                 || fail_if "not triggered every 10 minutes"
   grep -qF "disableConcurrentBuilds()" "$J"                          || fail_if "two watcher runs at once could start the same commit twice"
@@ -350,12 +403,12 @@ test_watch_jenkinsfile() {
   m=$(grep -n 'sh "${run} mark ${n} ${sha}"' "$J" | cut -d: -f1 | awk -v b="${b:-0}" '$1 > b' | head -1)
   [ -n "$b" ] && [ -n "$m" ] && { [ -z "$w" ] || [ "$m" -lt "$w" ]; } || fail_if "the commit must be marked AFTER its run was queued (else a failed start is lost)"
   grep -qF 'if (params.DRY_RUN) { echo "DRY RUN' "$J" && grep -A0 'if (params.DRY_RUN)' "$J" | grep -F 'continue }' >/dev/null || fail_if "DRY_RUN must start and mark nothing"
-  local code; code=$(sed 's|//.*$||' "$J")                         # code only, not the comments
-  ! grep -qE 'withCredentials|credentials\(' <<<"$code"             || fail_if "the watcher must use no credentials"
+  local code; code=$(sed 's|//.*$||' "$J" | awk "/stage\\('AI queue'\\)/{exit} 1")   # code only, before stage 'AI queue'
+  ! grep -qE 'withCredentials|credentials\(|GH_TOKEN' <<<"$code"    || fail_if "no credential before stage 'AI queue' (PR runs and merges are started without any)"
   ! grep -qiE 'abort|cancel|stop\(|interrupt' <<<"$code"            || fail_if "the watcher must never cancel or abort another build"
   grep -qF "if (!(max ==~ /[1-9][0-9]?/))" "$J"                     || fail_if "MAX_START not checked before it goes into the shell line"
 }
-t "[jenkinsfile] Helm-PR-watch: every 10 min, one at a time, pinned node, validated START, queued before marked, DRY_RUN inert, no credentials, never cancels" \
+t "[jenkinsfile] Helm-PR-watch: every 10 min, one at a time, pinned node, validated START, queued before marked, DRY_RUN inert, no credentials before 'AI queue', never cancels" \
   "grep -n 'cron\|disableConcurrentBuilds\|build job\|mark\|DRY_RUN' ci/jenkins/pr-watch.Jenkinsfile" test_watch_jenkinsfile
 
 # Piece 9: stage "Watch merges" (merge-watch.sh) starts Helm-add-to-suite once per merged PR.
@@ -364,8 +417,8 @@ t "[jenkinsfile] Helm-PR-watch: every 10 min, one at a time, pinned node, valida
 #            dry run, never PUBLISH true anywhere in the watcher), the merge marked only AFTER that, DRY_RUN starts and
 #            marks nothing.
 test_watch_merges_jenkinsfile() {
-  local J="$REPO/ci/jenkins/pr-watch.Jenkinsfile" st
-  st=$(awk "/stage\\('Watch merges'\\)/{f=1} f" "$J")
+  local J="${RUN_JENKINSFILE:-$REPO/ci/jenkins/pr-watch.Jenkinsfile}"   # RUN_JENKINSFILE: a broken copy (pr-watch_breaks.sh) st
+  st=$(awk "/stage\\('AI queue'\\)/{f=0} /stage\\('Watch merges'\\)/{f=1} f" "$J")   # this stage only
   [ -n "$st" ] || { fail_if "stage 'Watch merges' missing"; return; }
   grep -qF "booleanParam(name: 'WATCH_MERGES', defaultValue: true," "$J" || fail_if "WATCH_MERGES must exist and be ON by default (scheduled runs use the defaults)"
   grep -qF "when { expression { params.WATCH_MERGES } }" <<<"$st"      || fail_if "the stage must only run with WATCH_MERGES"
@@ -383,6 +436,36 @@ test_watch_merges_jenkinsfile() {
 }
 t "[jenkinsfile] Watch merges: on by default, validated MERGED, Helm-add-to-suite queued as a dry run (PUBLISH=false) before marked, DRY_RUN inert" \
   "awk \"/stage\\\\('Watch merges'/,0\" ci/jenkins/pr-watch.Jenkinsfile" test_watch_merges_jenkinsfile
+
+# Piece 7: stage "AI queue" writes the open PRs to branch ai-queue of our fork for the cloud agent.
+# Expect:    AI_QUEUE param ON by default; the stage is LAST (PR runs and merges are started before any token exists);
+#            it runs exactly 'ai-queue-export.sh sync .cache/pr-watch/pulls.json' in the tool image; the token is the
+#            only credential, helm-bot-github-token, passed to docker by NAME (-e GH_TOKEN, never its value in the
+#            command), and only after 'git diff --quiet HEAD -- ci/scripts/ai-queue-export.sh'; DRY_RUN runs the export
+#            with DRY_RUN=1 and NO credential; a failure makes the run UNSTABLE, never red (no error()).
+test_ai_queue_jenkinsfile() {
+  local J="${RUN_JENKINSFILE:-$REPO/ci/jenkins/pr-watch.Jenkinsfile}"   # RUN_JENKINSFILE: a broken copy (pr-watch_breaks.sh) st code
+  st=$(awk "/stage\\('AI queue'\\)/{f=1} f" "$J")
+  [ -n "$st" ] || { fail_if "stage 'AI queue' missing"; return; }
+  code=$(sed 's|//.*$||' <<<"$st")
+  grep -qF "booleanParam(name: 'AI_QUEUE', defaultValue: true," "$J"      || fail_if "AI_QUEUE must exist and be ON by default (scheduled runs use the defaults)"
+  grep -qF "when { expression { params.AI_QUEUE } }" <<<"$code"           || fail_if "the stage must only run with AI_QUEUE"
+  local last; last=$(grep -o "stage('[^']*')" "$J" | tail -1)
+  [ "$last" = "stage('AI queue')" ] || fail_if "stage 'AI queue' must be the LAST stage (got $last last)"
+  grep -qF 'ci/scripts/ai-queue-export.sh sync .cache/pr-watch/pulls.json"' <<<"$code" || fail_if "must run ai-queue-export.sh sync on the list Watch PRs saved"
+  [ "$(grep -c 'withCredentials' <<<"$code")" = 1 ] && grep -qF "withCredentials([string(credentialsId: 'helm-bot-github-token', variable: 'GH_TOKEN')])" <<<"$code" \
+    || fail_if "exactly one withCredentials, helm-bot-github-token as GH_TOKEN"
+  grep -qF "' -e GH_TOKEN'" <<<"$code"                                    || fail_if "the token must reach docker by NAME (-e GH_TOKEN)"
+  ! grep -qE '\$\{?(env\.)?GH_TOKEN|GH_TOKEN=' <<<"$code"                || fail_if "the token value must never be put into a command line"
+  local d w; d=$(grep -n "diff --quiet HEAD -- ci/scripts/ai-queue-export.sh" <<<"$code" | cut -d: -f1); w=$(grep -n 'withCredentials' <<<"$code" | cut -d: -f1)
+  [ -n "$d" ] && [ -n "$w" ] && [ "$d" -lt "$w" ] || fail_if "the export script must be checked unchanged BEFORE the token is given out"
+  grep -qF "(params.DRY_RUN ? ' -e DRY_RUN=1' : ' -e GH_TOKEN')" <<<"$code" || fail_if "DRY_RUN must run the export with DRY_RUN=1 instead of the token"
+  local dl; dl=$(awk '/if \(params.DRY_RUN\) \{/{f=1} f{print} f&&/\} else \{/{exit}' <<<"$code")
+  grep -qF 'rc = sh(returnStatus: true, script: export)' <<<"$dl" && ! grep -q withCredentials <<<"$dl" || fail_if "the DRY_RUN branch must run the export without any credential"
+  grep -qF 'unstable(' <<<"$code" && ! grep -qE '\berror\(' <<<"$code"    || fail_if "a failed export must make the run UNSTABLE, never red"
+}
+t "[jenkinsfile] AI queue: on by default, LAST stage, export sync of the saved list, helm-bot token by name after an unchanged-script check, DRY_RUN without credential, failure = UNSTABLE" \
+  "awk \"/stage\\\\('AI queue'/,0\" ci/jenkins/pr-watch.Jenkinsfile" test_ai_queue_jenkinsfile
 
 echo
 echo "PR watch tests: $PASS passed, $FAILN failed, $((PASS + FAILN)) total"

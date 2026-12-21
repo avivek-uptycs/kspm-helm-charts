@@ -63,8 +63,8 @@ _mut_dead_helpers() {   # $1 = chart dir, $2 = work dir
 # one worker: run the mutants in $W/todo.<n>, write results to $W/res.<n>
 _mut_worker() {   # $1 = worker number
   local n=$1 lib; lib=$(dirname "${BASH_SOURCE[0]}")
-  local C="$W/w$n/charts" id file ln col off len kind helper repl orig ctx tf order rc out first last=""
-  while IFS=$'\t' read -r id file ln col off len kind helper repl orig ctx; do
+  local C="$W/w$n/charts" id file ln off len kind helper repl orig ctx tf rc out first last=""
+  while IFS=$'\t' read -r id file ln _ off len kind helper repl orig ctx; do
     [ "$repl" = - ] && repl=""
     tf="$C/$chart/templates/$file"
     if ! MUT_REPL="$repl" MUT_ORIG="$orig" awk -v file="$file" -v mode=apply -v off="$off" -v len="$len" \
@@ -105,7 +105,9 @@ _mut_tests() {
 }
 # suite order for a mutant in file $1: the suite that killed the last mutant, suites naming the file, the rest
 _mut_order() {
-  local s first; first=$(grep -lF "$1" $(printf "$W/suites/%s " $SUITES) 2>/dev/null | sed "s|.*/||" | tr "\n" " ")
+  local s first
+  # shellcheck disable=SC2046  # one file name per suite (names have no spaces)
+  first=$(grep -lF "$1" $(printf "$W/suites/%s " $SUITES) 2>/dev/null | sed "s|.*/||" | tr "\n" " ")
   for s in $2 $first $SUITES; do echo "$s"; done | awk "!seen[\$0]++" | tr "\n" " "
 }
 # what the snapshots would say about a survivor (render every values profile with the mutant):
@@ -219,6 +221,7 @@ mutations_chart() {   # $1 = chart; writes $W/result.tsv
   if awk -F'\t' '$12 == "HARNESS" || $12 == "FLAKY" {f=1} END {exit !f}' "$W/result.tsv"; then
     echo "ERROR: the measurement itself went wrong for some mutants – no numbers reported:"
     awk -F'\t' '$12 == "HARNESS" || $12 == "FLAKY" {print "  " $12 "  " $2 ":" $3 " " $7 ": " $13}' "$W/result.tsv" | head -10
+    # shellcheck disable=SC2034  # read by the caller's EXIT trap
     KEEP_TMP=1; return 2
   fi
 }
@@ -241,7 +244,7 @@ mutations_main() {
       junit_fail "coverage.mutations.$chart" "measurement" "NOT MEASURED: the baseline or the measurement itself failed – no score (see the stage log)"; continue
     fi
     local W="$TMP/mu.$chart" nk=0 ns=0 nks=0 nso=0 nsy=0 ni=0 nt=0 nexc=0 nstale=0
-    local id file ln col off len kind helper repl orig ctx status detail item exc change
+    local id file ln off len kind helper repl orig ctx status detail item exc change
     # JUnit: one test case per template file. Per file: counts and the first problems in words.
     local -A fseen=() fk=() fbad=() fexc=() finv=() fmsg=(); local files=() f
     # an exception item names a line by its TEXT, so it can name several breaks (the same line text on several
@@ -253,7 +256,7 @@ mutations_main() {
       [ "${fbad[$1]}" -le 5 ] && fmsg[$1]+="${fmsg[$1]:+; }$2"
       return 0
     }
-    while IFS=$'\t' read -r id file ln col off len kind helper repl orig ctx status detail; do
+    while IFS=$'\t' read -r id file ln _ off len kind helper repl orig ctx status detail; do
       [ "$repl" = - ] && repl=""; [ "$helper" = - ] && helper=""
       # what changed, in words (a deleted line is shown by its text)
       if [ "$kind" = line-delete ]; then change="line deleted"; item="$file: $ctx [line-delete]"
@@ -289,8 +292,8 @@ mutations_main() {
     done
     # exceptions naming no mutant at all (typo, or the line is gone) – only when every mutant was run
     if [ -z "${MUTATION_ONLY:-}" ] && [ -z "${MUTATION_BASE:-}" ]; then
-      local m c it cat reason
-      while IFS="$US" read -r m c it cat reason; do
+      local m c it
+      while IFS="$US" read -r m c it _ _; do
         [ "$m" = mutations ] && [ "$c" = "$chart" ] || continue
         if ! awk -F"\t" -v k="$it" '{ r = ($9 == "-" ? "" : $9); i = ($7 == "line-delete") ? $2 ": " $11 " [line-delete]" : $2 ": " $11 " [" $7 " " $10 " -> " r "]"; if (i == k) f = 1 } END { exit !f }' "$W/result.tsv"; then
           nstale=$((nstale + 1)); echo "  STALE        $it – listed as exception but there is no such mutant (fix the text, or remove it from $EXCEPTIONS)"
@@ -313,6 +316,7 @@ mutations_main() {
     done
     if [ "$GATE" = 1 ] && [ $((ns + nt + nstale)) -gt 0 ] && [ "$RC_M" = 0 ]; then RC_M=1; fi
   done
+  # shellcheck disable=SC2034  # printed by the caller (check-coverage.sh)
   TOTAL_LINE=("${lines[@]}")
   return "$RC_M"
 }

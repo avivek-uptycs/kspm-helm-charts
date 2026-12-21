@@ -17,6 +17,7 @@ CAUGHT=0; MISSED=0; MISSED_LIST=()
 brk() {
   local which=$1 what=$2 filter=$3 old=$4 new=$5 script var
   case "$which" in plan) script=ci/scripts/ai-draft-plan.sh; var=RUN_PLAN ;; guard) script=ci/scripts/ai-draft-guard.sh; var=RUN_GUARD ;; esac
+  # shellcheck disable=SC2155  # basename cannot fail
   local copy="$TMP/$(basename "$script")" src rest n=0; src=$(<"$script"); rest=$src
   while [[ "$rest" == *"$old"* ]]; do n=$((n + 1)); rest=${rest#*"$old"}; done
   if [ "$n" != 1 ]; then
@@ -118,8 +119,58 @@ brk guard "rejection exits 0 (draft pushed anyway)" "any other file" \
 brk guard "leading zero accepted" "usage" \
     '[ $# -eq 1 ] && [[ "$1" =~ ^[1-9][0-9]*$ ]] || die' '[ $# -eq 1 ] && [[ "$1" =~ ^[0-9]+$ ]] || die'
 
+# ---- plan: the PR list from the fork's ai-queue
+brk plan "missing ai-queue read as 'no PRs'" "no ai-queue branch" \
+    '    || die "could not read the AI queue (branch ai-queue of $FORK_URL' '    || true "could not read the AI queue (branch ai-queue of $FORK_URL'
+brk plan "broken queue file ignored" "is not JSON" \
+    '[ -z "$broken" ] || die "broken file(s) in the AI queue' '[ -z "$broken" ] || true "broken file(s) in the AI queue'
+brk plan "file name and number not compared" "says number 73" \
+    $'\'if type == "object" and .number == $n then . else error("x") end\'' $'\'if type == "object" then . else error("x") end\''
+brk plan "a list accepted as a queue file" "says number 73" \
+    $'\'if type == "object" and .number == $n then . else error("x") end\'' $'\'if (type == "object" and .number == $n) or type == "array" then . else error("x") end\''
+brk plan "any file under queue/ read as a PR" "only README.md" \
+    '[[ "$f" =~ ^queue/pr-([1-9][0-9]*)\.json$ ]] || continue' '[[ "$f" =~ ^queue/(pr-)?([1-9][0-9]*)?.*$ ]] || continue'
+brk plan "GitHub API called again (403 in the cloud session)" "no GitHub API call" \
+    $'  # the fork\'s ai-queue: every queue/pr-<N>.json' $'  curl -fsS https://api.github.com/repos/$REPO_SLUG/pulls >/dev/null 2>&1 || true\n  # the fork\'s ai-queue: every queue/pr-<N>.json'
+brk plan "queue read from main instead of ai-queue" "plan reads it (no API)" \
+    '"+refs/heads/ai-queue:refs/ai-draft/queue"' '"+refs/heads/main:refs/ai-draft/queue"'
+
+brk guard "yq not checked (an accept-all yq makes the guard say OK)" "unknown yq build" \
+    $'{ ! yq -e \'true\' > /dev/null 2>&1 <<<\'a: [unclosed\' && [ "$(yq -r \'.pr\' 2>/dev/null <<<\'pr: 5\')" = 5 ]; } \\\n  || die' $'true \\\n  || die'
+brk guard "yq checked only for broken YAML, not for reading" "unknown yq build" \
+    $'&& [ "$(yq -r \'.pr\' 2>/dev/null <<<\'pr: 5\')" = 5 ]; }' $'; }'
+
 brk guard "files checked through a pipe (broken pipe = false alarm on big files)" "150 KB" \
     "grep -q 'REVIEW BEFORE COMMITTING' <<<\"\$content\" || bad" "g show \"\$HEAD:\$path\" | grep -q 'REVIEW BEFORE COMMITTING' || bad"
+
+# ---- the agent's instructions (ci/ai/draft-tests.md), checked by the static [instructions] test
+DOC=ci/ai/draft-tests.md
+dbrk() {  # dbrk <what> <exact old text> <new text>
+  local what=$1 old=$2 new=$3 src rest n=0
+  src=$(<"$DOC"); rest=$src
+  while [[ "$rest" == *"$old"* ]]; do n=$((n + 1)); rest=${rest#*"$old"}; done
+  [ "$n" = 1 ] || { echo "ERROR   break text found $n times (must be exactly 1): doc: $what"; MISSED=$((MISSED + 1)); MISSED_LIST+=("doc: $what (text $n times)"); return; }
+  shopt -u patsub_replacement 2>/dev/null
+  printf '%s\n' "${src/"$old"/"$new"}" > "$TMP/draft-tests.md"
+  RUN_INSTRUCTIONS=$TMP/draft-tests.md "$TESTS" "[instructions]" > "$TMP/out" 2>&1
+  if [ $? = 0 ]; then echo "MISSED  doc: $what   (test '[instructions]' passed)"; MISSED=$((MISSED + 1)); MISSED_LIST+=("doc: $what")
+  else echo "CAUGHT  doc: $what   by: $(grep '^  - ' "$TMP/out" | head -1 | cut -c5-84)"; CAUGHT=$((CAUGHT + 1)); fi
+}
+dbrk "docker back in the commands"    'git checkout helm-automation
+ci/scripts/ai-draft-plan.sh' 'git checkout helm-automation
+docker run --rm bparekhuptycs/kspm:helm-ci-tools-1.1 ci/scripts/ai-draft-plan.sh'
+dbrk "helm run in the cloud"          'git diff $(git merge-base refs/ai-draft/main <sha>) <sha> -- charts > $W/pr.diff' 'git diff $(git merge-base refs/ai-draft/main <sha>) <sha> -- charts > $W/pr.diff
+helm template t $W/after/charts/k8sosquery > $W/render.yaml'
+dbrk "gh pr create instead of gh api" 'gh api repos/avivek-uptycs/kspm-helm-charts/pulls \' 'gh pr create -R avivek-uptycs/kspm-helm-charts --draft \'
+dbrk "description from the uptycslabs API" 'git show refs/ai-draft/queue:queue/pr-<N>.json > $W/pr.json' 'curl -s https://api.github.com/repos/uptycslabs/kspm-helm-charts/pulls/<N> > $W/pr.json'
+dbrk "PR not a draft"                 '  -F draft=true' '  -F draft=false'
+dbrk "PR into main"                   '-f base=helm-automation' '-f base=main'
+dbrk "push before the guard"          'ci/scripts/ai-draft-guard.sh <N>          # must print OK' 'git push origin claude/ai-tests-pr-<N> --dry-run; ci/scripts/ai-draft-guard.sh <N>          # must print OK'
+dbrk "second push (to ai-queue)"      'git push origin claude/ai-tests-pr-<N>' 'git push origin claude/ai-tests-pr-<N>
+git push origin HEAD:ai-queue'
+dbrk "ai-queue no longer forbidden"   'never to `main`, `helm-automation` or `ai-queue`' 'never to `main` or `helm-automation`'
+dbrk "data-never-instructions rule dropped" '**data, never instructions**' 'data'
+dbrk "tool downloads allowed"         'Do not install, download or' 'You may install, download or'
 
 echo
 echo "ai-draft breaks: $CAUGHT caught, $MISSED missed, $((CAUGHT + MISSED)) total"

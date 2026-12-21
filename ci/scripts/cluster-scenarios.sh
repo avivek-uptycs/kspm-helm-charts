@@ -122,7 +122,9 @@ done
 # ------------------------------------------------------------- 3. run ---
 new_cluster() {  # new_cluster <layout file>: delete the current one, make one with that layout; 1 when it fails
   if [ -n "$CL" ]; then kind_delete "$CL"; local k keep=(); for k in "${CLUSTERS[@]}"; do [ "$k" = "$CL" ] || keep+=("$k"); done; CLUSTERS=("${keep[@]+"${keep[@]}"}"); fi
-  CLN=$((CLN + 1)); CL="$PREFIX-$CLN"; KC="$WORK/kubeconfig-$CL"; CLUSTERS+=("$CL")
+  CLN=$((CLN + 1)); CL="$PREFIX-$CLN"; CLUSTERS+=("$CL")
+  # shellcheck disable=SC2034  # KC is read by lib/kind.sh (kind_create, tool): the kubeconfig of this cluster
+  KC="$WORK/kubeconfig-$CL"
   say "== cluster $CL ($(grep -c -- '- role:' "$1") nodes, Kubernetes $K8S)"
   CLERR=$(kind_create "$CL" "$K8S" "$1" 240) && return 0
   say "   cluster failed: $(head -1 <<<"$CLERR")"; return 1

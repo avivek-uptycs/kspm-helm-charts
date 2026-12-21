@@ -300,7 +300,8 @@ ci/scripts/cluster-lock.sh clear                                                
 ## 10. PR watcher: test every PR automatically (Helm-PR-watch, plan piece 2)
 Every 10 minutes the job **Helm-PR-watch** looks at the open PRs into uptycslabs `main` and starts **Helm-automation**
 for the newest commit of each PR that changes chart files (`CHART_BRANCH=pr/<N>`, `PR_SHA=<commit>`), each commit once.
-Read-only on GitHub, no credentials, runs no PR code (`ci/scripts/pr-watch.sh`, `ci/jenkins/pr-watch.Jenkinsfile`).
+Read-only on uptycslabs, runs no PR code (`ci/scripts/pr-watch.sh`, `ci/jenkins/pr-watch.Jenkinsfile`). Its only
+credential is `helm-bot-github-token` (section 11a), used only by the last stage **AI queue** (section 10a).
 
 Create it once:
 1. In the folder that holds Helm-automation: **New Item** -> name `Helm-PR-watch` -> **Pipeline** -> OK.
@@ -330,7 +331,26 @@ Rules: one watcher run at a time, pinned to the node `WATCH_NODE` (default `buil
 of started commits – keep it fixed, a new node would start each open PR's newest commit once more). A commit is
 remembered only after its run was queued, so a failed start is retried, never lost. Closed or merged PRs are
 forgotten here (merged PRs are handled by the "Watch merges" stage, section 11). GitHub allows 60 API calls an hour
-without login; the watcher uses 6 (12 with WATCH_MERGES).
+without login; the watcher uses 6 (12 with WATCH_MERGES; the AI queue stage adds none).
+
+### 10a. AI queue: the open PRs for the Claude cloud agent (plan piece 7, ci/ai/README.md)
+The scheduled Claude cloud agent cannot read uptycslabs through the GitHub API (its session gets 403), so the last
+stage **AI queue** (parameter `AI_QUEUE`, on by default) writes one `queue/pr-<N>.json` per open PR into main (title,
+description, head commit, ...) to the branch **`ai-queue` of our fork**, from the PR list Watch PRs just read
+(`.cache/pr-watch/pulls.json` – no second API call). `ci/scripts/ai-queue-export.sh sync` commits only when something
+changed and pushes only `refs/heads/ai-queue`, never with force. The first live run creates the branch (no shared
+history with the charts).
+
+Needs: the credential `helm-bot-github-token` (section 11a; fine-grained token, our fork only, Contents read+write).
+It is used only in this stage, passed to docker by name, after checking `ci/scripts/ai-queue-export.sh` is the job's
+own unchanged copy. With **DRY_RUN** ticked the stage uses no credential and logs `DRY RUN – would push …`.
+
+| Where | Meaning |
+|---|---|
+| Watcher title `…, AI queue ok` + log `# pushed abc1234 to … ai-queue: AI queue: 3 open PR(s) (+1 ~0 -0)` | queue updated |
+| Log `# nothing changed: …` | the queue already matched the open PRs (no commit) |
+| **Watcher yellow**, title `…, AI queue NOT updated` | the fork could not be read or the push failed (`push of ai-queue … failed`) – tried again in 10 minutes; PR runs were started as usual |
+| **Watcher red**, log `Could not find credentials entry with ID 'helm-bot-github-token'` | the credential is missing (section 11a); PR runs were already started by the earlier stage |
 
 ## 11. Add a merged PR's tests to the suite (Helm-add-to-suite, plan piece 9)
 After a PR is merged into uptycslabs `main`, the job **Helm-add-to-suite** builds the bot branch `auto-tests/pr-<N>`

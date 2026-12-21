@@ -18,6 +18,7 @@ CAUGHT=0; MISSED=0; MISSED_LIST=()
 # The old text must occur exactly once in the script (plain text, no regex).
 ONLY=${1:-}   # a part of a break description: run only those
 brk() {
+  # shellcheck disable=SC2155  # basename cannot fail
   local what=$1 filter=$2 copy="$TMP/$(basename "$SCRIPT")"
   [ -n "$ONLY" ] && [[ "$what" != *"$ONLY"* ]] && return
   mkdir -p "$TMP/lib"; cp ci/scripts/lib/junit.sh "$TMP/lib/"; cp ci/scripts/cluster-check.sh "$TMP/"   # the copy runs the real check
