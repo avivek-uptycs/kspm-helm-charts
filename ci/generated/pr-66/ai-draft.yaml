@@ -1,0 +1,13 @@
+pr: 66
+pr_head: 9249e0c1ef125e39a53b04d586d0271b9e1a2276
+model: claude-sonnet-5-5
+check_spec: not run (no tools in the cloud session; Jenkins checks the draft)
+validate: not run (no tools in the cloud session; Jenkins checks the draft)
+notes:
+  - PR description was not truncated; it links integration tests in a private repo that were not read.
+  - Feature id kubequery.network-policy-remediation is new (not in catalog); add it after merge.
+  - Existing test "[rbac] ClusterRole has exactly the reviewed rules" in config_irsa_secrets_test.yaml also asserts notMatchRegexRaw "delete"; it passes only while uptycsProtectDisabled stays a non-false value there (chart default is a placeholder string) - Jenkins should confirm.
+  - Default values.yaml has uptycsProtectDisabled as the placeholder _UPTYCS_PROTECT_DISABLED_ (a truthy string), so rules stay off unless the installer sets false; tests set it explicitly.
+  - Spec says kubequery enables remediation only with distributed queries enabled; the chart always renders --disable_distributed=false, so no separate test.
+  - Regex in edge 2 for "exactly once" is hand-written and untested; QA should check it.
+  - No instructions found in PR text.
