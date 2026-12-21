@@ -37,10 +37,10 @@ brk() {
 # ---- no duplicates, nothing lost
 
 # ---- first run
-brk "first run starts every old merge (no baseline)" "first run: merges made before" \
+brk "first run starts every old merge (no baseline)" "merges the catalog lists" \
     'if [ "$FIRST_RUN" = yes ]; then' 'if false; then'
 brk "first run writes no state (every run is a first run)" "first run with no merged PRs" \
-    $'  save_state\n  echo "# first run:' $'  echo "# first run:'
+    $'save_state\necho "# $started run(s) to start"' $'echo "# $started run(s) to start"'
 brk "state written before a failed first run (baseline skipped)" "first run with an API error" \
     'mkdir -p "$(dirname "$STATE")"' 'mkdir -p "$(dirname "$STATE")"; touch "$STATE"'
 # ---- no duplicates, nothing lost
@@ -82,6 +82,27 @@ brk "mark accepts a leading zero" "usage errors" \
     '[[ "$2" =~ ^[1-9][0-9]*$ ]] || die "PR number must be digits' '[[ "$2" =~ ^[0-9]+$ ]] || die "PR number must be digits'
 brk "REPO_URL starting with - accepted" "usage errors" \
     $'case "$REPO_URL" in -*) die' $'case "$REPO_URL" in -NEVER) die'
+# ---- H2: no state file -> memory rebuilt from the catalog
+brk "[H2] no state: every merged PR baseline again (the old silent loss)" "PR 70 merged meanwhile" \
+    'if grep -qxF -- "$n" <<<"$IN_CAT"; then SHA[$n]=$sha' 'if true; then SHA[$n]=$sha'
+brk "[H2] no state: catalog ignored the other way (nothing baseline, every merge restarted)" "merges the catalog lists" \
+    'if grep -qxF -- "$n" <<<"$IN_CAT"; then SHA[$n]=$sha' 'if false; then SHA[$n]=$sha'
+brk "[H2] not_features not read (docs-only PRs restarted)" "not_features count as handled" \
+    " && yq -r '(.not_features // [])[].pr' \"\$CATALOG\"; }" "; }"
+brk "[H2] missing catalog not refused by its own check" "no state and no catalog" \
+    '[ -f "$CATALOG" ] || die "no state file and no catalog' 'true || die "no state file and no catalog'
+brk "[H2] unreadable catalog ignored" "broken catalog YAML" \
+    '    || die "no state file and the catalog $CATALOG cannot be read' '    || true "no state file and the catalog $CATALOG cannot be read'
+brk "[H2] catalog with no PR accepted (every merge started)" "lists no PR" \
+    '[ -n "$IN_CAT" ] || die' 'true || die'
+brk "[H2] non-number catalog entry accepted" "not a number" \
+    '[ -z "$bad" ] || die' 'true || die'
+brk "[H2] rebuild is silent (no WARNING line)" "PR 70 merged meanwhile" \
+    'echo "# WARNING: no state file – memory rebuilt' 'echo "# no state file – memory rebuilt'
+brk "[H2] catalog read even when the state file exists (a broken catalog stops normal runs)" "state file present" \
+    $'if [ "$FIRST_RUN" = yes ]; then\n  [ -f "$CATALOG" ]' $'if true; then\n  [ -f "$CATALOG" ]'
+brk "[H2] 'no bad entry' grep exit kills the script under set -e" "first run with no merged PRs" \
+    "{ grep -vE '^[1-9][0-9]*\$' <<<\"\$IN_CAT\" || true; }" "grep -vE '^[1-9][0-9]*\$' <<<\"\$IN_CAT\""
 
 echo
 echo "merge watch breaks: $CAUGHT caught, $MISSED missed, $((CAUGHT + MISSED)) total"

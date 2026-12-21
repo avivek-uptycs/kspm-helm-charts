@@ -258,8 +258,8 @@ docker run --rm ... "$TOOL_IMAGE" ci/scripts/pr-checks.sh <stage>
    change only `tests/`, `.helmignore`, `*.md` are remembered as `nochart`.
 2. For each START: `build job: 'Helm-automation', wait: false, parameters: [CHART_BRANCH=pr/N, PR_SHA=sha]`, then
    `pr-watch.sh mark <N> <sha>` (state is written only after the start succeeded → no lost and no double runs).
-3. If `WATCH_MERGES`: `merge-watch.sh plan` lists merged PRs not handled yet (first run = baseline, nothing started;
-   real first run remembered 45 PRs) → `build job: 'Helm-add-to-suite'` with `PUBLISH=false` (**Stage A: always dry
+3. If `WATCH_MERGES`: `merge-watch.sh plan` lists merged PRs not handled yet (no state file = memory rebuilt
+   from the catalog: listed merges baseline, unlisted ones started – H2; real first run remembered 45 PRs) → `build job: 'Helm-add-to-suite'` with `PUBLISH=false` (**Stage A: always dry
    run**) → `merge-watch.sh mark`.
 State: `.cache/pr-watch/state`, `.cache/merge-watch/state` in the job workspace.
 

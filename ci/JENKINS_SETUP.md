@@ -311,8 +311,8 @@ Create it once:
    so it uses the defaults (DRY_RUN off, WATCH_MERGES on), and DRY_RUN cannot be ticked before this first run.
    It queues one Helm-automation run for the newest commit of every open PR into main that changes charts (the same
    runs you would start by hand – read-only, nothing pushed, fork PRs never run on a cluster), and the "Watch merges"
-   stage only takes its baseline (`# first run: N merged PR(s) remembered as already handled (baseline) – nothing
-   started`). From then on the 10-minute trigger runs it.
+   stage only takes its baseline from the catalog (`# WARNING: no state file – memory rebuilt from the catalog …: N
+   merged PR(s) listed there = already handled (baseline), 0 not listed = to start`). From then on the 10-minute trigger runs it.
    Later look-only runs: **Build with Parameters** with **DRY_RUN** ticked – the log lists `START pr/<N> …` /
    `DRY RUN – would start …` and starts and remembers nothing.
 
@@ -379,10 +379,14 @@ A generated file counts as reviewed when it is committed in `ci/generated/pr-<N>
    10-minute runs of Helm-PR-watch always use the parameter **defaults** – ticking a box in Build with Parameters
    changes only that one run. Jenkins reads a new default only when a run executes the new Jenkinsfile, so after a
    push that changes it, the change applies from the **next** run (allow ~20 min).
-   The first run that watches only remembers the PRs merged so far as `baseline` (they are in the catalog already)
-   and starts none. That memory is `.cache/merge-watch/state` in the watcher's workspace: if the workspace is wiped,
-   the next run takes a new baseline and a PR merged in between is **not** started – run Helm-add-to-suite for it by
-   hand (11b). To see what it would start without starting anything: Build with Parameters with DRY_RUN ticked.
+   The watcher's memory is `.cache/merge-watch/state` in its workspace. When that file is missing (the first run, or
+   the workspace was wiped) the memory is rebuilt from `ci/features/catalog.yaml` (review item H2): a merged PR the
+   catalog lists (`prs:` or `not_features`) counts as handled (`baseline`), one it does not list is started like any
+   new merge – so a PR merged while the memory was lost is **not** lost. The log then shows `# WARNING: no state file
+   – memory rebuilt from the catalog …`. No / broken / empty catalog: the stage stops (exit 2), nothing is started and
+   no memory is written. A merge still waiting for QA (its fork PR not merged yet) may be started once more after a
+   wipe – harmless, Helm-add-to-suite reruns give the same branch. To see what it would start without starting
+   anything: Build with Parameters with DRY_RUN ticked.
 
 ### 11b. Run it by hand
 Build with Parameters: `PR_NUMBER` = the merged PR, `MERGE_SHA` = its merge commit on main

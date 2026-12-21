@@ -1177,3 +1177,21 @@ parse OK; real run on a copy of the repo with the Jenkinsfile's exact commands: 
 one planted SC2034 warning -> exit 1, RED row with file:line, JUnit failure, Slack text, repro reproduces it. The gate
 caught 2 real directive-parse errors in its own new test file (comments starting `# shellcheck …`) before commit.
 Open: job not yet created in Jenkins; first full nightly run not yet seen.
+
+## H2 – watcher memory survives a wiped workspace (review 2026-12-21)
+- **Problem:** merge-watch kept its memory only in `.cache/merge-watch/state` of the Helm-PR-watch workspace. A missing
+  file meant "first run": every merged PR in the API window became `baseline`, so a PR merged while the memory was lost
+  was never sent to Helm-add-to-suite – silently. (pr-watch: a lost state only re-tests open PRs once – wasteful, safe.)
+- **Part 1 (built):** no state file -> the memory is rebuilt from `ci/features/catalog.yaml` (the checkout's). A merged
+  PR the catalog lists (`features[].prs` or `not_features[].pr`) = handled (`baseline`); one it does not list goes
+  through the normal start path (merge commit on main, MAX_START per run, `mark` after the start). check-catalog.sh
+  requires every PR on main to be in the catalog, so nothing old is restarted and nothing new is lost. A
+  `# WARNING: no state file – memory rebuilt from the catalog …` line is printed. Fail closed: no / unreadable / empty
+  catalog or a non-number PR entry -> exit 2, nothing started, no state written. With a state file the catalog is
+  not read. After a wipe a merge still waiting for QA may be started once more: harmless (add-to-suite reruns are
+  deterministic – the grep -q race fixed 2026-12-21).
+- **Rejected:** memory on a git branch of the fork (token write every 10 min), Jenkins archived artifacts (lost with old
+  builds, extra plugin).
+- **Part 2 (next, after the piece-7 draft-check commit of pr-watch.Jenkinsfile):** Helm-PR-watch copies both state files
+  in from / back to `$JENKINS_HOME/helm-watch-state/` (outside the workspace, atomic copy back), and the build turns
+  UNSTABLE once when the rebuild WARNING appears.

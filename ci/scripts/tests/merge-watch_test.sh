@@ -31,6 +31,13 @@ new_world() {
   WS="$TMPROOT/ws-$RANDOM$RANDOM"; git clone -q "file://$UP" "$WS"
   PULLS="$TMPROOT/pulls-$RANDOM.json"; echo '[]' > "$PULLS"
   STATEF="$WS/.cache/merge-watch/state"
+  catalog "1"   # the catalog the workspace checkout has (no state file -> merge-watch rebuilds its memory from it)
+}
+# catalog "<feature prs>" ["<not_features prs>"]: write the workspace's ci/features/catalog.yaml listing those PRs
+catalog() {
+  local p; mkdir -p "$WS/ci/features"
+  { echo "features:"; echo "  - id: k8sosquery.image"; echo "    prs: [$(echo "$1" | tr ' ' ',')]"
+    echo "not_features:"; for p in ${2:-}; do echo "  - {pr: $p, reason: docs only}"; done; } > "$WS/ci/features/catalog.yaml"
 }
 # merge <N>: a "Merge pull request #N" commit lands on main; prints its sha
 merge() {
@@ -83,12 +90,13 @@ t() {
 t_first_baseline() {
   local a b; a=$(merge 10); b=$(merge 11)
   list "10 $a merged 2026-12-01T00:00:00Z" "11 $b merged 2026-12-02T00:00:00Z"
-  run plan
-  want_rc 0; want_merged 0; want_text "first run: 2 merged PR(s) remembered as already handled (baseline)"
+  catalog "10 11"; run plan
+  want_rc 0; want_merged 0
+  want_text "WARNING: no state file – memory rebuilt from the catalog ci/features/catalog.yaml: 2 merged PR(s) listed there = already handled (baseline), 0 not listed = to start"
   want_state "10 $a baseline"; want_state "11 $b baseline"
 }
-t "first run: merges made before the watcher existed are remembered, none started" \
-  "merge-watch.sh plan with no .cache/merge-watch/state" t_first_baseline
+t "first run: merges the catalog lists (made before the watcher existed) are remembered, none started" \
+  "merge-watch.sh plan with no .cache/merge-watch/state, catalog prs [10, 11]" t_first_baseline
 
 t_first_empty() {
   local a; list; run plan
@@ -98,6 +106,85 @@ t_first_empty() {
 }
 t "first run with no merged PRs: state file created, the next merge IS started" \
   "merge-watch.sh plan twice, a merge in between" t_first_empty
+
+# ---------------------------------------------------------------- H2: state lost (workspace wiped) -> rebuilt from the catalog
+# Before H2 a missing state file meant "first run": every merged PR became baseline, so merges made while the state was
+# lost were never started (silently). Now only what the catalog lists is baseline; the rest is started.
+t_wipe() {
+  local a b; a=$(merge 10); list "10 $a merged 2026-12-01T00:00:00Z"; catalog "10"; run plan; want_rc 0; want_merged 0
+  b=$(merge 70); rm -rf "$WS/.cache"          # PR 70 merged, then the workspace is wiped before the watcher saw it
+  list "10 $a merged 2026-12-01T00:00:00Z" "70 $b merged 2026-12-19T10:00:00Z main Add node selector"; run plan
+  want_rc 0; want_merged 1; want_text "MERGED pr/70 $b Add node selector"; want_no_text "MERGED pr/10 "
+  want_text "WARNING: no state file – memory rebuilt from the catalog ci/features/catalog.yaml: 1 merged PR(s) listed there = already handled (baseline), 1 not listed = to start"
+  want_state "10 $a baseline"; want_no_state 70
+  mark 70 "$b"; run plan; want_rc 0; want_merged 0; want_no_text "WARNING: no state file"
+}
+t "[H2] workspace wiped, PR 70 merged meanwhile (not in catalog) -> PR 70 STARTED, catalogued PR 10 baseline, WARNING printed; once marked never again" \
+  "merge-watch.sh plan; rm -rf .cache; merge 70; plan" t_wipe
+
+t_wipe_notfeat() {
+  local a b; a=$(merge 20); b=$(merge 21); list "20 $a merged" "21 $b merged"; catalog "1" "20 21"; run plan
+  want_rc 0; want_merged 0; want_state "20 $a baseline"; want_state "21 $b baseline"
+}
+t "[H2] no state: PRs in not_features count as handled (baseline, not started)" \
+  "catalog not_features [20, 21], no state" t_wipe_notfeat
+
+t_wipe_partial() {
+  local a b c; a=$(merge 30); b=$(merge 31); c=$(merge 32)
+  list "30 $a merged 2026-12-01T00:00:00Z" "31 $b merged 2026-12-02T00:00:00Z" "32 $c merged 2026-12-03T00:00:00Z"; catalog "1 31"
+  run plan; want_rc 0; want_merged 2; want_text "MERGED pr/30 $a"; want_text "MERGED pr/32 $c"; want_no_text "MERGED pr/31 "
+  want_state "31 $b baseline"
+}
+t "[H2] no state: only the catalog decides – listed PR 31 baseline, unlisted 30 + 32 started (oldest first)" \
+  "catalog prs [1, 31], merges 30 31 32" t_wipe_partial
+
+t_wipe_max() {
+  local a b c; a=$(merge 40); b=$(merge 41); c=$(merge 42); MAXS=1
+  list "40 $a merged 2026-12-01T00:00:00Z" "41 $b merged 2026-12-02T00:00:00Z" "42 $c merged 2026-12-03T00:00:00Z"
+  run plan; want_rc 0; want_merged 1; want_text "MERGED pr/40 $a"; [ -f "$STATEF" ] || fail_if "state file must be written after the rebuild"
+  mark 40 "$a"; run plan; want_rc 0; want_merged 1; want_text "MERGED pr/41 $b"; want_no_text "WARNING: no state file"
+  mark 41 "$b"; run plan; want_merged 1; want_text "MERGED pr/42 $c"
+}
+t "[H2] no state, 3 unlisted merges, MAX_START=1 -> one per run, the others NOT lost (next runs start them)" \
+  "MAX_START=1, catalog prs [1], merges 40 41 42" t_wipe_max
+
+t_wipe_offmain() {
+  local a; a=$(offmain 50); list "50 $a merged"; run plan
+  want_rc 0; want_merged 0; want_text "PR #50: merge commit ${a:0:7} is not on main yet"; want_no_state 50
+}
+t "[H2] no state, unlisted merge whose commit is not on main yet -> not started, not baseline (tried again later)" \
+  "catalog prs [1], PR 50 merge commit on a side branch" t_wipe_offmain
+
+t_cat_missing() {
+  local a; a=$(merge 60); list "60 $a merged"; rm -f "$WS/ci/features/catalog.yaml"; run plan
+  want_rc 2; want_merged 0; want_text "no state file and no catalog"; [ ! -f "$STATEF" ] || fail_if "no state file may be written (else the next run trusts a guess)"
+}
+t "[H2][fail-closed] no state and no catalog -> exit 2, nothing started, NO state written" "rm ci/features/catalog.yaml; plan" t_cat_missing
+
+t_cat_broken() {
+  local a; a=$(merge 61); list "61 $a merged"; printf 'features: [\n  - id: x\n' > "$WS/ci/features/catalog.yaml"; run plan
+  want_rc 2; want_merged 0; want_text "catalog ci/features/catalog.yaml cannot be read"; [ ! -f "$STATEF" ] || fail_if "no state file may be written"
+}
+t "[H2][fail-closed] no state and a broken catalog YAML -> exit 2, nothing started, NO state written" "catalog.yaml not valid YAML" t_cat_broken
+
+t_cat_empty() {
+  local a; a=$(merge 62); list "62 $a merged"; printf 'features: []\n' > "$WS/ci/features/catalog.yaml"; run plan
+  want_rc 2; want_merged 0; want_text "lists no PR"; [ ! -f "$STATEF" ] || fail_if "no state file may be written"
+}
+t "[H2][fail-closed] no state and a catalog that lists no PR -> exit 2 (never 'start every merge'), NO state written" "catalog features: []" t_cat_empty
+
+t_cat_strange() {
+  local a; a=$(merge 63); list "63 $a merged"; catalog "1 abc"; run plan
+  want_rc 2; want_merged 0; want_text "not numbers: abc"; [ ! -f "$STATEF" ] || fail_if "no state file may be written"
+}
+t "[H2][fail-closed] no state and a catalog PR entry that is not a number -> exit 2, NO state written" "catalog prs [1, abc]" t_cat_strange
+
+t_state_ignores_catalog() {
+  local a; baseline; a=$(merge 64); printf 'features: [\n' > "$WS/ci/features/catalog.yaml"; list "64 $a merged"; run plan
+  want_rc 0; want_merged 1; want_text "MERGED pr/64 $a"; want_no_text "WARNING: no state file"
+}
+t "[H2] state file present -> the catalog is not read (a broken catalog does not stop normal runs)" \
+  "baseline, break catalog.yaml, merge 64, plan" t_state_ignores_catalog
 
 # ---------------------------------------------------------------- normal
 t_new_merge() {
@@ -126,10 +213,10 @@ t "no duplicate: a marked merge is never started again" \
   "plan, mark 70 <sha>, plan" t_marked_once
 
 t_baseline_again() {
-  local a; a=$(merge 10); list "10 $a merged"; run plan
+  local a; a=$(merge 10); list "10 $a merged"; catalog "10"; run plan
   run plan; want_rc 0; want_merged 0; want_text "PR #10: baseline before – nothing to do"
 }
-t "baseline PR listed again -> nothing to do" "plan twice with the same list" t_baseline_again
+t "baseline PR listed again -> nothing to do" "plan twice with the same list (catalog prs [10])" t_baseline_again
 
 t_never_forgets() {
   local a; baseline; a=$(merge 70); list "70 $a merged"; run plan; mark 70 "$a"
@@ -229,11 +316,11 @@ t_broken_state() {
 t "broken state line -> warned and ignored, good lines still used" "state with a garbage line" t_broken_state
 
 t_mark_keeps_others() {
-  local a; a=$(merge 10); list "10 $a merged"; run plan
+  local a; a=$(merge 10); list "10 $a merged"; catalog "10"; run plan
   mark 70 0123456789abcdef0123456789abcdef01234567
   want_state "10 $a baseline"; want_state "70 0123456789abcdef0123456789abcdef01234567 started"
 }
-t "mark keeps the other PRs in the state" "mark after a baseline" t_mark_keeps_others
+t "mark keeps the other PRs in the state" "mark after a baseline (catalog prs [10])" t_mark_keeps_others
 
 t_usage() {
   run; want_rc 2

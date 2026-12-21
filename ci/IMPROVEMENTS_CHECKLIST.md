@@ -10,7 +10,7 @@ Legend: ✅ done (tests green, uncommitted until approved) · 🔄 in progress �
 | C2 | Critical | "Proven" rule so chart PRs can be PASS (no AI plan required) | ✅ | validator PASS = proven; AI plan optional; report tests 94/94, breaks; DECISIONS "C2" |
 | C3 | Critical | Result on the GitHub PR (commit status / required check) | ⏸ | needs org approval + token with statuses:write on uptycslabs |
 | H1 | High | `Helm-selftest` job + shellcheck | ✅ | `ci/scripts/selftest.sh` + `ci/jenkins/selftest.Jenkinsfile` (quick every push, full nightly, shellcheck gate both tiers: pinned digest, `-S warning`, fail-closed row); selftest tests 47, breaks 92/92; 102 scripts clean; quick tier 33/33 GREEN 2026-12-21; real gate run clean + planted warning; JENKINS_SETUP 13; DECISIONS "H1". Left: create the job in Jenkins, see the first nightly |
-| H2 | High | Watcher state outside the Jenkins workspace | ⏳ | |
+| H2 | High | Watcher state outside the Jenkins workspace | 🔶 | Part 1 ✅ merge-watch rebuilds its memory from the catalog when the state file is missing (tests 31, breaks 31/31). Part 2 ⏳ Jenkinsfile copies both state files to/from `$JENKINS_HOME/helm-watch-state/` (after the piece-7 draft-check work commits `pr-watch.Jenkinsfile`) |
 | H3 | High | Org-owned repo / image / token | ⏸ | organisational |
 | H4 | High | Upgrade matrix from released chart versions (kind) | ⏳ | |
 | H5 | High | Shared Bash library, one kind library | ⏳ | |
