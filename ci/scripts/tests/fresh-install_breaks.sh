@@ -121,7 +121,7 @@ brk "CRDs deleted by uninstall not noticed" "deletes the CRDs" \
 brk "bug #7 fixed is not reported (stays 'known bug' for ever)" "bug #7 fixed" \
     'fail "$C" "known bug #7 $c: install into an existing namespace" \' 'skip "$C" "known bug #7 $c: install into an existing namespace" \'
 brk "any install error counted as bug #7 (real failures hidden)" "ANOTHER error" \
-    'elif printf '"'"'%s'"'"' "$out" | grep -qiE "exists and cannot be imported|already exists"; then' 'elif true; then'
+    'elif printf '"'"'%s'"'"' "$out" | grep -iE "exists and cannot be imported|already exists" >/dev/null; then' 'elif true; then'
 brk "bug #7 check does not pre-create the namespace (tests nothing)" "[normal] defaults" \
     'tool kubectl create namespace "$ns" >/dev/null 2>&1' ':'
 brk "bug #7 check leaves its namespaces" "namespaces are deleted again" \
@@ -224,7 +224,7 @@ brk "#15: known copy error looked up with 'osq_logs | grep -qF' again (broken pi
 brk "#15: bug fixed not reported" "bug #15 fixed" \
     'elif grep -q "BEGIN CERTIFICATE" <<<"$chart" && [ "$node_v" = "$chart" ]; then' 'elif false; then'
 brk "#15: any missing CA taken as the known bug (copy error not required)" "WITHOUT the known copy error" \
-    "elif [ -z \"\$node_v\" ] && osq_logs | grep -qF \"can't stat '/etc/osquery/cert/ca.crt'\"; then" 'elif [ -z "$node_v" ]; then'
+    "elif [ -z \"\$node_v\" ] && osq_logs | grep -F \"can't stat '/etc/osquery/cert/ca.crt'\" >/dev/null; then" 'elif [ -z "$node_v" ]; then'
 brk "#15: re-tag failure ignored" "cannot be re-tagged" \
     'if ! out=$(node ctr -n k8s.io images tag' 'if false && out=$(node ctr -n k8s.io images tag'
 brk "#15: pod not running taken as the known bug" "never runs" \
