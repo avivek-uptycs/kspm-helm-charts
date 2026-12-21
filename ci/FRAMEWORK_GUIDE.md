@@ -165,6 +165,7 @@ upgrade-matrix.sh ─► upgrade-matrix.txt + junit-upgrade-matrix.xml
 cluster-run.sh   ─► junit-cluster-*.xml + ci-results/cluster/
        │
 pr-report.sh (reads ALL of the above) ─► report.txt / report.json / report-result.txt / slack.json
+test-report.sh (junit-*.xml + validate/report.json) ─► test-cases.txt / .html / .json + link line in slack.json
 slack-send.sh (only step with the webhook) ─► Slack
 ```
 
@@ -245,7 +246,7 @@ No cron. Options: `timeout(5 h)`, keep 50 builds. Concurrent builds are allowed 
 | 13 | Cluster scenarios | `CHART_BRANCH` and `CLUSTER_SCENARIOS` | `pr-prove.sh scenarios` on kind (upstream code only) | red / yellow |
 | 14 | Fresh install | `FRESH_INSTALL_TESTS` | `fresh-install.sh` on the agent | red |
 | 15 | Cluster | `CLUSTER_TESTS` or `UPGRADE_TESTS` | `cluster-run.sh check [upgrade]`; upgrade skipped if build already red | red |
-| post | Report | always | `pr-report.sh` → one RESULT in the build title; archive; JUnit; Slack | can only make the build worse |
+| post | Report | always | `pr-report.sh` → one RESULT in the build title; `test-report.sh` → test case list; archive; JUnit; Slack | can only make the build worse (list broken = yellow) |
 
 Every check stage is the same call (`prCheck()` in the Jenkinsfile):
 ```groovy
@@ -510,6 +511,17 @@ only make the report worse. Sections in `report.txt`: existing tests, new tests,
 with **validator PASS**, else INCOMPLETE. The AI plan (`ci-results/ai/result.json`, schema 1, plan section 17) is
 **optional**: when the file is there it is checked like every other input (errors, limits, open rows, description
 mismatch, planned cluster rows); when it is not, the AI line says "not used" and it is never a reason by itself.
+
+**Test case list (`ci/scripts/test-report.sh`, 2026-12-21).** After the result, every build writes
+`ci-results/test-cases.html` / `.txt` / `.json` (Build Artifacts; link in the console and in Slack): EVERY test case of
+the build – its name in plain words, its result (PASS / FAIL / LOOK = a person decides / SKIP with its reason) and a
+**Repro** command – grouped by the question each group answers (lint, unit, snapshots, schemas, catalog, coverage,
+mutation, validator, scenarios, fresh install, upgrade matrix, QA cluster). Failed first, then need-a-look, then
+skipped (known bugs with the reason from the test's `skip:` line). Coverage (~260 rows) is a summary per chart + gaps
+by name in the text, every row folded in the HTML. Unit tests: group = the suite title, Repro = `helm unittest -f`
+that file. PR builds: first step `use-chart-branch.sh` named in the header. It only lists – the RESULT stays
+`pr-report.sh`'s. Exit 0 written · 3 some result unreadable / none found (row "could NOT be read", warning; yellow) ·
+2 not written (yellow). The HTML has no JavaScript (Jenkins serves artifacts with a strict CSP) and escapes every name.
 
 Slack: PR/branch builds always; helm-automation builds only on FAIL; nightly only when not GREEN. Webhook only in
 `slack-send.sh` (curl reads it from stdin; never printed; never fails the build).

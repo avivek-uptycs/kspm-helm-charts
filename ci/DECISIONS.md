@@ -1292,3 +1292,19 @@ Open: job not yet created in Jenkins; first full nightly run not yet seen.
   token notes are not AI steps).
 - **Limits of the mitigation:** the token is still a write token (Contents + Pull requests on the fork) – the scripts in
   those stages only parse GitHub's JSON as data and never run PR code; the unchanged-script check runs first.
+
+## Test case list per build (2026-12-21)
+- **Asked (user):** after a build, show every test case by a clear name in simple words, with its result and how to
+  reproduce it, in a report file anyone can read.
+- **Decided (user):** HTML + text (+ JSON for tools); all groups, coverage as a summary.
+- **Built:** `ci/scripts/test-report.sh` (tool image, no credentials) reads only the JUnit files and
+  `validate/report.json` the stages already write – no stage changed. Jenkinsfile `testCaseList()` after `pr-report.sh`
+  (so the header shows the RESULT) and before Slack (link line added to `slack.json`); `ci-results/*.html` archived.
+- **Safety rules kept:** the list never decides or improves the RESULT; an unreadable or missing result file is a FAILED
+  row naming it + exit 3 (yellow), never a shorter all-green list; old lists are removed first; names are escaped, no JS.
+- **Choices worth knowing:** a changed snapshot is LOOK on a PR/branch build (a reviewer decides) but FAIL on our own
+  branch; uncovered spec promises are LOOK. Known-bug reasons come from the test's `skip: reason` (the JUnit message only
+  repeats the name). Repro lines use `$T env NAME=value …` (docker `-e` after the image would not work); for PR builds
+  the header names the first step `use-chart-branch.sh`. Every Repro form was run once by hand.
+- **Also fixed:** a rare false red in `pr-checks_test.sh` (E1 check: `grep -A6 … | grep -q` under pipefail, SIGPIPE) –
+  reads the text first, as the file already does elsewhere.

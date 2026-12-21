@@ -721,8 +721,10 @@ test_jenkinsfile_cluster() {
   grep -qF -- '-e LOCK_HOLDER -e LOCK_INFO' Jenkinsfile || fail_if "LOCK_HOLDER / LOCK_INFO not passed into the container"
   grep -qF 'docker run --rm --init --name "\$CLUSTER_CONTAINER"' Jenkinsfile || fail_if "cluster container needs --rm --init and the fixed name (abort handling)"
   grep -qF 'ci/scripts/cluster-run.sh ${steps}' Jenkinsfile || fail_if "the container must run ci/scripts/cluster-run.sh <steps>"
-  grep -A3 "} finally {" Jenkinsfile | grep -q 'docker inspect "\$CLUSTER_CONTAINER"' || fail_if "finally block must check whether the container still runs"
-  grep -A6 "} finally {" Jenkinsfile | grep -qF 'docker stop -t 90 "$CLUSTER_CONTAINER"' || fail_if "finally block must stop the container (TERM, 90 s grace) – else an abort leaves the lock held"
+  # read first: "grep -q" stops reading early and, with pipefail, the writing grep's SIGPIPE failed the test now and then
+  local fin3 fin6; fin3=$(grep -A3 "} finally {" Jenkinsfile); fin6=$(grep -A6 "} finally {" Jenkinsfile)
+  grep -q 'docker inspect "\$CLUSTER_CONTAINER"' <<<"$fin3" || fail_if "finally block must check whether the container still runs"
+  grep -qF 'docker stop -t 90 "$CLUSTER_CONTAINER"' <<<"$fin6" || fail_if "finally block must stop the container (TERM, 90 s grace) – else an abort leaves the lock held"
   grep -qF "def clusterRun(String steps, int minutes = 45) {" Jenkinsfile || fail_if "clusterRun must default to a 45-min limit (30 min lock wait + check)"
   sed -n '/^def clusterRun/,/^}/p' Jenkinsfile | sed -n '/try {/,/} finally {/p' | grep -q "timeout(time: minutes, unit: 'MINUTES')" || fail_if "cluster step needs its time limit inside the try"
   grep -qF "clusterRun(steps, steps.contains('upgrade') ? 90 : 45)" <<<"$cstage" || fail_if "Cluster stage: 45 min for the check, 90 min with the upgrade (30 lock + ~25 per release worst case)"
@@ -881,6 +883,27 @@ test_jenkinsfile_prove() {
 }
 t "[pr][jenkinsfile] 8b: Validate (tool image) + Cluster scenarios (agent, CLUSTER_SCENARIOS, own clusters removed) after Mutation; 1 red, other yellow, no credentials" \
   "sed -n \"/stage('Validate')/,/^def prCheck/p\" Jenkinsfile" test_jenkinsfile_prove
+
+# Situation: a build finished – QA must see EVERY test case by name, its result and how to run it again.
+# Expect:    buildReport() calls testCaseList() AFTER pr-report.sh (the list shows its verdict) and BEFORE Slack (the
+#            message gets the link); test-report.sh in the tool image, no credentials, 5-min limit; exit 0 -> links in
+#            the log; 3 or anything else -> yellow, never green; ci-results/*.html archived.
+test_jenkinsfile_test_case_list() {
+  local b; b=$(sed -n '/^def buildReport()/,/^}/p' Jenkinsfile)
+  local order; order=$(grep -noE "ci/scripts/pr-report.sh|testCaseList\(\)|slack-send.sh" <<<"$b" | cut -d: -f2 | paste -sd' ')
+  [ "$order" = "ci/scripts/pr-report.sh testCaseList() slack-send.sh" ] || fail_if "buildReport order must be pr-report.sh, testCaseList(), slack-send.sh – got: $order"
+  local f; f=$(sed -n '/^def testCaseList()/,/^}/p' Jenkinsfile)
+  [ -n "$f" ] || fail_if "no testCaseList() function"
+  [[ "$f" == *'"$TOOL_IMAGE" ci/scripts/test-report.sh'* ]] || fail_if "test-report.sh must run in the tool image"
+  [[ "$f" == *'-e CHART_BRANCH -e CHART_REPO -e SPEC_FILE -e BUILD_URL -e TOOL_IMAGE'* ]] || fail_if "test-report.sh needs CHART_BRANCH, CHART_REPO, SPEC_FILE (repro lines), BUILD_URL (Slack link), TOOL_IMAGE"
+  [[ "$f" == *"timeout(time: 5, unit: 'MINUTES')"* ]] || fail_if "test-report.sh must have a 5-min limit"
+  [[ "$f" == *'if (rc == 0) {'*'artifact/ci-results/test-cases.html'* ]] || fail_if "exit 0 must print the link to the HTML list"
+  [[ "$f" == *'} else if (rc == 3) {'*'unstable('*'} else {'*'unstable('* ]] || fail_if "exit 3 and any other exit must be yellow (never green)"
+  [[ "$f" != *withCredentials* && "$f" != *"currentBuild.result = 'SUCCESS'"* ]] || fail_if "the list must never see credentials nor make the build greener"
+  grep -qF "ci-results/*.html" Jenkinsfile || fail_if "test-cases.html (ci-results/*.html) not archived"
+}
+t "[pr][jenkinsfile] test case list: after the report, before Slack, tool image, 5 min, 0 = links, else yellow; HTML archived" \
+  "sed -n '/^def testCaseList()/,/^}/p' Jenkinsfile" test_jenkinsfile_test_case_list
 
 echo
 echo "PR check tests: $PASS passed, $FAILN failed, $((PASS + FAILN)) total"

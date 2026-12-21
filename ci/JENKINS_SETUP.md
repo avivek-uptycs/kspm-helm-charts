@@ -57,6 +57,11 @@ Jenkins combines the branch with the latest `main` of that repo inside the works
 
 `ci-results/chart-under-test.txt` (Build Artifacts) records the exact branch and main commits that were tested.
 
+**Every test case of a build, by name:** Build Artifacts -> `ci-results/test-cases.html` (also `.txt`; the console
+ends with the link, Slack carries it). Failed first with why + a Repro command, then "need a look", then skipped with
+the reason; then every group. Yellow `Test case list: INCOMPLETE` = some result file could not be read (named in the
+list) – the build's RESULT is not changed by the list otherwise.
+
 After a PR is merged to main, update helm-automation:
 ```bash
 git checkout helm-automation && git fetch origin && git merge origin/main

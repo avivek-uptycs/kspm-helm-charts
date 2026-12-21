@@ -262,7 +262,7 @@ pipeline {
     always {
       // Piece 8: ONE result for the whole build (PASS / PASS WITH LIMITATIONS / INCOMPLETE / FAIL), then Slack.
       script { buildReport() }
-      archiveArtifacts artifacts: 'ci-results/*.log, ci-results/*.txt, ci-results/*.xml, ci-results/*.json, ci-results/generated/**, ci-results/cluster/**, ci-results/validate/**, ci-results/ai/**', allowEmptyArchive: true
+      archiveArtifacts artifacts: 'ci-results/*.log, ci-results/*.txt, ci-results/*.xml, ci-results/*.json, ci-results/*.html, ci-results/generated/**, ci-results/cluster/**, ci-results/validate/**, ci-results/ai/**', allowEmptyArchive: true
       script {
         // C4: per-test results on the "Test Result" page. Stage colours stay as set above (red/yellow),
         // so the JUnit step must not change the build result itself.
@@ -329,6 +329,7 @@ def buildReport() {
     r = r ?: 'INCOMPLETE (report failed)'
   }
   currentBuild.description = (currentBuild.description ?: '') + " – RESULT: ${r ?: 'INCOMPLETE (report failed)'}"
+  testCaseList()
   if (params.SLACK_NOTIFY != false && fileExists('ci-results/slack.json')) {
     try {
       withCredentials([string(credentialsId: 'helm-slack-webhook', variable: 'SLACK_WEBHOOK')]) {
@@ -337,6 +338,32 @@ def buildReport() {
     } catch (e) {
       echo 'Slack: no webhook configured (Jenkins credential helm-slack-webhook, Secret text) or not reachable – skipped; build result unchanged'
     }
+  }
+}
+
+// Test case list: ci/scripts/test-report.sh (tool image, no credentials) writes ci-results/test-cases.txt / .html / .json –
+// EVERY test case of this build: its name in plain words, its result (failed first, each with why + Repro) – and adds the
+// link to slack.json. It only lists; the RESULT stays pr-report.sh's. Runs after the report, before Slack. Exit 0 = list
+// written; anything else (3 = some results unreadable / none, 2 = not written) is yellow, never green.
+def testCaseList() {
+  int rc = 2
+  try {
+    timeout(time: 5, unit: 'MINUTES') {
+      rc = sh(returnStatus: true, script: '''
+        docker run --rm $DOCKER_RUN_ARGS -u "$(id -u):$(id -g)" -v "$WORKSPACE":/workspace -w /workspace \\
+          -e CHART_BRANCH -e CHART_REPO -e SPEC_FILE -e BUILD_URL -e TOOL_IMAGE \\
+          "$TOOL_IMAGE" ci/scripts/test-report.sh
+      ''')
+    }
+  } catch (e) {
+    echo "Test case list: could not run (${e})"
+  }
+  if (rc == 0) {
+    echo "Test case list (name, result, how to run it again): ${env.BUILD_URL}artifact/ci-results/test-cases.html  ·  text: ${env.BUILD_URL}artifact/ci-results/test-cases.txt"
+  } else if (rc == 3) {
+    unstable('Test case list: INCOMPLETE – some results could not be read or none were found (see ci-results/test-cases.txt)')
+  } else {
+    unstable("Test case list: not written (test-report.sh exited ${rc}) – see the log above")
   }
 }
 
