@@ -9,9 +9,10 @@
 #   - our fork has no branch claude/ai-tests-pr-<N> yet. ONE DRAFT PER PR: a new commit on the PR does NOT redraft (that
 #     would spend usage again and overwrite QA's edits on the draft branch). QA deletes the branch to ask for a new draft;
 #   - its newest commit changes chart files (not only charts/<chart>/tests/, .helmignore or *.md) compared with main.
-# Oldest PR first; at most MAX_DRAFTS per run (the rest: next run).
+# Oldest PR first; at most MAX_DRAFTS per run (the rest: next run). ONLY=<N>: only PR <N> is considered (the run was
+# started by Helm-PR-watch for that PR – a PR the agent keeps failing on can then never block a newer one).
 #
-# The PR list comes from the branch ai-queue of OUR FORK (queue/pr-<N>.json, written every 10 minutes by the Jenkins
+# The PR list comes from the branch ai-queue of OUR FORK (queue/pr-<N>.json, written on every run of the Jenkins
 # job Helm-PR-watch, ci/scripts/ai-queue-export.sh): the cloud agent's session cannot read uptycslabs through the
 # GitHub API (403 "GitHub access to this repository is not enabled for this session"), but it can read our fork and
 # git-fetch uptycslabs' public refs. A missing ai-queue branch or a broken queue file is an ERROR (exit 2), never
@@ -26,6 +27,7 @@
 # Env: REPO_SLUG   (uptycslabs/kspm-helm-charts) where the PRs are     REPO_URL (https://github.com/$REPO_SLUG.git)
 #      FORK_URL    (the "origin" remote's URL) our fork, where the draft branches live
 #      BASE_REF    (HEAD) helm-automation as checked out                MAX_DRAFTS (1) drafts per run, 1-9
+#      ONLY        a PR number: consider only that PR (the run's request text names it)
 #      PULLS_JSON  tests only: the PR list from a file instead of the fork's ai-queue
 # Output (stdout): DRAFT pr/<N> <head sha> <title>   – one per PR to draft now
 #                  # <text>                          – what was decided and why
@@ -43,6 +45,8 @@ die() { echo "ERROR: $*" >&2; exit 2; }
 [ $# -eq 0 ] || die "usage: ci/scripts/ai-draft-plan.sh   (no arguments; see the header for the environment)"
 g rev-parse --git-dir > /dev/null 2>&1 || die "run from the repo root of a git checkout"
 [[ "$MAX_DRAFTS" =~ ^[1-9]$ ]] || die "MAX_DRAFTS must be 1-9, got '$MAX_DRAFTS'"
+ONLY=${ONLY:-}
+[ -z "$ONLY" ] || [[ "$ONLY" =~ ^[1-9][0-9]{0,5}$ ]] || die "ONLY must be a PR number, got '$ONLY'"
 FORK_URL=${FORK_URL:-$(g remote get-url origin 2>/dev/null)} || true
 [ -n "$FORK_URL" ] || die "no FORK_URL and no 'origin' remote"
 for u in "$REPO_URL" "$FORK_URL"; do case "$u" in -*) die "a repository URL must not start with '-': $u" ;; esac; done
@@ -81,9 +85,11 @@ done <<<"$FORK_HEADS"
 
 g fetch --quiet --no-tags -- "$REPO_URL" "+refs/heads/main:refs/ai-draft/main" 2>/dev/null || die "could not fetch main from $REPO_URL"
 
-drafts=0; waiting=0
+drafts=0; waiting=0; only_seen=""
 while IFS=$'\t' read -r n sha title; do
   [ -z "${n:-}" ] && continue
+  if [ -n "$ONLY" ] && [ "$n" != "$ONLY" ]; then continue; fi
+  only_seen=1
   if ! [[ "$n" =~ ^[1-9][0-9]*$ ]] || ! [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then
     echo "# WARNING: skipped an entry with a strange number / commit: $n $sha"; continue
   fi
@@ -105,5 +111,6 @@ while IFS=$'\t' read -r n sha title; do
   if [ "$drafts" -ge "$MAX_DRAFTS" ]; then waiting=$((waiting + 1)); echo "# PR #$n waits for the next run (MAX_DRAFTS=$MAX_DRAFTS)"; continue; fi
   echo "DRAFT pr/$n $sha $title"; drafts=$((drafts + 1))
 done <<<"$LIST"
-echo "# $drafts PR(s) to draft now, $waiting waiting for a later run"
+[ -z "$ONLY" ] || [ -n "$only_seen" ] || echo "# ONLY=$ONLY: PR #$ONLY is not an open PR into main in the queue (closed or merged?) – nothing to draft"
+echo "# $drafts PR(s) to draft now, $waiting waiting for a later run${ONLY:+ (ONLY=$ONLY)}"
 exit 0

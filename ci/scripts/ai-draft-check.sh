@@ -1,0 +1,241 @@
+#!/usr/bin/env bash
+# =============================================================================
+# ai-draft-check.sh – piece 7 (ci/ai/README.md): Jenkins checks the AI drafts the scheduled Claude cloud agent pushed to
+# our fork as branches claude/ai-tests-pr-<N>. The agent wrote spec + tests by hand (no tool runs in the cloud), and it
+# ran the guard in its own session (not proof). Here, in the CI tool image, with no credentials:
+#
+#   1. fetch the draft branch from the fork (FORK_URL, public, no login)
+#   2. SUPERSEDED when helm-automation already has ci/specs/pr-<N>.yaml or ci/generated/pr-<N>/ (QA committed them)
+#   3. the draft's parent must be a commit of helm-automation (its history) – else REJECTED
+#   4. OUR guard (this checkout's ci/scripts/ai-draft-guard.sh, never the draft's) with BASE_REF = the draft's parent
+#      – REJECTED with every reason
+#   5. a work copy of helm-automation (a throwaway local clone: use-chart-branch.sh / pr-prove.sh need a real .git
+#      folder, a git worktree has a .git file) + ONLY the files the draft commit adds (the guard allowed just the
+#      spec and ci/generated/pr-<N>/*.yaml)
+#   6. Chart branch: use-chart-branch.sh <CHART_REPO> pr/<N> (conflict with main = CONFLICT, the developer must update)
+#   7. Spec: pr-checks.sh spec (check-spec + "charts: = the charts the PR changes"), SPEC_FILE = the draft's spec
+#   8. Validate: pr-prove.sh validate – the validator on main vs the PR with the draft's spec + tests
+#
+# Verdict per draft (exit code of `check`):
+#   READY 0 (spec OK + validator PASS: ready for QA review) · SUPERSEDED 0 · GAPS 3 (validator gaps / cannot prove) ·
+#   CONFLICT 3 (PR conflicts with main) · BROKEN 1 (spec rejected or a test rejected) · REJECTED 1 (guard / parent) ·
+#   ERROR 2 (could not check: fetch, tool error) – an ERROR is not remembered, so the next run tries again.
+# A warning is added when the PR has moved on since the draft (the draft's pr_head is not the commit checked).
+#
+# Usage (repo root = the job's checkout of helm-automation, in the CI tool image):
+#   ci/scripts/ai-draft-check.sh check <N> [<sha>]  check the draft for PR <N> now (also when checked before); <sha> =
+#                                                  the commit the watcher saw (a warning if the branch moved since)
+#   ci/scripts/ai-draft-check.sh auto        check every draft branch whose commit was not checked yet (MAX_DRAFTS)
+#   ci/scripts/ai-draft-check.sh due         Helm-PR-watch: print "DRAFT <N> <sha>" for draft commits not started yet
+#   ci/scripts/ai-draft-check.sh mark <N> <sha>   Helm-PR-watch: remember that a check was started for that commit
+# Exit of a check / auto run: the worst verdict – 2 ERROR > 1 BROKEN / REJECTED > 3 GAPS / CONFLICT > 0; nothing new = 0.
+# due / mark: 0 ok · 2 the fork cannot be listed / bad arguments.
+#
+# Output in $RESULTS_DIR/ai-draft-check/ (default ci-results): pr-<N>/ (guard.log, chart-branch.log, spec.log,
+# validate.log, chart-under-test.txt, validate/), summary.txt (one line per draft; last line "AI DRAFT CHECK: …"),
+# slack.json (only when at least one draft was checked – the job sends it). State: $STATE (default
+# .cache/ai-draft-check/checked.txt: "<N> <draft commit> <verdict> <date>"), kept between builds. The watcher's memory of
+# started checks: $STARTED (default .cache/pr-watch/ai-drafts-started.txt: "<N> <draft commit>").
+# Env: FORK_URL (default https://github.com/avivek-uptycs/kspm-helm-charts.git) · CHART_REPO (default
+# https://github.com/uptycslabs/kspm-helm-charts.git) · MAX_DRAFTS (1-20, default 5) · BUILD_URL (Slack) ·
+# GUARD / USE_BRANCH / PR_CHECKS / PROVE (the tools; tests point them at stand-ins).
+# =============================================================================
+set -uo pipefail
+REPO=$(pwd)
+g() { git -c safe.directory='*' "$@"; }
+die() { echo "ERROR: $*" >&2; exit 2; }
+
+FORK_URL=${FORK_URL:-https://github.com/avivek-uptycs/kspm-helm-charts.git}
+CHART_REPO=${CHART_REPO:-https://github.com/uptycslabs/kspm-helm-charts.git}
+MAX_DRAFTS=${MAX_DRAFTS:-5}
+RD=${RESULTS_DIR:-ci-results}
+case $RD in /*) ;; *) RD=$REPO/$RD ;; esac
+OUT=$RD/ai-draft-check
+STATE=${STATE:-.cache/ai-draft-check/checked.txt}
+case $STATE in /*) ;; *) STATE=$REPO/$STATE ;; esac
+GUARD=${GUARD:-$REPO/ci/scripts/ai-draft-guard.sh}
+USE_BRANCH=${USE_BRANCH:-ci/scripts/use-chart-branch.sh}
+PR_CHECKS=${PR_CHECKS:-ci/scripts/pr-checks.sh}
+PROVE=${PROVE:-ci/scripts/pr-prove.sh}
+STARTED=${STARTED:-.cache/pr-watch/ai-drafts-started.txt}
+case $STARTED in /*) ;; *) STARTED=$REPO/$STARTED ;; esac
+WT=$REPO/.cache/ai-draft-check/wt
+
+usage() { sed -n '24,30p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+
+# check_one <N> [<expected draft commit>]: sets VERDICT, WHY, WARN, DSHA; writes $OUT/pr-<N>/
+check_one() {
+  local n=$1 want=${2:-} d ref parent files f rc_cb rc_spec rc_val pr_head checked
+  VERDICT=ERROR; WHY=""; WARN=""; DSHA=""
+  d=$OUT/pr-$n; rm -rf "$d"; mkdir -p "$d"
+  ref=refs/ai-draft/check/$n
+  if ! g fetch -q --no-tags "$FORK_URL" "+refs/heads/claude/ai-tests-pr-$n:$ref" > "$d/fetch.log" 2>&1; then
+    WHY="could not fetch branch claude/ai-tests-pr-$n from $FORK_URL ($(grep -m1 . "$d/fetch.log" | cut -c1-100))"; return; fi
+  DSHA=$(g rev-parse -q --verify "$ref^{commit}") || { WHY="fetched, but $ref is not a commit"; return; }
+  [ -z "$want" ] || [ "$want" = "$DSHA" ] || WARN="the branch moved while checking (listed ${want:0:7}, checked ${DSHA:0:7})"
+  # 2. QA already committed reviewed files for this PR -> the draft is no longer needed
+  if g cat-file -e "$SUITE:ci/specs/pr-$n.yaml" 2>/dev/null || [ -n "$(g ls-tree -r --name-only "$SUITE" "ci/generated/pr-$n/" 2>/dev/null)" ]; then
+    VERDICT=SUPERSEDED; WHY="helm-automation already has ci/specs/pr-$n.yaml or ci/generated/pr-$n/ (QA committed them); draft not checked"; return; fi
+  # 3. built on a real helm-automation commit?
+  parent=$(g rev-parse -q --verify "$DSHA^" 2>/dev/null) || { VERDICT=REJECTED; WHY="the draft commit has no parent"; return; }
+  if ! g merge-base --is-ancestor "$parent" "$SUITE" 2>/dev/null; then
+    VERDICT=REJECTED; WHY="the draft is not built on helm-automation (its parent ${parent:0:7} is not in helm-automation's history)"; return; fi
+  # 4. OUR guard, on the draft commit, on its branch name, base = its parent
+  rm -rf "$WT"
+  g clone -q --shared --no-checkout "$REPO" "$WT" > "$d/worktree.log" 2>&1 || { WHY="could not make a work copy ($(grep -m1 . "$d/worktree.log"))"; return; }
+  g -C "$WT" checkout -q -B "claude/ai-tests-pr-$n" "$DSHA" >> "$d/worktree.log" 2>&1 || { WHY="could not check out the draft branch"; return; }
+  ( cd "$WT" && BASE_REF=$parent "$GUARD" "$n" ) > "$d/guard.log" 2>&1
+  case $? in
+    0) ;;
+    1) VERDICT=REJECTED; WHY="guard: $(grep -E '^  - ' "$d/guard.log" | head -3 | sed 's/^  - //' | cut -c1-100 | paste -sd ';' - | sed 's/;/; /g')"; return ;;
+    *) WHY="the guard could not check ($(grep -m1 . "$d/guard.log" | cut -c1-100))"; return ;;
+  esac
+  pr_head=$(g show "$DSHA:ci/generated/pr-$n/ai-draft.yaml" 2>/dev/null | yq -r '.pr_head' 2>/dev/null)
+  # 5. helm-automation + ONLY the files the draft adds
+  files=$(g diff --name-only --no-renames --diff-filter=A "$parent" "$DSHA")
+  g -C "$WT" checkout -q --detach "$SUITE" >> "$d/worktree.log" 2>&1 || { WHY="could not check out helm-automation in the work copy"; return; }
+  g -C "$WT" branch -q -D "claude/ai-tests-pr-$n" > /dev/null 2>&1
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    mkdir -p "$WT/$(dirname "$f")"
+    g show "$DSHA:$f" > "$WT/$f" || { WHY="could not copy $f from the draft"; return; }
+  done <<<"$files"
+  # 6. the PR's charts (+ latest main) in the work copy
+  ( cd "$WT" && RESULTS_DIR=ci-results "$USE_BRANCH" "$CHART_REPO" "pr/$n" ) > "$d/chart-branch.log" 2>&1; rc_cb=$?
+  cp "$WT/ci-results/chart-under-test.txt" "$d/" 2>/dev/null
+  case $rc_cb in
+    0) ;;
+    1) VERDICT=CONFLICT; WHY="PR #$n conflicts with main – the developer must update it; then check again (DRAFT_PR=$n)"; return ;;
+    *) WHY="Chart branch could not run (use-chart-branch.sh exit $rc_cb: $(grep -m1 -E 'ERROR|error' "$d/chart-branch.log" | cut -c1-100))"; return ;;
+  esac
+  checked=$(sed -nE 's/^  PR: +#[0-9]+ \([^)]*\) @ ([0-9a-f]{40}).*/\1/p' "$d/chart-under-test.txt" 2>/dev/null | head -1)
+  if [[ "$pr_head" =~ ^[0-9a-f]{40}$ ]] && [ -n "$checked" ] && [ "$checked" != "$pr_head" ]; then
+    WARN+="${WARN:+; }PR #$n moved on since the draft (draft for ${pr_head:0:7}, checked against ${checked:0:7}) – the draft may miss the newer change"; fi
+  # 7 + 8. spec, then validator (both run: QA sees every problem at once)
+  ( cd "$WT" && RESULTS_DIR=ci-results CHART_BRANCH="pr/$n" SPEC_FILE="ci/specs/pr-$n.yaml" "$PR_CHECKS" spec ) > "$d/spec.log" 2>&1; rc_spec=$?
+  ( cd "$WT" && RESULTS_DIR=ci-results CHART_BRANCH="pr/$n" SPEC_FILE="ci/specs/pr-$n.yaml" "$PROVE" validate ) > "$d/validate.log" 2>&1; rc_val=$?
+  [ -d "$WT/ci-results/validate" ] && cp -r "$WT/ci-results/validate" "$d/"
+  local sp vp
+  case $rc_spec in 0) sp="spec OK" ;; 1) sp="spec REJECTED" ;; 3) sp="spec INCOMPLETE" ;; *) sp="spec could not run (exit $rc_spec)" ;; esac
+  case $rc_val in 0) vp="validator PASS" ;; 1) vp="validator FAIL" ;; 3) vp="validator GAPS" ;; *) vp="validator could not run (exit $rc_val)" ;; esac
+  WHY="$sp, $vp"
+  local why1; why1=$( { grep -E '^(FAIL|REJECTED|GAP|ERROR)' "$d/spec.log" "$d/validate.log" 2>/dev/null | sed 's/^[^:]*://' | head -2 | cut -c1-100 | paste -sd ';' - | sed 's/;/; /g'; } )
+  if [[ "$rc_spec" != [013] ]] || [[ "$rc_val" != [013] ]]; then VERDICT=ERROR
+  elif [ "$rc_spec" = 1 ] || [ "$rc_val" = 1 ]; then VERDICT=BROKEN
+  elif [ "$rc_spec" = 3 ] || [ "$rc_val" = 3 ]; then VERDICT=GAPS
+  else VERDICT=READY; fi
+  [ "$VERDICT" = READY ] || [ -z "$why1" ] || WHY+=" ($why1)"
+}
+
+# cleanup <N>: after EVERY draft, whatever the verdict: no work copy, no local draft branch, no fetched ref left behind
+cleanup() {
+  rm -rf "$WT"
+  g update-ref -d "refs/ai-draft/check/$1" > /dev/null 2>&1
+  return 0
+}
+
+# meaning <verdict> <N>: the colour and the next step in plain words (build title, summary, Slack, JENKINS_SETUP 14)
+meaning() {
+  case $1 in
+    READY)      echo "GREEN – the draft works: QA reviews it now (draft PR on the fork)" ;;
+    SUPERSEDED) echo "GREEN – QA already committed files for this PR: the draft is not needed (its branch can be deleted)" ;;
+    GAPS)       echo "YELLOW – the draft works but leaves spec lines untested: QA adds the missing tests while reviewing" ;;
+    CONFLICT)   echo "YELLOW – the PR conflicts with main: the developer updates the PR, then check again (DRAFT_PR=$2)" ;;
+    BROKEN)     echo "RED – the draft's spec or tests are wrong: QA fixes them on the draft branch, or deletes the branch for a new draft" ;;
+    REJECTED)   echo "RED – the draft broke the safety rules: do not use it; delete branch claude/ai-tests-pr-$2 (a new draft is then made)" ;;
+    *)          echo "RED – could not check (tool or network problem), nothing proven: run again with DRAFT_PR=$2 (the 18:00 check also retries)" ;;
+  esac
+}
+
+sev() { case $1 in ERROR) echo 4 ;; BROKEN|REJECTED) echo 3 ;; GAPS|CONFLICT) echo 2 ;; *) echo 1 ;; esac; }
+rc_of() { case $1 in 4) echo 2 ;; 3) echo 1 ;; 2) echo 3 ;; *) echo 0 ;; esac; }
+
+# run <N…> with optional "<N>=<sha>" expectations: checks each, writes summary + slack + state
+run_list() {
+  local item n want worst=0 s line lines=()
+  : > "$OUT/summary.txt"
+  for item in "$@"; do
+    n=${item%%=*}; want=""; [[ "$item" == *=* ]] && want=${item#*=}
+    echo "== draft for PR #$n"
+    check_one "$n" "$want"; cleanup "$n"
+    line=$(printf '%-10s PR #%-5s draft %s  %s' "$VERDICT" "$n" "${DSHA:0:7}" "$WHY")
+    [ -z "$WARN" ] || line+="  WARNING: $WARN"
+    line+="  => $(meaning "$VERDICT" "$n")"
+    echo "$line" | tee -a "$OUT/summary.txt"; lines+=("$line")
+    s=$(sev "$VERDICT"); [ "$s" -gt "$worst" ] && worst=$s
+    if [ "$VERDICT" != ERROR ] && [ -n "$DSHA" ]; then
+      mkdir -p "$(dirname "$STATE")"
+      { grep -v "^$n $DSHA " "$STATE" 2>/dev/null; echo "$n $DSHA $VERDICT $(date -u +%Y-%m-%dT%H:%MZ)"; } > "$STATE.tmp" && mv "$STATE.tmp" "$STATE"
+    fi
+  done
+  local overall
+  case $worst in
+    4|3) overall="RED – at least one draft is wrong or could not be checked (next step on each line)" ;;
+    2)   overall="YELLOW – the drafts can be reviewed, but something is missing (next step on each line)" ;;
+    *)   overall="GREEN – every checked draft is ready for QA review (or not needed)" ;;
+  esac
+  local last text
+  last="AI DRAFT CHECK: $overall – $# draft(s): $(printf '%s\n' "${lines[@]}" | awk '{print $1}' | sort | uniq -c | awk '{printf "%s%s %s", (NR>1?", ":""), $1, $2}')"
+  echo "$last" | tee -a "$OUT/summary.txt"
+  text="Helm-AI-draft-check: ${last#AI DRAFT CHECK: }"$'\n```\n'"$(printf '%s\n' "${lines[@]}" | cut -c1-400)"$'\n```'
+  [ -z "${BUILD_URL:-}" ] || text+=$'\n'"$BUILD_URL"
+  jq -n --arg t "${text:0:3000}" '{text: $t}' > "$OUT/slack.json" 2>/dev/null || echo "WARNING: could not write $OUT/slack.json (no Slack message)"
+  return "$(rc_of "$worst")"
+}
+
+# new_drafts <memory file>: sets DUE=("<N>=<sha>" …) – draft branches of the fork whose commit is not in the file
+# (lines "<N> <sha> …"), lowest PR number first, at most MAX_DRAFTS (a note names the rest). Fork not listable = exit 2.
+new_drafts() {
+  local mem=$1 heads n sha r skipped=0 log
+  DUE=()
+  log=$(mktemp)
+  heads=$(g ls-remote "$FORK_URL" 'refs/heads/claude/ai-tests-pr-*' 2>"$log") || { local e; e=$(grep -m1 . "$log"); rm -f "$log"; die "could not list the draft branches of $FORK_URL ($e)"; }
+  rm -f "$log"
+  while read -r sha r; do
+    [ -n "$sha" ] || continue
+    n=${r#refs/heads/claude/ai-tests-pr-}
+    if ! [[ "$n" =~ ^[1-9][0-9]{0,5}$ && "$sha" =~ ^[0-9a-f]{40}$ ]]; then echo "ignored: '$r' is not claude/ai-tests-pr-<number>" >&2; continue; fi
+    if grep -q "^$n $sha\( \|$\)" "$mem" 2>/dev/null; then continue; fi
+    if [ "${#DUE[@]}" -ge "$MAX_DRAFTS" ]; then skipped=$((skipped + 1)); continue; fi
+    DUE+=("$n=$sha")
+  done < <(sort -t- -k4,4n <<<"$heads")
+  [ "$skipped" = 0 ] || echo "NOTE: $skipped more new draft(s) wait for the next run (MAX_DRAFTS=$MAX_DRAFTS)" >&2
+}
+
+due() {
+  local item
+  new_drafts "$STARTED"
+  for item in "${DUE[@]}"; do echo "DRAFT ${item%%=*} ${item#*=}"; done
+  [ "${#DUE[@]}" -gt 0 ] || echo "no new drafts"
+}
+
+mark() {
+  mkdir -p "$(dirname "$STARTED")" || die "cannot write $STARTED"
+  grep -q "^$1 $2\( \|$\)" "$STARTED" 2>/dev/null || echo "$1 $2" >> "$STARTED" || die "cannot write $STARTED"
+}
+
+auto() {
+  local due=()
+  new_drafts "$STATE"; due=("${DUE[@]}")
+  if [ "${#due[@]}" = 0 ]; then echo "AI DRAFT CHECK: GREEN – nothing to check: no new AI drafts" | tee "$OUT/summary.txt"; return 0; fi
+  run_list "${due[@]}"
+}
+
+[[ "$MAX_DRAFTS" =~ ^([1-9]|1[0-9]|20)$ ]] || die "MAX_DRAFTS must be 1-20, got '$MAX_DRAFTS'"
+g rev-parse --git-dir > /dev/null 2>&1 || die "run from the repo root of a git checkout"
+[ -x "$GUARD" ] || die "guard not found: $GUARD"
+command -v yq > /dev/null && command -v jq > /dev/null || die "yq and jq are needed (run in the CI tool image)"
+case ${1:-} in
+  due)  [ $# = 1 ] || usage; due; exit 0 ;;
+  mark) [ $# = 3 ] && [[ "$2" =~ ^[1-9][0-9]{0,5}$ ]] && [[ "$3" =~ ^[0-9a-f]{40}$ ]] || usage; mark "$2" "$3"; exit 0 ;;
+  check|auto) ;;
+  *) usage ;;
+esac
+SUITE=$(g rev-parse -q --verify HEAD) || die "no HEAD commit"
+mkdir -p "$OUT" || die "cannot write $OUT"
+rm -f "$OUT/summary.txt" "$OUT/slack.json"
+case $1 in
+  check) { [ $# = 2 ] || { [ $# = 3 ] && [[ "$3" =~ ^[0-9a-f]{40}$ ]]; }; } && [[ "$2" =~ ^[1-9][0-9]{0,5}$ ]] || usage
+         run_list "$2${3:+=$3}" ;;
+  auto)  [ $# = 1 ] || usage; auto ;;
+esac

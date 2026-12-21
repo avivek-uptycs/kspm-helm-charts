@@ -258,7 +258,7 @@ Each piece: built with tests + breaks as usual, checked for real, shown before t
 | 4 ✅ | Analyzer | `ci/scripts/analyze-pr.sh`: charts, keys (values / profile / undeclared), feature or new / ambiguous, `changes` (object, condition, lines), every answer explained | charts 53/53, keys found 96/96 + 12/12, 49/53 PRs exactly right (rest explained in section 14); feature 28/53 (rules reach their limit – piece 7) | no | – | 2–3 days |
 | 5 ✅ | Validator | passes on PR / fails on main / block coverage / mutation with "which test caught it" / claims ↔ scenarios / no weakening / duplicates | catches every planted bad test in its own break suite | no | – | 3–4 days |
 | 6 ✅ | Cluster scenarios as data | YAML scenario → kind runner; one cluster at a time; image allow-list; uptycslabs branches only | sc-12-style scenarios pass and fail correctly on kind | no | – | 3 days |
-| 7 (repo side ✅, option 2 built; task paused) | AI planner + gap filler | **Route: scheduled Claude cloud agent** (no API key, section 19). Option 2 (2026-12-20): Helm-PR-watch exports the open PRs to the fork branch `ai-queue` (`ci/scripts/ai-queue-export.sh`); the agent reads only our fork and writes spec + tests by hand (no docker / helm in the cloud), guard, push `claude/ai-tests-pr-<N>` + draft PR via `gh api`. Jenkins checks the draft branch in the tool image (job still to build). Task "Helm AI test drafts" PAUSED until that check exists | benchmark score better than rules alone; limits enforced | **yes** | Jenkins draft check | remaining ~1–2 days |
+| 7 (repo side ✅, draft check + event start built; task paused) | AI planner + gap filler | **Route: Claude cloud agent started by Jenkins** (no API key, no schedule, section 19). Option 2 (2026-12-20): Helm-PR-watch exports the open PRs to the fork branch `ai-queue` (`ci/scripts/ai-queue-export.sh`); the agent reads only our fork and writes spec + tests by hand (no docker / helm in the cloud), guard, push `claude/ai-tests-pr-<N>` + draft PR via `gh api`. Helm-PR-watch's stage AI agent starts the task through its API trigger only for a PR that needs a draft (`ai-agent-fire.sh`); stage AI drafts starts **Helm-AI-draft-check** (`ai-draft-check.sh`: our guard + Spec check + Validator, READY / GAPS / BROKEN …). Task "Helm AI test drafts" PAUSED until the token + jobs are set up in Jenkins | benchmark score better than rules alone; limits enforced | **yes** | token + Jenkins setup, first real draft | remaining ~0.5 day + first draft review |
 | 8 ✅ | Report | four results, Jenkins summary + Slack | every row of section 5 reported right (fake runs) | no | Slack channel / webhook | 1 day |
 | 9 ✅ (stage A live, stage B pending) | Add to suite | merge → rerun on new main → bot branch → no-weakening → Jenkins → auto-merge: `ci/scripts/merge-watch.sh` (watcher stage "Watch merges") + `ci/scripts/add-to-suite.sh` prepare / check / publish (job Helm-add-to-suite); tests 21 + 62 (+1 watcher Jenkinsfile test), breaks 21/21 + 62/62, Jenkinsfile breaks 7/7 + 8/8 (fake GitHub, local repos). **End-to-end proven 2026-12-19** on throwaway branches of our fork (`MAIN_BRANCH=e2e-main`, `BASE_BRANCH=e2e-helm-automation`): fake PR 9001 (reviewed test, existing feature) → fork PR #1 merged by the bot, all checks green; fake PR 9002 (draft test, new feature) → fork PR #2 `[needs QA]` left open, base not moved; real helm-automation / main untouched, token masked; test branches deleted after. **Stage A live** (2026-12-19): Helm-PR-watch watches merges by default (baseline 45 PRs) and starts every merged PR as a **dry run** (`PUBLISH=false`). **Stage B pending**: let the watcher publish – decided after the first real merge's dry run is read | end-to-end on a test PR in our fork ✅; stage B: first real merge's dry run reviewed | no | bot token `helm-bot-github-token` ✅ | 2 days |
 | 10 | Go-live check | full benchmark + known-bug catch rate, dry run on live PRs (report only) for 1–2 weeks | agreed numbers reached | yes | – | 1–2 weeks of watching |
@@ -574,7 +574,7 @@ Three real bugs found by this run – each now has a test and a break:
 - validator check 8: a values file of the chart itself (`../gke-values.yaml`) that the PR changes made 19 untouched gke
   tests look CHANGED; chart files now count by path in check 8 (tests/ and ci/ files still by content).
 
-## 19. Piece 7 – AI drafts by a scheduled Claude cloud agent, option 2 (2026-12-20) – `ci/ai/`
+## 19. Piece 7 – AI drafts by a Claude cloud agent, option 2 (2026-12-20) – `ci/ai/`
 Why option 2: three one-time diagnostic cloud runs (2026-12-20) showed the cloud session cannot use the GitHub API for
 uptycslabs (403 from the session proxy), cannot run docker (no daemon) and cannot download helm (blocked). Fetching the
 tool binaries another way was refused by the cloud session's safety check – that route is closed, not retried.
@@ -582,9 +582,9 @@ tool binaries another way was refused by the cloud session's safety check – th
 ```
 Jenkins Helm-PR-watch  --reads-->  uptycslabs open PRs (1 API call, as before)
                        stage "AI queue": ai-queue-export.sh -> fork branch ai-queue (queue/pr-<N>.json)
-cloud agent (hourly)   --reads-->  our fork only: ai-queue + helm-automation
+cloud agent (started by Helm-PR-watch stage AI agent) --reads--> our fork only: ai-queue + helm-automation
                        --writes--> spec + tests by hand -> ai-draft-guard.sh -> push claude/ai-tests-pr-<N> + draft PR (gh api)
-Jenkins (to build)     --checks--> claude/ai-tests-pr-* in the tool image (check-spec, validate) -> QA reviews
+Helm-AI-draft-check    --checks--> claude/ai-tests-pr-* in the tool image (guard, check-spec, validate) -> QA reviews
 ```
 
 Built + committed 54d1dd7: `pr-watch.sh` keeps the validated PR list (`.cache/pr-watch/pulls.json`, no second API
@@ -594,7 +594,21 @@ queue; `ci/ai/draft-tests.md` uses no docker / helm and opens the draft PR with 
 Proof: ai-queue-export tests 21 + breaks 30/30, ai-draft tests 47 + breaks 61/61, pr-watch tests 30 + breaks 36/36;
 quick self-test tier 33/33 GREEN (2026-12-21).
 
-Left before the task is switched on: (1) Jenkins job that checks `claude/ai-tests-pr-*` (the agent's tests were never
-run by a tool); (2) first live Helm-PR-watch run creates `ai-queue`; (3) resume the paused task
-(trig_017tGp5F4YyLbfQs8Pck8V3R, workdays 9-19 IST hourly) and review the first draft PR. Later: Helm-PR-watch starts the
-agent only when the queue changed (no empty hourly runs).
+**Draft check + event start (built 2026-12-21, replaces the hourly schedule):**
+- Helm-PR-watch runs 3 times a weekday (~09:00, ~12:00, ~15:00 IST) instead of every 10 minutes (PRs come 1-3 a month);
+  Build Now any time. Its build title starts with the colour's meaning in plain words.
+- Stage **AI agent** (last): `ai-agent-fire.sh plan` runs the agent's own planner; a PR that needs a draft and was not
+  started for this commit -> `fire` = POST to the task's API trigger with `Draft ONLY PR #<N>` (the agent then runs
+  `ONLY=<N> ai-draft-plan.sh`, so one stuck PR cannot block newer ones). Remembered only after the API accepted it;
+  failures yellow + retried; started but no draft: a note for 2 h, then yellow (`AGENT_REFIRE=<N>` to retry). The token
+  (credential `claude-ai-drafts-fire-token`) reaches curl on stdin, only after the exact URL and the unchanged script
+  were checked. The task has **no schedule**: no empty runs.
+- Stage **AI drafts**: a new commit on `claude/ai-tests-pr-<N>` -> starts **Helm-AI-draft-check** (`DRAFT_PR`,
+  `DRAFT_SHA`); safety net weekdays ~18:00 IST; by hand `DRAFT_PR=<N>`. The check runs OUR guard (base = the draft's
+  parent, which must be in helm-automation's history), copies only the draft's new files onto the current
+  helm-automation, `pr/<N>` charts, Spec check + Validator: READY / SUPERSEDED (green), GAPS / CONFLICT (yellow),
+  BROKEN / REJECTED / ERROR (red), each with its next step in plain words, Slack when a draft was checked.
+- Proof: see DECISIONS "Piece 7 – draft check + event start".
+
+Left before the task is switched on: token + fire URL (JENKINS_SETUP 10b, test 10c), job Helm-AI-draft-check (14),
+first live Helm-PR-watch run creates `ai-queue`, remove the task's schedule and un-pause it, review the first draft.

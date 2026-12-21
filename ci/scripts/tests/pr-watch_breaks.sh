@@ -127,6 +127,43 @@ jbrk "DRY_RUN pushes"                     "(params.DRY_RUN ? ' -e DRY_RUN=1' : '
 jbrk "failed export turns the watcher red" "            unstable(rc == 1 ?" "            error(rc == 1 ?"
 jbrk "export reads another list"          "ci/scripts/ai-queue-export.sh sync .cache/pr-watch/pulls.json\"" "ci/scripts/ai-queue-export.sh sync /tmp/pulls.json\""
 
+# ---- schedule (3 runs a weekday, IST) and plain-words title
+TQ="'''"
+jbrk "timer back to every 10 minutes"     "  triggers { cron(${TQ}TZ=Asia/Kolkata
+H(0-29) 9,12,15 * * 1-5$TQ) }" "  triggers { cron('H/10 * * * *') }"
+jbrk "timer at UTC (no TZ line)"          "  triggers { cron(${TQ}TZ=Asia/Kolkata
+" "  triggers { cron(${TQ}"
+jbrk "timer on weekends too"              "H(0-29) 9,12,15 * * 1-5$TQ" "H(0-29) 9,12,15 * * *$TQ"
+jbrk "timer after the agent's :07 runs"   "H(0-29) 9,12,15 * * 1-5$TQ" "H(30-59) 9,12,15 * * 1-5$TQ"
+jbrk "title without the colour's meaning" "String head = r == 'SUCCESS' ? 'GREEN – all done, nothing needs a person' :" "String head = r == 'SUCCESS' ? 'SUCCESS' :"
+# ---- stage "AI drafts" (starts Helm-AI-draft-check)
+jbrk "AI drafts off by default"           "booleanParam(name: 'AI_DRAFTS', defaultValue: true," "booleanParam(name: 'AI_DRAFTS', defaultValue: false,"
+jbrk "AI drafts after the token stage"    "    stage('AI drafts') {" "    stage('AI draftz') {"
+jbrk "DRAFT lines not validated"          "if (f.length != 3 || !(f[1] ==~ /[1-9][0-9]{0,5}/) || !(f[2] ==~ /[0-9a-f]{40}/)) { error(\"unexpected line from ai-draft-check.sh" "if (false) { error(\"unexpected line from ai-draft-check.sh"
+jbrk "draft marked before it was started" "            try {
+              build job: params.DRAFT_JOB, wait: false," "            sh \"\${run} mark \${n} \${sha}\"
+            try {
+              build job: params.DRAFT_JOB, wait: false,"
+jbrk "failed start still marked"          "              unstable(\"AI drafts: could not start \${params.DRAFT_JOB} for PR #\${n} (\${e.getMessage()}) – tried again next run\")
+              continue" "              unstable(\"AI drafts: could not start \${params.DRAFT_JOB} for PR #\${n} (\${e.getMessage()}) – tried again next run\")"
+jbrk "DRY_RUN starts draft checks"        "would start \${params.DRAFT_JOB} for the AI draft of PR #\${n} @ \${sha.substring(0, 7)}\"; would++; continue }" "would start \${params.DRAFT_JOB} for the AI draft of PR #\${n} @ \${sha.substring(0, 7)}\"; would++ }"
+jbrk "unlistable drafts turn the watcher red" "            unstable('AI drafts: the fork\\'s draft branches could not be listed" "            error('AI drafts: the fork\\'s draft branches could not be listed"
+# ---- stage "AI agent" (starts the cloud agent)
+jbrk "AI agent off by default"            "booleanParam(name: 'AI_AGENT', defaultValue: true," "booleanParam(name: 'AI_AGENT', defaultValue: false,"
+jbrk "fire URL default emptied (timed runs never start the agent)" "defaultValue: 'https://api.anthropic.com/v1/claude_code/routines/trig_017tGp5F4YyLbfQs8Pck8V3R/fire'," "defaultValue: '',"
+jbrk "AI agent URL not checked"           "if (!(url ==~ /https:\/\/api\.anthropic\.com\/v1\/claude_code\/routines\/[A-Za-z0-9_-]+\/fire/)) {" "if (false) {"
+jbrk "fire script not checked before the token" "            sh \"git -c safe.directory='*' diff --quiet HEAD -- ci/scripts/ai-agent-fire.sh\"
+" ""
+jbrk "fire token value pasted"            "-e CLAUDE_FIRE_TOKEN -e AGENT_FIRE_URL\"" "-e CLAUDE_FIRE_TOKEN=\${env.CLAUDE_FIRE_TOKEN} -e AGENT_FIRE_URL\""
+jbrk "DRY_RUN fires the agent"            "would start the cloud agent for PR #\${n} @ \${sha.substring(0, 7)}\"; continue }" "would start the cloud agent for PR #\${n} @ \${sha.substring(0, 7)}\" }"
+jbrk "failed fire turns the watcher red"  "              unstable(\"AI agent: \${why} – tried again next run\")" "              error(\"AI agent: \${why} – tried again next run\")"
+jbrk "STUCK not yellow"                   "                unstable(\"AI agent: PR #\${n}: agent started" "                echo(\"AI agent: PR #\${n}: agent started"
+jbrk "WAITING turns yellow (no grace)"    "                notes.add(\"PR #\${n}: agent started \${mins} min ago, no draft yet\")" "                unstable(\"PR #\${n}: agent started \${mins} min ago, no draft yet\")"
+jbrk "FIRE lines not validated"           "if (f.length != 3 || !(f[1] ==~ /pr\/[1-9][0-9]{0,5}/) || !(f[2] ==~ /[0-9a-f]{40}/)) { error(\"unexpected line from ai-agent-fire.sh" "if (false) { error(\"unexpected line from ai-agent-fire.sh"
+jbrk "AI agent not the last stage"        "    stage('AI agent') {" "    stage('AI agent') { steps { echo 'x' } }
+    stage('After') { steps { echo 'x' } }
+    stage('AI agent2') {"
+
 echo
 echo "PR watch breaks: $CAUGHT caught, $MISSED missed, $((CAUGHT + MISSED)) total"
 if [ "$MISSED" -gt 0 ]; then printf '  missed: %s\n' "${MISSED_LIST[@]}"; exit 1; fi

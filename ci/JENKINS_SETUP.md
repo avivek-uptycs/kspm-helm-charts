@@ -298,10 +298,24 @@ ci/scripts/cluster-lock.sh clear                                                
 `--force-conflicts` is needed on the rollback: without it Helm 4 stops at the kubequery agent's rule (bug #12) – proven on kind.
 
 ## 10. PR watcher: test every PR automatically (Helm-PR-watch, plan piece 2)
-Every 10 minutes the job **Helm-PR-watch** looks at the open PRs into uptycslabs `main` and starts **Helm-automation**
-for the newest commit of each PR that changes chart files (`CHART_BRANCH=pr/<N>`, `PR_SHA=<commit>`), each commit once.
-Read-only on uptycslabs, runs no PR code (`ci/scripts/pr-watch.sh`, `ci/jenkins/pr-watch.Jenkinsfile`). Its only
-credential is `helm-bot-github-token` (section 11a), used only by the last stage **AI queue** (section 10a).
+**When it runs:** 3 times a weekday, ~09:00, ~12:00 and ~15:00 IST (`TZ=Asia/Kolkata`, minute 0-29), lined up with
+the AI steps below – PRs come 1-3 a month, so frequent runs were only noise. **Need it now?** Press **Build Now** on
+Helm-PR-watch at any time: it does exactly what a timed run does (PR runs, merges, AI drafts, AI queue, AI agent).
+
+Each run looks at the open PRs into uptycslabs `main` and starts **Helm-automation** for the newest commit of each PR
+that changes chart files (`CHART_BRANCH=pr/<N>`, `PR_SHA=<commit>`), each commit once. Read-only on uptycslabs, runs
+no PR code (`ci/scripts/pr-watch.sh`, `ci/jenkins/pr-watch.Jenkinsfile`). Stages in order: Watch PRs · Watch merges ·
+AI drafts (section 14) · AI queue (10a, token `helm-bot-github-token`) · AI agent (10b, token
+`claude-ai-drafts-fire-token`). The two token stages come last: everything before them runs without any credential.
+
+**What the colour means** – the build title starts with it, in these words:
+
+| Colour | Title starts with | What happened | Who acts |
+|---|---|---|---|
+| GREEN | `GREEN – all done, nothing needs a person` | PR runs / merges / drafts started as needed, AI queue and agent fine | nobody |
+| YELLOW | `YELLOW – PR runs were started as usual, but one AI step needs a look (reason below; tried again next run)` | an AI step (drafts list, queue push, agent start, or "agent started N h ago, no draft") did not work; the reason follows in the title (`YELLOW: …`) | usually nobody (it retries next run); if the same yellow repeats, the person named in the reason (10a / 10b) |
+| RED | `RED – the watcher could not read GitHub / git or hit an error: nothing new was started or remembered` | GitHub or the network failed, or a bad parameter | nobody for one red; repeated red: Jenkins admin (network / GitHub) |
+| GREY | `GREY – stopped by hand or by the timeout` | aborted | nobody; the next run continues |
 
 Create it once:
 1. In the folder that holds Helm-automation: **New Item** -> name `Helm-PR-watch` -> **Pipeline** -> OK.
@@ -312,7 +326,7 @@ Create it once:
    It queues one Helm-automation run for the newest commit of every open PR into main that changes charts (the same
    runs you would start by hand – read-only, nothing pushed, fork PRs never run on a cluster), and the "Watch merges"
    stage only takes its baseline from the catalog (`# WARNING: no state file – memory rebuilt from the catalog …: N
-   merged PR(s) listed there = already handled (baseline), 0 not listed = to start`). From then on the 10-minute trigger runs it.
+   merged PR(s) listed there = already handled (baseline), 0 not listed = to start`). From then on the timer runs it (3 runs a weekday).
    Later look-only runs: **Build with Parameters** with **DRY_RUN** ticked – the log lists `START pr/<N> …` /
    `DRY RUN – would start …` and starts and remembers nothing.
 
@@ -322,7 +336,7 @@ What you see:
 | Watcher build title `2 started` | 2 Helm-automation runs queued (one per PR commit); the log names each PR and commit |
 | Watcher log `# PR #66 @ 9249e0c: started before – nothing to do` | that commit already has its run (no duplicates) |
 | Watcher log `changes no chart file – remembered, not started` | docs / tests-only commit, nothing to test |
-| Watcher log `waits for the next run` | more than MAX_START (5) PRs need a run; the rest start in 10 minutes |
+| Watcher log `waits for the next run` | more than MAX_START (5) PRs need a run; the rest start on the next run (or Build Now) |
 | **Watcher red** (`could not list open PRs` / `the PR list is not what GitHub returns` / `could not fetch main`) | GitHub or the network failed; nothing was started and nothing remembered, the next run tries again |
 | Helm-automation title `charts: PR #66 @ 9249e0c` | a run the watcher started; colours as in sections 3 and 6 (no spec yet = yellow INCOMPLETE) |
 | Helm-automation **grey NOT_BUILT**, title `– superseded by a newer commit, not tested` | the developer pushed again before this run fetched the PR; the run for the newer commit tests it. Never cancels another run |
@@ -334,8 +348,8 @@ forgotten here (merged PRs are handled by the "Watch merges" stage, section 11).
 without login; the watcher uses 6 (12 with WATCH_MERGES; the AI queue stage adds none).
 
 ### 10a. AI queue: the open PRs for the Claude cloud agent (plan piece 7, ci/ai/README.md)
-The scheduled Claude cloud agent cannot read uptycslabs through the GitHub API (its session gets 403), so the last
-stage **AI queue** (parameter `AI_QUEUE`, on by default) writes one `queue/pr-<N>.json` per open PR into main (title,
+The Claude cloud agent cannot read uptycslabs through the GitHub API (its session gets 403), so the stage
+**AI queue** (parameter `AI_QUEUE`, on by default) writes one `queue/pr-<N>.json` per open PR into main (title,
 description, head commit, ...) to the branch **`ai-queue` of our fork**, from the PR list Watch PRs just read
 (`.cache/pr-watch/pulls.json` – no second API call). `ci/scripts/ai-queue-export.sh sync` commits only when something
 changed and pushes only `refs/heads/ai-queue`, never with force. The first live run creates the branch (no shared
@@ -349,8 +363,64 @@ own unchanged copy. With **DRY_RUN** ticked the stage uses no credential and log
 |---|---|
 | Watcher title `…, AI queue ok` + log `# pushed abc1234 to … ai-queue: AI queue: 3 open PR(s) (+1 ~0 -0)` | queue updated |
 | Log `# nothing changed: …` | the queue already matched the open PRs (no commit) |
-| **Watcher yellow**, title `…, AI queue NOT updated` | the fork could not be read or the push failed (`push of ai-queue … failed`) – tried again in 10 minutes; PR runs were started as usual |
+| **Watcher yellow**, title `…, AI queue NOT updated` | the fork could not be read or the push failed (`push of ai-queue … failed`) – tried again on the next run; PR runs were started as usual |
 | **Watcher red**, log `Could not find credentials entry with ID 'helm-bot-github-token'` | the credential is missing (section 11a); PR runs were already started by the earlier stage |
+
+### 10b. AI agent: start the Claude cloud agent when a PR needs a draft (plan piece 7, ci/ai/README.md)
+The cloud task **"Helm AI test drafts"** has **no schedule**. The last stage **AI agent** (parameter `AI_AGENT`, on by
+default) starts it only when a PR really needs a draft: `ci/scripts/ai-agent-fire.sh plan` runs the agent's own planner
+(`ai-draft-plan.sh`: open PR into main, changes charts, no spec / tests on helm-automation, no draft branch yet), and
+`fire <N> <sha>` calls the task's **API trigger** (research preview, https://code.claude.com/docs/en/routines) with the
+text `Draft ONLY PR #<N>` – the agent then drafts just that PR (`ONLY=<N>`), so a PR it failed on can never block a
+newer one. It runs on the claude.ai subscription; no Anthropic API key.
+
+Rules: a start is remembered (`.cache/pr-watch/ai-fired.txt`) **only after the API accepted it**; a failed start is
+tried again on the next run. Started but no draft branch yet: a note for 2 hours (`PR #5: agent started 12 min ago,
+no draft yet`), then yellow. The request text carries only the PR number and short commit – never PR content.
+
+**Set up once** (the token is only ever typed by you, into Jenkins):
+1. claude.ai -> Code -> scheduled tasks -> **Helm AI test drafts** -> **Edit** -> **+** -> **API** -> **Generate token**.
+   Copy the token (shown once) and the **fire URL** (`https://api.anthropic.com/v1/claude_code/routines/<id>/fire`).
+   Remove the task's schedule (or, if claude.ai needs one, keep it paused): Jenkins starts it.
+2. Test it once from a laptop (section 10c).
+3. Jenkins -> Manage Jenkins -> Credentials -> (global) -> **Add Credentials** -> Kind **Secret text**, Secret = the
+   token, **ID `claude-ai-drafts-fire-token`** -> Create.
+4. Check the fire URL claude.ai shows is the default of `AGENT_FIRE_URL` in `ci/jenkins/pr-watch.Jenkinsfile`:
+   `https://api.anthropic.com/v1/claude_code/routines/trig_017tGp5F4YyLbfQs8Pck8V3R/fire`. If it differs, the default
+   must be changed **in the Jenkinsfile** (timed runs use the defaults, and a value typed under Configure is reset by
+   the Jenkinsfile on the next run). Anything other than exactly `https://api.anthropic.com/v1/claude_code/routines/<id>/fire`
+   is refused and the token is never sent.
+5. Un-pause the task in claude.ai. Until steps 1-3 are done, every watcher run is yellow with
+   `credential claude-ai-drafts-fire-token missing` – that is the reminder; PR runs are not affected.
+
+| Title part | Meaning | Next step |
+|---|---|---|
+| `AI agent started for PR #5` | the agent is drafting PR #5 (a few minutes) | none; the next watcher run (or Build Now) starts the draft check (section 14) |
+| `AI agent: no PR needs a draft` | nothing to do | none |
+| `PR #5: agent started 12 min ago, no draft yet` | still within the 2-hour grace | none |
+| `YELLOW: PR #5 agent started 3 h ago, no draft (see claude.ai, AGENT_REFIRE=5 to retry)` | the agent ran but pushed no draft | open the task's runs in claude.ai to see why; to try again: Build with Parameters, `AGENT_REFIRE=5` |
+| `YELLOW: agent NOT started for PR #5: HTTP 401 – the token was refused …` | token wrong / expired / revoked | generate a new token (step 1) and update the credential (step 3) |
+| `YELLOW: agent NOT started …: HTTP 404 – no such task …` | wrong fire URL or task deleted | copy the fire URL again (step 1, 4) |
+| `YELLOW: … HTTP 429 – too many starts` / `HTTP 5xx` / `could not reach api.anthropic.com` | limit, API or network | none – retried next run |
+| `YELLOW: … HTTP 400 – the request was refused; the preview API may have changed` | the research-preview API changed (or the task is paused) | check the task is un-paused and the docs link above; until fixed: Run now in claude.ai |
+| `YELLOW: AI agent not started – credential claude-ai-drafts-fire-token missing` | step 3 not done | do step 3 |
+| `AI agent not set up (no AGENT_FIRE_URL)` | someone ran it with `AGENT_FIRE_URL` emptied – no agent started | none for a one-off run; for good: untick `AI_AGENT` (one run) or change the default in the Jenkinsfile |
+
+### 10c. Test the fire token by hand (once, from a laptop)
+Starts the task once – it drafts the oldest PR that needs a draft, or replies "nothing to draft". Nothing in Jenkins
+changes. `read -s` keeps the token off the screen and out of the shell history; curl reads it from stdin, never from
+the command line:
+```bash
+read -rs -p 'Fire token: ' TOKEN; echo
+read -r  -p 'Fire URL:   ' URL
+printf 'header = "Authorization: Bearer %s"\n' "$TOKEN" | curl -sS -X POST "$URL" \
+  -H 'anthropic-beta: experimental-cc-routine-2026-04-01' -H 'anthropic-version: 2023-06-01' \
+  -H 'content-type: application/json' --data '{"text":"Manual test from a laptop: run Step 1 only and report what ai-draft-plan.sh says."}' \
+  --config - -w '\nHTTP %{http_code}\n'
+unset TOKEN
+```
+Expected: `HTTP 200` and a JSON answer with a `https://claude.ai/code/…` session link (open it to watch the run).
+`HTTP 401` = token wrong; `HTTP 404` = URL wrong; `HTTP 400` naming the beta header = the preview API changed.
 
 ## 11. Add a merged PR's tests to the suite (Helm-add-to-suite, plan piece 9)
 After a PR is merged into uptycslabs `main`, the job **Helm-add-to-suite** builds the bot branch `auto-tests/pr-<N>`
@@ -376,7 +446,7 @@ A generated file counts as reviewed when it is committed in `ci/generated/pr-<N>
    `https://github.com/avivek-uptycs/kspm-helm-charts.git`, branch `*/helm-automation`,
    **Script Path `ci/jenkins/add-to-suite.Jenkinsfile`** -> Save -> **Build Now** once (reads the parameters).
 4. **Watcher**: nothing to tick. **WATCH_MERGES is on by default** in `ci/jenkins/pr-watch.Jenkinsfile`, because the
-   10-minute runs of Helm-PR-watch always use the parameter **defaults** – ticking a box in Build with Parameters
+   timed runs of Helm-PR-watch always use the parameter **defaults** – ticking a box in Build with Parameters
    changes only that one run. Jenkins reads a new default only when a run executes the new Jenkinsfile, so after a
    push that changes it, the change applies from the **next** run (allow ~20 min).
    The watcher's memory is `.cache/merge-watch/state` in its workspace. When that file is missing (the first run, or
@@ -496,3 +566,39 @@ CPUs free) · `TOOL_IMAGE` · `SLACK_NOTIFY`.
 6. Running `selftest.sh` by hand: its own settings (`RESULTS_DIR`, `ONLY`, `JOBS`, `BASE_REF`) are NOT passed on to the
    files it runs (fixed 2026-12-21; before, `RESULTS_DIR=/x` made ~70 tests fail falsely).
    Without `SHELLCHECK_RC` there is no shellcheck row (only the job sets it).
+
+## 14. Check the AI drafts (Helm-AI-draft-check, plan piece 7)
+The cloud agent writes spec + tests **by hand** (no tool runs in the cloud) and pushes them as branch
+`claude/ai-tests-pr-<N>` of our fork, with a draft PR into helm-automation. **Helm-AI-draft-check** proves whether
+that draft is usable before QA spends time on it (`ci/scripts/ai-draft-check.sh`, `ci/jenkins/ai-draft-check.Jenkinsfile`):
+our own guard again (the agent's own run is not proof) → only the draft's YAML files on a copy of the current
+helm-automation → the PR's charts (`pr/<N>`) → Spec check → Validator (main vs PR). No credentials, no cluster; the
+draft branch's own scripts never run.
+
+**When it runs:** started by Helm-PR-watch's stage **AI drafts** for each new draft commit (3 runs a weekday, or
+Build Now on the watcher) · a safety net every weekday ~18:00 IST (checks anything not checked yet; seconds when there
+is nothing) · **by hand: Build with Parameters, `DRAFT_PR=<N>`** – checks that draft now, also when checked before.
+
+Create it once:
+1. In the folder that holds Helm-automation: **New Item** -> name `Helm-AI-draft-check` -> **Pipeline** -> OK.
+2. Pipeline script from SCM -> Git, repo `https://github.com/avivek-uptycs/kspm-helm-charts.git`, branch
+   `*/helm-automation`, **Script Path `ci/jenkins/ai-draft-check.Jenkinsfile`** -> Save.
+3. **Build Now** once (runs the safety-net check; "nothing to check" until the agent has pushed a draft).
+
+**What each result means** – every line of the build title / summary / Slack ends with `=> <colour> – <next step>`:
+
+| Result | Colour | Means | Who acts, next step |
+|---|---|---|---|
+| READY | GREEN | the draft works: spec accepted, validator PASS | **QA** reviews the draft PR on the fork, edits, replaces `REVIEW BEFORE COMMITTING` with `# REVIEWED <date> <who>`, commits to helm-automation |
+| SUPERSEDED | GREEN | QA already committed files for this PR | nobody; the draft branch can be deleted |
+| (nothing to check) | GREEN | no new AI drafts | nobody |
+| GAPS | YELLOW | the draft works but some spec lines have no test | **QA** adds the missing tests while reviewing |
+| CONFLICT | YELLOW | the PR conflicts with main | the **developer** updates the PR; then `DRAFT_PR=<N>` again |
+| BROKEN | RED | the draft's spec or a test is wrong (spec rejected / validator rejects a test) | **QA** fixes it on the draft branch, or deletes the branch to get a new draft |
+| REJECTED | RED | the draft broke the safety rules (changed other files, marked itself reviewed, not built on helm-automation) | **do not use it**; delete branch `claude/ai-tests-pr-<N>` (a new draft is made) |
+| ERROR | RED | could not check (fetch, tool or network problem) – nothing proven | re-run with `DRAFT_PR=<N>`; the 18:00 check also retries |
+
+A `WARNING: PR #5 moved on since the draft …` on a line means the developer pushed after the draft was written: the
+draft may miss the newest change. Slack (credential `helm-slack-webhook`) gets every run that checked a draft, never
+an empty one. Archived: `ci-results/ai-draft-check/` (`summary.txt`, per PR `guard.log`, `chart-branch.log`,
+`spec.log`, `validate.log`, `validate/`).

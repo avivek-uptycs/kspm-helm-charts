@@ -391,7 +391,9 @@ t "[queue] saving the list fails -> exit 2, nothing started, state unchanged" \
 test_watch_jenkinsfile() {
   local J="${RUN_JENKINSFILE:-$REPO/ci/jenkins/pr-watch.Jenkinsfile}"   # RUN_JENKINSFILE: a broken copy (pr-watch_breaks.sh)
   [ -f "$J" ] || { fail_if "ci/jenkins/pr-watch.Jenkinsfile missing"; return; }
-  grep -qF "triggers { cron('H/10 * * * *') }" "$J"                 || fail_if "not triggered every 10 minutes"
+  grep -qF "triggers { cron('''TZ=Asia/Kolkata" "$J" && grep -qxF "H(0-29) 9,12,15 * * 1-5''') }" "$J" \
+    || fail_if "timer must be 3 runs a weekday, IST, minute 0-29 of 09/12/15 (before the cloud agent's :07 runs): TZ=Asia/Kolkata + H(0-29) 9,12,15 * * 1-5"
+  grep -qE "cron\\('H/[0-9]+ " "$J" && fail_if "no every-N-minutes timer (too noisy: PRs come 1-3 a month)"
   grep -qF "disableConcurrentBuilds()" "$J"                          || fail_if "two watcher runs at once could start the same commit twice"
   grep -qF "agent { label \"\${params.WATCH_NODE ?: 'built-in'}\" }" "$J" || fail_if "watcher not pinned to one node (its state lives in the workspace)"
   grep -qF 'ci/scripts/pr-watch.sh' "$J" && grep -qF 'sh(returnStdout: true, script: "${run} plan")' "$J" || fail_if "plan not read from pr-watch.sh"
@@ -408,7 +410,7 @@ test_watch_jenkinsfile() {
   ! grep -qiE 'abort|cancel|stop\(|interrupt' <<<"$code"            || fail_if "the watcher must never cancel or abort another build"
   grep -qF "if (!(max ==~ /[1-9][0-9]?/))" "$J"                     || fail_if "MAX_START not checked before it goes into the shell line"
 }
-t "[jenkinsfile] Helm-PR-watch: every 10 min, one at a time, pinned node, validated START, queued before marked, DRY_RUN inert, no credentials before 'AI queue', never cancels" \
+t "[jenkinsfile] Helm-PR-watch: 3 runs a weekday (09/12/15 IST), one at a time, pinned node, validated START, queued before marked, DRY_RUN inert, no credentials before 'AI queue', never cancels" \
   "grep -n 'cron\|disableConcurrentBuilds\|build job\|mark\|DRY_RUN' ci/jenkins/pr-watch.Jenkinsfile" test_watch_jenkinsfile
 
 # Piece 9: stage "Watch merges" (merge-watch.sh) starts Helm-add-to-suite once per merged PR.
@@ -418,7 +420,7 @@ t "[jenkinsfile] Helm-PR-watch: every 10 min, one at a time, pinned node, valida
 #            marks nothing.
 test_watch_merges_jenkinsfile() {
   local J="${RUN_JENKINSFILE:-$REPO/ci/jenkins/pr-watch.Jenkinsfile}"   # RUN_JENKINSFILE: a broken copy (pr-watch_breaks.sh) st
-  st=$(awk "/stage\\('AI queue'\\)/{f=0} /stage\\('Watch merges'\\)/{f=1} f" "$J")   # this stage only
+  st=$(awk "/stage\\('Watch merges'\\)/{f=1; print; next} /stage\\('/{f=0} f" "$J")   # this stage only (up to the next stage)
   [ -n "$st" ] || { fail_if "stage 'Watch merges' missing"; return; }
   grep -qF "booleanParam(name: 'WATCH_MERGES', defaultValue: true," "$J" || fail_if "WATCH_MERGES must exist and be ON by default (scheduled runs use the defaults)"
   grep -qF "when { expression { params.WATCH_MERGES } }" <<<"$st"      || fail_if "the stage must only run with WATCH_MERGES"
@@ -445,13 +447,13 @@ t "[jenkinsfile] Watch merges: on by default, validated MERGED, Helm-add-to-suit
 #            with DRY_RUN=1 and NO credential; a failure makes the run UNSTABLE, never red (no error()).
 test_ai_queue_jenkinsfile() {
   local J="${RUN_JENKINSFILE:-$REPO/ci/jenkins/pr-watch.Jenkinsfile}"   # RUN_JENKINSFILE: a broken copy (pr-watch_breaks.sh) st code
-  st=$(awk "/stage\\('AI queue'\\)/{f=1} f" "$J")
+  st=$(awk "/stage\\('AI queue'\\)/{f=1; print; next} /stage\\('/{f=0} f" "$J")   # this stage only
   [ -n "$st" ] || { fail_if "stage 'AI queue' missing"; return; }
   code=$(sed 's|//.*$||' <<<"$st")
   grep -qF "booleanParam(name: 'AI_QUEUE', defaultValue: true," "$J"      || fail_if "AI_QUEUE must exist and be ON by default (scheduled runs use the defaults)"
   grep -qF "when { expression { params.AI_QUEUE } }" <<<"$code"           || fail_if "the stage must only run with AI_QUEUE"
-  local last; last=$(grep -o "stage('[^']*')" "$J" | tail -1)
-  [ "$last" = "stage('AI queue')" ] || fail_if "stage 'AI queue' must be the LAST stage (got $last last)"
+  local after; after=$(grep -o "stage('[^']*')" "$J" | awk "f{print} /stage\\('AI queue'\\)/{f=1}" | paste -sd ' ' -)
+  [ "$after" = "stage('AI agent')" ] || fail_if "only stage 'AI agent' (the other credential stage) may come after 'AI queue' – PR runs, merges and AI drafts start before any token exists (after it: '$after')"
   grep -qF 'ci/scripts/ai-queue-export.sh sync .cache/pr-watch/pulls.json"' <<<"$code" || fail_if "must run ai-queue-export.sh sync on the list Watch PRs saved"
   [ "$(grep -c 'withCredentials' <<<"$code")" = 1 ] && grep -qF "withCredentials([string(credentialsId: 'helm-bot-github-token', variable: 'GH_TOKEN')])" <<<"$code" \
     || fail_if "exactly one withCredentials, helm-bot-github-token as GH_TOKEN"
@@ -466,6 +468,77 @@ test_ai_queue_jenkinsfile() {
 }
 t "[jenkinsfile] AI queue: on by default, LAST stage, export sync of the saved list, helm-bot token by name after an unchanged-script check, DRY_RUN without credential, failure = UNSTABLE" \
   "awk \"/stage\\\\('AI queue'/,0\" ci/jenkins/pr-watch.Jenkinsfile" test_ai_queue_jenkinsfile
+
+# Piece 7: stage "AI drafts" starts Helm-AI-draft-check once per new AI draft commit on the fork.
+# Expect:    AI_DRAFTS ON by default, DRAFT_JOB default Helm-AI-draft-check; the stage sits BEFORE 'AI queue' (no token
+#            exists yet) and uses no credential; it runs 'ai-draft-check.sh due' in the tool image; DRAFT lines are
+#            validated (number + 40-hex) before use; the check is queued (wait: false, DRAFT_PR + DRAFT_SHA) BEFORE
+#            'mark' (a failed start is retried); DRY_RUN starts and marks nothing; listing / start failures = UNSTABLE.
+test_ai_drafts_jenkinsfile() {
+  local J="${RUN_JENKINSFILE:-$REPO/ci/jenkins/pr-watch.Jenkinsfile}" st code
+  st=$(awk "/stage\\('AI drafts'\\)/{f=1} /stage\\('AI queue'\\)/{f=0} f" "$J")
+  [ -n "$st" ] || { fail_if "stage 'AI drafts' missing (or not before 'AI queue')"; return; }
+  code=$(sed 's|//.*$||' <<<"$st")
+  grep -qF "booleanParam(name: 'AI_DRAFTS', defaultValue: true," "$J"     || fail_if "AI_DRAFTS must exist and be ON by default (timer runs use the defaults)"
+  grep -qF "string(name: 'DRAFT_JOB', defaultValue: 'Helm-AI-draft-check'," "$J" || fail_if "DRAFT_JOB must default to Helm-AI-draft-check"
+  grep -qF "when { expression { params.AI_DRAFTS } }" <<<"$code"          || fail_if "the stage must only run with AI_DRAFTS"
+  ! grep -qE 'withCredentials|credentials\(|GH_TOKEN' <<<"$code"          || fail_if "no credential in 'AI drafts' (the fork is public)"
+  grep -qF 'ci/scripts/ai-draft-check.sh"' <<<"$code" && grep -qF '${run} due > .cache/pr-watch/ai-drafts-due.txt' <<<"$code" || fail_if "must list new drafts with ai-draft-check.sh due"
+  grep -qF "if (f.length != 3 || !(f[1] ==~ /[1-9][0-9]{0,5}/) || !(f[2] ==~ /[0-9a-f]{40}/))" <<<"$code" || fail_if "DRAFT lines must be validated before use"
+  grep -qF "build job: params.DRAFT_JOB, wait: false," <<<"$code"         || fail_if "the check must be queued without waiting"
+  grep -qF "parameters: [string(name: 'DRAFT_PR', value: n), string(name: 'DRAFT_SHA', value: sha)]" <<<"$code" || fail_if "DRAFT_PR / DRAFT_SHA must be passed"
+  local b m; b=$(grep -n "build job: params.DRAFT_JOB" <<<"$code" | cut -d: -f1); m=$(grep -n 'sh "${run} mark ${n} ${sha}"' <<<"$code" | cut -d: -f1)
+  [ -n "$b" ] && [ -n "$m" ] && [ "$m" -gt "$b" ] || fail_if "the draft commit must be marked AFTER its check was queued"
+  grep -A3 'build job: params.DRAFT_JOB' <<<"$code" | grep -qF 'catch (e)' && grep -A3 'catch (e)' <<<"$code" | grep -qF 'continue' || fail_if "a failed start must not be marked (catch -> unstable -> continue)"
+  grep -F 'if (params.DRY_RUN)' <<<"$code" | grep -qF 'continue }' || fail_if "DRY_RUN must start and mark nothing"
+  grep -qF "unstable('AI drafts: the fork" <<<"$code"                       || fail_if "a failed listing must make the run UNSTABLE (never red: PR runs were started)"
+}
+t "[jenkinsfile] AI drafts: on by default, before 'AI queue', no credential, due -> validated DRAFT lines -> Helm-AI-draft-check queued before mark, DRY_RUN inert, failures UNSTABLE" \
+  "awk \"/stage\\\\('AI drafts'/,/stage\\\\('AI queue'/\" ci/jenkins/pr-watch.Jenkinsfile" test_ai_drafts_jenkinsfile
+
+# Piece 7: LAST stage "AI agent" starts the cloud agent (no schedule) for PRs that still need a draft.
+# Expect:    AI_AGENT on by default; AGENT_FIRE_URL empty = a note, nothing started; anything but the exact
+#            api.anthropic.com task URL = UNSTABLE and the token is never used; plan without credential; FIRE lines
+#            validated; the token (claude-ai-drafts-fire-token, the only credential here) only after an unchanged-script
+#            check, passed by NAME; DRY_RUN uses no credential; a failed start / missing credential / unreadable queue /
+#            STUCK = UNSTABLE with the reason, never red; WAITING = a note only; the title starts with the colour's meaning.
+test_ai_agent_jenkinsfile() {
+  local J="${RUN_JENKINSFILE:-$REPO/ci/jenkins/pr-watch.Jenkinsfile}" st code
+  st=$(awk "/stage\\('AI agent'\\)/{f=1; print; next} /stage\\('|^  post /{f=0} f" "$J")
+  [ -n "$st" ] || { fail_if "stage 'AI agent' missing"; return; }
+  code=$(sed 's|//.*$||' <<<"$st")
+  local last; last=$(grep -o "stage('[^']*')" "$J" | tail -1)
+  [ "$last" = "stage('AI agent')" ] || fail_if "stage 'AI agent' must be the LAST stage (got $last)"
+  grep -qF "booleanParam(name: 'AI_AGENT', defaultValue: true," "$J" || fail_if "AI_AGENT must exist and be ON by default"
+  grep -qF "string(name: 'AGENT_FIRE_URL', defaultValue: 'https://api.anthropic.com/v1/claude_code/routines/trig_017tGp5F4YyLbfQs8Pck8V3R/fire'," "$J" \
+    || fail_if "AGENT_FIRE_URL must default to the task's fire URL (timed runs use defaults; a Configure value is reset by the Jenkinsfile)"
+  grep -qF "when { expression { params.AI_AGENT } }" <<<"$code"       || fail_if "the stage must only run with AI_AGENT"
+  grep -qF "if (!url) {" <<<"$code" && grep -qF "AI agent not set up (no AGENT_FIRE_URL)" <<<"$code" || fail_if "empty AGENT_FIRE_URL = a note, nothing started"
+  grep -qF 'if (!(url ==~ /https:\/\/api\.anthropic\.com\/v1\/claude_code\/routines\/[A-Za-z0-9_-]+\/fire/))' <<<"$code" || fail_if "AGENT_FIRE_URL must be checked to be exactly the api.anthropic.com task URL"
+  local u w; u=$(grep -n 'url ==~' <<<"$code" | cut -d: -f1); w=$(grep -n 'withCredentials' <<<"$code" | cut -d: -f1)
+  [ -n "$u" ] && [ -n "$w" ] && [ "$u" -lt "$w" ] || fail_if "the URL must be checked BEFORE the token is given out"
+  grep -qF 'ci/scripts/ai-agent-fire.sh"' <<<"$code" && grep -qF '${plan} plan > .cache/pr-watch/ai-agent-plan.txt 2>&1' <<<"$code" || fail_if "must run ai-agent-fire.sh plan (no credential)"
+  grep -qF "if (f.length != 3 || !(f[1] ==~ /pr\/[1-9][0-9]{0,5}/) || !(f[2] ==~ /[0-9a-f]{40}/))" <<<"$code" || fail_if "FIRE lines must be validated before use"
+  [ "$(grep -c 'withCredentials' <<<"$code")" = 1 ] && grep -qF "withCredentials([string(credentialsId: 'claude-ai-drafts-fire-token', variable: 'CLAUDE_FIRE_TOKEN')])" <<<"$code" \
+    || fail_if "exactly one withCredentials: claude-ai-drafts-fire-token as CLAUDE_FIRE_TOKEN"
+  grep -qF -- '-e CLAUDE_FIRE_TOKEN -e AGENT_FIRE_URL' <<<"$code"     || fail_if "the token + URL must reach docker by NAME"
+  ! grep -qE '\$\{?(env\.)?CLAUDE_FIRE_TOKEN|CLAUDE_FIRE_TOKEN=' <<<"$code" || fail_if "the token value must never be put into a command line"
+  local d; d=$(grep -n "diff --quiet HEAD -- ci/scripts/ai-agent-fire.sh" <<<"$code" | cut -d: -f1)
+  [ -n "$d" ] && [ -n "$w" ] && [ "$d" -lt "$w" ] || fail_if "ai-agent-fire.sh must be checked unchanged BEFORE the token is given out"
+  local dr; dr=$(grep -n 'if (params.DRY_RUN) {' <<<"$code" | cut -d: -f1)
+  [ -n "$dr" ] && [ "$dr" -lt "$w" ] && grep -F 'if (params.DRY_RUN) {' <<<"$code" | grep -qF 'continue }' || fail_if "DRY_RUN must start nothing and use no credential"
+  grep -qF "unstable('AI agent: the Jenkins credential claude-ai-drafts-fire-token is missing" <<<"$code" || fail_if "missing credential = UNSTABLE with a plain reason"
+  grep -qF 'unstable("AI agent: ${why} – tried again next run")' <<<"$code" || fail_if "a failed start = UNSTABLE with the script's reason"
+  grep -qF "unstable('AI agent: the AI queue / draft branches could not be read" <<<"$code" || fail_if "unreadable queue = UNSTABLE"
+  grep -qF "if (f[0] == 'STUCK') {" <<<"$code" && grep -qF 'unstable("AI agent: PR #${n}: agent started ${mins.intdiv(60)} h ago, still no draft – open the task' <<<"$code" || fail_if "STUCK (no draft after 2 h) = UNSTABLE with the next step"
+  grep -qF 'notes.add("PR #${n}: agent started ${mins} min ago, no draft yet")' <<<"$code" || fail_if "WAITING (< 2 h) = a note only, not yellow"
+  grep -qE '\berror\("AGENT_REFIRE' <<<"$code" || fail_if "AGENT_REFIRE must be validated"
+  [ "$(grep -cE '\berror\(' <<<"$code")" = 3 ] || fail_if "only bad input may be red here (AGENT_REFIRE, unexpected lines) – start problems are yellow"
+  grep -qF "GREEN – all done, nothing needs a person" "$J" && grep -qF "YELLOW – PR runs were started as usual, but one AI step needs a look" "$J" \
+    && grep -qF "RED – the watcher could not read GitHub / git or hit an error" "$J" || fail_if "the build title must start with the colour's meaning in plain words"
+}
+t "[jenkinsfile] AI agent: LAST stage, URL checked exactly before the token, plan without credential, token by name after unchanged-script check, failures/STUCK yellow, WAITING a note, plain-words title" \
+  "awk \"/stage\\\\('AI agent'/,0\" ci/jenkins/pr-watch.Jenkinsfile" test_ai_agent_jenkinsfile
 
 echo
 echo "PR watch tests: $PASS passed, $FAILN failed, $((PASS + FAILN)) total"

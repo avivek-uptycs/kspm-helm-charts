@@ -1,7 +1,9 @@
 // =============================================================================
 // Helm-PR-watch – PR automation plan, piece 2 (ci/PR_AUTOMATION_PLAN.md).
 //
-// Every 10 minutes: start the job Helm-automation for the NEWEST commit of every open PR into uptycslabs main that
+// 3 runs a weekday, ~09:00 / 12:00 / 15:00 IST (lined up with the cloud agent's runs at 10:07 / 13:07 / 16:07 IST;
+// PRs come 1-3 a month, so frequent runs were only noise) – and Build Now any time for an immediate check:
+// start the job Helm-automation for the NEWEST commit of every open PR into uptycslabs main that
 // changes chart files – each commit exactly once (CHART_BRANCH=pr/<N>, PR_SHA=<commit>).
 //   - Only the newest commit: an older commit is never started; a run whose PR moved on before it fetched the PR
 //     stops itself as NOT_BUILT (superseded) – no run cancels another, no PR's run touches another PR's run.
@@ -20,13 +22,26 @@
 //   commit, ...) from the PR list Watch PRs just read (.cache/pr-watch/pulls.json, no second API call) to the branch
 //   ai-queue of our fork and pushes it (never --force, never another branch). Token: helm-bot-github-token, passed to
 //   docker by NAME only, and only after checking the export script is this job's own unchanged copy. A failed push
-//   makes the run UNSTABLE (tried again in 10 minutes); it never stops PR runs from starting (earlier stages).
+//   makes the run UNSTABLE (tried again next run); it never stops PR runs from starting (earlier stages).
 //   DRY_RUN: the export runs with DRY_RUN=1 and no credential (shows what it would push).
+//
+// Piece 7 (AI_DRAFTS, on by default): stage "AI drafts" (before "AI queue", so before any token exists) lists the fork's branches claude/ai-tests-pr-<N> (git
+//   ls-remote: no token, no API) and starts Helm-AI-draft-check (DRAFT_PR=<N>, DRAFT_SHA=<commit>) once per draft commit
+//   (ci/scripts/ai-draft-check.sh due / mark, memory .cache/pr-watch/ai-drafts-started.txt) – queued first, remembered
+//   after. No credential. Listing or starting fails -> UNSTABLE, tried again next run. DRY_RUN: only shows what it would start.
+//
+// Piece 7 (AI_AGENT, on by default): LAST stage "AI agent" starts the Claude cloud agent "Helm AI test drafts" (it has
+//   NO schedule) for each PR that still needs a draft – ci/scripts/ai-agent-fire.sh plan runs the agent's own planner;
+//   fire <N> <sha> calls the task's API trigger (AGENT_FIRE_URL, token = credential claude-ai-drafts-fire-token, by
+//   name, after checking the script is unchanged). A start is remembered (.cache/pr-watch/ai-fired.txt) only when the
+//   API accepted it: a failure turns the run YELLOW with the reason and is tried again next run. Started but no draft
+//   branch yet: a note for 2 hours, then YELLOW ("agent started N h ago, no draft"). AGENT_FIRE_URL empty = not set up
+//   (a note, nothing started). DRY_RUN: only shows what it would start, no credential.
 //
 // Jenkins setup (once): New Item -> Pipeline, name Helm-PR-watch, in the same folder as Helm-automation;
 // Pipeline script from SCM: repo https://github.com/avivek-uptycs/kspm-helm-charts.git, branch helm-automation,
 // Script Path ci/jenkins/pr-watch.Jenkinsfile. The first Build Now runs LIVE with the defaults (Jenkins has no
-// parameters until a first run); the 10-minute trigger is active after it. See ci/JENKINS_SETUP.md section 10.
+// parameters until a first run); the timer is active after it. See ci/JENKINS_SETUP.md section 10.
 // =============================================================================
 pipeline {
   agent { label "${params.WATCH_NODE ?: 'built-in'}" }
@@ -42,14 +57,26 @@ pipeline {
            description: 'Node this job runs on. Keep it fixed: the list of started commits lives in its workspace')
     string(name: 'TOOL_IMAGE', defaultValue: 'bparekhuptycs/kspm:helm-ci-tools-1.1', description: 'CI tool image')
     booleanParam(name: 'WATCH_MERGES', defaultValue: true,
-           description: 'Piece 9: start ADD_JOB once per PR merged into main, as a DRY RUN (PUBLISH=false: builds and checks the bot branch, pushes nothing). On by default so the 10-minute runs watch too (they always use the defaults). The first run remembers earlier merges and starts none. Untick only for a one-off run')
+           description: 'Piece 9: start ADD_JOB once per PR merged into main, as a DRY RUN (PUBLISH=false: builds and checks the bot branch, pushes nothing). On by default so the timer runs watch too (they always use the defaults). The first run remembers earlier merges and starts none. Untick only for a one-off run')
     string(name: 'ADD_JOB', defaultValue: 'Helm-add-to-suite',
            description: 'Job to start for each merged PR (same folder as this job)')
     booleanParam(name: 'AI_QUEUE', defaultValue: true,
-           description: 'Piece 7: write the open PRs (title, description, head commit) to branch ai-queue of our fork for the scheduled Claude cloud agent. Needs the credential helm-bot-github-token. On by default (the 10-minute runs use the defaults). With DRY_RUN: shows what it would push, no credential')
+           description: 'Piece 7: write the open PRs (title, description, head commit) to branch ai-queue of our fork for the scheduled Claude cloud agent. Needs the credential helm-bot-github-token. On by default (the timer runs use the defaults). With DRY_RUN: shows what it would push, no credential')
+    booleanParam(name: 'AI_DRAFTS', defaultValue: true,
+           description: 'Piece 7: start DRAFT_JOB once per new commit of a fork branch claude/ai-tests-pr-<N> (an AI draft). No credential. On by default (the timer runs use the defaults). With DRY_RUN: only shows what it would start')
+    string(name: 'DRAFT_JOB', defaultValue: 'Helm-AI-draft-check',
+           description: 'Job to start for each new AI draft (same folder as this job)')
+    booleanParam(name: 'AI_AGENT', defaultValue: true,
+           description: 'Piece 7: start the Claude cloud agent for each PR that still needs an AI draft (credential claude-ai-drafts-fire-token). On by default. With DRY_RUN: only shows what it would start')
+    string(name: 'AGENT_FIRE_URL', defaultValue: 'https://api.anthropic.com/v1/claude_code/routines/trig_017tGp5F4YyLbfQs8Pck8V3R/fire',
+           description: 'The task\'s API trigger URL (not secret; the token is the credential): https://api.anthropic.com/v1/claude_code/routines/<id>/fire (claude.ai -> task Helm AI test drafts -> Edit -> API). Timed runs use this default – change it HERE, a value typed under Configure is reset. Empty = agent not started. Anything else is refused (the token is never sent elsewhere)')
+    string(name: 'AGENT_REFIRE', defaultValue: '',
+           description: 'Optional PR number: start the agent for it again although it was started before (after "agent started, no draft")')
   }
 
-  triggers { cron('H/10 * * * *') }
+  // 3 runs a weekday ~09/12/15 IST (minute 0-29: before the cloud agent's :07 run of the next hour)
+  triggers { cron('''TZ=Asia/Kolkata
+H(0-29) 9,12,15 * * 1-5''') }
 
   options {
     disableConcurrentBuilds()           // two watcher runs at once could both start the same commit
@@ -118,6 +145,45 @@ pipeline {
         }
       }
     }
+    stage('AI drafts') {
+      when { expression { params.AI_DRAFTS } }
+      steps {
+        script {
+          String image = params.TOOL_IMAGE ?: 'bparekhuptycs/kspm:helm-ci-tools-1.1'
+          // no credential: the fork is public (git ls-remote)
+          String run = "docker run --rm -u \"\$(id -u):\$(id -g)\" -e HOME=/tmp -v \"\$WORKSPACE\":/workspace -w /workspace ${image} ci/scripts/ai-draft-check.sh"
+          int rc = sh(returnStatus: true, script: "mkdir -p .cache/pr-watch && ${run} due > .cache/pr-watch/ai-drafts-due.txt")
+          String out = fileExists('.cache/pr-watch/ai-drafts-due.txt') ? readFile('.cache/pr-watch/ai-drafts-due.txt').trim() : ''
+          echo out
+          if (rc != 0) {
+            // never red: PR runs were already started above; the drafts are listed again next run
+            unstable('AI drafts: the fork\'s draft branches could not be listed – tried again next run')
+            currentBuild.description = (currentBuild.description ?: '') + ', AI drafts NOT listed'
+            return
+          }
+          int started = 0, would = 0
+          for (String line in out.split('\n')) {
+            if (!line.startsWith('DRAFT ')) { continue }
+            String[] f = line.split(' ')                  // DRAFT <N> <sha>
+            if (f.length != 3 || !(f[1] ==~ /[1-9][0-9]{0,5}/) || !(f[2] ==~ /[0-9a-f]{40}/)) { error("unexpected line from ai-draft-check.sh: ${line}") }
+            String n = f[1], sha = f[2]
+            if (params.DRY_RUN) { echo "DRY RUN – would start ${params.DRAFT_JOB} for the AI draft of PR #${n} @ ${sha.substring(0, 7)}"; would++; continue }
+            // Queue the check first, remember the draft commit only after that: a failed start is retried next run.
+            try {
+              build job: params.DRAFT_JOB, wait: false,
+                    parameters: [string(name: 'DRAFT_PR', value: n), string(name: 'DRAFT_SHA', value: sha)]
+            } catch (e) {
+              unstable("AI drafts: could not start ${params.DRAFT_JOB} for PR #${n} (${e.getMessage()}) – tried again next run")
+              continue
+            }
+            sh "${run} mark ${n} ${sha}"
+            echo "started ${params.DRAFT_JOB} for the AI draft of PR #${n} @ ${sha.substring(0, 7)}"
+            started++
+          }
+          currentBuild.description = (currentBuild.description ?: '') + (params.DRY_RUN ? ", ${would} draft check(s) would start" : ", ${started} draft check(s) started")
+        }
+      }
+    }
     stage('AI queue') {
       when { expression { params.AI_QUEUE } }
       steps {
@@ -144,6 +210,97 @@ pipeline {
           }
           currentBuild.description = (currentBuild.description ?: '') + (rc == 0 ? ', AI queue ok' : ', AI queue NOT updated')
         }
+      }
+    }
+    stage('AI agent') {
+      when { expression { params.AI_AGENT } }
+      steps {
+        script {
+          String image = params.TOOL_IMAGE ?: 'bparekhuptycs/kspm:helm-ci-tools-1.1'
+          String url = (params.AGENT_FIRE_URL ?: '').trim()
+          String refire = (params.AGENT_REFIRE ?: '').trim()
+          if (!url) {
+            echo 'AI agent: AGENT_FIRE_URL is empty – the cloud agent is not started automatically (ci/JENKINS_SETUP.md 10b)'
+            currentBuild.description = (currentBuild.description ?: '') + ', AI agent not set up (no AGENT_FIRE_URL)'
+            return
+          }
+          if (!(url ==~ /https:\/\/api\.anthropic\.com\/v1\/claude_code\/routines\/[A-Za-z0-9_-]+\/fire/)) {
+            unstable('AI agent: AGENT_FIRE_URL is not an api.anthropic.com task URL – the token was NOT sent, no agent started')
+            currentBuild.description = (currentBuild.description ?: '') + ', YELLOW: AI agent not started – AGENT_FIRE_URL is wrong (fix the parameter)'
+            return
+          }
+          if (!(refire ==~ /([1-9][0-9]{0,5})?/)) { error("AGENT_REFIRE must be a PR number or empty, got '${refire}'") }
+          // plan: no credential (reads the fork's queue + branches, runs the agent's own planner)
+          String plan = "docker run --rm -u \"\$(id -u):\$(id -g)\" -e HOME=/tmp -e REFIRE -v \"\$WORKSPACE\":/workspace -w /workspace ${image} ci/scripts/ai-agent-fire.sh"
+          int rc
+          withEnv(["REFIRE=${refire}"]) { rc = sh(returnStatus: true, script: "mkdir -p .cache/pr-watch && ${plan} plan > .cache/pr-watch/ai-agent-plan.txt 2>&1") }
+          String out = fileExists('.cache/pr-watch/ai-agent-plan.txt') ? readFile('.cache/pr-watch/ai-agent-plan.txt').trim() : ''
+          echo out
+          if (rc != 0) {
+            unstable('AI agent: the AI queue / draft branches could not be read – no agent started; tried again next run')
+            currentBuild.description = (currentBuild.description ?: '') + ', YELLOW: AI agent not started – queue unreadable, retried next run'
+            return
+          }
+          List notes = []
+          for (String line in out.split('\n')) {
+            String[] f = line.trim().split(/ +/)
+            if (f.length >= 3 && (f[0] == 'WAITING' || f[0] == 'STUCK')) {
+              if (!(f[1] ==~ /pr\/[1-9][0-9]{0,5}/) || f.length < 4 || !(f[3] ==~ /[0-9]+/)) { error("unexpected line from ai-agent-fire.sh: ${line}") }
+              String n = f[1].substring(3)
+              int mins = f[3] as int
+              if (f[0] == 'STUCK') {
+                unstable("AI agent: PR #${n}: agent started ${mins.intdiv(60)} h ago, still no draft – open the task's runs in claude.ai; to try again: AGENT_REFIRE=${n}")
+                notes.add("YELLOW: PR #${n} agent started ${mins.intdiv(60)} h ago, no draft (see claude.ai, AGENT_REFIRE=${n} to retry)")
+              } else {
+                notes.add("PR #${n}: agent started ${mins} min ago, no draft yet")
+              }
+            }
+          }
+          int started = 0
+          for (String line in out.split('\n')) {
+            if (!line.startsWith('FIRE ')) { continue }
+            String[] f = line.trim().split(/ +/)          // FIRE pr/<N> <sha>
+            if (f.length != 3 || !(f[1] ==~ /pr\/[1-9][0-9]{0,5}/) || !(f[2] ==~ /[0-9a-f]{40}/)) { error("unexpected line from ai-agent-fire.sh: ${line}") }
+            String n = f[1].substring(3), sha = f[2]
+            if (params.DRY_RUN) { echo "DRY RUN – would start the cloud agent for PR #${n} @ ${sha.substring(0, 7)}"; continue }
+            // the script that gets the token must be this job's own, unchanged by anything earlier in the run
+            sh "git -c safe.directory='*' diff --quiet HEAD -- ci/scripts/ai-agent-fire.sh"
+            int frc
+            try {
+              withCredentials([string(credentialsId: 'claude-ai-drafts-fire-token', variable: 'CLAUDE_FIRE_TOKEN')]) {
+                withEnv(["AGENT_FIRE_URL=${url}"]) {
+                  // -e NAME: docker takes the values from the environment (the token never appears in a command line)
+                  frc = sh(returnStatus: true, script: "docker run --rm -u \"\$(id -u):\$(id -g)\" -e HOME=/tmp -e CLAUDE_FIRE_TOKEN -e AGENT_FIRE_URL" +
+                           " -v \"\$WORKSPACE\":/workspace -w /workspace ${image} ci/scripts/ai-agent-fire.sh fire ${n} ${sha}")
+                }
+              }
+            } catch (e) {
+              unstable('AI agent: the Jenkins credential claude-ai-drafts-fire-token is missing – no agent started (ci/JENKINS_SETUP.md 10b)')
+              notes.add('YELLOW: AI agent not started – credential claude-ai-drafts-fire-token missing')
+              break
+            }
+            String why = fileExists('.cache/pr-watch/ai-fire-result.txt') ? readFile('.cache/pr-watch/ai-fire-result.txt').trim() : "exit ${frc}"
+            if (frc == 0) { notes.add("AI agent started for PR #${n}"); started++ }
+            else {
+              unstable("AI agent: ${why} – tried again next run")
+              notes.add("YELLOW: ${why.length() > 160 ? why.substring(0, 160) + ' …' : why}")
+            }
+          }
+          currentBuild.description = (currentBuild.description ?: '') + (notes ? ', ' + notes.join(', ') : ', AI agent: no PR needs a draft')
+        }
+      }
+    }
+  }
+  post {
+    always {
+      script {
+        // the build title says in plain words what the colour means and who acts (ci/JENKINS_SETUP.md section 10)
+        String r = currentBuild.currentResult
+        String head = r == 'SUCCESS' ? 'GREEN – all done, nothing needs a person' :
+                      r == 'UNSTABLE' ? 'YELLOW – PR runs were started as usual, but one AI step needs a look (reason below; tried again next run)' :
+                      r == 'ABORTED' ? 'GREY – stopped by hand or by the timeout; the next run continues' :
+                      'RED – the watcher could not read GitHub / git or hit an error: nothing new was started or remembered (see the log); it tries again next run'
+        currentBuild.description = head + ((currentBuild.description ?: '') ? ' | ' + currentBuild.description : '')
       }
     }
   }

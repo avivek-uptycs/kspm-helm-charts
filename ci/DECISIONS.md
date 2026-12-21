@@ -1195,3 +1195,28 @@ Open: job not yet created in Jenkins; first full nightly run not yet seen.
 - **Part 2 (next, after the piece-7 draft-check commit of pr-watch.Jenkinsfile):** Helm-PR-watch copies both state files
   in from / back to `$JENKINS_HOME/helm-watch-state/` (outside the workspace, atomic copy back), and the build turns
   UNSTABLE once when the rebuild WARNING appears.
+
+## Piece 7 – draft check + event start of the cloud agent (2026-12-21)
+- **Schedules:** Helm-PR-watch 3 runs a weekday, `TZ=Asia/Kolkata` `H(0-29) 9,12,15 * * 1-5` (was every 10 minutes –
+  noisy for 1-3 PRs a month); Build Now stays the instant path. Helm-AI-draft-check: started by the watcher + safety
+  net `H 18 * * 1-5` IST + `DRAFT_PR=<N>`. The cloud task: **no schedule** – a daily safety-net run was rejected (empty
+  runs cost usage and add noise); the watcher is the only clock.
+- **Start the agent:** the task's API trigger (research preview, beta header `experimental-cc-routine-2026-04-01`,
+  subscription usage, no API key). GitHub-event triggers were rejected for now: they need the Claude GitHub App on
+  uptycslabs (org decision). `ai-agent-fire.sh plan` reuses the agent's own planner, so Jenkins starts it exactly when
+  the agent would find work. Fix 1: the request names the PR (`Draft ONLY PR #<N>`, `ONLY=<N>` in ai-draft-plan.sh) so a
+  PR the agent fails on cannot block newer ones. Fix 2: 2 h grace before "agent started, no draft" turns yellow; no
+  automatic re-start after that (a person decides, `AGENT_REFIRE=<N>`) – avoids paying for a loop.
+- **Token safety:** credential `claude-ai-drafts-fire-token` only in the last stage, after the exact URL
+  (`https://api.anthropic.com/v1/claude_code/routines/<id>/fire`, anchored, dots escaped) and the unchanged
+  `ai-agent-fire.sh` were checked; passed by name; curl reads the header from stdin (never in argv / logs); a start is
+  remembered only on 2xx. The fire URL is not secret and is the Jenkinsfile default (a declarative `parameters {}`
+  block resets defaults typed into Configure, and timed runs use defaults).
+- **Draft check:** only OUR scripts run (the draft's own files are copied as data, never executed); guard base = the
+  draft's parent, which must be in helm-automation's history (rejects drafts on other bases); only added files are
+  copied onto the CURRENT helm-automation; ERROR is never remembered (retried). Verdict -> colour -> next step in plain
+  words on every line, in the title and Slack (JENKINS_SETUP 14). Results to the Jenkins build + Slack (option 2a), not
+  as a comment on the draft PR (would need a write token in that job).
+- **Open:** state files live in the jobs' workspaces (`.cache/pr-watch/ai-fired.txt`, `ai-drafts-started.txt`,
+  `.cache/ai-draft-check/checked.txt`); a wiped workspace means at most one extra start / check per PR – H2 part 2
+  moves them out with the merge-watch state.

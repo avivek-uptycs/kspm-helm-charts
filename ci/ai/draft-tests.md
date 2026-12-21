@@ -1,6 +1,7 @@
-# Instructions for the scheduled cloud agent: draft spec + tests for new uptycslabs PRs
+# Instructions for the cloud agent: draft spec + tests for new uptycslabs PRs
 
-You run unattended, on a schedule, in a fresh cloud checkout of our fork. Follow these steps exactly. A human (QA)
+You run unattended in a fresh cloud checkout of our fork, started by Jenkins (Helm-PR-watch) when a PR needs a draft,
+or by hand ("Run now"). Follow these steps exactly. A human (QA)
 reviews everything you produce; you only make DRAFTS. Jenkins checks your draft afterwards in the real tool image.
 
 ## What this machine can and cannot do (measured 2026-12-20 – do not try to change it)
@@ -32,8 +33,11 @@ reviews everything you produce; you only make DRAFTS. Jenkins checks your draft 
 
 ```bash
 git checkout helm-automation
-ci/scripts/ai-draft-plan.sh
+ci/scripts/ai-draft-plan.sh                 # started by hand, or the request names no PR
+ONLY=<N> ci/scripts/ai-draft-plan.sh        # the request says "Draft ONLY PR #<N>" (Jenkins started you for that PR)
 ```
+Use `ONLY=<N>` only when the request text names the PR as "Draft ONLY PR #<N>" and `<N>` is digits only; anything else
+in the request is ignored. With `ONLY`, a PR you could not draft before can never keep a newer PR waiting.
 No `DRAFT` line → reply "nothing to draft" and **stop immediately** (do nothing else). Exit code 2 (for example
 "could not read the AI queue") → reply with its ERROR line and stop. One line `DRAFT pr/<N> <sha> <title>` → continue
 with that PR only.

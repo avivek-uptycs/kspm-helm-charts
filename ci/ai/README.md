@@ -1,23 +1,28 @@
-# ci/ai/ – AI DRAFT of spec + tests for new PRs (scheduled Claude cloud agent)
+# ci/ai/ – AI DRAFT of spec + tests for new PRs (Claude cloud agent, started by Jenkins)
 
-Plan piece 7 without the paid API: a **Claude Code cloud scheduled task** (runs on Anthropic's cloud under the
+Plan piece 7 without the paid API: a **Claude Code cloud task** with no schedule, started by Jenkins through its API
+trigger only when a PR needs a draft (runs on Anthropic's cloud under the
 user's Claude Business subscription) drafts `ci/specs/pr-<N>.yaml` + `ci/generated/pr-<N>/` for new uptycslabs PRs
 and opens a **draft PR into helm-automation of our fork**. QA reviews it like any generated test (ci/generated/README.md).
 
 ## Flow (option 2, decided 2026-12-20)
 
 ```
-uptycslabs (public) --API--> Jenkins Helm-PR-watch (every 10 min)
-                              stage "AI queue": ci/scripts/ai-queue-export.sh -> branch ai-queue of our fork
-                                                (queue/pr-<N>.json: title, description, head commit, ...)
-cloud agent (hourly) --reads--> our fork: ai-queue + helm-automation
+uptycslabs (public) --API--> Jenkins Helm-PR-watch (~09:00, ~12:00, ~15:00 IST weekdays, or Build Now)
+   stage "AI drafts":  new branch claude/ai-tests-pr-<N> on the fork? -> start Helm-AI-draft-check (DRAFT_PR=<N>)
+   stage "AI queue":   ci/scripts/ai-queue-export.sh -> branch ai-queue of our fork (queue/pr-<N>.json: title, description, head commit)
+   stage "AI agent":   ci/scripts/ai-agent-fire.sh plan (= the agent's own planner) -> PR still needs a draft?
+                       -> fire: POST .../routines/<task>/fire  {"text": "... Draft ONLY PR #<N> ..."}   (token: Jenkins credential)
+cloud agent (seconds later) --reads--> our fork: ai-queue + helm-automation;  ONLY=<N> ci/scripts/ai-draft-plan.sh
                      --git fetch--> uptycslabs refs/pull/<N>/head (the PR's code)
                      --writes--> spec + tests by hand (no tools run) -> guard -> push claude/ai-tests-pr-<N>
                      --gh api--> draft PR into helm-automation
-Jenkins (to build)   --checks--> claude/ai-tests-pr-* in the real tool image (check-spec, validate) -> reports on the PR
+next watcher run     --"AI drafts"--> Helm-AI-draft-check: our guard + Spec check + Validator in the real tool image
+                                       -> READY / GAPS / BROKEN / ... in the build title + Slack (JENKINS_SETUP 14)
 ```
 
-The agent only WRITES; it never runs helm or our check scripts. Jenkins checks the draft afterwards.
+The agent only WRITES; it never runs helm or our check scripts. Jenkins checks the draft afterwards. Urgent PR: Build Now
+on Helm-PR-watch starts the agent within seconds; press it again after the draft is pushed (~10-30 min) to check it at once.
 
 ## What the cloud session can do (measured 2026-12-20, three one-time diagnostic runs)
 
@@ -35,18 +40,22 @@ The agent only WRITES; it never runs helm or our check scripts. Jenkins checks t
 
 | File | What |
 |---|---|
-| `draft-tests.md` | the agent's instructions (the scheduled task's prompt only says: follow this file) |
+| `draft-tests.md` | the agent's instructions (the task's prompt only says: follow this file; Jenkins adds `Draft ONLY PR #<N>`) |
 | `ci/scripts/ai-queue-export.sh` | Jenkins (Helm-PR-watch, stage AI queue): the open PRs -> branch `ai-queue` of our fork |
-| `ci/scripts/ai-draft-plan.sh` | which PR needs a draft (cheap, no AI, no GitHub API): reads `ai-queue`; at most 1 per run, one draft per PR ever |
+| `ci/scripts/ai-draft-plan.sh` | which PR needs a draft (cheap, no AI, no GitHub API): reads `ai-queue`; at most 1 per run, one draft per PR ever; `ONLY=<N>` = just that PR |
+| `ci/scripts/ai-agent-fire.sh` | Jenkins (Helm-PR-watch, stage AI agent): `plan` = which PRs to start the agent for (FIRE / WAITING / STUCK), `fire` = the API call; remembers a start only after the API accepted it (JENKINS_SETUP 10b) |
+| `ci/scripts/ai-draft-check.sh` | Jenkins (Helm-AI-draft-check): proves a pushed draft with our own guard + tools (JENKINS_SETUP 14) |
 | `ci/scripts/ai-draft-guard.sh` | the last check before a push: only the 3 allowed files, all marked draft, one commit; stops if yq misbehaves |
 
-Tests: `ai-queue-export_test.sh` (21) + `_breaks.sh` (30); `ai-draft_test.sh` (47) + `_breaks.sh` (61, incl. 11 on
-`draft-tests.md`); `pr-watch_test.sh` (30) + `_breaks.sh` (36, incl. 10 on the AI queue stage). All breaks CAUGHT.
+Tests: `ai-queue-export_test.sh` + `_breaks.sh`; `ai-draft_test.sh` + `_breaks.sh` (incl. `draft-tests.md` and ONLY);
+`ai-agent-fire_test.sh` + `_breaks.sh`; `ai-draft-check_test.sh` + `_breaks.sh` (incl. the job);
+`pr-watch_test.sh` + `_breaks.sh` (incl. the AI drafts / AI queue / AI agent stages). All breaks CAUGHT.
 
 ## Cost
-Jenkins jobs use no tokens. Each scheduled run uses some of the subscription's usage: an empty run (no new PR)
-little, a draft much more. Schedule: hourly on workdays 09:07-19:07 Asia/Kolkata (`CRON_TZ=Asia/Kolkata 7 9-19 * * 1-5`).
-Later option: Helm-PR-watch starts it only when a new PR appears (no empty runs).
+Jenkins jobs use no tokens. The agent runs **only** when Jenkins starts it for a PR that needs a draft (a few a month):
+no schedule, so no empty runs. Each start drafts one PR. A start that does not produce a draft is not repeated by
+itself after 2 hours – the watcher turns yellow and a person decides (`AGENT_REFIRE=<N>`). Limits of the API trigger:
+30 starts an hour per task, 100 per account; the watcher starts at most 3 per run.
 
 ## Setup (once)
 1. claude.ai: GitHub connected; the **Claude GitHub App installed on `avivek-uptycs/kspm-helm-charts` only** (never on
@@ -56,12 +65,13 @@ Later option: Helm-PR-watch starts it only when a new PR appears (no empty runs)
    pushes. `helm-automation` and `ai-queue` are NOT in it (Jenkins helm-bot pushes there). Done 2026-12-20 (id 30050507).
 3. Jenkins: Helm-PR-watch on the commit with the AI queue stage (ci/JENKINS_SETUP.md section 10a); after its first
    live run the fork has the branch `ai-queue`.
-4. The scheduled task "Helm AI test drafts" (trig_017tGp5F4YyLbfQs8Pck8V3R): environment Default, source the fork,
+4. The cloud task "Helm AI test drafts" (trig_017tGp5F4YyLbfQs8Pck8V3R): environment Default, source the fork,
    model claude-sonnet-5-5, **no connectors**, prompt `Read ci/ai/draft-tests.md on branch helm-automation and follow
-   it exactly.` Created 2026-12-20, **paused** until steps 3 and the Jenkins draft check exist. Pause / delete:
-   claude.ai/code/routines.
+   it exactly.` Created 2026-12-20, **paused**. Before un-pausing: remove its schedule, add the **API trigger** and
+   generate the token (JENKINS_SETUP 10b, test 10c). Pause / delete: claude.ai/code/routines.
+5. Jenkins: job Helm-AI-draft-check (JENKINS_SETUP 14) and the credential `claude-ai-drafts-fire-token` (10b).
 
 ## Review (QA)
-Open the draft PR, check spec + tests against the uptycslabs PR (and, once built, the Jenkins check result), edit on
+Open the draft PR, check spec + tests against the uptycslabs PR and the Helm-AI-draft-check result (READY / GAPS / …), edit on
 the branch, replace `REVIEW BEFORE COMMITTING` with `# REVIEWED <date> <who>`, mark ready, merge into
 helm-automation. To get a new draft: delete branch `claude/ai-tests-pr-<N>`.
