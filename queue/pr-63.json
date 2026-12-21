@@ -1,0 +1,22 @@
+{
+  "base": {
+    "ref": "main"
+  },
+  "body": "## Summary\n- Adds `configmap.data.local_flags` (map string->string), overridable per node group under `daemonset.nodeGroups.groups[].configmap.local_flags`\n- Renders a new `osquery.local_flags` ConfigMap key: `key=value` lines, sorted, always present (even empty) so the ConfigMap fully owns the on-host file's contents on every pod start — including resetting it back to empty\n- If `local_proxy` is set and `local_flags` doesn't already define `proxy_hostname`, it's auto-injected as `proxy_hostname=<local_proxy>` for backwards compatibility with the old `osqueryd --local_proxy` flag mechanism\n- Bumps chart version to 1.4.5\n\nNo DaemonSet/volumeMount changes needed — the ConfigMap is already mounted as a whole\ndirectory at `/etc/osquery/flags`, so the new key just appears as a new file.\n\n## entrypoint.sh (not part of this repo — ships in the Docker image)\n`osqueryd` persists its \"local\" flags (`proxy_hostname`, etc.) to a file next to the flagfile — `osquery.local_flags` — and **running it with `--local_proxy <host>` rewrites that file wholesale**, discarding anything already in it. Since this chart now writes `osquery.local_flags` into the ConfigMap directly (including `proxy_hostname` when `local_proxy` is set), the old one-off `chroot ... osqueryd --local_proxy ${PROXY}` call in `entrypoint.sh` must be dropped — otherwise it would clobber the ConfigMap-managed file on every container start, undoing any flags the chart just put there. `entrypoint.sh`\ninstead needs to copy the ConfigMap-mounted `osquery.local_flags` file into place itself, something like:\n\n```diff\n cp -LR /usr/share/osquery/lenses \\\n        /usr/share/osquery/ebpf_offsets.json \\\n        /etc/osquery/cert/ca.crt \\\n        /etc/osquery/secrets/uptycs.secret \\\n        /etc/osquery/flags/osquery.flags \\\n        ${DIR}/etc/\n+cp /etc/osquery/flags/osquery.local_flags ${DIR}/etc/osquery.local_flags\n cp /usr/bin/*bpf_progs.o /usr/bin/osqueryd ${BIN_DIR}/\n test -f /usr/bin/uptycs-protect && cp /usr/bin/uptycs-protect ${BIN_DIR}/\n test -f /usr/bin/uptycs-nft && cp /usr/bin/uptycs-nft ${BIN_DIR}/\n@@\n     chroot ${CHROOT_DIR} ${BINARY_DIR}/osqueryd --osquery_tags ${OSQUERY_TAGS}\n  fi \n fi\n-PROXY=`cat /etc/osquery/flags/osquery.proxy 2> /dev/null`\n export TMPDIR=${SOFTWARE_DIR}/tmp\n-chroot ${CHROOT_DIR} ${BINARY_DIR}/osqueryd --local_proxy ${PROXY}\n exec chroot ${CHROOT_DIR} \\\n     ${BINARY_DIR}/osqueryd \\\n     --flagfile=${SOFTWARE_DIR}/etc/osquery.flags \\\n```\n\n## Test plan\n- [x] `helm lint .`\n- [x] `helm template .` with default values\n- [x] `helm template .` with `local_proxy`, `local_flags`, and a per-node-group\n      `local_flags` override, confirming correct merge/precedence and sorted output\n- [ ] Deploy to a test cluster with the updated `entrypoint.sh` and confirm\n      `osquery.local_flags` is picked up and reset correctly across pod restarts\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)",
+  "body_truncated": false,
+  "created_at": "2026-10-21T17:42:31Z",
+  "draft": false,
+  "head": {
+    "repo": {
+      "full_name": "lyoung-confluent/kspm-helm-charts"
+    },
+    "sha": "e3d52993877a8979e56933d9746b22620a1d07f4"
+  },
+  "html_url": "https://github.com/uptycslabs/kspm-helm-charts/pull/63",
+  "number": 63,
+  "state": "open",
+  "title": "feat(k8sosquery): add configurable local_flags ConfigMap entry",
+  "user": {
+    "login": "lyoung-confluent"
+  }
+}

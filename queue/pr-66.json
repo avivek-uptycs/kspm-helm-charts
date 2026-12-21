@@ -1,0 +1,22 @@
+{
+  "base": {
+    "ref": "main"
+  },
+  "body": "<!-- markdownlint-disable first-line-heading -->\n\n### Description\n\n<!-- Provide a detailed summary of your change. Add reference links to design. -->\n\nAdds what Kubequery needs to run real-time network policy remediation actions (namespace isolation and single-pod isolation) when Uptycs Protect is enabled.\n\n- **ClusterRole:** only when `uptycsProtectDisabled` is false, grants:\n  - `get`, `create`, `update` and `delete` on `networking.k8s.io/networkpolicies`, to manage the isolation policies;\n  - `patch` on `pods`, to add and remove the label that pod isolation selects on.\n\n  With Protect disabled, the rendered ClusterRole is unchanged.\n- **Kubequery flags:** passes `--disable_uptycs_protect` from `uptycsProtectDisabled`. Kubequery enables remediation actions only when Protect is enabled and distributed queries are enabled.\n- **Chart version:** 1.3.5 → 1.3.6.\n\n### Detailed summary of how this change has been tested (mandatory)\n\nDescribe the tests that you ran to verify your changes.\nProvide instructions on how to run them.\nPlease add screenshots if needed.\n\n- [ ] Details included in Unit Tests\n- [x] Details included in Integration Tests\n- [ ] Manually Tested (details captured elsewhere)\n- [ ] I did NOT test\n\nIntegration testing details: https://github.com/Uptycs/uptycs/pull/30247\n\n### Security & Risks\n\n- [ ] Is your change storing hard-coded passwords, API keys or other secrets?\n- [ ] Have you used any custom hashing or encryption algorithms?\n- [ ] Are there any regression risks?\n\n### Checklist\n\n- [ ] My code follows the style guidelines of this project\n- [ ] I have performed a self-review of my code\n- [ ] I have commented my code, particularly in hard-to-understand areas\n- [ ] I have made corresponding changes to the documentation\n- [ ] My changes generate no new warnings\n- [ ] Successfully tested changes on Linux x86\n- [ ] Successfully tested changes on MacOS M1\n- [ ] I have added tests that prove my fix is effective or that my feature works\n- [ ] New and existing unit tests pass locally with my changes\n- [ ] Any dependent changes have been merged and published\n\n\n\n",
+  "body_truncated": false,
+  "created_at": "2026-11-30T18:10:22Z",
+  "draft": false,
+  "head": {
+    "repo": {
+      "full_name": "uptycslabs/kspm-helm-charts"
+    },
+    "sha": "9249e0c1ef125e39a53b04d586d0271b9e1a2276"
+  },
+  "html_url": "https://github.com/uptycslabs/kspm-helm-charts/pull/66",
+  "number": 66,
+  "state": "open",
+  "title": "CON-7487: Real-time network policy enforcement support in Kubequery Helm chart",
+  "user": {
+    "login": "hdsingh-uptycs"
+  }
+}
