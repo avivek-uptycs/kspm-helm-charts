@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+# =============================================================================
+# Proves the FIND tests can FAIL: breaks ci/scripts/find-cases.sh on purpose, one rule at a time (in a copy – the
+# real script is never touched), and runs the tests that must notice it. Every break must be CAUGHT – a rule that no
+# test guards could silently merge, miss or "decide" a case.
+#
+# Run (from the repo root, ~5 min):
+#   docker run --rm -u $(id -u):$(id -g) -v $PWD:/workspace -w /workspace bparekhuptycs/kspm:helm-ci-tools-1.1 \
+#     ci/scripts/tests/find-cases_breaks.sh
+# =============================================================================
+# shellcheck disable=SC2016  # the break texts are literal script text, never expanded
+set -uo pipefail
+TESTS=ci/scripts/tests/find-cases_test.sh
+SCRIPT=ci/scripts/find-cases.sh
+[ -f "$SCRIPT" ] || { echo "ERROR: run from the repo root" >&2; exit 2; }
+TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
+CAUGHT=0; MISSED=0; MISSED_LIST=()
+
+# brk <what it breaks, in words> <tests to run (name part)> <exact old text> <new text>
+# The old text must occur exactly once (plain text, no regex).
+brk() {
+  local what=$1 filter=$2 old=$3 new=$4 copy="$TMP/find-cases.sh" src rest n=0
+  src=$(<"$SCRIPT"); rest=$src
+  while [[ "$rest" == *"$old"* ]]; do n=$((n + 1)); rest=${rest#*"$old"}; done
+  if [ "$n" != 1 ]; then
+    echo "ERROR   break text found $n times (must be exactly 1): $what"; MISSED=$((MISSED + 1)); MISSED_LIST+=("$what (text found $n times)"); return
+  fi
+  shopt -u patsub_replacement 2>/dev/null   # bash 5.2: "&" in the new text must stay "&"
+  printf '%s\n' "${src/"$old"/"$new"}" > "$copy"; chmod +x "$copy"
+  RUN_SCRIPT=$copy FIND_ANALYZER=$PWD/ci/scripts/analyze-pr.sh timeout 600 "$TESTS" "$filter" > "$TMP/out" 2>&1; local rc=$?
+  if ! grep -qE '^(PASS|FAIL)  ' "$TMP/out"; then
+    echo "ERROR   no test matches '$filter' – fix the filter: $what"; MISSED=$((MISSED + 1)); MISSED_LIST+=("$what (no test ran)"); return
+  fi
+  if [ "$rc" = 0 ]; then echo "MISSED  $what   (tests '$filter' all passed)"; MISSED=$((MISSED + 1)); MISSED_LIST+=("$what")
+  else echo "CAUGHT  $what   by: $(grep '^FAIL' "$TMP/out" | head -2 | sed 's/^FAIL  //' | cut -c1-90 | paste -sd '|' -)"; CAUGHT=$((CAUGHT + 1)); fi
+}
+
+# ---- inputs and grouping
+brk "every input its own case (no merging of same output)" "[pr66]" \
+    'SIG[$label]=$s;' 'SIG[$label]=$label;'
+brk "text \"false\" left out of the true/false inputs" "[pr66]" \
+    "'\"false\"' '\"false\"' '\"\"' '\"\"' null null ;;" "'\"\"' '\"\"' null null ;;"
+brk "unset does not remove the key from the profile (profile value used)" "[pr66] unset" \
+    'yq "del($(yqpath "$k"))" "$PDIR/$(cat "$d/file")"' 'cat "$PDIR/$(cat "$d/file")"'
+brk "text default used as a condition treated as text only" "[types]" \
+    "'!!str') if [ \"\$cond\" -gt 0 ]; then types=\"flag string\"" "'!!str') if false; then types=\"flag string\""
+brk "list input with two items dropped" "[types]" \
+    " '[two items]' '[\"item-1\", \"item-2\"]'" ""
+# ---- questions and decision
+brk "text-vs-typed question never raised" "[pr66] text" \
+    'kind: "text-vs-typed"' 'kind: "text-vs-typed", drop: true} | {x: 1'
+brk "empty/null question never raised" "[pr66] \"\"" \
+    'kind: "empty-or-null"' 'kind: "empty-or-null", drop: true} | {x: 1'
+brk "a case with a question reported as observed" "[pr66]" \
+    'st=question' 'st=observed'
+brk "questions kept for cases the PR does not change" "[neg]" \
+    "[ \"\$changes\" = '[]' ] && qs='[]'" ': '
+brk "FIND decides: decision says accepted" "[decision]" \
+    'decision: "not decided – FIND only shows what renders"' 'decision: "accepted", expected: true'
+brk "placeholder note never written" "[pr66] unset" \
+    'placeholder \($d)' 'default \($d)'
+# ---- rendered differences
+brk "profiles without a change also listed (empty diffs)" "[neg]" \
+    "[ \"\$dl\" = '[]' ] && continue" ': '
+brk "a side without the output not diffed against an empty file (error lines lost)" "[render]" \
+    'echo /dev/null)" "$(' 'echo /nonexistent)" "$('
+# ---- impact map
+brk "template impact counted across profiles (deployment listed)" "[impact]" \
+    '[ "$s" -gt 1 ] && echo' '[ "$s" -gt 0 ] && echo'
+brk "read-but-never-rendered list always empty" "[impact]" \
+    'grep -qxF -- "$f" <<<"$rendered" || echo "$f"' 'true'
+brk "template reading lines in grep order (not sorted)" "[impact]" \
+    "jq -s -c 'sort_by(.file, .line)')" "jq -s -c 'reverse')"
+# ---- stability
+brk "random certificate not masked" "[stable] random webhook" \
+    'sed -E "$MASK" "$raw" > "$raw.m"' 'cp "$raw" "$raw.m"'
+brk "unstable render not recorded" "[stable] random output" \
+    'UNSTABLE=$(jq -c --arg c' 'true || UNSTABLE=$(jq -c --arg c'
+brk "unstable render exits 0 (looks complete)" "[stable] random output" \
+    "[ \"\$UNSTABLE\" = '[]' ] || exit 3" 'exit 0'
+# ---- profiles
+brk "FIND_ONLY_PROFILES ignored (all profiles rendered)" "[render]" \
+    'grep -qwF -- "$nm" <<<"$FIND_ONLY_PROFILES"; then continue; fi' 'false; then continue; fi'
+
+echo
+echo "FIND breaks: $CAUGHT caught, $MISSED missed, $((CAUGHT + MISSED)) total"
+[ "$MISSED" = 0 ] || { printf '  missed: %s\n' "${MISSED_LIST[@]}"; exit 1; }
