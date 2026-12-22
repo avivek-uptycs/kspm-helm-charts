@@ -5,14 +5,23 @@
 // charts (use-chart-branch.sh pr/<N>), Spec (check-spec) and Validate (validator main vs PR).
 //
 // Started by:
-//   - Helm-PR-watch, stage "AI drafts" (3 runs a weekday, 09/12/15 IST): DRAFT_PR=<N> DRAFT_SHA=<commit> for each draft
-//     commit it has not started yet
+//   - Helm-PR-watch, stage "AI agent", right after it started the cloud agent: DRAFT_PR=<N> WAIT_FOR_DRAFT=true. This run
+//     looks for the draft branch every 2 minutes (at most 2 hours) and checks it as soon as the agent pushed it
+//   - Helm-PR-watch, stage "AI drafts": DRAFT_PR=<N> DRAFT_SHA=<commit> for a draft nobody checked yet (came later)
 //   - a safety net at ~18:00 IST on weekdays: DRAFT_PR empty = every draft commit this job has not checked yet (catches
 //     anything missed while the watcher was down; a few seconds when there is nothing new)
 //   - by hand: Build with Parameters, DRAFT_PR=<N> (checks the branch's current commit now, also when checked before)
 // Result: green READY (spec OK + validator PASS: ready for QA review) / SUPERSEDED (QA already committed files for that
 // PR) / nothing new · yellow GAPS / CONFLICT (PR conflicts with main) · red BROKEN / REJECTED · red error = could not
 // check. Slack (credential helm-slack-webhook) whenever a draft was checked; never on an empty run.
+// Approval (stage "Approval", for every READY / GAPS draft): Slack asks the team to approve, up to 3 messages, 30 minutes
+//   apart. Approved = a person pushed the reviewed files to helm-automation of our fork (no pull request);
+//   ci/scripts/approved-tests.sh looks every 2 minutes. Approved -> Helm-automation starts at once for the PR (existing +
+//   approved tests). Nobody after 90 minutes -> the build keeps its colour (green for a READY draft), title
+//   NOT_APPROVED_TIMEOUT. Approved later -> the 09:00 Helm-PR-watch run starts it, or a person runs Helm-automation.
+// While it waits it holds no executor (only a few seconds per look), so several PRs can wait at the same time. Memory
+//   outside the workspace, shared by all runs and jobs: $JENKINS_HOME/helm-watch-state (ai-drafts-checked.txt,
+//   approved-runs.txt) – so the job is pinned to one node (RUN_NODE).
 // Safe: no credentials while checking, no kubeconfig, no cluster; network only to fetch the public repos (and the GitHub
 // API, no login, for the PR's origin). The draft branch's own scripts / Jenkinsfile never run – only its YAML files are
 // used, after our guard allowed them.
@@ -23,84 +32,240 @@
 // has pushed a draft). See ci/JENKINS_SETUP.md section 14.
 // =============================================================================
 pipeline {
-  agent any
+  agent none      // each stage takes a node only while it works, never while it waits
 
   parameters {
     string(name: 'DRAFT_PR', defaultValue: '',
            description: 'PR number whose draft (branch claude/ai-tests-pr-<N> of our fork) to check now. Empty = every draft commit not checked yet')
     string(name: 'DRAFT_SHA', defaultValue: '',
            description: 'Set by Helm-PR-watch: the draft commit it saw (a warning if the branch moved since). Leave empty by hand')
+    booleanParam(name: 'WAIT_FOR_DRAFT', defaultValue: false,
+           description: 'Set by Helm-PR-watch when it has just started the cloud agent: wait up to 2 hours for the draft of DRAFT_PR, then check it')
+    string(name: 'TARGET_JOB', defaultValue: 'Helm-automation',
+           description: 'Job to start when the tests were approved (same folder as this job)')
+    string(name: 'RUN_NODE', defaultValue: 'built-in',
+           description: 'Node this job runs on. Keep it the same as WATCH_NODE of Helm-PR-watch: they share one memory folder')
     string(name: 'TOOL_IMAGE', defaultValue: 'bparekhuptycs/kspm:helm-ci-tools-1.1', description: 'CI tool image')
     booleanParam(name: 'SLACK_NOTIFY', defaultValue: true,
            description: 'Tell Slack the result when a draft was checked (credential helm-slack-webhook, Secret text). No credential = skipped; never changes the result')
   }
 
   triggers {
-    // safety net, weekdays ~18:00 IST (after the cloud agent's last run at 16:07 and the watcher's last at ~15:00)
+    // safety net, weekdays ~18:00 IST: drafts that came later than the run that waited for them
     cron('''TZ=Asia/Kolkata
 H 18 * * 1-5''')
   }
 
   options {
-    disableConcurrentBuilds()   // two checks at once would share the work copy and the memory of checked drafts
-    timeout(time: 3, unit: 'HOURS')
+    // several runs may wait at the same time (one per PR): each has its own workspace, the shared memory is locked
+    timeout(time: 8, unit: 'HOURS')   // backstop: 2 h wait for the draft + 3 h check + 90 min approval
     buildDiscarder(logRotator(numToKeepStr: '100'))
   }
 
   stages {
+    stage('Wait for draft') {
+      when { expression { params.WAIT_FOR_DRAFT == true } }
+      steps { script { waitForDraft() } }
+    }
     stage('Check drafts') {
+      when { beforeAgent true; expression { env.DRAFT_WAIT != 'stop' } }
+      agent { label "${params.RUN_NODE ?: 'built-in'}" }
+      options { timeout(time: 3, unit: 'HOURS') }
       steps {
         script {
           // params are empty on the very first build of a new job: fall back to the defaults
           String pr = (params.DRAFT_PR ?: '').trim()
-          String sha = (params.DRAFT_SHA ?: '').trim()
-          String image = (params.TOOL_IMAGE ?: 'bparekhuptycs/kspm:helm-ci-tools-1.1').trim()
+          String sha = (env.FOUND_SHA ?: params.DRAFT_SHA ?: '').trim()
+          String image = toolImage()
           if (!(pr ==~ /([1-9][0-9]{0,5})?/)) { error("DRAFT_PR must be a PR number, got '${pr}'") }
           if (!(sha ==~ /([0-9a-f]{40})?/)) { error("DRAFT_SHA must be a full commit (40 hex) or empty, got '${sha}'") }
           if (sha && !pr) { error('DRAFT_SHA needs DRAFT_PR') }
-          if (!(image ==~ /[A-Za-z0-9][A-Za-z0-9._\/:@-]*/)) { error("bad TOOL_IMAGE '${image}'") }
+          memoryFolder()
           currentBuild.description = pr ? "PR #${pr} running" : 'new drafts running'
-          sh 'git clean -ffdxq -e .cache/'   // keep the memory of checked drafts (.cache/ai-draft-check/) between builds
+          sh 'git clean -ffdxq -e .cache/'   // keep the schema cache; nothing of an earlier build may stay in ci-results/
           int rc
           // values go in through the environment: -e NAME takes the value from withEnv, never pasted into the command.
-          // no kubeconfig, no credentials, only the workspace mounted.
+          // no kubeconfig, no credentials, only the workspace and the shared memory folder mounted (tool() below).
           withEnv(["DRAFT_PR=${pr}", "DRAFT_SHA=${sha}", "TOOL_IMAGE=${image}"]) {
-            rc = sh(returnStatus: true, script: 'docker run --rm --init -u "$(id -u):$(id -g)" -e HOME=/tmp' +
-                    ' -e KUBECONFIG=/nonexistent -e DRAFT_PR -e DRAFT_SHA -e BUILD_URL' +
-                    ' -v "$WORKSPACE":/workspace -w /workspace "$TOOL_IMAGE"' +
-                    ' sh -c \'if [ -n "$DRAFT_PR" ]; then exec ci/scripts/ai-draft-check.sh check "$DRAFT_PR" $DRAFT_SHA; else exec ci/scripts/ai-draft-check.sh auto; fi\'')
+            rc = sh(returnStatus: true, script: tool(
+                    'sh -c \'if [ -n "$DRAFT_PR" ]; then exec ci/scripts/ai-draft-check.sh check "$DRAFT_PR" $DRAFT_SHA; else exec ci/scripts/ai-draft-check.sh auto; fi\''))
           }
           if (rc == 0) { currentBuild.result = 'SUCCESS' }
           else if (rc == 3) { unstable('AI draft: GAPS or CONFLICT – see the summary (QA can still review; the draft needs more or the PR must be updated)') }
           else if (rc == 1) { currentBuild.result = 'FAILURE' }
-          else { error("ai-draft-check.sh could not check (exit ${rc}) – nothing proven, see the log above") }
-        }
-      }
-    }
-  }
-
-  post {
-    always {
-      script {
-        if (fileExists('ci-results/ai-draft-check/summary.txt')) {
-          String[] lines = readFile('ci-results/ai-draft-check/summary.txt').trim().split('\n')
-          String last = lines[lines.length - 1].replace('AI DRAFT CHECK: ', '')
-          currentBuild.description = (currentBuild.description ?: '').replace(' running', '') + ': ' + (last.length() > 300 ? last.substring(0, 300) + ' …' : last)
-        } else {
-          currentBuild.description = (currentBuild.description ?: '').replace(' running', '') + ' – no summary (could not run): see the log'
-        }
-        // slack.json exists only when at least one draft was checked
-        if (params.SLACK_NOTIFY != false && fileExists('ci-results/ai-draft-check/slack.json')) {
-          try {
-            withCredentials([string(credentialsId: 'helm-slack-webhook', variable: 'SLACK_WEBHOOK')]) {
-              timeout(time: 2, unit: 'MINUTES') { sh(returnStatus: true, script: 'ci/scripts/slack-send.sh ci-results/ai-draft-check/slack.json') }
-            }
-          } catch (e) {
-            echo 'Slack: no webhook configured (Jenkins credential helm-slack-webhook, Secret text) or not reachable – skipped; build result unchanged'
+          else {   // not error(): other drafts of this run may be fine and still need their approval
+            currentBuild.result = 'FAILURE'
+            echo "ai-draft-check.sh could not check (exit ${rc}) – nothing proven, see the log above"
+          }
+          env.ASK = fileExists('ci-results/ai-draft-check/approval.txt') ? readFile('ci-results/ai-draft-check/approval.txt').trim().replace('\n', ';') : ''
+          for (String line in env.ASK.split(';')) {
+            if (line && !(line ==~ /[1-9][0-9]{0,5} [0-9a-f]{40} (READY|GAPS)/)) { error("unexpected line in approval.txt: ${line}") }
           }
         }
       }
-      archiveArtifacts artifacts: 'ci-results/ai-draft-check/**', allowEmptyArchive: true
+      post {
+        always {
+          script {
+            if (fileExists('ci-results/ai-draft-check/summary.txt')) {
+              String[] lines = readFile('ci-results/ai-draft-check/summary.txt').trim().split('\n')
+              String last = lines[lines.length - 1].replace('AI DRAFT CHECK: ', '')
+              currentBuild.description = (currentBuild.description ?: '').replace(' running', '') + ': ' + (last.length() > 300 ? last.substring(0, 300) + ' …' : last)
+            } else {
+              currentBuild.description = (currentBuild.description ?: '').replace(' running', '') + ' – no summary (could not run): see the log'
+            }
+            // slack.json exists only when at least one draft was checked; when all of them ask for approval, that message says it all
+            if (params.SLACK_NOTIFY != false && fileExists('ci-results/ai-draft-check/slack.json') && !fileExists('ci-results/ai-draft-check/all-ask-approval')) {
+              sendSlack('ci-results/ai-draft-check/slack.json')
+            }
+          }
+          archiveArtifacts artifacts: 'ci-results/ai-draft-check/**', allowEmptyArchive: true
+        }
+      }
+    }
+    stage('Approval') {
+      when { expression { (env.ASK ?: '') != '' } }
+      steps { script { askForApproval() } }
     }
   }
+}
+
+// ---------------------------------------------------------------------------------------------------- helpers
+// tool(script line): one of our scripts in the tool image. No kubeconfig, no credentials; mounted are only the workspace
+// and the shared memory folder. DRAFT_PR / DRAFT_SHA go in by NAME.
+String tool(String line) {
+  return 'docker run --rm --init -u "$(id -u):$(id -g)" -e HOME=/tmp -e KUBECONFIG=/nonexistent -e DRAFT_PR -e DRAFT_SHA -e BUILD_URL' +
+         ' -e STATE=/state/ai-drafts-checked.txt -e RUNS=/state/approved-runs.txt' +
+         ' -v "$WORKSPACE":/workspace -v "$JENKINS_HOME/helm-watch-state":/state -w /workspace "$TOOL_IMAGE" ' + line
+}
+String toolImage() {
+  String image = (params.TOOL_IMAGE ?: 'bparekhuptycs/kspm:helm-ci-tools-1.1').trim()
+  if (!(image ==~ /[A-Za-z0-9][A-Za-z0-9._\/:@-]*/)) { error("bad TOOL_IMAGE '${image}'") }
+  return image
+}
+void memoryFolder() {
+  if (!env.JENKINS_HOME) { error('JENKINS_HOME is not set on this node – the shared memory cannot be read (RUN_NODE: use the built-in node)') }
+  sh '[ -d "$JENKINS_HOME/helm-watch-state" ] || mkdir -m 700 "$JENKINS_HOME/helm-watch-state"'   // else docker makes it as root
+}
+// ask one script a question on a node, for a few seconds: its last line, or '' when it could not answer (asked again later)
+String quickLook(String line) {
+  String answer = ''
+  node("${params.RUN_NODE ?: 'built-in'}") {
+    checkout(changelog: false, poll: false, scm: scm)
+    memoryFolder()
+    withEnv(["TOOL_IMAGE=${toolImage()}"]) {
+      sh 'mkdir -p ci-results'
+      int rc = sh(returnStatus: true, script: tool(line) + ' > ci-results/look.txt')
+      String[] out = readFile('ci-results/look.txt').trim().split('\n')
+      if (rc == 0) { answer = out[out.length - 1].trim() }
+      else { echo "could not look (exit ${rc}) – tried again in 2 minutes" }
+    }
+  }
+  return answer
+}
+
+void waitForDraft() {
+  String n = (params.DRAFT_PR ?: '').trim()
+  if (!(n ==~ /[1-9][0-9]{0,5}/)) { error("WAIT_FOR_DRAFT needs DRAFT_PR (a PR number), got '${n}'") }
+  currentBuild.description = "PR #${n}: waiting for the AI draft"
+  long end = currentBuild.duration + 120 * 60000L
+  while (true) {
+    String answer = quickLook("ci/scripts/ai-draft-check.sh new ${n}")
+    String[] f = answer.split(' ')
+    if (f.length == 3 && f[0] == 'DRAFT' && f[1] == n && f[2] ==~ /[0-9a-f]{40}/) {
+      env.FOUND_SHA = f[2]
+      return
+    }
+    if (f[0] == 'HANDLED') {
+      env.DRAFT_WAIT = 'stop'
+      currentBuild.description = "PR #${n}: its AI draft is checked by another run – nothing to do here"
+      return
+    }
+    if (currentBuild.duration >= end) { break }
+    sleep(time: 2, unit: 'MINUTES')
+  }
+  env.DRAFT_WAIT = 'stop'
+  currentBuild.description = "YELLOW – PR #${n}: no AI draft after 2 hours – open the task's runs in claude.ai; a draft that comes later is checked at 18:00 IST"
+  unstable("PR #${n}: the cloud agent pushed no draft within 2 hours")
+}
+
+// env.ASK: "<N> <draft commit> <READY|GAPS>" per draft, separated by ';'
+void askForApproval() {
+  int rounds = 3, minutes = 30
+  String checked = currentBuild.description ?: ''
+  List waiting = [], notes = []
+  for (String line in env.ASK.split(';')) { waiting.add(line) }
+  for (int round = 1; round <= rounds && waiting.size() > 0; round++) {
+    waiting = sendRequests(waiting, round, rounds, minutes, notes)
+    long end = currentBuild.duration + minutes * 60000L
+    while (waiting.size() > 0 && currentBuild.duration < end) {
+      currentBuild.description = title(notes, waiting, "waiting for approval, message ${round} of ${rounds} sent", checked)
+      sleep(time: 2, unit: 'MINUTES')
+      waiting = lookForApprovals(waiting, notes)
+    }
+  }
+  currentBuild.description = title(notes, waiting, 'NOT_APPROVED_TIMEOUT – nobody approved within 90 minutes; approve later: the next 09:00 IST Helm-PR-watch run starts the tests, or run Helm-automation by hand', checked)
+}
+String title(List notes, List waiting, String state, String checked) {
+  List parts = []
+  for (String note in notes) { parts.add(note) }
+  for (String w in waiting) { parts.add("PR #${w.split(' ')[0]}: ${state}") }
+  return parts.join(', ') + ' | ' + checked
+}
+
+List sendRequests(List waiting, int round, int rounds, int minutes, List notes) {
+  List still = []
+  node("${params.RUN_NODE ?: 'built-in'}") {
+    checkout(changelog: false, poll: false, scm: scm)
+    memoryFolder()
+    withEnv(["TOOL_IMAGE=${toolImage()}"]) {
+      for (String w in waiting) {
+        String[] f = w.split(' ')
+        String n = f[0]
+        sh 'rm -f ci-results/approval-slack.json'
+        int rc = sh(returnStatus: true, script: tool("ci/scripts/approved-tests.sh message ask ${n} ${f[1]} ${round} ${rounds} ${minutes} ${f[2]} ci-results/approval-slack.json"))
+        if (rc == 4) { notes.add("PR #${n}: closed – no approval needed"); continue }
+        still.add(w)
+        if (rc != 0) { notes.add("PR #${n}: message ${round} NOT sent (could not be written, see the log)"); continue }
+        if (!sendSlack('ci-results/approval-slack.json')) { notes.add("PR #${n}: message ${round} NOT sent to Slack (see the log)") }
+      }
+    }
+  }
+  return still
+}
+// true = Slack took the message. A Slack problem never changes the colour, but the title says it.
+boolean sendSlack(String file) {
+  if (params.SLACK_NOTIFY == false) { echo 'Slack: switched off (SLACK_NOTIFY)'; return false }
+  String said = ''
+  try {
+    withCredentials([string(credentialsId: 'helm-slack-webhook', variable: 'SLACK_WEBHOOK')]) {
+      said = sh(returnStdout: true, script: "ci/scripts/slack-send.sh ${file}").trim()
+    }
+  } catch (e) {
+    said = 'Slack: no webhook configured (Jenkins credential helm-slack-webhook, Secret text) or not reachable'
+  }
+  echo said
+  return said == 'Slack: sent'
+}
+
+List lookForApprovals(List waiting, List notes) {
+  List still = []
+  for (String w in waiting) {
+    String n = w.split(' ')[0]
+    String answer = quickLook("ci/scripts/approved-tests.sh go ${n}")
+    String[] f = answer.split(' ', 5)
+    if (f.length == 5 && f[0] == 'START' && f[1] == n && f[2] ==~ /[0-9a-f]{40}/) {
+      try {
+        build job: (params.TARGET_JOB ?: 'Helm-automation'), wait: false,
+              parameters: [string(name: 'CHART_BRANCH', value: "pr/${n}"), string(name: 'PR_SHA', value: f[2])]
+        notes.add("PR #${n}: APPROVED by ${f[4]} – Helm-automation started")
+      } catch (e) {
+        echo "could not start Helm-automation for PR #${n} (${e.getMessage()}) – tried again in 2 minutes"
+        quickLook("ci/scripts/approved-tests.sh release ${n} ${f[2]} queued")
+        still.add(w)
+      }
+    } else if (f[0] == 'RAN') { notes.add("PR #${n}: APPROVED – the approved tests were already started")
+    } else if (f[0] == 'CLOSED') { notes.add("PR #${n}: approved, but the PR is closed – not started; run Helm-automation by hand if wanted")
+    } else { echo answer; still.add(w) }
+  }
+  return still
 }

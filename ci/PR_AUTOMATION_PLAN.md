@@ -609,6 +609,9 @@ quick self-test tier 33/33 GREEN (2026-12-21).
   helm-automation, `pr/<N>` charts, Spec check + Validator: READY / SUPERSEDED (green), GAPS / CONFLICT (yellow),
   BROKEN / REJECTED / ERROR (red), each with its next step in plain words, Slack when a draft was checked.
 - Proof: see DECISIONS "Piece 7 – draft check + event start".
+- **Changed 2026-12-22:** the watcher runs once a weekday (09:00 IST); the draft check is started together with the agent
+  and waits for the draft; approval by push with 3 Slack messages; late approvals started by the watcher (DECISIONS
+  "Piece 7 – approval flow", JENKINS_SETUP 14a).
 
 Left before the task is switched on: token + fire URL (JENKINS_SETUP 10b, test 10c), job Helm-AI-draft-check (14),
 first live Helm-PR-watch run creates `ai-queue`, remove the task's schedule and un-pause it, review the first draft.

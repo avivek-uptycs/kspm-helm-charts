@@ -9,7 +9,7 @@ review link; QA reviews it like any generated test (ci/generated/README.md).
 ## Flow (option 2, decided 2026-12-20)
 
 ```
-uptycslabs (public) --API--> Jenkins Helm-PR-watch (~09:00, ~12:00, ~15:00 IST weekdays, or Build Now)
+uptycslabs (public) --API--> Jenkins Helm-PR-watch (09:00 IST weekdays, or Build Now)
    stage "AI drafts":  new branch claude/ai-tests-pr-<N> on the fork? -> start Helm-AI-draft-check (DRAFT_PR=<N>)
    stage "AI queue":   ci/scripts/ai-queue-export.sh -> branch ai-queue of our fork (queue/pr-<N>.json: title, description, head commit)
    stage "AI agent":   ci/scripts/ai-agent-fire.sh plan (= the agent's own planner) -> PR still needs a draft?
@@ -17,12 +17,14 @@ uptycslabs (public) --API--> Jenkins Helm-PR-watch (~09:00, ~12:00, ~15:00 IST w
 cloud agent (seconds later) --reads--> our fork: ai-queue + helm-automation;  ONLY=<N> ci/scripts/ai-draft-plan.sh
                      --git fetch--> uptycslabs refs/pull/<N>/head (the PR's code)
                      --writes--> spec + tests by hand (no tools run) -> guard -> push claude/ai-tests-pr-<N>
-next watcher run     --"AI drafts"--> Helm-AI-draft-check: our guard + Spec check + Validator in the real tool image
+Helm-AI-draft-check (started together with the agent, waits for that branch, at most 2 h): our guard + Spec check + Validator in the real tool image
                                        -> READY / GAPS / BROKEN / ... in the build title + Slack (JENKINS_SETUP 14)
+                     READY / GAPS -> Slack asks for approval, 3 times, 30 min apart (JENKINS_SETUP 14a)
+a person pushes the reviewed tests to helm-automation of our fork (no PR) -> Helm-automation starts for pr/<N>
 ```
 
 The agent only WRITES; it never runs helm or our check scripts. Jenkins checks the draft afterwards. Urgent PR: Build Now
-on Helm-PR-watch starts the agent within seconds; press it again after the draft is pushed (~10-30 min) to check it at once.
+on Helm-PR-watch starts the agent and the waiting draft check within seconds.
 
 ## What the cloud session can do (measured 2026-12-20, three one-time diagnostic runs)
 
@@ -88,8 +90,8 @@ itself after 2 hours – the watcher turns yellow and a person decides (`AGENT_R
 ## Review (QA)
 Open the **review link** from the Helm-AI-draft-check result (Slack / build: `review: https://github.com/…/compare/
 helm-automation...claude/ai-tests-pr-<N>`; a PR can be opened there in one click if you want one), check spec + tests
-against the uptycslabs PR and the result (READY / GAPS / …), edit on the branch, replace `REVIEW BEFORE COMMITTING` with
-`# REVIEWED <date> <who>`, merge into helm-automation. To get a new draft: delete branch `claude/ai-tests-pr-<N>`.
+against the uptycslabs PR and the result (READY / GAPS / …), edit on the branch if needed, then approve with the commands in the
+Slack message (they mark the files `# REVIEWED <date> <who>` and push them straight to helm-automation, no PR; JENKINS_SETUP 14a). To get a new draft: delete branch `claude/ai-tests-pr-<N>`.
 
 ## Safety (checked 2026-12-21)
 The task pushes as the owner's GitHub user, so GitHub itself would accept a push to any unprotected branch of the fork.

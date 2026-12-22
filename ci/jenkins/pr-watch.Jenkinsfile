@@ -1,8 +1,8 @@
 // =============================================================================
 // Helm-PR-watch – PR automation plan, piece 2 (ci/PR_AUTOMATION_PLAN.md).
 //
-// 3 runs a weekday, ~09:00 / 12:00 / 15:00 IST (lined up with the cloud agent's runs at 10:07 / 13:07 / 16:07 IST;
-// PRs come 1-3 a month, so frequent runs were only noise) – and Build Now any time for an immediate check:
+// Every weekday at 09:00 IST (PRs come 1-3 a month, more runs were only noise) – and Build Now any time: a run by hand
+// does exactly the same as the timed one:
 // start the job Helm-automation for the NEWEST commit of every open PR into uptycslabs main that
 // changes chart files – each commit exactly once (CHART_BRANCH=pr/<N>, PR_SHA=<commit>).
 //   - Only the newest commit: an older commit is never started; a run whose PR moved on before it fetched the PR
@@ -46,6 +46,14 @@
 //   branch yet: a note for 2 hours, then YELLOW ("agent started N h ago, no draft"). AGENT_FIRE_URL empty = not set up
 //   (a note, nothing started). DRY_RUN: only shows what it would start, no credential.
 //
+// Approved tests (APPROVED_TESTS, on by default): stage "Approved tests" is a SECOND question beside "is there a new PR
+//   commit": does an OPEN PR have approved tests on helm-automation of our fork that did not run yet (approved after the
+//   draft check stopped waiting)? ci/scripts/approved-tests.sh due -> Helm-automation once, + one Slack line (post). The
+//   memory (approved-runs.txt) is shared with Helm-AI-draft-check and Helm-automation, so nothing is started twice.
+//   Closed PR: not started (a person decides).
+// Right after the cloud agent was started for a PR, "AI agent" also starts Helm-AI-draft-check with WAIT_FOR_DRAFT=true:
+//   it checks the draft as soon as the agent pushed it and then asks for approval in Slack.
+//
 // Jenkins setup (once): New Item -> Pipeline, name Helm-PR-watch, in the same folder as Helm-automation;
 // Pipeline script from SCM: repo https://github.com/avivek-uptycs/kspm-helm-charts.git, branch helm-automation,
 // Script Path ci/jenkins/pr-watch.Jenkinsfile. The first Build Now runs LIVE with the defaults (Jenkins has no
@@ -74,6 +82,10 @@ pipeline {
            description: 'Piece 7: start DRAFT_JOB once per new commit of a fork branch claude/ai-tests-pr-<N> (an AI draft). No credential. On by default (the timer runs use the defaults). With DRY_RUN: only shows what it would start')
     string(name: 'DRAFT_JOB', defaultValue: 'Helm-AI-draft-check',
            description: 'Job to start for each new AI draft (same folder as this job)')
+    booleanParam(name: 'APPROVED_TESTS', defaultValue: true,
+           description: 'Start TARGET_JOB for open PRs whose AI tests were approved (pushed to helm-automation of our fork) and did not run yet. On by default. With DRY_RUN: only shows what it would start')
+    booleanParam(name: 'SLACK_NOTIFY', defaultValue: true,
+           description: 'Tell Slack when approved tests were found and started (credential helm-slack-webhook, Secret text). A Slack problem never changes the result')
     booleanParam(name: 'AI_AGENT', defaultValue: true,
            description: 'Piece 7: start the Claude cloud agent for each PR that still needs an AI draft (credential claude-ai-drafts-fire-token). On by default. With DRY_RUN: only shows what it would start')
     string(name: 'AGENT_FIRE_URL', defaultValue: 'https://api.anthropic.com/v1/claude_code/routines/trig_017tGp5F4YyLbfQs8Pck8V3R/fire',
@@ -82,9 +94,9 @@ pipeline {
            description: 'Optional PR number: start the agent for it again although it was started before (after "agent started, no draft")')
   }
 
-  // 3 runs a weekday ~09/12/15 IST (minute 0-29: before the cloud agent's :07 run of the next hour)
+  // once a weekday, 09:00 IST; in between: Build Now
   triggers { cron('''TZ=Asia/Kolkata
-H(0-29) 9,12,15 * * 1-5''') }
+0 9 * * 1-5''') }
 
   options {
     disableConcurrentBuilds()           // two watcher runs at once could both start the same commit
@@ -132,6 +144,7 @@ H(0-29) 9,12,15 * * 1-5''') }
                   parameters: [string(name: 'CHART_BRANCH', value: ref), string(name: 'PR_SHA', value: sha)]
             sh "${run} mark ${n} ${sha}"
             echo "started ${params.TARGET_JOB} for PR #${n} @ ${short7} (${from})"
+            env.STARTED_NOW = "${env.STARTED_NOW ?: ''} ${n}".trim()   // stage "Approved tests": this run covers them
             started++
           }
           // first part of the title; keeps a note readGitHub may have set just before (credential missing)
@@ -174,13 +187,62 @@ H(0-29) 9,12,15 * * 1-5''') }
         }
       }
     }
+    // No credential here: our fork is public. The Slack line is sent in post, after every start.
+    stage('Approved tests') {
+      when { expression { params.APPROVED_TESTS != false } }
+      steps {
+        script {
+          String image = params.TOOL_IMAGE ?: 'bparekhuptycs/kspm:helm-ci-tools-1.1'
+          String run = "docker run --rm -u \"\$(id -u):\$(id -g)\" -e HOME=/tmp -e BUILD_URL -e STARTED_NOW -e RUNS=${params.DRY_RUN ? '/tmp' : '/state'}/approved-runs.txt" +
+                       " -v \"\$WORKSPACE\":/workspace -v \"\$JENKINS_HOME/helm-watch-state\":/state -w /workspace ${image} ci/scripts/approved-tests.sh"
+          // DRY_RUN remembers nothing: it works on a copy of the memory inside the container
+          String due = params.DRY_RUN ? run.replace(' ci/scripts/approved-tests.sh', " sh -c 'cp /state/approved-runs.txt /tmp/ 2>/dev/null; ci/scripts/approved-tests.sh due'") : "${run} due"
+          sh 'rm -rf .cache/approved && mkdir -p .cache/approved'
+          int rc
+          withEnv(["STARTED_NOW=${env.STARTED_NOW ?: ''}"]) { rc = sh(returnStatus: true, script: "${due} > .cache/approved/due.txt") }
+          String out = readFile('.cache/approved/due.txt').trim()
+          echo out
+          if (rc != 0) {
+            // never red: PR runs were already started above; asked again next run
+            unstable('Approved tests: could not be read from our fork – tried again next run')
+            currentBuild.description = (currentBuild.description ?: '') + ', YELLOW: approved tests NOT looked at (see the log)'
+            return
+          }
+          int started = 0, would = 0
+          for (String line in out.split('\n')) {
+            if (!line.startsWith('APPROVED ')) { continue }
+            String[] f = line.split(' ', 5)               // APPROVED <N> <PR commit> <tests id> <who>
+            if (f.length != 5 || !(f[1] ==~ /[1-9][0-9]{0,5}/) || !(f[2] ==~ /[0-9a-f]{40}/) || !(f[3] ==~ /[0-9a-f]{40}/) || !(f[4] ==~ /[A-Za-z0-9 ._-]+/)) { error("unexpected line from approved-tests.sh: ${line}") }
+            String n = f[1], sha = f[2], who = f[4]
+            if (params.DRY_RUN) { echo "DRY RUN – would start ${params.TARGET_JOB} for the approved tests of PR #${n} @ ${sha.substring(0, 7)}"; would++; continue }
+            // remembered BEFORE the start (Helm-AI-draft-check may see the same approval now); given back when the start fails
+            int crc = sh(returnStatus: true, script: "${run} claim ${n} ${sha} ${f[3]}")
+            if (crc == 1) { echo "PR #${n}: another job has just started its approved tests"; continue }
+            if (crc != 0) { unstable("Approved tests: PR #${n} could not be remembered – not started, tried again next run"); continue }
+            try {
+              build job: params.TARGET_JOB, wait: false,
+                    parameters: [string(name: 'CHART_BRANCH', value: "pr/${n}"), string(name: 'PR_SHA', value: sha)]
+            } catch (e) {
+              sh "${run} release ${n} ${sha} queued"
+              unstable("Approved tests: could not start ${params.TARGET_JOB} for PR #${n} (${e.getMessage()}) – tried again next run")
+              continue
+            }
+            echo "started ${params.TARGET_JOB} for the approved tests of PR #${n} @ ${sha.substring(0, 7)} (approved by ${who})"
+            sh(returnStatus: true, script: "${run} message late ${n} ${sha} '${who}' .cache/approved/slack-${n}.json")
+            env.LATE_APPROVED = "${env.LATE_APPROVED ?: ''} ${n}".trim()
+            started++
+          }
+          currentBuild.description = (currentBuild.description ?: '') + (params.DRY_RUN ? ", ${would} approved would start" : ", ${started} approved started")
+        }
+      }
+    }
     stage('AI drafts') {
       when { expression { params.AI_DRAFTS } }
       steps {
         script {
           String image = params.TOOL_IMAGE ?: 'bparekhuptycs/kspm:helm-ci-tools-1.1'
           // no credential: the fork is public (git ls-remote)
-          String run = "docker run --rm -u \"\$(id -u):\$(id -g)\" -e HOME=/tmp -v \"\$WORKSPACE\":/workspace -w /workspace ${image} ci/scripts/ai-draft-check.sh"
+          String run = "docker run --rm -u \"\$(id -u):\$(id -g)\" -e HOME=/tmp -e STATE=/state/ai-drafts-checked.txt -v \"\$WORKSPACE\":/workspace -v \"\$JENKINS_HOME/helm-watch-state\":/state -w /workspace ${image} ci/scripts/ai-draft-check.sh"
           int rc = sh(returnStatus: true, script: "mkdir -p .cache/pr-watch && ${run} due > .cache/pr-watch/ai-drafts-due.txt")
           String out = fileExists('.cache/pr-watch/ai-drafts-due.txt') ? readFile('.cache/pr-watch/ai-drafts-due.txt').trim() : ''
           echo out
@@ -309,7 +371,18 @@ H(0-29) 9,12,15 * * 1-5''') }
               break
             }
             String why = fileExists('.cache/pr-watch/ai-fire-result.txt') ? readFile('.cache/pr-watch/ai-fire-result.txt').trim() : "exit ${frc}"
-            if (frc == 0) { notes.add("AI agent started for PR #${n}"); started++ }
+            if (frc == 0) {
+              started++
+              // this run waits for the draft, checks it at once and asks for approval in Slack
+              try {
+                build job: params.DRAFT_JOB, wait: false,
+                      parameters: [string(name: 'DRAFT_PR', value: n), booleanParam(name: 'WAIT_FOR_DRAFT', value: true)]
+                notes.add("AI agent started for PR #${n}, ${params.DRAFT_JOB} waits for its draft")
+              } catch (e) {
+                unstable("AI agent: started for PR #${n}, but ${params.DRAFT_JOB} could not be started (${e.getMessage()}) – its 18:00 IST run checks the draft")
+                notes.add("YELLOW: AI agent started for PR #${n}, its draft is checked only at 18:00 IST")
+              }
+            }
             else {
               unstable("AI agent: ${why} – tried again next run")
               notes.add("YELLOW: ${why.length() > 160 ? why.substring(0, 160) + ' …' : why}")
@@ -333,6 +406,16 @@ H(0-29) 9,12,15 * * 1-5''') }
           if (src != 0) {
             unstable('Memory: could not be saved to $JENKINS_HOME/helm-watch-state – tried again next run')   // never makes a red run better
             currentBuild.description = (currentBuild.description ?: '') + ', YELLOW: memory NOT saved outside the workspace (see the log)'
+          }
+        }
+        // late approvals: one Slack line per PR (every start is done by now; a Slack problem changes nothing)
+        if (env.LATE_APPROVED && params.SLACK_NOTIFY != false) {
+          try {
+            withCredentials([string(credentialsId: 'helm-slack-webhook', variable: 'SLACK_WEBHOOK')]) {
+              for (String n in env.LATE_APPROVED.split(' ')) { sh(returnStatus: true, script: "ci/scripts/slack-send.sh .cache/approved/slack-${n}.json") }
+            }
+          } catch (e) {
+            echo 'Slack: no webhook configured (Jenkins credential helm-slack-webhook, Secret text) or not reachable – skipped; build result unchanged'
           }
         }
         // the build title says in plain words what the colour means and who acts (ci/JENKINS_SETUP.md section 10)

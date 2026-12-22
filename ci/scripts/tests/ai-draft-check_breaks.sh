@@ -14,10 +14,14 @@ SCRIPT=ci/scripts/ai-draft-check.sh; TESTS=ci/scripts/tests/ai-draft-check_test.
 ONLY=${1:-}
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 CAUGHT=0; MISSED=0; MISSED_LIST=()
+# PART / PARTS: run only every PARTS-th break, e.g. PARTS=4 PART=0..3 in four containers at the same time (default: all)
+PART=${PART:-0}; PARTS=${PARTS:-1}; K=0
+mine() { K=$((K + 1)); [ $((K % PARTS)) = "$PART" ]; }
 
 # brk <what it breaks, in words> <tests to run (name part)> <exact old text> <new text>
 # The old text must occur exactly once in the script (plain text, no regex).
 brk() {
+  mine || return
   [ -n "$ONLY" ] && [[ "$1" != *"$ONLY"* ]] && return
   # shellcheck disable=SC2155  # basename cannot fail
   local what=$1 filter=$2 copy="$TMP/$(basename "$SCRIPT")"
@@ -61,11 +65,17 @@ brk "superseded check skipped"                "already committed ci/specs" 'if g
 brk "superseded ignores ci/generated"         "committed ci/generated" ' || [ -n "$(g ls-tree -r --name-only "$SUITE" "ci/generated/pr-$n/" 2>/dev/null)" ]; then' '; then'
 brk "work copy as a git worktree (real scripts refuse it)" "[ready]" 'g clone -q --shared --no-checkout "$REPO" "$WT"' 'g worktree add -q --detach "$WT" "$DSHA"'
 # ---- memory, cleanup, warnings, plain words
-brk "ERROR remembered (never retried)"        "NOT remembered"    'if [ "$VERDICT" != ERROR ] && [ -n "$DSHA" ]; then' 'if [ -n "$DSHA" ]; then'
-brk "checked drafts not remembered"           "[auto]"            '{ grep -v "^$n $DSHA " "$STATE" 2>/dev/null; echo "$n $DSHA $VERDICT' '{ grep -v "^$n $DSHA " "$STATE" 2>/dev/null; echo "x $DSHA $VERDICT'
-brk "auto ignores the memory"                 "[auto]"            '    if grep -q "^$n $sha\( \|$\)" "$mem" 2>/dev/null; then continue; fi' '    :'
+brk "ERROR remembered (never retried)"        "NOT remembered"    'if [ "$VERDICT" != ERROR ] && [ -n "$DSHA" ]; then locked' 'if [ -n "$DSHA" ]; then locked'
+brk "checked drafts not remembered"           "[auto]"            'then locked remember "$n" "$DSHA" "$VERDICT"' 'then locked remember "x" "$DSHA" "$VERDICT"'
+brk "due / auto ignore the memory"            "[due]"            '    if known "$mem" "$n" "$sha" || known "$STATE" "$n" "$sha"; then continue; fi' '    :'
+brk "watcher starts a checked draft again"    "next morning"      ' || known "$STATE" "$n" "$sha"; then continue; fi' '; then continue; fi'
+brk "a draft taken by two runs"               "[new]"             'take() { ! known "$STATE" "$1" "$2" || exit 1;' 'take() {'
+brk "a dead run blocks its draft for ever"    "died"              ' && !($3 == "CHECKING" && now - $4 > max)' ''
+brk "ERROR keeps the draft taken"             "free again"        '    elif [ -n "$DSHA" ]; then locked remember "$n" "$DSHA" || exit 2; fi' '    fi'
+brk "BROKEN asks for approval"                "[approval]"        '    case $VERDICT in READY|GAPS) echo' '    case $VERDICT in READY|GAPS|BROKEN) echo'
+brk "unlistable fork read as NONE"            "never NONE"        '"refs/heads/claude/ai-tests-pr-$1" 2>/dev/null) || die' '"refs/heads/claude/ai-tests-pr-$1" 2>/dev/null) || true || die'
 brk "MAX_DRAFTS ignored"                      "MAX_DRAFTS=2"      'if [ "${#DUE[@]}" -ge "$MAX_DRAFTS" ]; then' 'if false; then'
-brk "PRs sorted as text"                      "as numbers"        'sort -t- -k4,4n <<<"$heads"' 'sort <<<"$heads"'
+brk "PRs sorted as text"                      "as numbers"        'sort -t- -k4,4n <<<"$heads"' 'sort -t- -k4,4 <<<"$heads"'
 brk "no cleanup after a draft"                "adds a script"     '    check_one "$n" "$want"; cleanup "$n"' '    check_one "$n" "$want"'
 brk "PR-moved warning lost"                   "moved on since"    '[ "$checked" != "$pr_head" ]; then' '[ "$checked" = x ]; then'
 brk "branch-moved warning lost"               "branch is now"     '[ "$want" = "$DSHA" ] || WARN=' '[ -n "$DSHA" ] || WARN='
@@ -81,6 +91,7 @@ brk "no Slack message"                        "[slack]"           "  jq -n --arg
 # ---- the job (ci/jenkins/ai-draft-check.Jenkinsfile), checked by the static [jenkinsfile] test
 JF=ci/jenkins/ai-draft-check.Jenkinsfile
 jbrk() {  # jbrk <what> <exact old text> <new text>
+  mine || return
   local what=$1 old=$2 new=$3 src rest n=0
   [ -n "$ONLY" ] && [[ "$what" != *"$ONLY"* ]] && return
   src=$(<"$JF"); rest=$src
@@ -96,21 +107,30 @@ TQ="'''"
 jbrk "safety net every day (weekends too)"  "H 18 * * 1-5$TQ" "H 18 * * *$TQ"
 jbrk "frequent timer added"             "  triggers {" "  triggers {
     pollSCM('H/5 * * * *')"
-jbrk "two checks at once"               "    disableConcurrentBuilds()" "    // concurrent"
+jbrk "one waiting PR blocks the others"  "    // several runs may wait at the same time" "    disableConcurrentBuilds()   // several runs may wait at the same time"
+jbrk "executor held while waiting"      "  agent none      // each" "  agent any      // each"
+jbrk "nobody approved shown yellow"     "  currentBuild.description = title(notes, waiting, 'NOT_APPROVED_TIMEOUT" "  unstable('x'); currentBuild.description = title(notes, waiting, 'NOT_APPROVED_TIMEOUT"
+jbrk "only one reminder"                "int rounds = 3, minutes = 30" "int rounds = 1, minutes = 30"
+jbrk "failed start lost"                "        quickLook(\"ci/scripts/approved-tests.sh release \${n} \${f[2]} queued\")
+" ""
+jbrk "started without approval"         "if (f.length == 5 && f[0] == 'START' &&" "if (f.length == 5 &&"
+jbrk "missing draft shown green"        "  unstable(\"PR #\${n}: the cloud agent pushed no draft" "  echo(\"PR #\${n}: the cloud agent pushed no draft"
 jbrk "DRAFT_PR not validated"           "if (!(pr ==~ /([1-9][0-9]{0,5})?/))" "if (false)"
 jbrk "DRAFT_SHA not validated"          "if (!(sha ==~ /([0-9a-f]{40})?/))" "if (false)"
 jbrk "kubeconfig may reach the check"   " -e KUBECONFIG=/nonexistent" ""
-jbrk "agent home mounted"               "' -v \"\$WORKSPACE\":/workspace" "' -v \"\$HOME\":/root -v \"\$WORKSPACE\":/workspace"
+jbrk "agent home mounted"               "' -v \"\$WORKSPACE\":/workspace -v" "' -v \"\$HOME\":/root -v \"\$WORKSPACE\":/workspace -v"
 jbrk "value pasted into the command"    " -e DRAFT_PR -e DRAFT_SHA" " -e DRAFT_PR=\${pr} -e DRAFT_SHA"
 jbrk "memory wiped every build"         "git clean -ffdxq -e .cache/'" "git clean -ffdxq'"
 jbrk "GAPS shown green"                 "else if (rc == 3) { unstable(" "else if (rc == 3) { echo("
 jbrk "BROKEN shown green"               "else if (rc == 1) { currentBuild.result = 'FAILURE' }" "else if (rc == 1) { currentBuild.result = 'SUCCESS' }"
-jbrk "could-not-check passes"           'else { error("ai-draft-check.sh could not check' 'else { echo("ai-draft-check.sh could not check'
+jbrk "could-not-check passes"           "          else {   // not error(): other drafts of this run may be fine and still need their approval
+            currentBuild.result = 'FAILURE'" "          else {   // not error(): other drafts of this run may be fine and still need their approval
+            currentBuild.result = 'SUCCESS'"
 jbrk "credential while checking"        "          int rc" "          withCredentials([string(credentialsId: 'helm-slack-webhook', variable: 'W')]) { echo 'x' }
           int rc"
 jbrk "another credential"               "credentialsId: 'helm-slack-webhook'" "credentialsId: 'helm-bot-github-token'"
-jbrk "Slack on every run"               "if (params.SLACK_NOTIFY != false && fileExists('ci-results/ai-draft-check/slack.json'))" "if (params.SLACK_NOTIFY != false)"
-jbrk "results not archived"             "      archiveArtifacts artifacts: 'ci-results/ai-draft-check/**', allowEmptyArchive: true" ""
+jbrk "Slack on every run"               "if (params.SLACK_NOTIFY != false && fileExists('ci-results/ai-draft-check/slack.json') && !fileExists('ci-results/ai-draft-check/all-ask-approval'))" "if (params.SLACK_NOTIFY != false)"
+jbrk "results not archived"             "          archiveArtifacts artifacts: 'ci-results/ai-draft-check/**', allowEmptyArchive: true" ""
 jbrk "job pushes"                       "          int rc" "          sh 'git push origin HEAD'
           int rc"
 

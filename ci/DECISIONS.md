@@ -1308,3 +1308,22 @@ Open: job not yet created in Jenkins; first full nightly run not yet seen.
   the header names the first step `use-chart-branch.sh`. Every Repro form was run once by hand.
 - **Also fixed:** a rare false red in `pr-checks_test.sh` (E1 check: `grep -A6 … | grep -q` under pipefail, SIGPIPE) –
   reads the text first, as the file already does elsewhere.
+
+## Piece 7 – approval flow and schedule (2026-12-22)
+- **Decided (user):** Helm-PR-watch once a weekday at 09:00 IST + Build Now (both do the same). The draft check follows
+  the agent at once. 3 Slack messages, 30 minutes apart; nobody approves -> the build passes. Approved -> Helm-automation
+  starts automatically; approved later -> the next watcher run or by hand. No pull request in our fork.
+- **Approval = the push to helm-automation**, not a Slack reply (an incoming webhook only sends) and not a Jenkins button
+  (the files must be pushed anyway; one action instead of two). Same "reviewed" rule as add-to-suite.sh.
+- **The watcher asks a second question.** "Is there a new PR commit?" can never see a late approval (the PR does not
+  change). `approved-tests.sh due` compares PR commit + fingerprint of the approved files with one shared memory.
+- **One memory for automatic and manual runs:** Helm-automation records every PR run with approved tests. An automatic
+  duplicate stops as NOT_BUILT; a run by a person always goes ahead (needed after an infrastructure failure). Aborted runs
+  are forgotten. "queued" for more than 12 h without a build = lost, started again.
+- **Waiting without an executor** (`agent none`, a few seconds of node per look), no `disableConcurrentBuilds`: one PR
+  waiting 90 minutes must not block another. The memory of checked drafts moved from the workspace to
+  `$JENKINS_HOME/helm-watch-state`, written under a lock; a draft is taken by exactly one run (4 h limit if that run dies).
+- **One Slack message, not two:** a READY / GAPS draft is announced by the approval message only.
+- **GitHub API** is asked only after an approval / per reminder (is the PR still open?), without login; no answer = not
+  started, asked again.
+- **Not decided yet:** Helm-nightly / Helm-selftest run on the Jenkins server's clock (no TZ line).

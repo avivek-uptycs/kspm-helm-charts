@@ -255,7 +255,7 @@ docker run --rm ... "$TOOL_IMAGE" ci/scripts/pr-checks.sh <stage>
 ```
 
 ### 4.2 Pipeline 2 – Helm-PR-watch (`ci/jenkins/pr-watch.Jenkinsfile`)
-**Trigger:** `cron('H/10 * * * *')`. Parameters: `DRY_RUN` (false), `TARGET_JOB` (Helm-automation), `MAX_START` (5),
+**Trigger:** weekdays 09:00 IST (`TZ=Asia/Kolkata`, `0 9 * * 1-5`) or Build Now. Parameters: `DRY_RUN` (false), `TARGET_JOB` (Helm-automation), `MAX_START` (5),
 `WATCH_NODE` (built-in), `WATCH_MERGES` (true), `ADD_JOB` (Helm-add-to-suite).
 
 1. `pr-watch.sh plan` – 1 GitHub API call (no login): open PRs into uptycslabs main; for each **newest** commit not
@@ -266,6 +266,8 @@ docker run --rm ... "$TOOL_IMAGE" ci/scripts/pr-checks.sh <stage>
 3. If `WATCH_MERGES`: `merge-watch.sh plan` lists merged PRs not handled yet (no state file = memory rebuilt
    from the catalog: listed merges baseline, unlisted ones started – H2; real first run remembered 45 PRs) → `build job: 'Helm-add-to-suite'` with `PUBLISH=false` (**Stage A: always dry
    run**) → `merge-watch.sh mark`.
+4. **Approved tests:** AI tests approved (pushed to helm-automation) after the draft check stopped waiting →
+   `approved-tests.sh due` → Helm-automation once per PR commit + approved files, one Slack line (JENKINS_SETUP 14a).
 State: `.cache/pr-watch/state`, `.cache/merge-watch/state` in the job workspace.
 
 ### 4.3 Pipeline 3 – Helm-add-to-suite (`ci/jenkins/add-to-suite.Jenkinsfile`, `ci/scripts/add-to-suite.sh`)
@@ -305,7 +307,7 @@ Claude account.
 
 ```
 Developer opens PR #N on uptycslabs
-  └─ ≤10 min: Helm-PR-watch starts Helm-automation CHART_BRANCH=pr/N
+  └─ next weekday 09:00 IST (or Build Now): Helm-PR-watch starts Helm-automation CHART_BRANCH=pr/N
        ├─ offline checks vs our suite (existing behaviour must not break)
        ├─ no spec yet → Spec INCOMPLETE → RESULT: INCOMPLETE (yellow), Slack
        └─ new commit pushed → older run stops (superseded), new run starts

@@ -303,14 +303,14 @@ ci/scripts/cluster-lock.sh clear                                                
 `--force-conflicts` is needed on the rollback: without it Helm 4 stops at the kubequery agent's rule (bug #12) – proven on kind.
 
 ## 10. PR watcher: test every PR automatically (Helm-PR-watch, plan piece 2)
-**When it runs:** 3 times a weekday, ~09:00, ~12:00 and ~15:00 IST (`TZ=Asia/Kolkata`, minute 0-29), lined up with
-the AI steps below – PRs come 1-3 a month, so frequent runs were only noise. **Need it now?** Press **Build Now** on
-Helm-PR-watch at any time: it does exactly what a timed run does (PR runs, merges, AI drafts, AI queue, AI agent).
+**When it runs:** every weekday at 09:00 IST (`TZ=Asia/Kolkata`, `0 9 * * 1-5`) – PRs come 1-3 a month, so more
+runs were only noise. **Need it now?** Press **Build Now** on
+Helm-PR-watch at any time: it does exactly what a timed run does (PR runs, merges, approved tests, AI drafts, AI queue, AI agent).
 
 Each run looks at the open PRs into uptycslabs `main` and starts **Helm-automation** for the newest commit of each PR
 that changes chart files (`CHART_BRANCH=pr/<N>`, `PR_SHA=<commit>`), each commit once. Read-only on uptycslabs, runs
 no PR code (`ci/scripts/pr-watch.sh`, `ci/jenkins/pr-watch.Jenkinsfile`). Stages in order: Watch PRs · Watch merges ·
-AI drafts (section 14) · AI queue (10a, token `helm-bot-github-token`) · AI agent (10b, token
+Approved tests (section 14: AI tests approved late, not run yet) · AI drafts (section 14) · AI queue (10a, token `helm-bot-github-token`) · AI agent (10b, token
 `claude-ai-drafts-fire-token`). The two writing / starting token stages come last. Watch PRs and Watch merges **read**
 GitHub with `helm-bot-github-token` too (only their read step, passed by name after a check that the scripts are
 unchanged): GitHub then allows 5000 requests an hour instead of 60 per IP address – the 60 ran out on a busy test day
@@ -334,7 +334,7 @@ Create it once:
    It queues one Helm-automation run for the newest commit of every open PR into main that changes charts (the same
    runs you would start by hand – read-only, nothing pushed, fork PRs never run on a cluster), and the "Watch merges"
    stage only takes its baseline from the catalog (`# WARNING: no state file – memory rebuilt from the catalog …: N
-   merged PR(s) listed there = already handled (baseline), 0 not listed = to start`). From then on the timer runs it (3 runs a weekday).
+   merged PR(s) listed there = already handled (baseline), 0 not listed = to start`). From then on the timer runs it (weekdays 09:00 IST).
    Later look-only runs: **Build with Parameters** with **DRY_RUN** ticked – the log lists `START pr/<N> …` /
    `DRY RUN – would start …` and starts and remembers nothing.
 
@@ -430,7 +430,7 @@ no draft yet`), then yellow. The request text carries only the PR number and sho
 
 | Title part | Meaning | Next step |
 |---|---|---|
-| `AI agent started for PR #5` | the agent is drafting PR #5 (a few minutes) | none; the next watcher run (or Build Now) starts the draft check (section 14) |
+| `AI agent started for PR #5` | the agent is drafting PR #5 (~10-30 min); Helm-AI-draft-check was started and waits for the draft | none (section 14) |
 | `AI agent: no PR needs a draft` | nothing to do | none |
 | `PR #5: agent started 12 min ago, no draft yet` | still within the 2-hour grace | none |
 | `YELLOW: PR #5 agent started 3 h ago, no draft (see claude.ai, AGENT_REFIRE=5 to retry)` | the agent ran but pushed no draft | open the task's runs in claude.ai to see why; to try again: Build with Parameters, `AGENT_REFIRE=5` |
@@ -621,8 +621,9 @@ our own guard again (the agent's own run is not proof) → only the draft's YAML
 helm-automation → the PR's charts (`pr/<N>`) → Spec check → Validator (main vs PR). No credentials, no cluster; the
 draft branch's own scripts never run.
 
-**When it runs:** started by Helm-PR-watch's stage **AI drafts** for each new draft commit (3 runs a weekday, or
-Build Now on the watcher) · a safety net every weekday ~18:00 IST (checks anything not checked yet; seconds when there
+**When it runs:** started by Helm-PR-watch **right after it started the cloud agent** (`WAIT_FOR_DRAFT`): the run looks
+for the draft every 2 minutes, at most 2 hours, and checks it as soon as the agent pushed it (waiting holds no Jenkins
+executor; no draft after 2 hours = yellow) · by the watcher's stage **AI drafts** for a draft nobody checked · a safety net every weekday ~18:00 IST (checks anything not checked yet; seconds when there
 is nothing) · **by hand: Build with Parameters, `DRAFT_PR=<N>`** – checks that draft now, also when checked before.
 
 Create it once:
@@ -635,7 +636,7 @@ Create it once:
 
 | Result | Colour | Means | Who acts, next step |
 |---|---|---|---|
-| READY | GREEN | the draft works: spec accepted, validator PASS | **QA** opens the line's `review:` link (GitHub compare page), edits on the branch, replaces `REVIEW BEFORE COMMITTING` with `# REVIEWED <date> <who>`, commits to helm-automation |
+| READY | GREEN | the draft works: spec accepted, validator PASS | **QA** opens the line's `review:` link (GitHub compare page), then approves with the commands in the Slack message (14a) |
 | SUPERSEDED | GREEN | QA already committed files for this PR | nobody; the draft branch can be deleted |
 | (nothing to check) | GREEN | no new AI drafts | nobody |
 | GAPS | YELLOW | the draft works but some spec lines have no test | **QA** adds the missing tests while reviewing |
@@ -645,9 +646,37 @@ Create it once:
 | ERROR | RED | could not check (fetch, tool or network problem) – nothing proven | re-run with `DRAFT_PR=<N>`; the 18:00 check also retries |
 
 A `WARNING: PR #5 moved on since the draft …` on a line means the developer pushed after the draft was written: the
-draft may miss the newest change. Slack (credential `helm-slack-webhook`) gets every run that checked a draft, never
-an empty one. Archived: `ci-results/ai-draft-check/` (`summary.txt`, per PR `guard.log`, `chart-branch.log`,
+draft may miss the newest change. Slack (credential `helm-slack-webhook`) gets the
+result of every checked draft (READY / GAPS: as the approval message, 14a), never an empty run. Archived: `ci-results/ai-draft-check/` (`summary.txt`, per PR `guard.log`, `chart-branch.log`,
 `spec.log`, `validate.log`, `validate/`).
+
+### 14a. Approval of the AI tests (no pull request in our fork)
+```
+draft READY / GAPS ─► Slack 1 ─ 30 min ─► Slack 2 ─ 30 min ─► Slack 3 ─ 30 min ─► build ends, title NOT_APPROVED_TIMEOUT
+                          └── a person pushes the reviewed tests ─► Helm-automation starts (existing + approved tests)
+```
+**Approve = push the reviewed files to `helm-automation` of our fork** (`avivek-uptycs/kspm-helm-charts`): the spec and
+every test file, each test with `# REVIEWED <date> <who>`, no `REVIEW BEFORE COMMITTING` left. The Slack message holds
+the commands (put your name in line 1; write access to the fork needed). Slack cannot answer Jenkins: a reply or an
+emoji approves nothing. Pushed but not marked: the next reminder says what is missing. BROKEN / REJECTED / CONFLICT
+drafts never ask for approval. Nobody approving is not a fault: a READY draft's build stays green.
+
+| Situation | What happens |
+|---|---|
+| Approved within 90 minutes | Helm-automation starts within ~2 minutes |
+| Approved later | the next Helm-PR-watch run (weekdays 09:00 IST or Build Now, stage **Approved tests**) starts it + one Slack line; or a person runs Helm-automation with `CHART_BRANCH=pr/<N>` at once |
+| Already run (automatic or by hand) | not started again automatically; a person can always run it again by hand |
+| Approved tests edited, or a new PR commit | counts as new: runs again |
+| Helm-automation run stopped (aborted) | does not count: the next watcher run starts it |
+| PR closed | never started automatically; a person decides |
+
+Memory shared by the three jobs: `$JENKINS_HOME/helm-watch-state/approved-runs.txt` and `ai-drafts-checked.txt` – so
+`RUN_NODE` (Helm-AI-draft-check) and `WATCH_NODE` (Helm-PR-watch) must stay the same node; Helm-automation on another
+node runs as usual but is not remembered (a log line says so).
+
+**First time after this change:** run **Helm-AI-draft-check once by hand** (Build Now) before the next watcher run:
+Jenkins learns the new parameter `WAIT_FOR_DRAFT` only from a run, and drops it until then. The credential
+`helm-slack-webhook` must exist, or no approval message is sent (the build title then says `NOT sent to Slack`).
 
 ## 15. Upgrade matrix from released versions (review item H4)
 E3 (section 9) only upgrades what the QA cluster happens to run. Customers run **released** versions, and an upgrade

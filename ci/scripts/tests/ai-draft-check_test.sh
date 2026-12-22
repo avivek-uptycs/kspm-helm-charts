@@ -257,8 +257,30 @@ t "[due] lists draft commits not started; mark remembers (once); a new commit is
 t_due_nofork() { E+=(FORK_URL="$T/missing.git"); run due; want_rc 2; want_no "no new drafts"; }
 t "[due] fork cannot be listed -> exit 2, never 'no new drafts' (the watcher turns yellow)" "$RP 'never .no new'" t_due_nofork
 
-t_due_state() { draft 5; run auto; run due; want_text "DRAFT 5 "; }
-t "[due] the watcher's memory is separate from the checks' (a draft checked by the safety net is still started once by the watcher)" "$RP 'memory is separate'" t_due_state
+t_due_state() { draft 5; run auto; run due; want_text "no new drafts"; }
+t "[due] a draft the safety net already checked is NOT started again by the watcher next morning (no second Slack message)" "$RP 'next morning'" t_due_state
+
+# ================================================================ new <N> (the run that waits for the agent) + shared memory
+t_new() {
+  run new 5; want_rc 0; want_text "NONE 5"
+  draft 5; run new 5; want_rc 0; want_text "DRAFT 5 $DSHA"; run new 5; want_text "HANDLED 5 $DSHA"
+  run auto; want_text "nothing to check"; run due; want_text "no new drafts"
+  run check 5 "$DSHA"; want_rc 0; want_state "^5 $DSHA READY "; run new 5; want_text "HANDLED 5"
+}
+t "[new] NONE until the agent pushed, then DRAFT for exactly one run; safety net + watcher leave it alone; the check replaces the note" "$RP '[new]'" t_new
+t_new_dead() { draft 5; E+=(NOW_EPOCH=1000); run new 5; E+=(NOW_EPOCH=20000); run auto; want_call "pr/5"; }
+t "[memory] the run that took the draft died (more than 4 h ago) -> checked by the next run" "$RP 'died'" t_new_dead
+t_new_err() { draft 5; run new 5; E+=(CB_RC=2); run check 5 "$DSHA"; want_rc 2; want_nostate; }
+t "[memory] taken, but the check could not run (ERROR) -> free again for the next run" "$RP 'free again'" t_new_err
+t_new_fork() { E+=(FORK_URL="$T/missing.git"); run new 5; want_rc 2; want_no "NONE"; run new x; want_rc 2; }
+t "[new] fork cannot be listed -> exit 2, never NONE" "$RP 'never NONE'" t_new_fork
+t_ask() {
+  local A="$R/ci-results/ai-draft-check"
+  draft 5; run check 5; [ "$(cat "$A/approval.txt")" = "5 $DSHA READY" ] && [ -e "$A/all-ask-approval" ] || fail_if "READY must ask for approval"
+  E+=(VAL_RC=3); run check 5; [ "$(cat "$A/approval.txt")" = "5 $DSHA GAPS" ] || fail_if "GAPS must ask for approval"
+  E+=(VAL_RC=1); run check 5; [ ! -e "$A/approval.txt" ] && [ ! -e "$A/all-ask-approval" ] || fail_if "BROKEN must never ask for approval"
+}
+t "[approval] READY / GAPS ask for approval, BROKEN never does" "$RP '[approval]'" t_ask
 
 # ================================================================ usage
 t_usage() {
@@ -324,32 +346,42 @@ t "[link] fork URL not on github.com (a path) -> no link" "FORK_URL=<path> check
 t_jenkinsfile() {
   local J=${RUN_JENKINSFILE:-$REPO/ci/jenkins/ai-draft-check.Jenkinsfile} main
   [ -f "$J" ] || { fail_if "ci/jenkins/ai-draft-check.Jenkinsfile missing"; return; }
-  main=$(awk '/^  post \{/{exit} !/^ *\/\//{print}' "$J")
+  main=$(awk "/^    stage\\('Check drafts'\\)/{f=1} /^      post \\{/{f=0} f && !/^ *\\/\\//" "$J")   # the checking steps only
+  local tool; tool=$(sed -n '/^String tool(/,/^}/p' "$J")
   grep -qF "cron('''TZ=Asia/Kolkata" "$J" && grep -qxF "H 18 * * 1-5''')" "$J" || fail_if "safety net: weekdays ~18:00 IST (TZ=Asia/Kolkata + H 18 * * 1-5)"
   grep -qE "pollSCM|cron\\('H/" "$J" && fail_if "no frequent timer (the watcher starts the checks)"
-  grep -qF "disableConcurrentBuilds()" "$J" || fail_if "one run at a time (shared work copy + memory)"
+  grep -qF "disableConcurrentBuilds" "$J" && fail_if "several PRs must be able to wait for approval at the same time"
+  grep -qxF "  agent none      // each stage takes a node only while it works, never while it waits" "$J" || fail_if "a waiting run must hold no executor (agent none)"
   grep -qF "if (!(pr ==~ /([1-9][0-9]{0,5})?/))" "$J" || fail_if "DRAFT_PR must be validated"
   grep -qF "if (!(sha ==~ /([0-9a-f]{40})?/))" "$J" || fail_if "DRAFT_SHA must be validated"
   grep -qF "if (sha && !pr) { error('DRAFT_SHA needs DRAFT_PR') }" "$J" || fail_if "DRAFT_SHA without DRAFT_PR must be refused"
   grep -qF 'withEnv(["DRAFT_PR=${pr}", "DRAFT_SHA=${sha}", "TOOL_IMAGE=${image}"])' "$J" || fail_if "validated values go into the environment"
-  grep -qF -- " -e KUBECONFIG=/nonexistent -e DRAFT_PR -e DRAFT_SHA -e BUILD_URL" <<<"$main" || fail_if "values by NAME, no kubeconfig"
-  local mounts; mounts=$(grep -oE -- ' -v +[^ ]+' <<<"$main" | sort -u)
-  [ "$mounts" = ' -v "$WORKSPACE":/workspace' ] || fail_if "only the workspace may be mounted, found: $(tr '\n' ' ' <<<"$mounts")"
+  grep -qF -- " -e KUBECONFIG=/nonexistent -e DRAFT_PR -e DRAFT_SHA -e BUILD_URL" <<<"$tool" || fail_if "values by NAME, no kubeconfig"
+  local mounts; mounts=$(grep -oE -- ' -v +[^ ]+' "$J" | sort -u | tr '\n' '|')
+  [ "$mounts" = ' -v "$JENKINS_HOME/helm-watch-state":/state| -v "$WORKSPACE":/workspace|' ] || fail_if "only the workspace + the shared memory folder may be mounted, found: $(tr '\n' ' ' <<<"$mounts")"
   grep -qF 'then exec ci/scripts/ai-draft-check.sh check "$DRAFT_PR" $DRAFT_SHA; else exec ci/scripts/ai-draft-check.sh auto; fi' "$J" || fail_if "DRAFT_PR -> check <N> [sha], empty -> auto"
-  grep -qF "sh 'git clean -ffdxq -e .cache/'" <<<"$main" || fail_if "clean workspace but keep .cache/ (memory of checked drafts)"
+  grep -qF "sh 'git clean -ffdxq -e .cache/'" <<<"$main" || fail_if "clean workspace (an old approval.txt must never be used)"
   grep -qF "if (rc == 0) { currentBuild.result = 'SUCCESS' }" "$J" || fail_if "0 -> SUCCESS"
   grep -qF "else if (rc == 3) { unstable(" "$J" || fail_if "3 (GAPS / CONFLICT) -> UNSTABLE"
   grep -qF "else if (rc == 1) { currentBuild.result = 'FAILURE' }" "$J" || fail_if "1 (BROKEN / REJECTED) -> FAILURE"
-  grep -qF 'else { error("ai-draft-check.sh could not check' "$J" || fail_if "any other exit -> error (never green)"
+  grep -A2 -F 'else {   // not error()' "$J" | grep -F "currentBuild.result = 'FAILURE'" > /dev/null || fail_if "any other exit -> FAILURE (never green)"
   local creds; creds=$(grep -oE "credentialsId: '[^']+'" "$J" | sort -u)
   [ "$creds" = "credentialsId: 'helm-slack-webhook'" ] || fail_if "the only credential allowed is helm-slack-webhook, found: $creds"
   grep -q withCredentials <<<"$main" && fail_if "credentials only in post (Slack), never while checking"
-  grep -qF "if (params.SLACK_NOTIFY != false && fileExists('ci-results/ai-draft-check/slack.json'))" "$J" || fail_if "Slack only when a draft was checked (slack.json exists)"
+  grep -qF "if (params.SLACK_NOTIFY != false && fileExists('ci-results/ai-draft-check/slack.json') && !fileExists('ci-results/ai-draft-check/all-ask-approval'))" "$J" || fail_if "Slack only when a draft was checked (slack.json exists)"
   grep -qF "archiveArtifacts artifacts: 'ci-results/ai-draft-check/**'" "$J" || fail_if "results must be archived"
-  grep -qiE 'git push|--force|build job' "$J" && fail_if "the check job never pushes and starts no other job"
+  grep -qiE 'git push|--force' "$J" && fail_if "the check job never pushes"
+  [ "$(grep -c 'build job' "$J")" = 1 ] && sed -n "/f\[0\] == 'START'/,/RAN/p" "$J" | grep -F "build job: (params.TARGET_JOB ?: 'Helm-automation'), wait: false," > /dev/null || fail_if "exactly one job is started: Helm-automation, only on START (approved)"
+  sed -n "/build job/,/still.add/p" "$J" | grep -F 'approved-tests.sh release ${n} ${f[2]} queued' > /dev/null || fail_if "a failed start must be given back (tried again)"
+  grep -qF "int rounds = 3, minutes = 30" "$J" || fail_if "3 messages, 30 minutes apart"
+  grep -qF "NOT_APPROVED_TIMEOUT" "$J" || fail_if "the title must say that nobody approved"
+  sed -n '/^void askForApproval/,/^}/p' "$J" | grep -E 'unstable\(|error\(|FAILURE' > /dev/null && fail_if "nobody approving is not a fault: the colour must not change"
+  grep -qF "when { expression { (env.ASK ?: '') != '' } }" "$J" || fail_if "approval only for READY / GAPS drafts"
+  grep -qF "long end = currentBuild.duration + 120 * 60000L" "$J" || fail_if "wait at most 2 hours for the draft"
+  grep -qF 'unstable("PR #${n}: the cloud agent pushed no draft within 2 hours")' "$J" || fail_if "no draft after 2 hours -> yellow"
   grep -qE '(^|[^a-zA-Z])retry *\(' "$J" && fail_if "no retry"
 }
-t "[jenkinsfile] Helm-AI-draft-check: 18:00 IST safety net only, validated DRAFT_PR/DRAFT_SHA by name, no kubeconfig/extra mounts, 0/3/1/other -> green/yellow/red/error, Slack only after a check, archive" \
+t "[jenkinsfile] Helm-AI-draft-check: 18:00 IST safety net only, validated DRAFT_PR/DRAFT_SHA by name, no kubeconfig/extra mounts, 0/3/1/other -> green/yellow/red/red, 2 h draft wait without executor, 3 x 30 min approval, Helm-automation only on START" \
   "grep -n 'cron\|rc ==\|credentialsId\|-e \|DRAFT_' ci/jenkins/ai-draft-check.Jenkinsfile" t_jenkinsfile
 
 echo

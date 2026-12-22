@@ -12,10 +12,14 @@ SCRIPT=ci/scripts/pr-watch.sh; TESTS=ci/scripts/tests/pr-watch_test.sh; VAR=RUN_
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 mkdir -p "$TMP/lib"; cp ci/scripts/lib/github-list.sh "$TMP/lib/"   # the broken copy sources lib/ next to itself
 CAUGHT=0; MISSED=0; MISSED_LIST=()
+# PART / PARTS: run only every PARTS-th break, e.g. PARTS=4 PART=0..3 in four containers at the same time (default: all)
+PART=${PART:-0}; PARTS=${PARTS:-1}; K=0
+mine() { K=$((K + 1)); [ $((K % PARTS)) = "$PART" ]; }
 
 # brk <what it breaks, in words> <tests to run (name part)> <exact old text> <new text>
 # The old text must occur exactly once in the script (plain text, no regex).
 brk() {
+  mine || return
   # shellcheck disable=SC2155  # basename cannot fail
   local what=$1 filter=$2 copy="$TMP/$(basename "$SCRIPT")"
   local src old=$3 new=$4 rest n=0; src=$(<"$SCRIPT"); rest=$src
@@ -97,6 +101,7 @@ brk "a failed save ignored (directory target)" "saving the list fails" \
 # ---- the Jenkins job (ci/jenkins/pr-watch.Jenkinsfile), checked by the static [jenkinsfile] tests
 JF=ci/jenkins/pr-watch.Jenkinsfile
 jbrk() {  # jbrk <what> <exact old text> <new text>
+  mine || return
   local what=$1 old=$2 new=$3 src rest n=0
   src=$(<"$JF"); rest=$src
   while [[ "$rest" == *"$old"* ]]; do n=$((n + 1)); rest=${rest#*"$old"}; done
@@ -126,15 +131,26 @@ jbrk "DRY_RUN pushes"                     "(params.DRY_RUN ? ' -e DRY_RUN=1' : '
 jbrk "failed export turns the watcher red" "            unstable(rc == 1 ?" "            error(rc == 1 ?"
 jbrk "export reads another list"          "ci/scripts/ai-queue-export.sh sync .cache/pr-watch/pulls.json\"" "ci/scripts/ai-queue-export.sh sync /tmp/pulls.json\""
 
-# ---- schedule (3 runs a weekday, IST) and plain-words title
+# ---- schedule (once a weekday, 09:00 IST) and plain-words title
 TQ="'''"
 jbrk "timer back to every 10 minutes"     "  triggers { cron(${TQ}TZ=Asia/Kolkata
-H(0-29) 9,12,15 * * 1-5$TQ) }" "  triggers { cron('H/10 * * * *') }"
+0 9 * * 1-5$TQ) }" "  triggers { cron('H/10 * * * *') }"
 jbrk "timer at UTC (no TZ line)"          "  triggers { cron(${TQ}TZ=Asia/Kolkata
 " "  triggers { cron(${TQ}"
-jbrk "timer on weekends too"              "H(0-29) 9,12,15 * * 1-5$TQ" "H(0-29) 9,12,15 * * *$TQ"
-jbrk "timer after the agent's :07 runs"   "H(0-29) 9,12,15 * * 1-5$TQ" "H(30-59) 9,12,15 * * 1-5$TQ"
+jbrk "timer on weekends too"              "0 9 * * 1-5$TQ" "0 9 * * *$TQ"
+jbrk "three runs a day again"            "0 9 * * 1-5$TQ" "0 9,12,15 * * 1-5$TQ"
 jbrk "title without the colour's meaning" "String head = r == 'SUCCESS' ? 'GREEN – all done, nothing needs a person' :" "String head = r == 'SUCCESS' ? 'SUCCESS' :"
+# ---- stage "Approved tests" (late approvals)
+jbrk "approved tests off by default"      "booleanParam(name: 'APPROVED_TESTS', defaultValue: true," "booleanParam(name: 'APPROVED_TESTS', defaultValue: false,"
+jbrk "approval started without claim"     "\${run} claim \${n} \${sha} \${f[3]}" "\${run} look \${n}"
+jbrk "claimed by another job, still started" "has just started its approved tests\"; continue }" "has just started its approved tests\" }"
+jbrk "failed approval start lost"         "              sh \"\${run} release \${n} \${sha} queued\"
+" ""
+jbrk "DRY_RUN writes the shared memory"   "\${params.DRY_RUN ? '/tmp' : '/state'}/approved-runs.txt" "/state/approved-runs.txt"
+jbrk "new commit + approval = two runs"   "            env.STARTED_NOW = " "            env.OTHER = "
+jbrk "late approval not told in Slack"    "        if (env.LATE_APPROVED && params.SLACK_NOTIFY != false) {" "        if (false) {"
+jbrk "draft check does not wait for the agent" "booleanParam(name: 'WAIT_FOR_DRAFT', value: true)" "booleanParam(name: 'WAIT_FOR_DRAFT', value: false)"
+jbrk "AI drafts ignores the shared memory" " -e STATE=/state/ai-drafts-checked.txt" ""
 # ---- stage "AI drafts" (starts Helm-AI-draft-check)
 jbrk "AI drafts off by default"           "booleanParam(name: 'AI_DRAFTS', defaultValue: true," "booleanParam(name: 'AI_DRAFTS', defaultValue: false,"
 jbrk "AI drafts after the token stage"    "    stage('AI drafts') {" "    stage('AI draftz') {"
@@ -186,6 +202,7 @@ jbrk "H2: rebuild WARNING not yellow" \
 
 # ---- lib/github-list.sh (reading GitHub: token on stdin, plain reasons) – broken in the copy's lib/ folder
 lbrk() {  # lbrk <what> <tests> <exact old text> <new text>
+  mine || return
   local what=$1 filter=$2 old=$3 new=$4 lib=ci/scripts/lib/github-list.sh src rest n=0 rc
   src=$(<"$lib"); rest=$src
   while [[ "$rest" == *"$old"* ]]; do n=$((n + 1)); rest=${rest#*"$old"}; done

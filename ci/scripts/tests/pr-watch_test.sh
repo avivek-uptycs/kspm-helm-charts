@@ -460,14 +460,14 @@ t "[queue] saving the list fails -> exit 2, nothing started, state unchanged" \
 # ================================================================ JENKINSFILE (Helm-PR-watch)
 
 # Situation: someone edits ci/jenkins/pr-watch.Jenkinsfile.
-# Expect:    every 10 min, one run at a time, pinned node, plan in the tool image, every START validated, the run
+# Expect:    09:00 IST on weekdays, one run at a time, pinned node, plan in the tool image, every START validated, the run
 #            queued (no waiting, no cancelling) BEFORE the commit is marked, DRY_RUN starts and marks nothing,
 #            no credentials used, CHART_BRANCH=pr/<N> + PR_SHA passed.
 test_watch_jenkinsfile() {
   local J="${RUN_JENKINSFILE:-$REPO/ci/jenkins/pr-watch.Jenkinsfile}"   # RUN_JENKINSFILE: a broken copy (pr-watch_breaks.sh)
   [ -f "$J" ] || { fail_if "ci/jenkins/pr-watch.Jenkinsfile missing"; return; }
-  grep -qF "triggers { cron('''TZ=Asia/Kolkata" "$J" && grep -qxF "H(0-29) 9,12,15 * * 1-5''') }" "$J" \
-    || fail_if "timer must be 3 runs a weekday, IST, minute 0-29 of 09/12/15 (before the cloud agent's :07 runs): TZ=Asia/Kolkata + H(0-29) 9,12,15 * * 1-5"
+  grep -qF "triggers { cron('''TZ=Asia/Kolkata" "$J" && grep -qxF "0 9 * * 1-5''') }" "$J" \
+    || fail_if "timer must be once a weekday at 09:00 IST: TZ=Asia/Kolkata + 0 9 * * 1-5"
   grep -qE "cron\\('H/[0-9]+ " "$J" && fail_if "no every-N-minutes timer (too noisy: PRs come 1-3 a month)"
   grep -qF "disableConcurrentBuilds()" "$J"                          || fail_if "two watcher runs at once could start the same commit twice"
   grep -qF "agent { label \"\${params.WATCH_NODE ?: 'built-in'}\" }" "$J" || fail_if "watcher not pinned to one node (its state lives in the workspace)"
@@ -485,7 +485,7 @@ test_watch_jenkinsfile() {
   ! grep -qiE 'abort|cancel|stop\(|interrupt' <<<"$code"            || fail_if "the watcher must never cancel or abort another build"
   grep -qF "if (!(max ==~ /[1-9][0-9]?/))" "$J"                     || fail_if "MAX_START not checked before it goes into the shell line"
 }
-t "[jenkinsfile] Helm-PR-watch: 3 runs a weekday (09/12/15 IST), one at a time, pinned node, validated START, queued before marked, DRY_RUN inert, no credentials before 'AI queue', never cancels" \
+t "[jenkinsfile] Helm-PR-watch: once a weekday (09:00 IST), one at a time, pinned node, validated START, queued before marked, DRY_RUN inert, no credentials before 'AI queue', never cancels" \
   "grep -n 'cron\|disableConcurrentBuilds\|build job\|mark\|DRY_RUN' ci/jenkins/pr-watch.Jenkinsfile" test_watch_jenkinsfile
 
 # Situation: the watcher reads GitHub with the bot token (decided 2026-12-21: 60 requests an hour without login ran out).
@@ -541,6 +541,33 @@ test_watch_merges_jenkinsfile() {
 }
 t "[jenkinsfile] Watch merges: on by default, validated MERGED, Helm-add-to-suite queued as a dry run (PUBLISH=false) before marked, DRY_RUN inert" \
   "awk \"/stage\\\\('Watch merges'/,0\" ci/jenkins/pr-watch.Jenkinsfile" test_watch_merges_jenkinsfile
+
+# Stage "Approved tests": tests approved after the draft check stopped waiting (no new PR commit) are started once.
+# Expect:    on by default, after Watch PRs + Watch merges (they decide what is started already), before any token stage, no
+#            credential; lines validated; remembered (claim) BEFORE the start, given back when the start fails; DRY_RUN
+#            starts nothing and works on a copy of the memory; unreadable = yellow; the Slack line is sent in post.
+test_approved_jenkinsfile() {
+  local J="${RUN_JENKINSFILE:-$REPO/ci/jenkins/pr-watch.Jenkinsfile}" st order c b r post
+  order=$(grep -o "stage('[^']*')" "$J" | paste -sd ' ' -)
+  [[ "$order" == *"stage('Watch PRs') stage('Watch merges') stage('Approved tests') stage('AI drafts') stage('AI queue')"* ]] || fail_if "order of the stages: $order"
+  st=$(sed 's|//.*$||' "$J" | sed -n "/stage('Approved tests')/,/stage('AI drafts')/p")
+  grep -qF "booleanParam(name: 'APPROVED_TESTS', defaultValue: true," "$J" && grep -qF "params.APPROVED_TESTS != false" <<<"$st" || fail_if "must be on by default"
+  ! grep -q withCredentials <<<"$st" || fail_if "no credential in this stage (our fork is public)"
+  grep -qF "!(f[2] ==~ /[0-9a-f]{40}/) || !(f[3] ==~ /[0-9a-f]{40}/) || !(f[4] ==~ /[A-Za-z0-9 ._-]+/)) { error(" <<<"$st" || fail_if "APPROVED lines must be validated before use"
+  c=$(grep -n 'claim ${n} ${sha} ${f\[3\]}' <<<"$st" | cut -d: -f1); b=$(grep -n 'build job: params.TARGET_JOB, wait: false,' <<<"$st" | cut -d: -f1); r=$(grep -n 'release ${n} ${sha} queued' <<<"$st" | cut -d: -f1)
+  [ -n "$c" ] && [ -n "$b" ] && [ -n "$r" ] && [ "$c" -lt "$b" ] && [ "$b" -lt "$r" ] || fail_if "claim, then start, release when the start failed"
+  grep -qF 'if (crc == 1) {' <<<"$st" && grep -F 'if (crc == 1) {' <<<"$st" | grep -F 'continue }' > /dev/null || fail_if "claimed by another job -> not started"
+  grep -F 'if (params.DRY_RUN) {' <<<"$st" | grep -F 'continue }' > /dev/null && grep -qF "RUNS=\${params.DRY_RUN ? '/tmp' : '/state'}/approved-runs.txt" <<<"$st" || fail_if "DRY_RUN must start and remember nothing"
+  grep -qF "unstable('Approved tests: could not be read" <<<"$st" || fail_if "unreadable -> yellow"
+  grep -qF 'env.STARTED_NOW = "${env.STARTED_NOW ?: '"''"'} ${n}".trim()' "$J" || fail_if "Watch PRs must tell which PRs it has just started (one run covers a new commit + the approval)"
+  post=$(sed -n '/^  post {/,$p' "$J")
+  grep -qF "if (env.LATE_APPROVED && params.SLACK_NOTIFY != false) {" <<<"$post" && grep -qF 'ci/scripts/slack-send.sh .cache/approved/slack-${n}.json' <<<"$post" || fail_if "Slack must be told about a late approval, in post"
+  sed -n "/stage('AI drafts')/,/stage('AI queue')/p" "$J" | grep -F -- '-e STATE=/state/ai-drafts-checked.txt' > /dev/null || fail_if "AI drafts must use the shared memory of checked drafts"
+  st=$(sed -n "/stage('AI agent')/,/^  post {/p" "$J" | sed -n '/if (frc == 0) {/,/else {/p')
+  grep -qF "build job: params.DRAFT_JOB, wait: false," <<<"$st" && grep -qF "booleanParam(name: 'WAIT_FOR_DRAFT', value: true)" <<<"$st" || fail_if "agent started -> Helm-AI-draft-check must be started with WAIT_FOR_DRAFT"
+}
+t "[jenkinsfile] Approved tests: late approvals started once (claim, start, release on failure), no credential, DRY_RUN inert, Slack in post; agent started -> draft check waits" \
+  "sed -n \"/stage('Approved tests')/,/stage('AI drafts')/p\" ci/jenkins/pr-watch.Jenkinsfile" test_approved_jenkinsfile
 
 # Piece 7: stage "AI queue" writes the open PRs to branch ai-queue of our fork for the cloud agent.
 # Expect:    AI_QUEUE param ON by default; the stage is LAST (PR runs and merges are started before any token exists);

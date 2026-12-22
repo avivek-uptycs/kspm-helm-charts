@@ -26,6 +26,9 @@
 #   ci/scripts/ai-draft-check.sh check <N> [<sha>]  check the draft for PR <N> now (also when checked before); <sha> =
 #                                                  the commit the watcher saw (a warning if the branch moved since)
 #   ci/scripts/ai-draft-check.sh auto        check every draft branch whose commit was not checked yet (MAX_DRAFTS)
+#   ci/scripts/ai-draft-check.sh new <N>     Helm-AI-draft-check while it waits for the agent: "DRAFT <N> <sha>" (there
+#                                            now, and taken by this run) | "NONE <N>" (not pushed yet) | "HANDLED <N> <sha>"
+#                                            (another run checks or checked it)
 #   ci/scripts/ai-draft-check.sh due         Helm-PR-watch: print "DRAFT <N> <sha>" for draft commits not started yet
 #   ci/scripts/ai-draft-check.sh mark <N> <sha>   Helm-PR-watch: remember that a check was started for that commit
 # Exit of a check / auto run: the worst verdict – 2 ERROR > 1 BROKEN / REJECTED > 3 GAPS / CONFLICT > 0; nothing new = 0.
@@ -33,9 +36,12 @@
 #
 # Output in $RESULTS_DIR/ai-draft-check/ (default ci-results): pr-<N>/ (guard.log, chart-branch.log, spec.log,
 # validate.log, chart-under-test.txt, validate/), summary.txt (one line per draft; last line "AI DRAFT CHECK: …"),
-# slack.json (only when at least one draft was checked – the job sends it). State: $STATE (default
-# .cache/ai-draft-check/checked.txt: "<N> <draft commit> <verdict> <date>"), kept between builds. The watcher's memory of
-# started checks: $STARTED (default .cache/pr-watch/ai-drafts-started.txt: "<N> <draft commit>").
+# slack.json (only when at least one draft was checked – the job sends it), approval.txt ("<N> <draft commit> <verdict>"
+# for each READY / GAPS draft: the job asks for approval), all-ask-approval (exists when every checked draft is in
+# approval.txt: the approval message says it all, slack.json is not needed). State: $STATE (default
+# .cache/ai-draft-check/checked.txt: "<N> <draft commit> <verdict> <date>"), shared by runs that run at the same time (the
+# jobs keep it outside the workspace). "CHECKING <epoch>" = a run works on it now; older than 4 h = that run died, so the
+# draft counts as new. The watcher's memory of started checks: $STARTED (default .cache/pr-watch/ai-drafts-started.txt).
 # Env: FORK_URL (default https://github.com/avivek-uptycs/kspm-helm-charts.git) · CHART_REPO (default
 # https://github.com/uptycslabs/kspm-helm-charts.git) · MAX_DRAFTS (1-20, default 5) · BUILD_URL (Slack) ·
 # GUARD / USE_BRANCH / PR_CHECKS / PROVE (the tools; tests point them at stand-ins).
@@ -63,7 +69,22 @@ STARTED=${STARTED:-.cache/pr-watch/ai-drafts-started.txt}
 case $STARTED in /*) ;; *) STARTED=$REPO/$STARTED ;; esac
 WT=$REPO/.cache/ai-draft-check/wt
 
-usage() { sed -n '24,30p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '/^# Usage/,/^# Exit of/p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+
+# ---- the shared memory of checked drafts (one writer at a time)
+CHECKING_MAX=14400
+known() {   # known <memory file> <N> <sha>: checked, or being checked right now
+  awk -v n="$2" -v s="$3" -v now="${NOW_EPOCH:-$(date +%s)}" -v max="$CHECKING_MAX" \
+    '$1 == n && $2 == s && !($3 == "CHECKING" && now - $4 > max) { f = 1 } END { exit !f }' "$1" 2>/dev/null
+}
+locked() {
+  mkdir -p "$(dirname "$STATE")" && : >> "$STATE" || die "cannot write $STATE"
+  ( flock -w 60 9 || die "$STATE is locked for more than 60 s"; "$@" ) 9> "$STATE.lock"
+}
+remember() {   # remember <N> <sha> [<verdict> <date>]: replace the line; without a verdict only forget it
+  { awk -v n="$1" -v s="$2" '!($1 == n && $2 == s)' "$STATE"; [ $# -lt 4 ] || echo "$1 $2 $3 $4"; } > "$STATE.tmp" && mv -f "$STATE.tmp" "$STATE" || die "cannot write $STATE"
+}
+take() { ! known "$STATE" "$1" "$2" || exit 1; remember "$1" "$2" CHECKING "${NOW_EPOCH:-$(date +%s)}"; }
 
 # check_one <N> [<expected draft commit>]: sets VERDICT, WHY, WARN, DSHA; writes $OUT/pr-<N>/
 check_one() {
@@ -167,10 +188,10 @@ run_list() {
       [ -z "$FORK_WEB" ] || line+="  review: $FORK_WEB/compare/helm-automation...claude/ai-tests-pr-$n" ;; esac
     echo "$line" | tee -a "$OUT/summary.txt"; lines+=("$line")
     s=$(sev "$VERDICT"); [ "$s" -gt "$worst" ] && worst=$s
-    if [ "$VERDICT" != ERROR ] && [ -n "$DSHA" ]; then
-      mkdir -p "$(dirname "$STATE")"
-      { grep -v "^$n $DSHA " "$STATE" 2>/dev/null; echo "$n $DSHA $VERDICT $(date -u +%Y-%m-%dT%H:%MZ)"; } > "$STATE.tmp" && mv "$STATE.tmp" "$STATE"
-    fi
+    if [ "$VERDICT" != ERROR ] && [ -n "$DSHA" ]; then locked remember "$n" "$DSHA" "$VERDICT" "$(date -u +%Y-%m-%dT%H:%MZ)" || exit 2
+    elif [ -n "$DSHA" ]; then locked remember "$n" "$DSHA" || exit 2; fi        # ERROR: free for the next run
+    [ -z "$want" ] || [ "$want" = "$DSHA" ] || locked remember "$n" "$want" SUPERSEDED "$(date -u +%Y-%m-%dT%H:%MZ)" || exit 2
+    case $VERDICT in READY|GAPS) echo "$n $DSHA $VERDICT" >> "$OUT/approval.txt" ;; esac
   done
   local overall
   case $worst in
@@ -178,6 +199,7 @@ run_list() {
     2)   overall="YELLOW – the drafts can be reviewed, but something is missing (next step on each line)" ;;
     *)   overall="GREEN – every checked draft is ready for QA review (or not needed)" ;;
   esac
+  [ "$(wc -l < "$OUT/approval.txt" 2>/dev/null || echo 0)" != "$#" ] || : > "$OUT/all-ask-approval"
   local last text
   last="AI DRAFT CHECK: $overall – $# draft(s): $(printf '%s\n' "${lines[@]}" | awk '{print $1}' | sort | uniq -c | awk '{printf "%s%s %s", (NR>1?", ":""), $1, $2}')"
   echo "$last" | tee -a "$OUT/summary.txt"
@@ -199,7 +221,7 @@ new_drafts() {
     [ -n "$sha" ] || continue
     n=${r#refs/heads/claude/ai-tests-pr-}
     if ! [[ "$n" =~ ^[1-9][0-9]{0,5}$ && "$sha" =~ ^[0-9a-f]{40}$ ]]; then echo "ignored: '$r' is not claude/ai-tests-pr-<number>" >&2; continue; fi
-    if grep -q "^$n $sha\( \|$\)" "$mem" 2>/dev/null; then continue; fi
+    if known "$mem" "$n" "$sha" || known "$STATE" "$n" "$sha"; then continue; fi
     if [ "${#DUE[@]}" -ge "$MAX_DRAFTS" ]; then skipped=$((skipped + 1)); continue; fi
     DUE+=("$n=$sha")
   done < <(sort -t- -k4,4n <<<"$heads")
@@ -219,10 +241,25 @@ mark() {
 }
 
 auto() {
-  local due=()
-  new_drafts "$STATE"; due=("${DUE[@]}")
+  local due=() item
+  new_drafts "$STATE"
+  for item in "${DUE[@]}"; do   # taken one by one: a run waiting for the same draft may be quicker
+    locked take "${item%%=*}" "${item#*=}"
+    case $? in 0) due+=("$item") ;; 1) echo "PR #${item%%=*}: another run checks this draft" ;; *) exit 2 ;; esac
+  done
   if [ "${#due[@]}" = 0 ]; then echo "AI DRAFT CHECK: GREEN – nothing to check: no new AI drafts" | tee "$OUT/summary.txt"; return 0; fi
   run_list "${due[@]}"
+}
+
+# new_one <N>: is the agent's draft there? Taken for this run at once, so no second run checks it too.
+new_one() {
+  local out sha
+  out=$(g ls-remote "$FORK_URL" "refs/heads/claude/ai-tests-pr-$1" 2>/dev/null) || die "could not list the draft branches of $FORK_URL"
+  sha=${out%%[[:space:]]*}
+  [ -n "$sha" ] || { echo "NONE $1"; return 0; }
+  [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || die "unexpected answer from $FORK_URL: ${out:0:80}"
+  locked take "$1" "$sha"
+  case $? in 0) echo "DRAFT $1 $sha" ;; 1) echo "HANDLED $1 $sha" ;; *) exit 2 ;; esac
 }
 
 [[ "$MAX_DRAFTS" =~ ^([1-9]|1[0-9]|20)$ ]] || die "MAX_DRAFTS must be 1-20, got '$MAX_DRAFTS'"
@@ -232,12 +269,13 @@ command -v yq > /dev/null && command -v jq > /dev/null || die "yq and jq are nee
 case ${1:-} in
   due)  [ $# = 1 ] || usage; due; exit 0 ;;
   mark) [ $# = 3 ] && [[ "$2" =~ ^[1-9][0-9]{0,5}$ ]] && [[ "$3" =~ ^[0-9a-f]{40}$ ]] || usage; mark "$2" "$3"; exit 0 ;;
+  new)  [ $# = 2 ] && [[ "$2" =~ ^[1-9][0-9]{0,5}$ ]] || usage; new_one "$2"; exit 0 ;;
   check|auto) ;;
   *) usage ;;
 esac
 SUITE=$(g rev-parse -q --verify HEAD) || die "no HEAD commit"
 mkdir -p "$OUT" || die "cannot write $OUT"
-rm -f "$OUT/summary.txt" "$OUT/slack.json"
+rm -f "$OUT/summary.txt" "$OUT/slack.json" "$OUT/approval.txt" "$OUT/all-ask-approval"
 case $1 in
   check) { [ $# = 2 ] || { [ $# = 3 ] && [[ "$3" =~ ^[0-9a-f]{40}$ ]]; }; } && [[ "$2" =~ ^[1-9][0-9]{0,5}$ ]] || usage
          run_list "$2${3:+=$3}" ;;

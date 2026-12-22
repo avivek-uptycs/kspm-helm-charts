@@ -146,6 +146,7 @@ pipeline {
         script {
           def sha = sh(returnStdout: true, script: '''sed -nE 's/^  (PR|branch): +[^ ]+( \\([^)]*\\))? @ ([0-9a-f]{7}).*/\\3/p' ci-results/chart-under-test.txt | head -1''').trim()
           if (sha) { currentBuild.description += " @ ${sha}" }
+          approvedRunRecord()
         }
       }
     }
@@ -273,6 +274,7 @@ pipeline {
         }
       }
     }
+    aborted { script { approvedRunForget() } }   // a stopped build did not test anything: it may be started again
     failure {
       echo 'PR checks FAILED – open the red stage(s); each ends with "STAGE <name>: FAILED" (or the branch problem) and a Repro command. Spec stage red = fix ci/specs/pr-<N>.yaml (lines marked -). Cluster stage red = Test Result page, cluster.* cases (preflight, lock, checks, upgrade); ci-results/cluster/ in Build Artifacts (baseline.json, upgrade-<release>-<phase>.json/.log). Lock BROKEN = a release is not back at its baseline: see JENKINS_SETUP section 9. Fresh install stage red = Test Result page, fresh.* cases (each with the reason and a Repro).'
     }
@@ -300,6 +302,34 @@ String specFileFor(String given, String branch) {
     }
   }
   return ''
+}
+
+// Approved AI tests (ci/scripts/approved-tests.sh): this build remembers that it runs the approved tests of its PR – also a
+// build started by hand – so Helm-PR-watch and Helm-AI-draft-check do not start them a second time. A build started by
+// another job (PR_SHA is set) stops as NOT_BUILT when another build already ran the same PR commit with the same approved
+// tests; a build started by a person always runs. Memory not reachable from this node = a note, the build runs as usual.
+def approvedRunRecord() {
+  if (!(env.CHART_BRANCH ==~ /pr\/[1-9][0-9]{0,5}/)) { return }
+  String full = sh(returnStdout: true, script: '''sed -nE 's/^  PR: +#[0-9]+ \\([^)]*\\) @ ([0-9a-f]{40}).*/\\1/p' ci-results/chart-under-test.txt | head -1''').trim()
+  if (!(full ==~ /[0-9a-f]{40}/)) { echo 'Approved tests: the PR commit is not known – this run is not remembered'; return }
+  env.APPROVED_SHA = full
+  int rc = approvedRunCall("record ${env.CHART_BRANCH.substring(3)} ${full} build:${env.BUILD_NUMBER}${env.PR_SHA ? ' auto' : ''}")
+  if (rc == 3) {
+    currentBuild.description = (currentBuild.description ?: '') + ' – not started again: another build already ran these approved tests'
+    currentBuild.result = 'NOT_BUILT'
+    error('ALREADY RUN: another build tested the same PR commit with the same approved tests (see the line above). To run it again, start this job by hand with CHART_BRANCH only')
+  } else if (rc != 0) { echo "Approved tests: this run could not be remembered (exit ${rc}) – it may be started once more automatically" }
+}
+def approvedRunForget() {
+  if (env.APPROVED_SHA) { approvedRunCall("release ${env.CHART_BRANCH.substring(3)} ${env.APPROVED_SHA} build:${env.BUILD_NUMBER}") }
+}
+int approvedRunCall(String args) {
+  return sh(returnStatus: true, script: """
+    [ -n "\${JENKINS_HOME:-}" ] && [ -d "\$JENKINS_HOME/helm-watch-state" ] || { echo 'Approved tests: no shared memory on this node'; exit 9; }
+    docker run --rm \$DOCKER_RUN_ARGS -u "\$(id -u):\$(id -g)" -e HOME=/tmp -e RUNS=/state/approved-runs.txt \\
+      -v "\$WORKSPACE":/workspace -v "\$JENKINS_HOME/helm-watch-state":/state -w /workspace \\
+      "\$TOOL_IMAGE" ci/scripts/approved-tests.sh ${args}
+  """)
 }
 
 def buildReport() {
