@@ -43,8 +43,6 @@ brk "skipped helm tests counted" "[cover][neg] skipped" \
 brk "tests of another chart counted" "[cover][neg] skipped" \
     'select(.chart == $c) | . as $t' '. as $t'
 # ---- which value a test sets
-brk "suite set no longer moved into the tests (test values file beats suite set)" "[values] a.b" \
-    '| del(.set)' '| .tests |= map(del(.set)) | .'
 brk "null parent (a: null) not read as null for a.b" "[values] not set" \
     '. as $pp | select(($v | has($pp)) and $v[$pp] == null)]' '. as $pp | select(false)]'
 brk "map value not rebuilt from flat labels.x entries" "[values] map" \

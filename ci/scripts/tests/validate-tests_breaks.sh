@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # =============================================================================
 # Proves the validator tests can FAIL: breaks ci/scripts/validate-tests.sh and the library parts it uses
-# (lib/mutate.awk always=1, lib/branch-cov.awk bytest=) on purpose, one rule at a time, in a COPY of ci/scripts
+# (lib/mutate.awk always=1, lib/branch-cov.awk bytest=, lib/test-meaning.jq) on purpose, one rule at a time, in a COPY of ci/scripts
 # (the real scripts are never touched), and runs the tests that must notice it. Every break must be CAUGHT – a
 # rule no test guards could silently accept a bad test, reject a good one or hide an untested change.
 #
@@ -69,6 +69,8 @@ brk "suite without tests: accepted as a suite" "[format][neg] YAML that is not a
 brk "chart missing in the PR not caught" "[format][neg] chart not in the PR" $V \
     'if [ ! -d "$A/charts/$chart" ]; then fmt=' 'if false; then fmt='
 # ---- check 7 duplicates
+brk "reader: test values file after the suite set again (not helm-unittest's order)" "[dup] suite set + test values file" lib/test-meaning.jq \
+    'valuesof($s.values) + valuesof($c.values) + ($s.set | flatmap) + ($c.set | flatmap)' 'valuesof($s.values) + ($s.set | flatmap) + valuesof($c.values) + ($c.set | flatmap)'
 brk "duplicate = same inputs only (asserts ignored)" "[dup][neg] same inputs but one more assert" $V \
     'and all($a.asserts[]; . as $x | $b.asserts | index([$x]) != null);' 'and true;'
 brk "duplicate ignores inputs" "[dup][neg] same assert, different inputs" $V \

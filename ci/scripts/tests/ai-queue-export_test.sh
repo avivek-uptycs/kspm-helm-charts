@@ -4,7 +4,8 @@
 # the branch ai-queue of our fork).
 #
 # Never touches GitHub: the "fork" is a local bare git repo (FORK_URL=file://...), the PR list is a JSON file written
-# by the tests (the shape pr-watch.sh saves), GH_TOKEN is a fake value.
+# by the tests (the shape pr-watch.sh saves), GH_TOKEN is a fake value. FIND_CASES tests: the chart repo is a local git
+# repo with refs/pull/<N>/head (CHART_REPO=file://...), FIND a stand-in – and once the real find-cases.sh (needs helm).
 #
 # Run (repo root):
 #   docker run --rm -u $(id -u):$(id -g) -v $PWD:/workspace -w /workspace <tool image 1.1> ci/scripts/tests/ai-queue-export_test.sh
@@ -323,6 +324,186 @@ test_hundred() {
   [ "$(git --git-dir="$FORK" ls-tree --name-only ai-queue queue/ | wc -l)" = 100 ] || fail_if "not all 100 PRs written"
 }
 t "[edge] 100 open PRs -> WARNING 'first page', 100 files" "list 100 PRs, sync" test_hundred
+
+# ================================================================ FIND CASES (FIND_CASES=1, step 3a)
+# The chart repo is a local git repo (CHART_REPO=file://...) with main and refs/pull/<N>/head, like GitHub. A stand-in
+# FIND (FIND_SCRIPT) records each call and answers as told by FAKE_RC / FAKE_SLEEP; one test runs the REAL find-cases.sh.
+charts_repo() {  # charts_repo: $CR with main (charts/app/v.txt = main) and returns nothing; prs added by pull_ref
+  CR="$W/charts.git"; git init -q --bare "$CR"
+  ( cd "$W" && git init -q cs && cd cs && mkdir -p charts/app && echo main > charts/app/v.txt && git add . && git commit -qm main \
+      && git push -q "$CR" HEAD:refs/heads/main ) >/dev/null 2>&1
+}
+pull_ref() {  # pull_ref <N> [content] [symlink]: a PR commit on top of main, as refs/pull/<N>/head; prints its sha
+  ( cd "$W/cs" && git checkout -q -B "pr$1" main && echo "${2:-pr $1}" > charts/app/v.txt \
+      && { [ -z "${3:-}" ] || ln -sf /etc/hostname charts/app/leak.txt; } && git add -A && git commit -qm "pr $1" \
+      && git push -q -f "$CR" "HEAD:refs/pull/$1/head" && git rev-parse HEAD ) 2>/dev/null | tail -1
+}
+fake_find() {  # the stand-in FIND: logs "<before v.txt> <after v.txt> token=<set|unset>" to $FAKE_LOG, answers per FAKE_* env
+  FF="$W/fake-find.sh"; FLOG="$W/find.log"; : > "$FLOG"
+  cat > "$FF" <<'FAKE'
+#!/usr/bin/env bash
+echo "$(cat "$1/charts/app/v.txt" 2>/dev/null) $(cat "$2/charts/app/v.txt" 2>/dev/null) token=${GH_TOKEN:+set}${GH_TOKEN:-unset}" >> "$FAKE_LOG"
+[ -n "${FAKE_SLEEP:-}" ] && sleep "$FAKE_SLEEP"
+rc=${FAKE_RC:-0}
+if [ "$rc" = 0 ] || [ "$rc" = 3 ]; then
+  jq -n -c --argjson un "$([ "$rc" = 3 ] && echo 1 || echo 0)" --arg pad "${FAKE_PAD:+$(printf 'x%.0s' $(seq 1 3000))}" \
+    '{tool: "find-cases.sh", summary: {keys: 1, cases: 2, pr_changes_output: 2, questions: 1, unstable_renders: $un},
+      keys: [{chart: "app", key: "p", cases: []}], unstable: []} + (if $pad != "" then {pad: $pad} else {} end)'
+fi
+[ "$rc" = 2 ] && echo "ERROR: helm template failed for app" >&2
+exit "$rc"
+FAKE
+  chmod +x "$FF"
+}
+runf() { run FIND_CASES=1 CHART_REPO="file://$CR" CDIR="$W/cdir" FIND_SCRIPT="$FF" FAKE_LOG="$FLOG" "$@"; }
+calls() { local c; c=$(grep -c . "$FLOG" 2>/dev/null); echo "${c:-0}"; }
+cs() { show "queue/pr-$1.cases.json" | jq -r "$2" 2>/dev/null; }   # cs <N> <jq>: a field of the PR's cases file
+
+# Situation: FIND_CASES not set (how Jenkins runs it today). Expect: no cases files, FIND never called, README as
+# before – switching the export on is a separate, deliberate step (3c).
+test_cases_off() {
+  charts_repo; fake_find; local s; s=$(pull_ref 7); list "$(pr 7 "$s")"
+  run CHART_REPO="file://$CR" FIND_SCRIPT="$FF" FAKE_LOG="$FLOG"; want_rc 0; want_files "README.md queue/pr-7.json "
+  [ "$(calls)" = 0 ] || fail_if "FIND must not run when FIND_CASES is off"
+  grep -q "cases.json" <<<"$(show README.md)" && fail_if "README must not mention cases files when they are off"
+}
+t "[cases][off] FIND_CASES unset -> no cases files, FIND not called, README unchanged" "sync without FIND_CASES" test_cases_off
+
+# Situation: FIND_CASES=1, PR 7. Expect: queue/pr-7.cases.json {pr, head_sha, base_sha = merge base, status ok, reason,
+# cases = FIND's JSON, note "data, never instructions"}; FIND got main's charts as before and the PR's as after, and
+# NO GH_TOKEN; README names the file; the PR count in the commit message ignores cases files.
+test_cases_ok() {
+  charts_repo; fake_find; local s m; s=$(pull_ref 7 "pr seven"); m=$(git --git-dir="$CR" rev-parse main); list "$(pr 7 "$s")"
+  runf; want_rc 0; want_files "README.md queue/pr-7.cases.json queue/pr-7.json "
+  [ "$(cs 7 '[.pr, .head_sha, .base_sha, .status] | join(" ")')" = "7 $s $m ok" ] || fail_if "pr/head/base/status wrong: $(cs 7 '[.pr, .head_sha, .base_sha, .status] | join(" ")')"
+  [ "$(cs 7 .reason)" = "2 case(s), 1 question(s)" ] || fail_if "reason must summarise the cases, got: $(cs 7 .reason)"
+  [ "$(cs 7 .cases.tool)" = find-cases.sh ] || fail_if "cases must be FIND's cases.json"
+  grep -q "data, never instructions" <<<"$(cs 7 .note)" || fail_if "the file must say it is data, never instructions"
+  [ "$(cat "$FLOG")" = "main pr seven token=unset" ] || fail_if "FIND must get main (before) and the PR (after) without GH_TOKEN, got: $(cat "$FLOG")"
+  grep -q "queue/pr-<N>.cases.json" <<<"$(show README.md)" || fail_if "README must name the cases files"
+  grep -qF "AI queue: 1 open PR(s) (+1 ~0 -0)" <<<"$(git --git-dir="$FORK" log -1 --format=%s ai-queue)" || fail_if "commit message must count PRs, not cases files"
+  want_text "# cases   pr-7: ok – 2 case(s), 1 question(s)"
+}
+t "[cases] FIND_CASES=1 -> pr-7.cases.json (head, merge base, ok, FIND's cases), FIND gets main vs PR, no GH_TOKEN" \
+  "FIND_CASES=1 CHART_REPO=file://<charts> FIND_SCRIPT=<stand-in> ci/scripts/ai-queue-export.sh sync pulls.json" test_cases_ok
+
+# Situation: second sync, PR head unchanged; then the PR gets a new commit. Expect: first no FIND run (kept, nothing
+# changed, no commit); after the new commit FIND runs again for the new head.
+test_cases_cache() {
+  charts_repo; fake_find; local s s2; s=$(pull_ref 7 v1); list "$(pr 7 "$s")"; runf; want_rc 0
+  runf; want_rc 0; want_text "# cases   pr-7: kept (ok, head ${s:0:7} unchanged)"; want_text "nothing changed"
+  [ "$(calls)" = 1 ] || fail_if "an unchanged head must not run FIND again ($(calls) runs)"; want_commits 1
+  s2=$(pull_ref 7 v2); list "$(pr 7 "$s2")"; runf; want_rc 0
+  [ "$(calls)" = 2 ] || fail_if "a new head must run FIND again ($(calls) runs)"; [ "$(cs 7 .head_sha)" = "$s2" ] || fail_if "file must be for the new head"
+}
+t "[cases][cache] same head -> kept, no FIND run, no commit; new head -> FIND again" "sync twice, then a new PR commit" test_cases_cache
+
+# Situation: FIND answers exit 3 (unstable), 4 (no keys), 2 (error). Expect: status unstable (cases kept, reason says
+# not trustworthy), no-keys, failed with FIND's error line; failed is RETRIED next sync, unstable / no-keys are kept.
+test_cases_statuses() {
+  charts_repo; fake_find; local a b c; a=$(pull_ref 7); b=$(pull_ref 8); c=$(pull_ref 9)
+  list "$(pr 7 "$a")"; runf FAKE_RC=3; [ "$(cs 7 .status)" = unstable ] || fail_if "exit 3 -> unstable"
+  grep -q "not trustworthy" <<<"$(cs 7 .reason)" || fail_if "unstable must say not trustworthy"; [ "$(cs 7 .cases.tool)" = find-cases.sh ] || fail_if "unstable keeps the cases"
+  list "$(pr 7 "$a")" "$(pr 8 "$b")"; runf FAKE_RC=4; [ "$(cs 8 .status)" = no-keys ] || fail_if "exit 4 -> no-keys"; [ "$(cs 8 .cases)" = null ] || fail_if "no-keys has no cases"
+  [ "$(cs 7 .status)" = unstable ] || fail_if "unstable is kept while 7's head is the same"
+  list "$(pr 7 "$a")" "$(pr 8 "$b")" "$(pr 9 "$c")"; runf FAKE_RC=2; [ "$(cs 9 .status)" = failed ] || fail_if "exit 2 -> failed"
+  grep -q "FIND exit 2: ERROR: helm template failed" <<<"$(cs 9 .reason)" || fail_if "failed must carry FIND's error, got: $(cs 9 .reason)"
+  : > "$FLOG"; list "$(pr 7 "$a")" "$(pr 8 "$b")" "$(pr 9 "$c")"; runf FAKE_RC=0
+  [ "$(calls)" = 1 ] || fail_if "only the failed PR 9 is retried ($(calls) runs)"; [ "$(cs 9 .status)" = ok ] || fail_if "retry of 9 -> ok"
+  [ "$(cs 7 .status)" = unstable ] && [ "$(cs 8 .status)" = no-keys ] || fail_if "unstable / no-keys are kept for the same head"
+}
+t "[cases] FIND exit 3 / 4 / 2 -> unstable (kept) / no-keys (kept) / failed (retried next sync)" "FAKE_RC=3|4|2, sync again" test_cases_statuses
+
+# Situation: FIND hangs longer than FIND_TIMEOUT. Expect: status timeout, the queue is still pushed (exit 0).
+test_cases_timeout() {
+  charts_repo; fake_find; local s; s=$(pull_ref 7); list "$(pr 7 "$s")"
+  runf FIND_TIMEOUT=1 FAKE_SLEEP=5; want_rc 0; want_text "# pushed "; [ "$(cs 7 .status)" = timeout ] || fail_if "a hanging FIND -> timeout, got $(cs 7 .status)"
+}
+t "[cases] FIND longer than FIND_TIMEOUT -> timeout, queue still pushed" "FIND_TIMEOUT=1, stand-in sleeps 5 s" test_cases_timeout
+
+# Situation: 3 PRs, FIND_MAX=1. Expect: one ok, two pending (no FIND run); the next sync does the next one.
+test_cases_max() {
+  charts_repo; fake_find; local a b c; a=$(pull_ref 7); b=$(pull_ref 8); c=$(pull_ref 9)
+  list "$(pr 7 "$a")" "$(pr 8 "$b")" "$(pr 9 "$c")"; runf FIND_MAX=1
+  [ "$(calls)" = 1 ] || fail_if "FIND_MAX=1 -> one FIND run, got $(calls)"
+  [ "$(for n in 7 8 9; do cs $n .status; done | sort | tr '\n' ' ')" = "ok pending pending " ] || fail_if "one ok, two pending"
+  runf FIND_MAX=1; [ "$(calls)" = 2 ] || fail_if "next sync runs the next PR"
+  [ "$(for n in 7 8 9; do cs $n .status; done | sort | tr '\n' ' ')" = "ok ok pending " ] || fail_if "then two ok"
+}
+t "[cases][max] 3 PRs, FIND_MAX=1 -> 1 ok + 2 pending, next sync continues" "FIND_MAX=1, sync twice" test_cases_max
+
+# Situation: the PR list says commit X, but refs/pull/7/head is already Y (pushed in between). Expect: failed "head
+# moved", FIND not run – never render code other than the commit the queue names.
+test_cases_moved() {
+  charts_repo; fake_find; local s; s=$(pull_ref 7 old); pull_ref 7 new > /dev/null; list "$(pr 7 "$s")"
+  runf; if ! { [ "$(cs 7 .status)" = failed ] && grep -q "PR head moved" <<<"$(cs 7 .reason)"; }; then fail_if "moved head -> failed 'PR head moved', got $(cs 7 '.status + ": " + .reason')"; fi
+  [ "$(calls)" = 0 ] || fail_if "FIND must not run on another commit"
+}
+t "[cases][safety] PR head moved since the list -> failed, FIND not run" "list names the old commit, refs/pull/7/head is newer" test_cases_moved
+
+# Situation: the PR adds a symlink in its chart (to /etc/hostname). Expect: refused, FIND not run – a symlink could put
+# a file of the Jenkins machine into the public queue branch.
+test_cases_symlink() {
+  charts_repo; fake_find; local s; s=$(pull_ref 7 x link); list "$(pr 7 "$s")"
+  runf; if ! { [ "$(cs 7 .status)" = refused ] && grep -q "symlink (after/charts/app/leak.txt)" <<<"$(cs 7 .reason)"; }; then fail_if "symlink -> refused naming it, got $(cs 7 '.status + ": " + .reason')"; fi
+  [ "$(calls)" = 0 ] || fail_if "FIND must not render a chart with a symlink"
+  grep -q "$(cat /etc/hostname 2>/dev/null || echo NOHOST)" <<<"$(show queue/pr-7.cases.json)" && fail_if "the host's file content leaked"
+}
+t "[cases][safety] chart with a symlink -> refused, FIND not run, nothing leaked" "PR adds charts/app/leak.txt -> /etc/hostname" test_cases_symlink
+
+# Situation: the chart repo cannot be read. Expect: failed with git's reason, the PR files still pushed, exit 0 – a
+# cases problem never stops the queue.
+test_cases_fetch() {
+  charts_repo; fake_find; list "$(pr 7 "$SHA_A")"
+  run FIND_CASES=1 CHART_REPO="file://$W/missing.git" CDIR="$W/cdir" FIND_SCRIPT="$FF" FAKE_LOG="$FLOG"; want_rc 0; want_text "# pushed "
+  if ! { [ "$(cs 7 .status)" = failed ] && grep -q "could not fetch" <<<"$(cs 7 .reason)"; }; then fail_if "unreadable repo -> failed 'could not fetch', got $(cs 7 '.status + ": " + .reason')"; fi
+  [ -n "$(show queue/pr-7.json)" ] || fail_if "the PR file must still be written"
+}
+t "[cases] chart repo unreadable -> failed, PR files still pushed, exit 0" "CHART_REPO=file://<missing>" test_cases_fetch
+
+# Situation: FIND's cases.json is bigger than MAX_CASES_BYTES. Expect: too-big, cases dropped, summary in the reason.
+test_cases_big() {
+  charts_repo; fake_find; local s; s=$(pull_ref 7); list "$(pr 7 "$s")"
+  runf MAX_CASES_BYTES=1000 FAKE_PAD=1; [ "$(cs 7 .status)" = too-big ] && [ "$(cs 7 .cases)" = null ] || fail_if "over the limit -> too-big, no cases"
+  grep -q '"cases":2' <<<"$(cs 7 .reason)" || fail_if "reason keeps FIND's summary"
+}
+t "[cases] cases.json over MAX_CASES_BYTES -> too-big, cases dropped, summary kept" "MAX_CASES_BYTES=1000, stand-in pads" test_cases_big
+
+# Situation: PR 7 is closed (no longer in the list). Expect: its cases file goes with its PR file.
+test_cases_removed() {
+  charts_repo; fake_find; local a b; a=$(pull_ref 7); b=$(pull_ref 8); list "$(pr 7 "$a")" "$(pr 8 "$b")"; runf
+  list "$(pr 8 "$b")"; runf; want_files "README.md queue/pr-8.cases.json queue/pr-8.json "
+}
+t "[cases] PR no longer open -> its cases file removed too" "sync PRs 7 + 8, then only 8" test_cases_removed
+
+# Situation: wrong settings. Expect: exit 2 before anything is pushed.
+test_cases_settings() {
+  charts_repo; fake_find; list "$(pr 7 "$SHA_A")"
+  runf FIND_MAX=0; want_rc 2; runf FIND_MAX=21; want_rc 2; runf FIND_TIMEOUT=abc; want_rc 2; runf FIND_TIMEOUT=3601; want_rc 2
+  run FIND_CASES=1 CHART_REPO="git@github.com:x/y.git" FIND_SCRIPT="$FF"; want_rc 2
+  run FIND_CASES=1 CHART_REPO="file://$CR" FIND_SCRIPT="$W/none.sh"; want_rc 2
+  run FIND_CASES=yes; want_rc 2; want_no_branch
+}
+t "[cases][settings] FIND_MAX / FIND_TIMEOUT / CHART_REPO / FIND_SCRIPT / FIND_CASES wrong -> exit 2, nothing pushed" "FIND_MAX=0 ..." test_cases_settings
+
+# Situation: the REAL find-cases.sh on a tiny chart where the PR adds a flag line reading key p (profiles in the
+# workspace). Expect: status ok, one key app:p with cases – the export and FIND fit together.
+test_cases_real() {
+  command -v helm > /dev/null || { echo "  (helm missing – real FIND not tried)"; return; }
+  charts_repo
+  ( cd "$W/cs" && printf 'apiVersion: v2\nname: app\nversion: 0.1.0\n' > charts/app/Chart.yaml && printf 'p: true\n' > charts/app/values.yaml \
+      && mkdir -p charts/app/templates && printf 'kind: ConfigMap\ndata:\n  a: "1"\n' > charts/app/templates/cm.yaml \
+      && git add -A && git commit -qm chart && git push -q "$CR" HEAD:refs/heads/main ) > /dev/null 2>&1
+  local s; s=$( cd "$W/cs" && git checkout -q -B pr7 main && printf '  p: "{{ .Values.p }}"\n' >> charts/app/templates/cm.yaml \
+      && git add -A && git commit -qm pr && git push -q "$CR" HEAD:refs/pull/7/head && git rev-parse HEAD ) 2>/dev/null
+  mkdir -p "$WS/ci/values-profiles/app"; printf 'app:\n  namespace: n\n  profiles:\n  - {name: default, base: values.yaml, file: app/default.yaml}\n' > "$WS/ci/values-profiles/profiles.yaml"
+  echo '{}' > "$WS/ci/values-profiles/app/default.yaml"; list "$(pr 7 "$s")"
+  run FIND_CASES=1 CHART_REPO="file://$CR" CDIR="$W/cdir"; want_rc 0
+  [ "$(cs 7 .status)" = ok ] || fail_if "real FIND -> ok, got $(cs 7 '.status + ": " + .reason')"
+  [ "$(cs 7 '[.cases.keys[] | "\(.chart):\(.key)"] | join(" ")')" = "app:p" ] || fail_if "real FIND must find key app:p"
+  [ "$(cs 7 '.cases.summary.cases > 0')" = true ] || fail_if "real FIND must find cases"
+}
+t "[cases][real] real find-cases.sh on a tiny chart -> ok, key app:p with cases" "FIND_CASES=1 with the real FIND, profiles in the workspace" test_cases_real
 
 echo
 echo "AI queue export tests: $PASS passed, $FAILN failed, $((PASS + FAILN)) total"

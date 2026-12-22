@@ -175,6 +175,15 @@ test_keys_from_analyzer() {
 }
 t "[keys] no FIND_KEYS -> keys taken from analyze-pr.sh" "FIND_REPO=<repo> FIND_ONLY_PROFILES=default ci/scripts/find-cases.sh <before> <after>" test_keys_from_analyzer
 
+# Situation: a PR that changes no values key (only a comment in a template). Expect: exit 4 "nothing to find", no
+# JSON – the queue export records "no-keys" instead of a failure (exit 2 stays for caller mistakes).
+test_no_keys() {
+  chart "$B" before; chart "$B/../after2" before; A=$T/after2; repo "$RP"; echo '# a comment' >> "$A/charts/app/templates/configmap.yaml"
+  fnd FIND_ONLY_PROFILES=default; [ "$RC" = 4 ] || fail_if "no changed key must exit 4, got $RC: $(head -2 "$T/err")"
+  grep -q "changes no values keys" "$T/err" || fail_if "must say why"; [ -z "$OUT" ] || fail_if "no JSON when there is nothing to find"
+}
+t "[keys] PR changes no values key -> exit 4 'nothing to find', no JSON" "FIND_REPO=<repo> ci/scripts/find-cases.sh <before> <after> (after: only a comment added)" test_no_keys
+
 # ================================================================= TYPES ===
 
 # Situation: the key's default is placeholder TEXT and templates use it as a condition (if not ...).

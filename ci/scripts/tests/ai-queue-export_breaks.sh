@@ -98,6 +98,40 @@ brk "extra argument accepted" "[usage]" \
 brk "100-PR warning dropped" "100 open PRs" \
     $'[ "$(jq \'length\' "$PULLS_FILE")" -lt 100 ] || echo "# WARNING: 100 or more open PRs' 'true || echo "# WARNING: 100 or more open PRs'
 
+# ---- FIND cases (FIND_CASES=1, step 3a)
+brk "cases written although FIND_CASES is off (default on)" "[cases][off]" \
+    'FIND_CASES=${FIND_CASES:-0}' 'FIND_CASES=${FIND_CASES:-1}'
+brk "GH_TOKEN passed on to FIND" "[cases] FIND_CASES=1" \
+    'env -u GH_TOKEN FIND_REPO=' 'env FIND_REPO='
+brk "symlink in the charts not refused" "[cases][safety] chart with a symlink" \
+    'if [ -n "$(find "$d" -type l -print -quit)" ]; then' 'if false; then'
+brk "moved PR head rendered anyway" "[cases][safety] PR head moved" \
+    '[ "$(cg rev-parse -q --verify "refs/cases/pr-$n" 2>/dev/null)" = "$sha" ] \' 'true \'
+brk "cases kept although the PR head changed" "[cases][cache]" \
+    'if [ -f "$old" ] && [ "$(jq -r '"'"'.head_sha // ""'"'"' "$old" 2>/dev/null)" = "$sha" ] \' 'if [ -f "$old" ] \'
+brk "failed / timeout results kept (never retried)" "[cases] FIND exit 3" \
+    "grep -qxE 'ok|unstable|no-keys|refused|too-big'" "grep -qxE 'ok|unstable|no-keys|refused|too-big|failed|timeout'"
+brk "old cases files not carried over (FIND runs every sync)" "[cases][cache]" \
+    '[ "$FIND_CASES" = 1 ] && cp "$QDIR"/queue/pr-*.cases.json "$OLD/" 2>/dev/null' ':'
+brk "FIND_MAX ignored" "[cases][max]" \
+    'if [ "$FIND_RUNS" -ge "$FIND_MAX" ]; then' 'if false; then'
+brk "busybox timeout (143) reported as failed" "[cases] FIND longer" \
+    '124|143) st="timeout"' '124) st="timeout"'
+brk "FIND exit 4 (no keys) reported as failed" "[cases] FIND exit 3" \
+    '4) st="no-keys"' '4) st="failed"'
+brk "unstable FIND run reported as ok" "[cases] FIND exit 3" \
+    '3) st="unstable"' '3) st="ok"'
+brk "too-big cases.json kept in full" "[cases] cases.json over" \
+    'elif [ "$(wc -c < "$d/cases.json")" -gt "$MAX_CASES_BYTES" ]; then' 'elif false; then'
+brk "cases files counted as PRs in the commit message" "[cases] FIND_CASES=1" \
+    "added=\$(grep -c '^A.*queue/pr-[0-9]*\\.json\$' <<<\"\$changes\")" "added=\$(grep -c '^A.*queue/' <<<\"\$changes\")"
+brk "README does not name the cases files" "[cases] FIND_CASES=1" \
+    '`queue/pr-<N>.cases.json`: the test cases' 'the test cases'
+brk "FIND_MAX range not checked" "[cases][settings]" \
+    '[[ "$FIND_MAX" =~ ^[1-9][0-9]*$ ]] && [ "$FIND_MAX" -le 20 ] || die' 'true || die'
+brk "CHART_REPO scheme not checked" "[cases][settings]" \
+    'case "$CHART_REPO" in https://*|file://*) ;; *) die' 'case "$CHART_REPO" in *) ;; x) die'
+
 echo
 echo "AI queue export breaks: $CAUGHT caught, $MISSED missed, $((CAUGHT + MISSED)) total"
 if [ "$MISSED" -gt 0 ]; then printf '  missed: %s\n' "${MISSED_LIST[@]}"; exit 1; fi

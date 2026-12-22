@@ -57,13 +57,7 @@ meanings() {  # meanings <suite file> <values dir> <name in report> -> JSON list
     if [ -f "$d/$p" ]; then vf=$(jq -c --arg p "$p" --argjson v "$(yq -o=json -I0 . "$d/$p" 2>/dev/null || echo '{}')" '.[$p] = ($v // {})' <<<"$vf")
     else vf=$(jq -c --arg p "$p" '.[$p] = {"__missing__": $p}' <<<"$vf"); fi
   done < <(yq -r '[.values[]?, .tests[]?.values[]?] | unique | .[]' "$f" 2>/dev/null)
-  # helm-unittest applies every values file first, then set (suite, then test): a suite set beats a test's values
-  # file. lib/test-meaning.jq puts the test's values files after the suite set, so the suite set is moved into each
-  # test's set first (checked with helm unittest 2026-12-22).
-  yq -o=json "$f" 2>/dev/null | jq -c 'def flat($p): if (type == "object") and (length > 0) then (to_entries[] | .key as $k | .value | flat($p + [$k])) else {key: ($p | join(".")), value: .} end;
-      def fm: if . == null then {} else [flat([])] | from_entries end;
-      (.set | fm) as $ss | .tests = [(.tests // [])[] | .set = ($ss + (.set | fm))] | del(.set)' \
-    | jq -c --argjson vf "$vf" --arg file "$3" -f "$LIB/test-meaning.jq"
+  yq -o=json "$f" 2>/dev/null | jq -c --argjson vf "$vf" --arg file "$3" -f "$LIB/test-meaning.jq"
 }
 echo '[]' > "$T/m.json"
 for arg in "$@"; do

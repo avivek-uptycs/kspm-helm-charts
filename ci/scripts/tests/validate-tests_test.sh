@@ -286,6 +286,23 @@ d_big() {
   hasnt "Argument list too long" "big meanings go through files"
   want '[.existing[] | select(.chart == "app") | .active_before >= 1500]' '[true]' "check 8 compared the big suite"; }
 t "[dup][big] 1500 existing tests (> 128 KB of meanings) -> duplicate still found, check 8 runs, no error" "$REPRO '[big]'" d_big
+# helm-unittest applies every values file first, then set (suite, then test): a SUITE set beats a test's values file
+# (checked with helm unittest 2026-12-22). The reader had the test's values file after the suite set, so this test
+# meant extra [a] to the validator while helm-unittest renders extra [b] – a duplicate went unseen.
+d_order() { cat >> "$A/charts/app/tests/base_test.yaml" <<'EOF2'
+  - it: existing extra b test
+    set: {extra: [b]}
+    asserts:
+      - equal: {path: data.extra, value: [b]}
+EOF2
+  printf 'extra: [a]\n' > "$A/charts/app/tests/extra.yaml"
+  local a; a=$(suite a '  - it: "suite set beats values file [spec positive 1]"
+    values: [extra.yaml]
+    asserts:
+      - equal: {path: data.extra, value: [b]}'); sed -i '1a set: {extra: [b]}' "${a#app:}"; vt "$a"
+  verdict "suite set beats values file [spec positive 1]" duplicate 7 "it renders extra [b] like the existing test: suite set wins over the test's values file"
+  reason_has "suite set beats values file [spec positive 1]" "existing base_test.yaml: existing extra b test"; }
+t "[dup] suite set + test values file on the same key -> read as helm-unittest (suite set wins), duplicate found" "$REPRO '[dup]'" d_order
 d_more() { vt "$(suite a "$GOOD_EXTRA" '  - it: "extra plus kind [spec positive 1]"
     set: {extra: [a]}
     asserts:

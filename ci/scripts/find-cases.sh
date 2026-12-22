@@ -39,7 +39,8 @@
 #   FIND_ANALYZER      analyzer script (default: analyze-pr.sh next to this script)
 #   FIND_KEEP=1        keep the work folder (printed on stderr)
 # Output: cases.json on stdout. Exit: 0 = done · 3 = incomplete (a render was not stable: the same input rendered
-#   twice gave different output – listed under "unstable", never compared) · 2 = usage / tool missing / no keys.
+#   twice gave different output – listed under "unstable", never compared) · 4 = nothing to find (the analyzer finds
+#   no changed values keys – no cases.json) · 2 = usage / tool missing / FIND_KEYS empty / analyzer failed.
 # Needs: bash, helm, yq (v4), jq, awk, diff, md5sum (the CI tool image).
 # =============================================================================
 set -uo pipefail
@@ -63,7 +64,10 @@ else
   an=$("${FIND_ANALYZER:-$HERE/analyze-pr.sh}" "$B" "$A") || { echo "ERROR: analyze-pr.sh failed – cannot tell which keys the PR changes" >&2; exit 2; }
   KEYS=$(jq -r '.values_keys // {} | to_entries[] | .key as $c | .value[] | "\($c):\(.)"' <<<"$an" | tr '\n' ' ')
 fi
-[ -n "${KEYS// /}" ] || { echo "ERROR: no changed values keys – nothing to find (FIND_KEYS to name them)" >&2; exit 2; }
+if [ -z "${KEYS// /}" ]; then
+  [ -n "${FIND_KEYS+x}" ] && { echo "ERROR: FIND_KEYS is empty – name at least one chart:key" >&2; exit 2; }
+  echo "NOTE: the PR changes no values keys – nothing to find" >&2; exit 4
+fi
 
 # ---------------------------------------------------------------- helpers ---
 yqpath() { printf '.%s' "$1" | sed 's/\./"."/g; s/^"\."/./; s/$/"/; s/^\./."/'; }   # a.b -> ."a"."b"

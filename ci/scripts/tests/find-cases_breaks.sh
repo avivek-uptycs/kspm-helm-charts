@@ -35,6 +35,8 @@ brk() {
   else echo "CAUGHT  $what   by: $(grep '^FAIL' "$TMP/out" | head -2 | sed 's/^FAIL  //' | cut -c1-90 | paste -sd '|' -)"; CAUGHT=$((CAUGHT + 1)); fi
 }
 
+brk "no changed keys exits 2 like an error" "[keys] PR changes no" \
+    'echo "NOTE: the PR changes no values keys – nothing to find" >&2; exit 4' 'exit 2'
 # ---- inputs and grouping
 brk "every input its own case (no merging of same output)" "[pr66]" \
     'SIG[$label]=$s;' 'SIG[$label]=$label;'

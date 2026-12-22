@@ -8,8 +8,9 @@
 #           read by the caller relative to the suite file; a missing file is {"__missing__": "<path>"})
 #   $file   the suite's file name (for the output)
 # Output: [{file, it, skip, inputs, asserts}] one per test case, where
-#   inputs  = {templates (sorted, without "templates/"), values (one flat map "a.b.c" -> value: values files in
-#             order, then set – suite level first, then the case; later wins), release, capabilities,
+#   inputs  = {templates (sorted, without "templates/"), values (one flat map "a.b.c" -> value, as helm-unittest
+#             merges: every values file first – suite, then case – then set – suite, then case; later wins: a
+#             suite set beats a case's values file, checked with helm unittest 2026-12-22), release, capabilities,
 #             kubernetesProvider, chart, documentIndex, documentSelector}
 #   asserts = sorted unique list of {type, not, template, documentIndex, documentSelector, params}
 #             (params.path normalised: a["b"] -> a.b, leading dot dropped)
@@ -34,7 +35,7 @@ def valuesof($list): [($list // [])[] | ($vf[.] // {"__missing__": .}) | flatmap
     | ($c.documentIndex // $s.documentIndex) as $di | ($c.documentSelector // $s.documentSelector) as $ds
     | {file: $file, it: $c.it, skip: (($c | has("skip")) or ($s | has("skip"))),
        inputs: {templates: $tpls,
-                values: (valuesof($s.values) + ($s.set | flatmap) + valuesof($c.values) + ($c.set | flatmap)),
+                values: (valuesof($s.values) + valuesof($c.values) + ($s.set | flatmap) + ($c.set | flatmap)),
                 release: (($s.release // {}) * ($c.release // {})), capabilities: (($s.capabilities // {}) * ($c.capabilities // {})),
                 kubernetesProvider: ($c.kubernetesProvider // $s.kubernetesProvider), chart: (($s.chart // {}) * ($c.chart // {})),
                 documentIndex: $di, documentSelector: $ds},
