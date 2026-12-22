@@ -423,6 +423,42 @@ test_injection() {
 t "[spec][malicious] SPEC_FILE with ';', \$(...), backticks -> rejected, nothing executed" \
   "SPEC_FILE='ci/specs/pr-1.yaml; touch /tmp/x' ci/scripts/check-spec.sh" test_injection
 
+# ========================================================= UNTESTED CASES ===
+
+# Situation: the spec names 2 FIND cases it does not test, each with a reason (check-cases.sh reads this list).
+# Expect:    PASSED, one more ok line "untested_cases" (without the key the 5 lines stay – see the first test).
+test_untested_ok() {
+  good 90; edit pr-90.yaml '.untested_cases = [{"case": "k8sosquery.daemonset.priorityClassName:text", "reason": "same branch as the real value, only the text differs"}, {"case": "k8sosquery.daemonset.priorityClassName:text-special", "reason": "a class name never has spaces or colons in Kubernetes"}]'
+  run_check ci/specs/pr-90.yaml
+  want_rc 0; want_text "PASSED"; want_text "ok    untested_cases: every entry a case ID with a reason"
+}
+t "[spec][untested] untested_cases with case IDs and reasons -> PASSED, extra ok line" \
+  "add untested_cases: [{case: k8sosquery.daemonset.priorityClassName:text, reason: ...}] to a good spec" test_untested_ok
+
+# Situation: untested_cases written wrong, one way per spec. Expect: rejected, the message says what to fix – a skip
+# without a real reason, or for a case that is no case ID, would let a case go untested unseen.
+test_untested_wrong() {
+  local m
+  while IFS='|' read -r expr m; do
+    good 91; edit pr-91.yaml "$expr"; run_check ci/specs/pr-91.yaml
+    [ "$RC" = 1 ] || fail_if "'$expr' must be rejected (exit 1), got $RC"
+    grep -qF -- "$m" <<<"$OUT" || fail_if "'$expr': message must contain: $m"
+  done <<'EOF2'
+.untested_cases = "app.k:text"|untested_cases must be a list
+.untested_cases = ["app.k:text"]|untested_cases entry 1 must be {case
+.untested_cases = [{"case": "app.k:text"}]|reason missing, too short or a placeholder
+.untested_cases = [{"case": "app.k:text", "reason": "not needed"}]|reason missing, too short or a placeholder
+.untested_cases = [{"case": "app.k:text", "reason": "TODO decide later on this one"}]|reason missing, too short or a placeholder
+.untested_cases = [{"case": "app.k.c3", "reason": "same branch as the real true value"}]|is not a case ID
+.untested_cases = [{"reason": "same branch as the real true value"}]|is not a case ID
+.untested_cases = [{"case": "app.k:text", "reason": "same branch as the real true value", "ok": true}]|unknown key 'ok'
+.untested_cases = [{"case": "app.k:text", "reason": "same branch as the real true value"}, {"case": "app.k:text", "reason": "again the same branch as true"}]|case 'app.k:text' written twice
+.untested_case = []|unknown key 'untested_case'
+EOF2
+}
+t "[spec][untested][neg] untested_cases: not a list / no map / no or short or TODO reason / bad ID / unknown key / twice / typo -> rejected" \
+  "add the untested_cases of each line of the test to a good spec" test_untested_wrong
+
 # Situation: called without a spec, or not from the repo root.
 # Expect:    usage error, exit 2 (not a pass).
 test_usage() {

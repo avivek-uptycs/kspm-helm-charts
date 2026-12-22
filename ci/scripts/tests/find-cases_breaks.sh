@@ -46,6 +46,8 @@ brk "text default used as a condition treated as text only" "[types]" \
     "'!!str') if [ \"\$cond\" -gt 0 ]; then types=\"flag string\"" "'!!str') if false; then types=\"flag string\""
 brk "list input with two items dropped" "[types]" \
     " '[two items]' '[\"item-1\", \"item-2\"]'" ""
+brk "case ID is a number again" "[ids]" \
+    'gid="$c.$k:$(slug "$(grep -m1 . <<<"${GROUP[$g]}")")"' 'gid="$c.$k.c$cn"'
 # ---- questions and decision
 brk "text-vs-typed question never raised" "[pr66] text" \
     'kind: "text-vs-typed"' 'kind: "text-vs-typed", drop: true} | {x: 1'

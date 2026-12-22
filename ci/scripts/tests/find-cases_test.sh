@@ -246,6 +246,14 @@ test_empty_null() {
 }
 t "[pr66] \"\" and null -> one case, always a developer question (missed by Claude and QA)" "$R" test_empty_null
 
+# Situation: the fixture's 7 cases. Expect: stable IDs named after the first input (<chart>.<key>:<name>), never a
+# number – a skip list (spec untested_cases) names cases by ID, and numbers would shift when a PR changes.
+test_ids() {
+  main; want '[.keys[0].cases[].id]' '["app.protectDisabled:unset","app.protectDisabled:true","app.protectDisabled:false","app.protectDisabled:text-false","app.protectDisabled:empty","app.protectDisabled:text","app.protectDisabled:text-special"]' "name-based IDs"
+  want "[$(case_of null) | .inputs[] | .slug]" '["empty","null"]' "every input carries its name"
+}
+t "[ids] case IDs named after the first input, never a number" "$R" test_ids
+
 # Situation: any case. Expect: FIND never decides – every case "not decided", no expected / accepted field.
 test_never_decides() {
   main; want '[.keys[0].cases[] | .decision] | unique' '["not decided – FIND only shows what renders"]' "never decided"

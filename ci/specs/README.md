@@ -48,12 +48,27 @@ Which `expected_behavior` lists must have at least one line:
 | bugfix | required (the fixed output) | required (the wrong output must not appear) | optional |
 | regression / refactor | required (what must stay the same) | optional | optional |
 
+## Optional field: `untested_cases`
+
+`find-cases.sh` (FIND) lists every case a PR creates; `check-cases.sh` requires an accepted test for each. A case
+that needs no test is listed here with its ID from `cases.json` and a reason QA can judge:
+
+```yaml
+untested_cases:
+  - case: kubequery.uptycsProtectDisabled:text
+    reason: same branch as true, only the flag text differs
+```
+
+A **question** case (text "false" vs false, or ""/null) can never be listed: its behaviour stays locked by a test
+until the developer answers. check-spec rejects a list that is not `{case, reason}` entries, a case that is no case
+ID (`<chart>.<key>:<input name>`), a reason under 15 characters or a placeholder, and a case listed twice.
+
 ## What gets a spec rejected
 
 Unknown or missing keys (typos like `expected_behaviour`), a key written twice (YAML keeps only the
 last one, so half the spec would vanish silently), file name and `pr` not matching, unknown chart,
 `feature` id of another chart or – for non-features – not in the catalog, values keys that are not in
 `values.yaml`, empty required lists, placeholder lines (`<...>`, TODO, TBD, `...`), lines under 15
-characters, the same line twice. Every message says what to fix.
+characters, the same line twice, a wrong `untested_cases` entry. Every message says what to fix.
 
 Tests of the check itself: `ci/scripts/tests/check-spec_test.sh`.

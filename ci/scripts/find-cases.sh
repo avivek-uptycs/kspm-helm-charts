@@ -14,7 +14,9 @@
 # "unset" = the key is removed from the profile, so the chart's own default (values.yaml) applies.
 # "null"  = the key is set to null, which in Helm removes the chart default too.
 #
-# Inputs that render EXACTLY the same (before and after, in every profile) are one case. Each case says what the
+# Inputs that render EXACTLY the same (before and after, in every profile) are one case. Its ID is stable, named after
+# its first input: <chart>.<key>:<input name> (unset, true, false, text-true, text-false, empty, null, text, text-special,
+# zero, one, minus-one, text-one, list-empty, list-one, list-two, map-empty, map-one) – never a number. Each case says what the
 # PR changes in the rendered output (template + changed lines), per profile, with a Repro command.
 # FIND only shows what renders. It NEVER decides what is correct: every case carries
 #   decision: "not decided"   and   status: observed | question | unchanged-by-pr
@@ -84,6 +86,14 @@ inputs_for() {  # inputs_for <type>
     map)    printf '%s\t%s\n' unset UNSET '{}' '{}' '{one entry}' '{"key-1": "value-1"}' null null ;;
   esac
 }
+
+# slug <input label> -> the stable name used in case IDs (never a number: numbers shift when a PR changes)
+slug() { case $1 in
+  unset|true|false|null) echo "$1" ;; '"true"') echo text-true ;; '"false"') echo text-false ;; '""') echo empty ;;
+  '"some-text"') echo text ;; '"text with spaces: and colon"') echo text-special ;; 0) echo zero ;; 1) echo one ;;
+  -1) echo minus-one ;; '"1"') echo text-one ;; '[]') echo list-empty ;; '[one item]') echo list-one ;;
+  '[two items]') echo list-two ;; '{}') echo map-empty ;; '{one entry}') echo map-one ;;
+  *) echo "input-$(md5sum <<<"$1" | cut -c1-6)" ;; esac; }
 
 # prep <chart> <profile index> <key> <dir>: profile facts + the profile without the key, once per key x profile
 prep() { local c=$1 i=$2 k=$3 d=$4 p=".\"$1\".profiles[$2]"
@@ -183,10 +193,11 @@ for ck in $KEYS; do
   # ---- group into cases (first input of a group names the order)
   declare -A GROUP=(); ORDER=()
   for l in "${LABELS[@]}"; do g=${SIG[$l]}; [ -n "${GROUP[$g]:-}" ] || ORDER+=("$g"); GROUP[$g]+="$l"$'\n'; done
-  declare -A CASE_OF=(); cn=0; CASES='[]'
-  for g in "${ORDER[@]}"; do cn=$((cn + 1)); while IFS= read -r l; do [ -n "$l" ] && CASE_OF[$l]=$cn; done <<<"${GROUP[$g]}"; done
+  declare -A CASE_OF=() CASE_ID=(); cn=0; CASES='[]'
+  for g in "${ORDER[@]}"; do cn=$((cn + 1)); gid="$c.$k:$(slug "$(grep -m1 . <<<"${GROUP[$g]}")")"
+    while IFS= read -r l; do [ -n "$l" ] && { CASE_OF[$l]=$cn; CASE_ID[$l]=$gid; }; done <<<"${GROUP[$g]}"; done
   for g in "${ORDER[@]}"; do
-    mapfile -t mem < <(grep . <<<"${GROUP[$g]}"); first=${mem[0]}; fi_=$(idx "$first"); id="$c.$k.c${CASE_OF[$first]}"
+    mapfile -t mem < <(grep . <<<"${GROUP[$g]}"); first=${mem[0]}; fi_=$(idx "$first"); id=${CASE_ID[$first]}
     changes='[]'; rep=""
     for pe in "${PROFS[@]}"; do i=${pe%%:*}; nm=${pe#*:}
       dl=$(diff_lines "$W/$fi_/$nm/before" "$W/$fi_/$nm/after")
@@ -202,7 +213,7 @@ for ck in $KEYS; do
       ri=$(idx "$r"); mi=$(idx "$m"); where='[]'
       for pe in "${PROFS[@]}"; do nm=${pe#*:}; dt=$(differ_templates "$W/$ri/$nm/after" "$W/$mi/$nm/after")
         [ "$dt" = '[]' ] || where=$(jq -c --arg p "$nm" --argjson t "$dt" '. + [{profile: $p, templates: $t}]' <<<"$where"); done
-      qs=$(jq -c --arg m "$m" --arg r "$r" --arg rc "$c.$k.c${CASE_OF[$r]}" --argjson w "$where" \
+      qs=$(jq -c --arg m "$m" --arg r "$r" --arg rc "${CASE_ID[$r]}" --argjson w "$where" \
         '. + [{kind: "text-vs-typed", question: "Text \($m) renders differently from the real \($r) (case \($rc)). Which one is intended – or should both behave the same?", differs_in: $w}]' <<<"$qs")
     done
     # question: empty / null only
@@ -223,7 +234,7 @@ for ck in $KEYS; do
     [ "$changes" = '[]' ] && qs='[]'   # a question is about what the PR changes – none here
     if [ "$changes" = '[]' ]; then st=unchanged-by-pr; elif [ "$qs" != '[]' ]; then st=question; else st=observed; fi
     inj=$(for m in "${mem[@]}"; do jq -n -c --arg l "$m" --arg v "${VAL[$m]}" \
-      '{label: $l, value: (if $v == "UNSET" then "(key removed – chart default applies)" else $v end)}'; done | jq -s -c .)
+      --arg sl "$(slug "$m")" '{label: $l, slug: $sl, value: (if $v == "UNSET" then "(key removed – chart default applies)" else $v end)}'; done | jq -s -c .)
     CASES=$(jq -c --arg id "$id" --arg c "$c" --arg k "$k" --arg st "$st" --arg rep "$rep" --argjson in "$inj" \
       --argjson ch "$changes" --argjson q "$qs" --argjson no "$notes" \
       '. + [{id: $id, chart: $c, key: $k, inputs: $in, status: $st, decision: "not decided – FIND only shows what renders",
@@ -263,7 +274,7 @@ for ck in $KEYS; do
                read_but_never_rendered: $nev, other_charts_reading_key: $ot, existing_tests: $te, profiles_setting_key: $pf},
       cases: $cases}')
   ALL=$(jq -c --argjson x "$KEYJ" '. + [$x]' <<<"$ALL")
-  unset VAL SIG GROUP CASE_OF
+  unset VAL SIG GROUP CASE_OF CASE_ID
 done
 
 jq -n --argjson keys "$ALL" --argjson un "$UNSTABLE" '{

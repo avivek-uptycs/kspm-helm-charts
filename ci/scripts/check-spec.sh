@@ -32,6 +32,7 @@ SPEC=${1:-${SPEC_FILE:-}}
 [ -f "$CATALOG" ] || { echo "ERROR: $CATALOG not found" >&2; exit 2; }
 
 ALLOWED_TOP="pr jira type title charts feature values_keys expected_behavior"
+OPTIONAL_TOP="untested_cases"   # FIND cases (find-cases.sh) not tested on purpose, each with a reason – check-cases.sh
 TYPES="feature bugfix regression refactor"
 CHARTS=$(yq 'keys | .[]' "$PROFILES" | tr '\n' ' ')
 CLASS="spec.$(basename "$SPEC" .yaml)"
@@ -92,7 +93,7 @@ report "file: ci/specs/pr-<N>.yaml, valid YAML"
 
 # ------------------------------------------------------------------ 2. fields
 for k in $(q 'keys | .[]'); do
-  in_list "$k" "$ALLOWED_TOP" || err "unknown key '$k' (typo?) – allowed: $ALLOWED_TOP"
+  in_list "$k" "$ALLOWED_TOP $OPTIONAL_TOP" || err "unknown key '$k' (typo?) – allowed: $ALLOWED_TOP (optional: $OPTIONAL_TOP)"
 done
 for k in $ALLOWED_TOP; do
   [ "$(q "has(\"$k\")")" = true ] || err "missing key '$k' – copy it from ci/specs/TEMPLATE.yaml"
@@ -217,6 +218,31 @@ if [ "$(q 'has("expected_behavior")')" = true ]; then
   fi
 fi
 report "expected_behavior: positive / negative / edge complete for type ${TYPE:-?}"
+
+# ------------------------------------------------------------------ 5b. untested_cases (optional)
+# A FIND case nobody tests must say why, so QA can judge it; whether the case exists and may be skipped (a question
+# case may not) is checked by check-cases.sh against cases.json.
+if [ "$(q 'has("untested_cases")')" = true ]; then
+  if [ "$(q '.untested_cases | tag')" != "!!seq" ]; then
+    err "untested_cases must be a list of {case: <case ID>, reason: \"...\"}"
+  else
+    n=$(q '.untested_cases | length'); i=0
+    while [ "$i" -lt "$n" ]; do
+      e=".untested_cases[$i]"; i=$((i + 1))
+      if [ "$(q "$e | tag")" != "!!map" ]; then err "untested_cases entry $i must be {case: <case ID>, reason: \"...\"}"; continue; fi
+      for k in $(q "$e | keys | .[]"); do in_list "$k" "case reason" || err "untested_cases entry $i: unknown key '$k' – allowed: case, reason"; done
+      cid=$(q "$e.case // \"\""); why=$(q "$e.reason // \"\"")
+      [[ "$cid" =~ ^[a-z0-9-]+\.[A-Za-z0-9_.-]+:[a-z0-9-]+$ ]] \
+        || err "untested_cases entry $i: case '$cid' is not a case ID like kubequery.uptycsProtectDisabled:text – copy it from cases.json"
+      if [ "$(q "$e.reason | tag")" != "!!str" ] || [ "${#why}" -lt 15 ] || grep -qiE '\b(TODO|TBD|FIXME|XXX)\b|\.\.\.' <<<"$why"; then
+        err "untested_cases entry $i ($cid): reason missing, too short or a placeholder – say why no test is needed"
+      fi
+    done
+    d=$(q '.untested_cases[].case' | sort | uniq -d | head -1)
+    [ -z "$d" ] || err "untested_cases: case '$d' written twice"
+  fi
+  report "untested_cases: every entry a case ID with a reason"
+fi
 
 # ------------------------------------------------------------------ 6. charts match the branch (D6)
 # Only when a chart branch is tested: a spec for the wrong chart generates tests for the wrong chart, and the
