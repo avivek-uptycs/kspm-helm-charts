@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # =============================================================================
-# flaky-check.sh – does every NEW test give the same answer every time? (AI-test accuracy, step 4 – not wired into
-# Jenkins or the AI draft yet.) Same code, same test, sometimes green and sometimes red = FLAKY: nobody can trust it.
+# flaky-check.sh – does every NEW test give the same answer every time? (AI-test accuracy, step 4 – used by
+# ai-draft-check.sh.) Same code, same test, sometimes green and sometimes red = FLAKY: nobody can trust it.
 # The charts really have output that changes per run: the kubequery hostname holds the current time when no cluster
 # name is set, and the webhooks get new random certificates each time.
 #

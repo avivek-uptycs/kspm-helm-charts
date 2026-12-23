@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # =============================================================================
-# check-cases.sh – does every FIND case have an ACCEPTED test? (AI-test accuracy, step 2 – not wired into Jenkins or
-# the AI draft yet.) Plain code decides which case a test covers – never a test name, never the writer's claim.
+# check-cases.sh – does every FIND case have an ACCEPTED test? (AI-test accuracy, step 2 – used by
+# ai-draft-check.sh.) Plain code decides which case a test covers – never a test name, never the writer's claim.
 #
 # Inputs: cases.json from find-cases.sh, the validator's report.json (validate-tests.sh, VALIDATE_OUT) – only tests it
 # ACCEPTED count (they pass on the PR and catch a break of the change) – and the PR's spec (its untested_cases).

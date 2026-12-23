@@ -113,6 +113,10 @@ jbrk() {  # jbrk <what> <exact old text> <new text>
   else echo "CAUGHT  job: $what   by: $(grep '^  - ' "$TMP/out" | head -1 | cut -c5-84)"; CAUGHT=$((CAUGHT + 1)); fi
 }
 jbrk "AI queue off by default"            "booleanParam(name: 'AI_QUEUE', defaultValue: true," "booleanParam(name: 'AI_QUEUE', defaultValue: false,"
+jbrk "case lists switched off"            " -e FIND_CASES=1" ""
+jbrk "case lists may take 45 min (kills the watcher)" " -e FIND_MAX=2 -e FIND_TIMEOUT=300" ""
+jbrk "job limit too short for the case lists" "timeout(time: 30, unit: 'MINUTES')" "timeout(time: 15, unit: 'MINUTES')"
+jbrk "find-cases.sh not checked before the token" "ai-queue-export.sh ci/scripts/find-cases.sh ci/scripts/analyze-pr.sh" "ai-queue-export.sh ci/scripts/analyze-pr.sh"
 jbrk "AI queue ignores its switch"        "      when { expression { params.AI_QUEUE } }" "      when { expression { true } }"
 jbrk "AI queue moved before Watch PRs (token present while PR runs start)" \
      "    stage('Watch PRs') {" "    stage('AI queue') { steps { echo 'x' } }
@@ -124,7 +128,7 @@ jbrk "token given to an earlier stage"    "          String out = readGitHub(run
           echo out
           List starts"
 jbrk "token value pasted into the command" "(params.DRY_RUN ? ' -e DRY_RUN=1' : ' -e GH_TOKEN')" "(params.DRY_RUN ? ' -e DRY_RUN=1' : \" -e GH_TOKEN=\${env.GH_TOKEN}\")"
-jbrk "export script not checked before the token" "            sh \"git -c safe.directory='*' diff --quiet HEAD -- ci/scripts/ai-queue-export.sh\"
+jbrk "export script not checked before the token" "            sh \"git -c safe.directory='*' diff --quiet HEAD -- ci/scripts/ai-queue-export.sh ci/scripts/find-cases.sh ci/scripts/analyze-pr.sh ci/scripts/lib ci/values-profiles\"
 " ""
 jbrk "DRY_RUN uses the token"             "            rc = sh(returnStatus: true, script: export)          // no credential in a dry run" "            withCredentials([string(credentialsId: 'helm-bot-github-token', variable: 'GH_TOKEN')]) { rc = sh(returnStatus: true, script: export) }"
 jbrk "DRY_RUN pushes"                     "(params.DRY_RUN ? ' -e DRY_RUN=1' : ' -e GH_TOKEN')" "(params.DRY_RUN ? ' -e GH_TOKEN' : ' -e GH_TOKEN')"

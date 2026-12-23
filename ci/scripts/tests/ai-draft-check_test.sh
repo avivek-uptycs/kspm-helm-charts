@@ -37,6 +37,7 @@ echo "use-branch $1 $2 spec=$([ -f "ci/specs/pr-$n.yaml" ] && echo yes || echo n
 mkdir -p ci-results
 printf 'Chart under test\n  PR:      #%s (refs/pull/%s/head) @ %s  "t"\n  origin:  upstream (test)\n' "$n" "$n" "${CB_SHA:-1111111111111111111111111111111111111111}" > ci-results/chart-under-test.txt
 [ "${CB_RC:-0}" = 2 ] && echo "ERROR: could not fetch pr/$n" >&2
+[ -n "${NO_MAIN:-}" ] || git -c safe.directory='*' update-ref refs/chart-under-test/main HEAD   # as the real script
 exit "${CB_RC:-0}"
 EOF
 cat > "$T/bin/pr-checks" <<'EOF'
@@ -51,9 +52,32 @@ cat > "$T/bin/prove" <<'EOF'
 [ -d .git ] || { echo "ERROR: run from the repo root of a git checkout" >&2; exit 2; }   # as the real script
 echo "prove $1 CHART_BRANCH=$CHART_BRANCH SPEC_FILE=$SPEC_FILE" >> "$CALLS"
 mkdir -p ci-results/validate; echo "validator report (stand-in) rc=${VAL_RC:-0}" > ci-results/validate/report.txt
+[ -n "${NO_REPORT:-}" ] || echo '{"tests": [{"it": "from the validator"}], "errors": []}' > ci-results/validate/report.json
 [ "${VAL_RC:-0}" = 1 ] && echo "REJECTED  [spec positive 1] test does not fail on main"
 [ "${VAL_RC:-0}" = 3 ] && echo "GAP  spec edge 2 has no test"
 exit "${VAL_RC:-0}"
+EOF
+cat > "$T/bin/find" <<'EOF'
+#!/usr/bin/env bash
+echo "find before=$(ls "$1/charts" | paste -sd, -) after-is-workcopy=$([ "$2" = "$PWD" ] && echo yes || echo no)" >> "$CALLS"
+[ -z "${FIND_SLEEP:-}" ] || exec sleep "$FIND_SLEEP"
+[ "${FIND_RC:-0}" = 2 ] && echo "ERROR: helm not found" >&2
+echo '{"keys": [], "from": "jenkins"}'; exit "${FIND_RC:-0}"
+EOF
+cat > "$T/bin/cases" <<'EOF'
+#!/usr/bin/env bash
+echo "cases from=$(jq -r .from "$1") report=$(jq -c '[.tests[].it]' "$2") args=${*:3}" >> "$CALLS"
+echo '{"cases": [{"id": "c.k:a", "status": "covered"}, {"id": "c.k:b", "status": "missing"}, {"id": "c.k:d", "status": "partly"}, {"id": "c.k:q", "status": "skip-refused"}],
+  "unknown_skips": ["c.k:zz"], "summary": {"required": 4, "missing": 1, "partly": 1}}' > "$CASES_OUT/cases-report.json"
+[ "${CASES_RC:-0}" = 2 ] && echo "ERROR  report.json has validator errors"
+exit "${CASES_RC:-0}"
+EOF
+cat > "$T/bin/flaky" <<'EOF'
+#!/usr/bin/env bash
+echo "flaky after-is-workcopy=$([ "$1" = "$PWD" ] && echo yes || echo no) args=${*:2}" >> "$CALLS"
+echo '{"tests": [{"it": "steady one", "status": "STABLE"}, {"it": "clock test", "status": "FLAKY"}, {"it": "wrong test", "status": "FAILING"}]}' > "$FLAKY_OUT/flaky-report.json"
+[ "${FLAKY_RC:-0}" = 2 ] && echo "ERROR  chart c, run 2: stopped at the time limit"
+exit "${FLAKY_RC:-0}"
 EOF
 printf '#!/usr/bin/env bash\necho "fake guard" >> "$CALLS"; echo "ERROR: yq broken"; exit 2\n' > "$T/bin/guard2"
 chmod +x "$T/bin/"*
@@ -70,7 +94,8 @@ newenv() {
   "${G[@]}" clone -q --bare "$R" "$F"
   "${G[@]}" -C "$F" branch -q -m main helm-automation 2>/dev/null || true
   "${G[@]}" clone -q "$F" "$W" 2>/dev/null
-  E=(FORK_URL="$F" CHART_REPO=https://example.invalid/upstream.git CALLS="$CALLS" USE_BRANCH="$T/bin/use-branch" PR_CHECKS="$T/bin/pr-checks" PROVE="$T/bin/prove")
+  E=(FORK_URL="$F" CHART_REPO=https://example.invalid/upstream.git CALLS="$CALLS" USE_BRANCH="$T/bin/use-branch" PR_CHECKS="$T/bin/pr-checks" PROVE="$T/bin/prove"
+     FIND_TOOL="$T/bin/find" CASES_TOOL="$T/bin/cases" FLAKY_TOOL="$T/bin/flaky")
 }
 # draft <N> [base] [extra cmd]: the agent's draft for PR <N> on <base> (default: the suite commit), pushed to the fork.
 # <extra cmd> runs in the agent's clone before the commit (to make a bad draft).
@@ -126,7 +151,7 @@ RP="ci/scripts/tests/ai-draft-check_test.sh"
 # Situation: the agent pushed a correct draft for PR #5; spec OK + validator PASS.
 t_ready() {
   draft 5; run check 5
-  want_rc 0; want_sum "^READY +PR #5 +draft ${DSHA:0:7}  spec OK, validator PASS  => GREEN – the draft works: QA reviews it now"; want_text "AI DRAFT CHECK: GREEN – every checked draft is ready for QA review (or not needed) – 1 draft(s): 1 READY"
+  want_rc 0; want_sum "^READY +PR #5 +draft ${DSHA:0:7}  spec OK, validator PASS, cases OK, not flaky  => GREEN – the draft works: QA reviews it now"; want_text "AI DRAFT CHECK: GREEN – every checked draft is ready for QA review (or not needed) – 1 draft(s): 1 READY"
   want_call "use-branch https://example.invalid/upstream.git pr/5 spec=yes guard=$("${G[@]}" -C "$R" hash-object ci/scripts/ai-draft-guard.sh)"
   want_call "pr-checks spec CHART_BRANCH=pr/5 SPEC_FILE=ci/specs/pr-5.yaml spec=# AI DRAFT test=yes"
   want_call "prove validate CHART_BRANCH=pr/5 SPEC_FILE=ci/specs/pr-5.yaml"
@@ -148,6 +173,60 @@ t "[broken] validator rejects a test -> BROKEN, exit 1, the rejected test named"
 
 t_both() { draft 5; E+=(SPEC_RC=1 VAL_RC=3); run check 5; want_rc 1; want_sum "^BROKEN .*spec REJECTED, validator GAPS"; }
 t "[broken] spec rejected + validator gaps -> BROKEN (the worse one wins)" "$RP 'worse one'" t_both
+
+# ================================================================ every case tested? every test steady? (step 3c)
+# Situation: Jenkins makes the case list itself (main vs the PR) and compares it with the ACCEPTED tests of the draft.
+TF=k8sosquery:ci/generated/pr-5/k8sosquery_test.yaml
+t_cases_ok() {
+  draft 5; run check 5; want_rc 0; want_call "find before=k8sosquery after-is-workcopy=yes"
+  want_call "cases from=jenkins report=[\"from the validator\"] args=ci/specs/pr-5.yaml $TF"; want_call "flaky after-is-workcopy=yes args=$TF"
+  local f; for f in cases/cases.json cases/cases-report.json flaky/flaky-report.json; do [ -f "$R/ci-results/ai-draft-check/pr-5/$f" ] || fail_if "$f must be kept for QA"; done; want_clean
+}
+t "[cases] Jenkins makes its OWN case list and checks it with the validator's report, then repeats the tests -> READY" "$RP '[cases]'" t_cases_ok
+t_cases_missing() { draft 5; E+=(CASES_RC=3); run check 5; want_rc 3; want_sum "^GAPS .*validator PASS, cases WITHOUT A TEST: c.k:b, c.k:d \(partly\) – 2 of 4, not flaky"; want_state "^5 $DSHA GAPS "; }
+t "[cases] a case has no test -> GAPS (never READY), the cases named" "$RP 'a case has no test'" t_cases_missing
+t_cases_skip() { draft 5; E+=(CASES_RC=1); run check 5; want_rc 1; want_sum "^BROKEN .*cases WRONGLY SKIPPED: c.k:q \(a question case needs a test\), c.k:zz \(no such case\)"; }
+t "[cases] question case skipped / made-up case ID -> BROKEN, named" "$RP 'made-up case'" t_cases_skip
+t_cases_nokeys() { draft 5; E+=(FIND_RC=4 CASES_RC=3); run check 5; want_rc 0; want_sum "^READY .*no cases \(the PR changes no values key\)"; want_nocall "cases from"; want_call "flaky "; }
+t "[cases] PR changes no values key -> case check does not apply, READY" "$RP 'no values key'" t_cases_nokeys
+# Expect: whatever stops the case check, the draft is GAPS with "NOT CHECKED" + why – never READY, never retried for ever.
+t_cases_unchecked() {
+  local e w x; while IFS='|' read -r e w; do
+    read -ra x <<<"$e"; newenv; draft 5; E+=("${x[@]}"); run check 5; want_rc 3; want_sum "^GAPS .*cases NOT CHECKED \($w"; want_call "flaky "; want_state "^5 $DSHA GAPS "
+  done <<'L'
+FIND_RC=3|the chart renders differently each time
+FIND_RC=2|find-cases.sh exit 2: ERROR: helm not found
+FIND_SLEEP=20 CASES_TIMEOUT=1|the list took more than 1 s
+CASES_RC=2|check-cases.sh exit 2: ERROR  report.json has validator errors
+NO_REPORT=1|no validator report
+NO_MAIN=1|main's charts not available
+L
+}
+t "[cases][neg] case list unstable / tool error / too slow / no report / no main -> GAPS 'NOT CHECKED' with the reason, never READY" "$RP 'NOT CHECKED'" t_cases_unchecked
+t_cases_notests() {
+  draft 5 "" 'rm ci/generated/pr-5/k8sosquery_test.yaml'; E+=(VAL_RC=3 NO_REPORT=1 CASES_RC=3); run check 5; want_rc 3
+  want_call "cases from=jenkins report=[] args=ci/specs/pr-5.yaml"; want_sum "^GAPS .*cases WITHOUT A TEST: .*no tests to repeat"; want_nocall "flaky "
+}
+t "[cases] draft without any test -> every case is reported as open" "$RP 'without any test'" t_cases_notests
+t_flaky() {
+  draft 5; E+=(FLAKY_RC=1); run check 5; want_rc 1; want_sum "^BROKEN .*cases OK, FLAKY: clock test  =>"
+  E=("${E[@]/FLAKY_RC=1/FLAKY_RC=3}"); run check 5; want_rc 1; want_sum "^BROKEN .*always red: wrong test"
+}
+t "[flaky] a test changes its answer (or is always red) -> BROKEN, the test named" "$RP '[flaky]'" t_flaky
+t_flaky_err() {
+  draft 5; E+=(FLAKY_RC=2); run check 5; want_rc 2; want_sum "^ERROR .*flaky check could not run \(exit 2: ERROR  chart c, run 2: stopped"; want_nostate
+  E+=(VAL_RC=1); run check 5; want_rc 1; want_sum "^BROKEN .*validator FAIL"
+}
+t "[flaky][neg] flaky check cannot run -> ERROR (tried again); but a rejected test stays BROKEN" "$RP 'flaky check cannot'" t_flaky_err
+t_worst() {
+  draft 5; E+=(VAL_RC=3 FLAKY_RC=1); run check 5; want_rc 1; want_sum "^BROKEN .*validator GAPS .*FLAKY: clock test"
+  E=("${E[@]/FLAKY_RC=1/CASES_RC=1}"); run check 5; want_rc 1; want_sum "^BROKEN .*WRONGLY SKIPPED"
+  E+=(SPEC_RC=1 CASES_RC=3); run check 5; want_rc 1; want_sum "^BROKEN .*spec REJECTED.*WITHOUT A TEST"
+  newenv; draft 5; E+=(VAL_RC=2); run check 5; want_rc 2; want_nocall "find "; want_nocall "flaky "
+}
+t "[cases] several problems -> the worst wins and all are named; validator could not run -> ERROR, no further checks" "$RP 'several problems'" t_worst
+t_ctimeout() { E+=(CASES_TIMEOUT=0); run auto; want_rc 2; want_text "CASES_TIMEOUT must be 1-9999"; }
+t "[usage] CASES_TIMEOUT=0 (no limit) -> refused" "$RP 'no limit'" t_ctimeout
 
 t_conflict() { draft 5; E+=(CB_RC=1); run check 5; want_rc 3; want_sum "^CONFLICT +PR #5 .*conflicts with main.*DRAFT_PR=5"; want_nocall "pr-checks"; want_nocall "prove"; want_state "^5 $DSHA CONFLICT "; }
 t "[conflict] PR conflicts with main -> CONFLICT, exit 3, spec/validate not run, re-check hint" "$RP '[conflict]'" t_conflict
@@ -307,7 +386,7 @@ t "[slack] slack.json: result, one line per draft, build link" "$RP '[slack]'" t
 
 # ================================================================ plain words: every verdict says its colour + next step
 t_meanings() {
-  draft 5; E+=(VAL_RC=3); run check 5; want_sum "^GAPS .* => YELLOW – the draft works but leaves spec lines untested: QA adds the missing tests"
+  draft 5; E+=(VAL_RC=3); run check 5; want_sum "^GAPS .* => YELLOW – the draft works but leaves spec lines or cases untested \(or not checked\): QA adds the missing tests"
   E=("${E[@]/VAL_RC=3/CB_RC=1}"); run check 5; want_sum "^CONFLICT .* => YELLOW – the PR conflicts with main: the developer updates the PR, then check again \(DRAFT_PR=5\)"
   E=("${E[@]/CB_RC=1/SPEC_RC=1}"); run check 5; want_sum "^BROKEN .* => RED – the draft's spec or tests are wrong"; want_text "AI DRAFT CHECK: RED – at least one draft is wrong or could not be checked"
   E=("${E[@]/SPEC_RC=1/CB_RC=2}"); run check 5; want_sum "^ERROR .* => RED – could not check \(tool or network problem\), nothing proven: run again with DRAFT_PR=5"

@@ -12,13 +12,13 @@ review link; QA reviews it like any generated test (ci/generated/README.md).
 uptycslabs (public) --API--> Jenkins Helm-PR-watch (09:00 IST weekdays, or Build Now)
    stage "AI drafts":  new branch claude/ai-tests-pr-<N> on the fork? -> start Helm-AI-draft-check (DRAFT_PR=<N>)
    stage "AI queue":   ci/scripts/ai-queue-export.sh -> branch ai-queue of our fork (queue/pr-<N>.json: title, description, head commit;
-                       with FIND_CASES=1 also queue/pr-<N>.cases.json = the checklist of test cases – off until step 3c)
+                       + queue/pr-<N>.cases.json = the checklist of test cases, at most 2 new ones a run, 5 min each)
    stage "AI agent":   ci/scripts/ai-agent-fire.sh plan (= the agent's own planner) -> PR still needs a draft?
                        -> fire: POST .../routines/<task>/fire  {"text": "... Draft ONLY PR #<N> ..."}   (token: Jenkins credential)
 cloud agent (seconds later) --reads--> our fork: ai-queue + helm-automation;  ONLY=<N> ci/scripts/ai-draft-plan.sh
                      --git fetch--> uptycslabs refs/pull/<N>/head (the PR's code)
                      --writes--> spec + tests by hand (no tools run) -> guard -> push claude/ai-tests-pr-<N>
-Helm-AI-draft-check (started together with the agent, waits for that branch, at most 2 h): our guard + Spec check + Validator in the real tool image
+Helm-AI-draft-check (started together with the agent, waits for that branch, at most 2 h): our guard + Spec check + Validator + Case check + Flaky check in the real tool image
                                        -> READY / GAPS / BROKEN / ... in the build title + Slack (JENKINS_SETUP 14)
                      READY / GAPS -> Slack asks for approval, 3 times, 30 min apart (JENKINS_SETUP 14a)
 a person pushes the reviewed tests to helm-automation of our fork (no PR) -> Helm-automation starts for pr/<N>
@@ -27,10 +27,21 @@ a person pushes the reviewed tests to helm-automation of our fork (no PR) -> Hel
 The agent only WRITES; it never runs helm or our check scripts. Jenkins checks the draft afterwards. Urgent PR: Build Now
 on Helm-PR-watch starts the agent and the waiting draft check within seconds.
 
-**The checklist (AI-test accuracy step 3b).** The agent reads the checklist first, then the code, the PR description last.
+**The checklist (AI-test accuracy steps 3b + 3c).** The agent reads the checklist first, then the code, the PR description last.
 Every case on it gets a test, or a reason under `untested_cases` in the spec; a question case is always tested, and its
 question goes to QA. No usable checklist (absent, another commit, not `ok`) = the agent works from code and description,
-and says so in `notes:`. These are instructions, not proof: the draft check will test them with `check-cases.sh` (step 3c).
+and says so in `notes:`. These are instructions, not proof. The proof is
+Helm-AI-draft-check: it makes the list again itself, compares it with the tests the validator accepted
+(`check-cases.sh`), and runs every test several times (`flaky-check.sh`):
+
+| Found | Result |
+|---|---|
+| every case tested, nothing flaky | goes on as before (READY when spec + validator are fine) |
+| a case without a test | GAPS, the case named |
+| the list could not be made (too slow, unstable, error) | GAPS, "cases NOT CHECKED" + why – never READY |
+| a question case skipped, or a case ID that does not exist | BROKEN |
+| a flaky test | BROKEN, the test named |
+| the PR changes no values key | the case check does not apply |
 
 ## What the cloud session can do (measured 2026-12-20, three one-time diagnostic runs)
 

@@ -15,11 +15,17 @@
 #   6. Chart branch: use-chart-branch.sh <CHART_REPO> pr/<N> (conflict with main = CONFLICT, the developer must update)
 #   7. Spec: pr-checks.sh spec (check-spec + "charts: = the charts the PR changes"), SPEC_FILE = the draft's spec
 #   8. Validate: pr-prove.sh validate – the validator on main vs the PR with the draft's spec + tests
+#   9. Cases: find-cases.sh lists the PR's cases again (main vs the PR, rendered here – never the list the agent was
+#      given, never the agent's word), check-cases.sh: every case needs a test the validator accepted, or a reason
+#      under untested_cases. The list cannot be made (too slow, unstable, error) = "cases NOT CHECKED": never READY
+#  10. Flaky: flaky-check.sh – every draft test gives the same answer in 3 runs + with the full suite
+#      (9 + 10 run whenever spec and validator could run, so QA sees every problem at once)
 #
 # Verdict per draft (exit code of `check`):
-#   READY 0 (spec OK + validator PASS: ready for QA review) · SUPERSEDED 0 · GAPS 3 (validator gaps / cannot prove) ·
-#   CONFLICT 3 (PR conflicts with main) · BROKEN 1 (spec rejected or a test rejected) · REJECTED 1 (guard / parent) ·
-#   ERROR 2 (could not check: fetch, tool error) – an ERROR is not remembered, so the next run tries again.
+#   READY 0 (spec OK + validator PASS + every case tested + nothing flaky: ready for QA review) · SUPERSEDED 0 ·
+#   GAPS 3 (validator gaps / cannot prove / a case without a test / cases not checked) · CONFLICT 3 (PR conflicts with
+#   main) · BROKEN 1 (spec rejected, a test rejected or flaky, a question case skipped, an unknown case ID) ·
+#   REJECTED 1 (guard / parent) · ERROR 2 (could not check: fetch, tool error) – an ERROR is not remembered, so the next run tries again.
 # A warning is added when the PR has moved on since the draft (the draft's pr_head is not the commit checked).
 #
 # Usage (repo root = the job's checkout of helm-automation, in the CI tool image):
@@ -35,7 +41,7 @@
 # due / mark: 0 ok · 2 the fork cannot be listed / bad arguments.
 #
 # Output in $RESULTS_DIR/ai-draft-check/ (default ci-results): pr-<N>/ (guard.log, chart-branch.log, spec.log,
-# validate.log, chart-under-test.txt, validate/), summary.txt (one line per draft; last line "AI DRAFT CHECK: …"),
+# validate.log, chart-under-test.txt, validate/, cases/ (cases.json, cases-report.*), flaky/), summary.txt (one line per draft; last line "AI DRAFT CHECK: …"),
 # slack.json (only when at least one draft was checked – the job sends it), approval.txt ("<N> <draft commit> <verdict>"
 # for each READY / GAPS draft: the job asks for approval), all-ask-approval (exists when every checked draft is in
 # approval.txt: the approval message says it all, slack.json is not needed). State: $STATE (default
@@ -44,7 +50,8 @@
 # draft counts as new. The watcher's memory of started checks: $STARTED (default .cache/pr-watch/ai-drafts-started.txt).
 # Env: FORK_URL (default https://github.com/avivek-uptycs/kspm-helm-charts.git) · CHART_REPO (default
 # https://github.com/uptycslabs/kspm-helm-charts.git) · MAX_DRAFTS (1-20, default 5) · BUILD_URL (Slack) ·
-# GUARD / USE_BRANCH / PR_CHECKS / PROVE (the tools; tests point them at stand-ins).
+# CASES_TIMEOUT (s for making the case list, default 900) ·
+# GUARD / USE_BRANCH / PR_CHECKS / PROVE / FIND_TOOL / CASES_TOOL / FLAKY_TOOL (the tools; tests point them at stand-ins).
 # =============================================================================
 set -uo pipefail
 REPO=$(pwd)
@@ -65,6 +72,8 @@ GUARD=${GUARD:-$REPO/ci/scripts/ai-draft-guard.sh}
 USE_BRANCH=${USE_BRANCH:-ci/scripts/use-chart-branch.sh}
 PR_CHECKS=${PR_CHECKS:-ci/scripts/pr-checks.sh}
 PROVE=${PROVE:-ci/scripts/pr-prove.sh}
+FIND_TOOL=${FIND_TOOL:-ci/scripts/find-cases.sh}; CASES_TOOL=${CASES_TOOL:-ci/scripts/check-cases.sh}
+FLAKY_TOOL=${FLAKY_TOOL:-ci/scripts/flaky-check.sh}; CASES_TIMEOUT=${CASES_TIMEOUT:-900}
 STARTED=${STARTED:-.cache/pr-watch/ai-drafts-started.txt}
 case $STARTED in /*) ;; *) STARTED=$REPO/$STARTED ;; esac
 WT=$REPO/.cache/ai-draft-check/wt
@@ -85,6 +94,51 @@ remember() {   # remember <N> <sha> [<verdict> <date>]: replace the line; withou
   { awk -v n="$1" -v s="$2" '!($1 == n && $2 == s)' "$STATE"; [ $# -lt 4 ] || echo "$1 $2 $3 $4"; } > "$STATE.tmp" && mv -f "$STATE.tmp" "$STATE" || die "cannot write $STATE"
 }
 take() { ! known "$STATE" "$1" "$2" || exit 1; remember "$1" "$2" CHECKING "${NOW_EPOCH:-$(date +%s)}"; }
+
+# check_cases <N> <result dir> [<chart>:<test file>]...: sets CASES_ST (ok|gaps|broken) + CASES_TXT. Runs in the work
+# copy (charts/ = the PR, refs/chart-under-test/main = main). Whatever cannot be checked is gaps, never ok.
+check_cases() {
+  local n=$1 o=$2/cases b rc rep; shift 2
+  mkdir -p "$o"; CASES_ST=gaps
+  b=$(mktemp -d) && [ -d "$b" ] || { CASES_TXT="cases NOT CHECKED (no temp folder)"; return; }
+  if ! g -C "$WT" archive refs/chart-under-test/main -- charts 2> "$o/find.log" | tar -x -C "$b" 2>> "$o/find.log"; then
+    rm -rf "$b"; CASES_TXT="cases NOT CHECKED (main's charts not available)"; return; fi
+  ( cd "$WT" && FIND_REPO=$WT timeout "$CASES_TIMEOUT" "$FIND_TOOL" "$b" "$WT" ) > "$o/cases.json" 2>> "$o/find.log"; rc=$?
+  rm -rf "$b"
+  case $rc in
+    0) ;;
+    4) CASES_ST=ok; CASES_TXT="no cases (the PR changes no values key)"; return ;;
+    3) CASES_TXT="cases NOT CHECKED (the chart renders differently each time – see cases/cases.json)"; return ;;
+    124|143) CASES_TXT="cases NOT CHECKED (the list took more than $CASES_TIMEOUT s)"; return ;;
+    *) CASES_TXT="cases NOT CHECKED (find-cases.sh exit $rc: $(grep -v '^$' "$o/find.log" | tail -1 | cut -c1-100))"; return ;;
+  esac
+  rep=$WT/ci-results/validate/report.json
+  if [ $# = 0 ]; then rep=$o/no-tests.json; echo '{"tests": [], "errors": []}' > "$rep"; fi   # no test at all: every case is open
+  [ -f "$rep" ] || { CASES_TXT="cases NOT CHECKED (no validator report)"; return; }
+  ( cd "$WT" && CASES_AFTER=$WT CASES_OUT=$o "$CASES_TOOL" "$o/cases.json" "$rep" "ci/specs/pr-$n.yaml" "$@" ) > "$o/check.log" 2>&1; rc=$?
+  case $rc in
+    0) CASES_ST=ok; CASES_TXT="cases OK" ;;
+    3) CASES_TXT="cases WITHOUT A TEST: $(case_ids '.cases[] | select(.status == "missing" or .status == "partly") | .id + (if .status == "partly" then " (partly)" else "" end)' "$o") – $(jq -r '"\(.summary.missing + .summary.partly) of \(.summary.required)"' "$o/cases-report.json" 2>/dev/null)" ;;
+    1) CASES_ST=broken; CASES_TXT="cases WRONGLY SKIPPED: $(case_ids '(.cases[] | select(.status == "skip-refused") | .id + " (a question case needs a test)"), (.unknown_skips[] | . + " (no such case)")' "$o")" ;;
+    *) CASES_TXT="cases NOT CHECKED (check-cases.sh exit $rc: $(grep -m1 ERROR "$o/check.log" | cut -c1-100))" ;;
+  esac
+}
+case_ids() { jq -r "$1" "$2/cases-report.json" 2>/dev/null | head -4 | paste -sd ',' - | sed 's/,/, /g'; }   # at most 4: one line in Slack
+
+# check_flaky <result dir> [<chart>:<test file>]...: sets FLAKY_ST (ok|broken|error) + FLAKY_TXT
+check_flaky() {
+  local o=$1/flaky rc; shift
+  FLAKY_ST=ok; FLAKY_TXT="no tests to repeat"; [ $# -gt 0 ] || return
+  mkdir -p "$o"
+  ( cd "$WT" && FLAKY_OUT=$o "$FLAKY_TOOL" "$WT" "$@" ) > "$o/flaky.log" 2>&1; rc=$?
+  case $rc in
+    0) FLAKY_TXT="not flaky" ;;
+    1) FLAKY_ST=broken; FLAKY_TXT="FLAKY: $(flaky_names FLAKY "$o")" ;;
+    3) FLAKY_ST=broken; FLAKY_TXT="always red: $(flaky_names FAILING "$o")" ;;
+    *) FLAKY_ST=error; FLAKY_TXT="flaky check could not run (exit $rc: $(grep -m1 ERROR "$o/flaky.log" | cut -c1-100))" ;;
+  esac
+}
+flaky_names() { jq -r --arg s "$1" '.tests[] | select(.status == $s) | .it' "$2/flaky-report.json" 2>/dev/null | head -2 | cut -c1-80 | paste -sd ';' - | sed 's/;/; /g'; }
 
 # check_one <N> [<expected draft commit>]: sets VERDICT, WHY, WARN, DSHA; writes $OUT/pr-<N>/
 check_one() {
@@ -142,12 +196,20 @@ check_one() {
   case $rc_spec in 0) sp="spec OK" ;; 1) sp="spec REJECTED" ;; 3) sp="spec INCOMPLETE" ;; *) sp="spec could not run (exit $rc_spec)" ;; esac
   case $rc_val in 0) vp="validator PASS" ;; 1) vp="validator FAIL" ;; 3) vp="validator GAPS" ;; *) vp="validator could not run (exit $rc_val)" ;; esac
   WHY="$sp, $vp"
-  local why1; why1=$( { grep -E '^(FAIL|REJECTED|GAP|ERROR)' "$d/spec.log" "$d/validate.log" 2>/dev/null | sed 's/^[^:]*://' | head -2 | cut -c1-100 | paste -sd ';' - | sed 's/;/; /g'; } )
-  if [[ "$rc_spec" != [013] ]] || [[ "$rc_val" != [013] ]]; then VERDICT=ERROR
+  local why1 tests=() tf; why1=$( { grep -E '^(FAIL|REJECTED|GAP|ERROR)' "$d/spec.log" "$d/validate.log" 2>/dev/null | sed 's/^[^:]*://' | head -2 | cut -c1-100 | paste -sd ';' - | sed 's/;/; /g'; } )
+  { [ "$rc_spec" = 0 ] && [ "$rc_val" = 0 ]; } || [ -z "$why1" ] || WHY+=" ($why1)"
+  if [[ "$rc_spec" != [013] ]] || [[ "$rc_val" != [013] ]]; then VERDICT=ERROR; return; fi
+  # 9 + 10. every case tested? every test steady?
+  for tf in "$WT/ci/generated/pr-$n"/*_test.yaml; do
+    [ -f "$tf" ] && tests+=("$(basename "$tf" _test.yaml):ci/generated/pr-$n/$(basename "$tf")"); done
+  check_cases "$n" "$d" "${tests[@]+"${tests[@]}"}"; check_flaky "$d" "${tests[@]+"${tests[@]}"}"
+  WHY+=", $CASES_TXT, $FLAKY_TXT"
+  if [ "$CASES_ST" = broken ] || [ "$FLAKY_ST" = broken ]; then VERDICT=BROKEN
   elif [ "$rc_spec" = 1 ] || [ "$rc_val" = 1 ]; then VERDICT=BROKEN
+  elif [ "$FLAKY_ST" != ok ]; then VERDICT=ERROR
   elif [ "$rc_spec" = 3 ] || [ "$rc_val" = 3 ]; then VERDICT=GAPS
+  elif [ "$CASES_ST" != ok ]; then VERDICT=GAPS
   else VERDICT=READY; fi
-  [ "$VERDICT" = READY ] || [ -z "$why1" ] || WHY+=" ($why1)"
 }
 
 # cleanup <N>: after EVERY draft, whatever the verdict: no work copy, no local draft branch, no fetched ref left behind
@@ -162,7 +224,7 @@ meaning() {
   case $1 in
     READY)      echo "GREEN – the draft works: QA reviews it now (review link)" ;;
     SUPERSEDED) echo "GREEN – QA already committed files for this PR: the draft is not needed (its branch can be deleted)" ;;
-    GAPS)       echo "YELLOW – the draft works but leaves spec lines untested: QA adds the missing tests while reviewing" ;;
+    GAPS)       echo "YELLOW – the draft works but leaves spec lines or cases untested (or not checked): QA adds the missing tests while reviewing" ;;
     CONFLICT)   echo "YELLOW – the PR conflicts with main: the developer updates the PR, then check again (DRAFT_PR=$2)" ;;
     BROKEN)     echo "RED – the draft's spec or tests are wrong: QA fixes them on the draft branch, or deletes the branch for a new draft" ;;
     REJECTED)   echo "RED – the draft broke the safety rules: do not use it; delete branch claude/ai-tests-pr-$2 (a new draft is then made)" ;;
@@ -265,6 +327,7 @@ new_one() {
 [[ "$MAX_DRAFTS" =~ ^([1-9]|1[0-9]|20)$ ]] || die "MAX_DRAFTS must be 1-20, got '$MAX_DRAFTS'"
 g rev-parse --git-dir > /dev/null 2>&1 || die "run from the repo root of a git checkout"
 [ -x "$GUARD" ] || die "guard not found: $GUARD"
+[[ "$CASES_TIMEOUT" =~ ^[1-9][0-9]{0,3}$ ]] || die "CASES_TIMEOUT must be 1-9999 seconds, got '$CASES_TIMEOUT'"
 command -v yq > /dev/null && command -v jq > /dev/null || die "yq and jq are needed (run in the CI tool image)"
 case ${1:-} in
   due)  [ $# = 1 ] || usage; due; exit 0 ;;

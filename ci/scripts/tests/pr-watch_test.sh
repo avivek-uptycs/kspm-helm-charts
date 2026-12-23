@@ -584,6 +584,13 @@ test_ai_queue_jenkinsfile() {
   grep -qF "when { expression { params.AI_QUEUE } }" <<<"$code"           || fail_if "the stage must only run with AI_QUEUE"
   local after; after=$(grep -o "stage('[^']*')" "$J" | awk "f{print} /stage\\('AI queue'\\)/{f=1}" | paste -sd ' ' -)
   [ "$after" = "stage('AI agent')" ] || fail_if "only stage 'AI agent' (the other credential stage) may come after 'AI queue' – PR runs, merges and AI drafts start before any token exists (after it: '$after')"
+  # the case lists (AI-test accuracy step 3c): on, and they always fit into the job's time limit (15 min for the rest)
+  local fm ft jt own; fm=$(sed -nE 's/.* -e FIND_MAX=([0-9]+).*/\1/p' <<<"$code"); ft=$(sed -nE 's/.* -e FIND_TIMEOUT=([0-9]+).*/\1/p' <<<"$code")
+  jt=$(sed -nE "s/^    timeout\(time: ([0-9]+), unit: 'MINUTES'\).*/\1/p" "$J" | head -1)
+  grep -qF -- ' -e FIND_CASES=1 ' <<<"$code" || fail_if "FIND_CASES=1 missing: the agent would get no checklist"
+  [ -n "$fm" ] && [ -n "$ft" ] && [ -n "$jt" ] && [ $((fm * ft)) -le $(((jt - 15) * 60)) ] || fail_if "FIND_MAX x FIND_TIMEOUT (${fm:-?} x ${ft:-?} s) must fit into the job limit (${jt:-?} min) minus 15 min – else the watcher is killed"
+  for own in ci/scripts/find-cases.sh ci/scripts/analyze-pr.sh ci/scripts/lib ci/values-profiles; do
+    grep -F 'diff --quiet HEAD -- ' <<<"$code" | grep -F -- "$own" > /dev/null || fail_if "$own runs beside the token: it must be checked as unchanged first"; done
   grep -qF 'ci/scripts/ai-queue-export.sh sync .cache/pr-watch/pulls.json"' <<<"$code" || fail_if "must run ai-queue-export.sh sync on the list Watch PRs saved"
   [ "$(grep -c 'withCredentials' <<<"$code")" = 1 ] && grep -qF "withCredentials([string(credentialsId: 'helm-bot-github-token', variable: 'GH_TOKEN')])" <<<"$code" \
     || fail_if "exactly one withCredentials, helm-bot-github-token as GH_TOKEN"

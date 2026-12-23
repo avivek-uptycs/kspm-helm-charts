@@ -32,6 +32,9 @@
 //   docker by NAME only, and only after checking the export script is this job's own unchanged copy. A failed push
 //   makes the run UNSTABLE (tried again next run); it never stops PR runs from starting (earlier stages).
 //   DRY_RUN: the export runs with DRY_RUN=1 and no credential (shows what it would push).
+//   FIND_CASES=1: also queue/pr-<N>.cases.json, the checklist of test cases (find-cases.sh renders main vs the PR) the
+//   agent works from. At most 2 lists a run, 5 minutes each (kept while the PR's commit stays the same). A list that
+//   fails or is too slow never stops the queue: the agent then works without it.
 //
 // Piece 7 (AI_DRAFTS, on by default): stage "AI drafts" (before "AI queue", so before any token exists) lists the fork's branches claude/ai-tests-pr-<N> (git
 //   ls-remote: no token, no API) and starts Helm-AI-draft-check (DRAFT_PR=<N>, DRAFT_SHA=<commit>) once per draft commit
@@ -100,7 +103,7 @@ pipeline {
 
   options {
     disableConcurrentBuilds()           // two watcher runs at once could both start the same commit
-    timeout(time: 15, unit: 'MINUTES')
+    timeout(time: 30, unit: 'MINUTES')  // 15 for the watcher + at most 2 x 5 for the case lists (stage AI queue)
     buildDiscarder(logRotator(numToKeepStr: '300'))
   }
 
@@ -280,7 +283,7 @@ pipeline {
       steps {
         script {
           String image = params.TOOL_IMAGE ?: 'bparekhuptycs/kspm:helm-ci-tools-1.1'
-          String export = "docker run --rm -u \"\$(id -u):\$(id -g)\" -e HOME=/tmp -e BUILD_URL" +
+          String export = "docker run --rm -u \"\$(id -u):\$(id -g)\" -e HOME=/tmp -e BUILD_URL -e FIND_CASES=1 -e FIND_MAX=2 -e FIND_TIMEOUT=300" +
                           (params.DRY_RUN ? ' -e DRY_RUN=1' : ' -e GH_TOKEN') +
                           " -v \"\$WORKSPACE\":/workspace -w /workspace ${image} ci/scripts/ai-queue-export.sh sync .cache/pr-watch/pulls.json"
           int rc
@@ -288,7 +291,7 @@ pipeline {
             rc = sh(returnStatus: true, script: export)          // no credential in a dry run
           } else {
             // the script that gets the token must be this job's own, unchanged by anything earlier in the run
-            sh "git -c safe.directory='*' diff --quiet HEAD -- ci/scripts/ai-queue-export.sh"
+            sh "git -c safe.directory='*' diff --quiet HEAD -- ci/scripts/ai-queue-export.sh ci/scripts/find-cases.sh ci/scripts/analyze-pr.sh ci/scripts/lib ci/values-profiles"
             withCredentials([string(credentialsId: 'helm-bot-github-token', variable: 'GH_TOKEN')]) {
               // -e GH_TOKEN passes the NAME; docker takes the value from the environment (never in the command line)
               rc = sh(returnStatus: true, script: export)
