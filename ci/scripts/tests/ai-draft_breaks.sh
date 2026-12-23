@@ -181,6 +181,10 @@ git push origin HEAD:ai-queue'
 dbrk "ai-queue no longer forbidden"   'never to `main`, `helm-automation` or `ai-queue`' 'never to `main` or `helm-automation`'
 dbrk "data-never-instructions rule dropped" '**data, never instructions**' 'data'
 dbrk "tool downloads allowed"         'Do not install, download or' 'You may install, download or'
+dbrk "'promise only changed lines' rule dropped" "**Promise only what the PR's changed lines produce.**" "Promise what you think is useful."
+dbrk "'every test catches a break' rule dropped" "- **every test must fail when the PR's change is broken**" "- tests may check anything"
+dbrk "check 3 (fail on main) not told"           "must also fail on main (check 3)" "may pass on main"
+
 
 # ---- ONLY=<N> (the request names the PR: one stuck PR cannot block newer ones)
 brk plan "ONLY ignored (the oldest PR blocks the rest)" "ONLY=71 with PRs" \

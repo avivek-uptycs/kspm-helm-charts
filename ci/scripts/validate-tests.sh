@@ -67,12 +67,24 @@ copy "$A" "$T/pr"; copy "$B" "$T/main"
 #   bypath=1 (check 8 only): a values file of the CHART itself (inside the chart, outside tests/, e.g. ../gke-values.yaml)
 #   counts by its path, not its content – the PR may change its own chart files; that is not an edit of the test
 #   (real PR 61: it changed gke-values.yaml and 19 untouched gke tests looked CHANGED).
+# normpath <path> -> absolute path with . and .. removed by text only (symlinks NOT followed, path need not exist).
+# Not realpath -m: the tool image's realpath is busybox, which has no -m (Jenkins #73 logged
+# "realpath: -m: No such file or directory" once per values file, and a path that does not exist came back empty).
+normpath() {
+  local p=$1 s parts=()
+  [[ $p == /* ]] || p=$PWD/$p
+  IFS=/ read -ra _np <<<"$p"
+  for s in "${_np[@]}"; do
+    case $s in ''|.) ;; ..) [ ${#parts[@]} -gt 0 ] && unset 'parts[${#parts[@]}-1]' ;; *) parts+=("$s") ;; esac
+  done
+  local IFS=/; echo "/${parts[*]}"
+}
 meanings() {
   local f=$1 d=$2 vf='{}' p rp cdir
-  cdir=$(realpath -m "$d/..")
+  cdir=$(normpath "$d/..")
   while IFS= read -r p; do
     [ -n "$p" ] || continue
-    rp=$(realpath -m "$d/$p")
+    rp=$(normpath "$d/$p")
     if [ "${4:-0}" = 1 ] && [[ "$rp" == "$cdir"/* && "$rp" != "$cdir"/tests/* ]]; then
       vf=$(jq -c --arg p "$p" '.[$p] = {"__chart_file__": $p}' <<<"$vf")
     elif [ -f "$d/$p" ]; then vf=$(jq -c --arg p "$p" --argjson v "$(yq -o=json -I0 . "$d/$p" 2>/dev/null || echo '{}')" '.[$p] = ($v // {})' <<<"$vf")

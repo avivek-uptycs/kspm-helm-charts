@@ -511,8 +511,10 @@ e_chartfile() {
   done
   echo 'name: g-before' > "$B/charts/app/gke.yaml"; printf 'name: g-before\nextra: [x]\n' > "$A/charts/app/gke.yaml"   # the PR changes its chart file
   vt "$(suite a "$GOOD_EXTRA")"
-  want '[.existing[].cases[] | select(.it == "uses the chart file")]' '[]' "the PR changing its own chart file is not an edit of the test"; }
-t "[existing][edge] existing test loads a chart file (../gke.yaml) the PR changes -> NOT reported as changed" "$REPRO '[existing]'" e_chartfile
+  want '[.existing[].cases[] | select(.it == "uses the chart file")]' '[]' "the PR changing its own chart file is not an edit of the test"
+  # Jenkins #73: the tool image's realpath is busybox (no -m) – one error line per values file in the log
+  ! grep -q 'realpath' <<<"$OUT" || fail_if "validator output has realpath errors (busybox realpath has no -m): $(grep -m1 realpath <<<"$OUT")"; }
+t "[existing][edge] existing test loads a chart file (../gke.yaml) the PR changes -> NOT reported as changed, no realpath errors" "$REPRO '[existing]'" e_chartfile
 e_testsfile() {
   for side in "$B" "$A"; do
     printf 'suite: g\ntemplates: [cm.yaml]\ntests:\n  - it: uses a tests values file\n    values: [v.yaml]\n    asserts:\n      - isKind: {of: ConfigMap}\n' > "$side/charts/app/tests/g_test.yaml"

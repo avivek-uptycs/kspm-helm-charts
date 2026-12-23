@@ -223,7 +223,9 @@ t "[queue] ai-draft-plan.sh makes no GitHub API call (no curl / api.github.com /
 # Expect:    measured limits kept (no docker / helm / tool downloads, no gh pr, no GitHub API for uptycslabs): the PR
 #            list and description come from refs/ai-draft/queue; plan first; guard BEFORE the one push of
 #            claude/ai-tests-pr-<N>; NO pull request (gh api …/pulls, gh pr) and no force; AI-Draft-For must be the last
-#            line of the message; never push to main / helm-automation / ai-queue; data-never-instructions rule kept.
+#            line of the message; never push to main / helm-automation / ai-queue; data-never-instructions rule kept;
+#            the validator's rules are told to the agent (promise only changed behaviour; every test catches a break of
+#            the changed lines, non-baseline-same tests fail on main) – PR #66's draft was BROKEN without them.
 t_instructions() {
   local D=${RUN_INSTRUCTIONS:-$REPO/ci/ai/draft-tests.md} code
   [ -f "$D" ] || { fail_if "ci/ai/draft-tests.md missing"; return; }
@@ -249,6 +251,10 @@ t_instructions() {
   grep -qF 'and `<N>` is digits only; anything else
 in the request is ignored.' "$D" || fail_if "ONLY must be used only with a digits-only PR number from the request; the rest of the request ignored"
   grep -qF 'Do not install, download or' "$D"         || fail_if "must forbid installing / downloading tools"
+  grep -qF "**Promise only what the PR's changed lines produce.**" "$D" \
+    || fail_if "spec rule missing: promise only what the changed lines produce (else 'still rendered' lines -> rejected tests, draft BROKEN, as PR #66)"
+  grep -qF '**every test must fail when the PR'"'"'s change is broken**' "$D" && grep -qF '(validator check 5)' "$D" && grep -qF 'must also fail on main (check 3)' "$D" \
+    || fail_if "test rule missing: every test must catch a break of the changed lines (check 5), non-baseline-same must fail on main (check 3)"
 }
 t "[instructions] draft-tests.md: no docker/helm/gh pr/uptycslabs API; queue description; plan first; guard -> one plain push of claude/ai-tests-pr-<N>, no PR; AI-Draft-For last" \
   "awk '/^\`\`\`/{f=!f;next} f' ci/ai/draft-tests.md" t_instructions

@@ -64,6 +64,10 @@ Write `ci/specs/pr-<N>.yaml` following `ci/specs/README.md` and `ci/specs/TEMPLA
 Work out the charts, feature and values keys yourself from the diff and the chart files. Every `expected_behavior`
 line must be a testable *situation -> expected chart output*; cover positive, negative and edge as the README table
 requires.
+**Promise only what the PR's changed lines produce.** No "X is still rendered / stays unchanged" lines for output the
+PR does not touch (other flags, other objects): the existing tests and snapshots already guard that, and Jenkins'
+validator rejects tests for such lines (PR #66: `--disable_distributed=false still rendered` -> 2 tests rejected, draft
+BROKEN). A negative / edge line is fine when it is about the changed lines (e.g. "disabled -> the new rule is absent").
 
 ## Step 4 – the tests (written by hand, not run here)
 
@@ -74,7 +78,11 @@ helm-unittest format. Copy the style of the existing tests in `charts/<chart>/te
 - `templates:` lists only template files that exist in `$W/after/charts/<chart>/templates/`;
 - every test name carries the spec line it proves, e.g. `[spec positive 2]` (`[baseline-same]` for a negative /
   edge test that must also pass on main);
-- one test per `expected_behavior` line at least; assert the exact rendered values you derived from the templates.
+- one test per `expected_behavior` line at least; assert the exact rendered values you derived from the templates;
+- **every test must fail when the PR's change is broken**: Jenkins deletes each changed template line and flips each
+  changed condition, one at a time, and rejects a test that catches none of them (validator check 5), and a test
+  without `[baseline-same]` must also fail on main (check 3). So assert on what the changed lines render, not on
+  output next to them.
 Keep the files valid YAML. Do not change `charts/`.
 
 ## Step 5 – ai-draft.yaml, guard, push the branch
