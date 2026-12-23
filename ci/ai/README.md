@@ -11,7 +11,8 @@ review link; QA reviews it like any generated test (ci/generated/README.md).
 ```
 uptycslabs (public) --API--> Jenkins Helm-PR-watch (09:00 IST weekdays, or Build Now)
    stage "AI drafts":  new branch claude/ai-tests-pr-<N> on the fork? -> start Helm-AI-draft-check (DRAFT_PR=<N>)
-   stage "AI queue":   ci/scripts/ai-queue-export.sh -> branch ai-queue of our fork (queue/pr-<N>.json: title, description, head commit)
+   stage "AI queue":   ci/scripts/ai-queue-export.sh -> branch ai-queue of our fork (queue/pr-<N>.json: title, description, head commit;
+                       with FIND_CASES=1 also queue/pr-<N>.cases.json = the checklist of test cases – off until step 3c)
    stage "AI agent":   ci/scripts/ai-agent-fire.sh plan (= the agent's own planner) -> PR still needs a draft?
                        -> fire: POST .../routines/<task>/fire  {"text": "... Draft ONLY PR #<N> ..."}   (token: Jenkins credential)
 cloud agent (seconds later) --reads--> our fork: ai-queue + helm-automation;  ONLY=<N> ci/scripts/ai-draft-plan.sh
@@ -25,6 +26,11 @@ a person pushes the reviewed tests to helm-automation of our fork (no PR) -> Hel
 
 The agent only WRITES; it never runs helm or our check scripts. Jenkins checks the draft afterwards. Urgent PR: Build Now
 on Helm-PR-watch starts the agent and the waiting draft check within seconds.
+
+**The checklist (AI-test accuracy step 3b).** The agent reads the checklist first, then the code, the PR description last.
+Every case on it gets a test, or a reason under `untested_cases` in the spec; a question case is always tested, and its
+question goes to QA. No usable checklist (absent, another commit, not `ok`) = the agent works from code and description,
+and says so in `notes:`. These are instructions, not proof: the draft check will test them with `check-cases.sh` (step 3c).
 
 ## What the cloud session can do (measured 2026-12-20, three one-time diagnostic runs)
 

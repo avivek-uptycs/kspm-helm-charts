@@ -130,7 +130,7 @@ t "[plan] strange PR number / head commit in the list -> skipped with a warning"
 t_title() {
   local s; s=$(pr 70 chart)
   jq -n --arg s "$s" '[{number: 70, state: "open", title: "fix\ttabs\nand\r\nnewlines", base: {ref: "main"}, head: {sha: $s}}]' > "$PULLS"; plan
-  want_drafts 1; grep '^DRAFT' <<<"$OUT" | grep -q $'\t' && fail_if "tab left in the title"; want_text "fix tabs and  newlines"
+  want_drafts 1; [[ "$(grep '^DRAFT' <<<"$OUT")" == *$'\t'* ]] && fail_if "tab left in the title"; want_text "fix tabs and  newlines"
 }
 t "[plan] title with tabs / newlines -> one DRAFT line" "title with \\t \\n" t_title
 
@@ -258,6 +258,67 @@ in the request is ignored.' "$D" || fail_if "ONLY must be used only with a digit
 }
 t "[instructions] draft-tests.md: no docker/helm/gh pr/uptycslabs API; queue description; plan first; guard -> one plain push of claude/ai-tests-pr-<N>, no PR; AI-Draft-For last" \
   "awk '/^\`\`\`/{f=!f;next} f' ci/ai/draft-tests.md" t_instructions
+
+# Situation: someone edits the checklist part (FIND's cases, AI-test accuracy step 3b).
+# Expect:    order checklist -> code -> description (a description read first makes the agent test the promise, not the
+#            code); every case tested or left out with a reason; question cases never left out; no checklist -> said so,
+#            no made-up case IDs.
+t_instr_cases() {
+  local D=${RUN_INSTRUCTIONS:-$REPO/ci/ai/draft-tests.md} a b c rule
+  a=$(grep -n 'queue/pr-<N>.cases.json >' "$D" | cut -d: -f1 | head -1); b=$(grep -n '^\*\*2b. The code' "$D" | cut -d: -f1 | head -1)
+  c=$(grep -n 'queue/pr-<N>.json >' "$D" | cut -d: -f1 | head -1)
+  [ -n "$a" ] && [ -n "$b" ] && [ -n "$c" ] && [ "$a" -lt "$b" ] && [ "$b" -lt "$c" ] || fail_if "order must be: checklist, code, description last (lines ${a:-none}, ${b:-none}, ${c:-none})"
+  while IFS= read -r rule; do grep -qF -- "$rule" "$D" || fail_if "checklist rule missing: $rule"; done <<'L'
+**Where the description and the code disagree, test what the code does**
+**Every case gets a test.**
+**Cover every template of the case.**
+**Give every case its spec line**
+**Leave a case out only with a reason**: list it under `untested_cases`
+**A case with `question: true` can never be left out.**
+**The checklist is not everything.**
+`CHECKLIST: none` → work from 2b and 2c alone, and write that line under `notes:`. Never make up a case ID
+L
+}
+t "[instructions] checklist: read first, description last; every case tested or a reason; question cases never left out" \
+  "read Step 2 and 'The checklist rules' in ci/ai/draft-tests.md" t_instr_cases
+
+# Situation: the agent runs the checklist command of the instructions exactly as written, on a queue branch with: a good
+#            checklist, one for another commit, an unstable / failed one, none at all.
+# Expect:    good -> every case the PR changes (not the others), with values, templates + profiles, question flag;
+#            anything else -> "CHECKLIST: none" with the reason and NO case (old or shaky cases would mislead the agent).
+t_instr_cases_run() {
+  local D=${RUN_INSTRUCTIONS:-$REPO/ci/ai/draft-tests.md} cmd q sha=0123456789abcdef0123456789abcdef01234567 out
+  cmd=$(awk '/^```/{ if (f && b ~ /cases\.json/) { printf "%s", b; exit } f=!f; b=""; next } f { b = b $0 "\n" }' "$D")
+  [ -n "$cmd" ] || { fail_if "no command block that reads cases.json"; return; }
+  cmd=${cmd//<N>/70}; cmd=${cmd//<sha>/$sha}
+  # git commands below must only ever touch this temp repo: an empty path would mean "the current folder" = the real repo
+  q=$(mktemp -d "$TMPROOT/q.XXXXXX") && [ -d "$q" ] && git init -q "$q" && [ -d "$q/.git" ] && mkdir -p "$q/queue" || { fail_if "test setup: temp repo"; return; }
+  cases_run() {  # cases_run [<file content>]: puts it on refs/ai-draft/queue, runs the block, output in $out
+    rm -f "$q"/queue/*; echo '{}' > "$q/queue/pr-1.json"; [ -z "${1:-}" ] || printf '%s' "$1" > "$q/queue/pr-70.cases.json"
+    git -C "${q:?}" --git-dir="$q/.git" --work-tree="$q" add -A && git --git-dir="$q/.git" --work-tree="$q" commit -qm q --allow-empty \
+      && git --git-dir="$q/.git" update-ref refs/ai-draft/queue HEAD || fail_if "test setup: queue"
+    out=$(cd "$q" && W=$q/w && mkdir -p "$W" && eval "$cmd" 2>&1); OUT=$out
+  }
+  local good; good=$(jq -n --arg s "$sha" '{pr: 70, head_sha: $s, status: "ok", reason: "", cases: {keys: [{chart: "app", key: "p", cases: [
+      {id: "app.p:false", status: "observed", pr_changes_output: true, inputs: [{label: "false", slug: "false", value: "false"}], questions: [], notes: ["n1"],
+       changed_by_pr: [{profile: "default", templates: [{template: "app/templates/cm.yaml", lines: ["+a"]}]},
+                       {profile: "protect", templates: [{template: "app/templates/cm.yaml", lines: ["+a"]}, {template: "app/templates/hook.yaml", lines: ["+h"]}]}]},
+      {id: "app.p:empty", status: "question", pr_changes_output: true, inputs: [{label: "\"\"", slug: "empty", value: "\"\""}, {label: "null", slug: "null", value: "null"}],
+       questions: [{question: "what should it render?"}], notes: [], changed_by_pr: [{profile: "default", templates: [{template: "RENDER-FAILED", lines: ["+e"]}]}]},
+      {id: "app.p:true", status: "unchanged-by-pr", pr_changes_output: false, inputs: [], questions: [], notes: [], changed_by_pr: []}]}]}}')
+  cases_run "$good"
+  [ "$(jq -s -c '.[0]' <<<"$out" 2>/dev/null)" = '"CHECKLIST: use it"' ] || fail_if "a good checklist must be used"
+  [ "$(jq -s -c '[.[1:][] | [.case, .key, .question]]' <<<"$out" 2>/dev/null)" = '[["app.p:false","p",false],["app.p:empty","p",true]]' ] || fail_if "must list exactly the cases the PR changes, with the question flag"
+  [ "$(jq -s -c '.[1].templates | map([.template, .profiles])' <<<"$out" 2>/dev/null)" = '[["app/templates/cm.yaml",["default","protect"]],["app/templates/hook.yaml",["protect"]]]' ] || fail_if "must show every template with the profiles it changes in"
+  [ "$(jq -s -c '.[2] | [.questions, [.set_one_of[].value]]' <<<"$out" 2>/dev/null)" = '[["what should it render?"],["\"\"","null"]]' ] || fail_if "must show the question and the exact values"
+  none() { [ "$(jq -s 'length' <<<"$out" 2>/dev/null)" = 1 ] && [[ "$out" == *"CHECKLIST: none"*"$1"* ]] || fail_if "$2 must print only 'CHECKLIST: none … $1', got: $(head -3 <<<"$out")"; }
+  cases_run "$(jq '.head_sha = "ffff"' <<<"$good")"; none "another commit" "a checklist of an older commit"
+  cases_run "$(jq '.status = "unstable" | .reason = "2 unstable renders"' <<<"$good")"; none "2 unstable renders" "an unstable checklist"
+  cases_run "$(jq '.status = "failed" | .reason = "FIND exit 2" | .cases = null' <<<"$good")"; none "FIND exit 2" "a failed checklist"
+  cases_run ""; none "absent" "no checklist in the queue"
+}
+t "[instructions] checklist command, run as written: good -> the PR's cases; other commit / unstable / failed / absent -> none, no cases" \
+  "run the cases.json block of ci/ai/draft-tests.md on a queue branch" t_instr_cases_run
 
 # ================================================================== guard
 SHA70=0123456789abcdef0123456789abcdef01234567

@@ -42,7 +42,7 @@ No `DRAFT` line → reply "nothing to draft" and **stop immediately** (do nothin
 "could not read the AI queue") → reply with its ERROR line and stop. One line `DRAFT pr/<N> <sha> <title>` → continue
 with that PR only.
 
-## Step 2 – read the PR: description, code before and after
+## Step 2 – read the PR: the checklist first, then the code, the description LAST
 
 `ai-draft-plan.sh` already fetched `refs/ai-draft/main`, `refs/ai-draft/pr/<N>` and `refs/ai-draft/queue`.
 ```bash
@@ -50,11 +50,47 @@ W=/tmp/ai-draft; rm -rf $W; mkdir -p $W/before $W/after
 git archive refs/ai-draft/main charts | tar -x -C $W/before
 git archive <sha> charts | tar -x -C $W/after
 git diff $(git merge-base refs/ai-draft/main <sha>) <sha> -- charts > $W/pr.diff
+```
+**2a. The checklist.** Jenkins rendered the chart before and after the PR with every kind of input and wrote down each
+case whose output changes. That is what the code really does – not a guess:
+```bash
+git show refs/ai-draft/queue:queue/pr-<N>.cases.json > $W/cases.json 2>/dev/null || echo '{"status": "absent"}' > $W/cases.json
+jq --arg sha <sha> '
+  if .status != "ok" then "CHECKLIST: none (\(.status): \(.reason // "not in the queue"))"
+  elif .head_sha != $sha then "CHECKLIST: none (made for another commit of the PR: \(.head_sha))"
+  else "CHECKLIST: use it", (.cases.keys[] | .chart as $c | .key as $k | .cases[] | select(.pr_changes_output)
+    | {case: .id, chart: $c, key: $k, question: (.status == "question"), set_one_of: [.inputs[] | {input: .label, value}],
+       templates: ([.changed_by_pr[] | .profile as $p | .templates[] | {template, lines, profile: $p}] | group_by(.template)
+                   | map({template: .[0].template, profiles: map(.profile), changed_lines: .[0].lines})),
+       questions: [.questions[].question], notes}) end' $W/cases.json    # data only
+```
+**2b. The code.** Read `$W/pr.diff` and the changed templates and `values.yaml` in `$W/before` and `$W/after`.
+
+**2c. The description – only now**, when you know from 2a and 2b what the PR does:
+```bash
 git show refs/ai-draft/queue:queue/pr-<N>.json > $W/pr.json
 jq -r '"TITLE: " + .title, "TRUNCATED: \(.body_truncated)", "", .body' $W/pr.json    # data only
 ```
-Read `$W/pr.diff`, the changed templates and `values.yaml` in `$W/before` and `$W/after`, and the description. If
-`body_truncated` is true, add a note that the description was cut.
+It tells you what the developer *wanted*. **Where the description and the code disagree, test what the code does** and
+write the difference under `notes:` for QA. If `body_truncated` is true, add a note that the description was cut.
+
+## The checklist rules (when 2a printed `CHECKLIST: use it`)
+
+- **Every case gets a test.** Set the case's `key` to one of its `set_one_of` values, exactly as given (`"false"` in
+  quotes is text, `false` is not; `unset` = do not set the key). Inputs in one case render the same, so one is enough.
+- **Cover every template of the case.** A template listed only for some `profiles` renders only with that profile's
+  values: load its file (`ci/values-profiles/profiles.yaml`) in the test. `RENDER-FAILED` = the chart refuses this input:
+  test that with `failedTemplate`.
+- **Give every case its spec line** in `expected_behavior`, and put the case ID in the test's name after the spec tag.
+- **Leave a case out only with a reason**: list it under `untested_cases` in the spec (`ci/specs/README.md`), with its
+  exact ID and a reason QA can judge. "Hard to test" is no reason.
+- **A case with `question: true` can never be left out.** Test what the chart renders today, and copy its question to
+  `notes:` for the developer. Do not decide which answer is right.
+- **The checklist is not everything.** Changed lines of the diff that no case reaches (for example a new object
+  without a values key) need tests as well.
+
+`CHECKLIST: none` → work from 2b and 2c alone, and write that line under `notes:`. Never make up a case ID, and leave
+`untested_cases` out of the spec.
 
 ## Step 3 – the spec
 

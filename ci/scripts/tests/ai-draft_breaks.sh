@@ -156,6 +156,8 @@ dbrk() {  # dbrk <what> <exact old text> <new text>
   if [ $? = 0 ]; then echo "MISSED  doc: $what   (test '[instructions]' passed)"; MISSED=$((MISSED + 1)); MISSED_LIST+=("doc: $what")
   else echo "CAUGHT  doc: $what   by: $(grep '^  - ' "$TMP/out" | head -1 | cut -c5-84)"; CAUGHT=$((CAUGHT + 1)); fi
 }
+# a test that is red before anything is broken would "catch" every break: then nothing is proven
+"$TESTS" "[instructions]" > "$TMP/out" 2>&1 || { echo "ERROR   the [instructions] tests are red without any break – fix them first:"; grep -E '^(FAIL|  - )' "$TMP/out"; exit 1; }
 dbrk "docker back in the commands"    'git checkout helm-automation
 ci/scripts/ai-draft-plan.sh' 'git checkout helm-automation
 docker run --rm bparekhuptycs/kspm:helm-ci-tools-1.1 ci/scripts/ai-draft-plan.sh'
@@ -184,7 +186,22 @@ dbrk "tool downloads allowed"         'Do not install, download or' 'You may ins
 dbrk "'promise only changed lines' rule dropped" "**Promise only what the PR's changed lines produce.**" "Promise what you think is useful."
 dbrk "'every test catches a break' rule dropped" "- **every test must fail when the PR's change is broken**" "- tests may check anything"
 dbrk "check 3 (fail on main) not told"           "must also fail on main (check 3)" "may pass on main"
-
+# the checklist (step 3b): rules + the command itself
+dbrk "description read before the code"          '**2b. The code.**' '**2x. The code.**'
+dbrk "description wins over the code"            '**Where the description and the code disagree, test what the code does**' '**Trust the description**'
+dbrk "cases may stay without a test"             '**Every case gets a test.**' '**Pick the useful cases.**'
+dbrk "templates of a case may be left out"       '**Cover every template of the case.**' '**One template is enough.**'
+dbrk "case without a spec line"                  '**Give every case its spec line**' '**Spec lines are optional**'
+dbrk "case left out without a reason"            '**Leave a case out only with a reason**' '**Leave out what you like**'
+dbrk "question case may be left out"             'can never be left out.**' 'may be left out.**'
+dbrk "only the checklist is tested"              '**The checklist is not everything.**' '**The checklist is everything.**'
+dbrk "case IDs may be made up"                   'Never make up a case ID' 'Make up case IDs'
+dbrk "checklist of an older commit used"         'elif .head_sha != $sha then' 'elif false then'
+dbrk "unstable / failed checklist used"          'if .status != "ok" then' 'if .status == "absent" then'
+dbrk "cases the PR does not change listed"       '| select(.pr_changes_output)' ''
+dbrk "question flag lost"                        'question: (.status == "question")' 'question: false'
+dbrk "profiles of a template lost"               'profiles: map(.profile)' 'profiles: []'
+dbrk "no checklist -> the command crashes"       " 2>/dev/null || echo '{\"status\": \"absent\"}' > \$W/cases.json" ''
 
 # ---- ONLY=<N> (the request names the PR: one stuck PR cannot block newer ones)
 brk plan "ONLY ignored (the oldest PR blocks the rest)" "ONLY=71 with PRs" \
