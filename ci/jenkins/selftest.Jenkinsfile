@@ -12,7 +12,7 @@
 // Shellcheck gate (both tiers, ~10 s): every tracked ci/*.sh, -S warning, image pinned by digest, no network, workspace
 // read-only, no credentials. Its result is the "shellcheck" row of selftest.sh (fail closed there) – the self-tests still
 // run after a shellcheck failure, so one build shows both.
-// Slack (credential helm-slack-webhook) only when the result of a tier changes (green -> red or red -> green).
+// Slack (bot Jenkins-AI, credential slack-integration-token) only when the result of a tier changes (green -> red or red -> green).
 //
 // Jenkins setup (once): New Item -> Pipeline, name Helm-selftest, same folder as Helm-automation; Pipeline script from
 // SCM: repo https://github.com/avivek-uptycs/kspm-helm-charts.git, branch helm-automation, Script Path
@@ -28,7 +28,7 @@ pipeline {
     string(name: 'JOBS', defaultValue: '3', description: 'Files run at the same time (1-8). 3 leaves 2 of the agent\'s 5 CPUs free')
     string(name: 'TOOL_IMAGE', defaultValue: 'bparekhuptycs/kspm:helm-ci-tools-1.1', description: 'CI tool image')
     booleanParam(name: 'SLACK_NOTIFY', defaultValue: true,
-           description: 'Tell Slack when a tier turns red or green again (credential helm-slack-webhook, Secret text). No credential = skipped; never changes the result')
+           description: 'Tell Slack when a tier turns red or green again (bot Jenkins-AI, credential slack-integration-token). No credential = skipped; never changes the result')
   }
 
   triggers {
@@ -116,17 +116,36 @@ pipeline {
         }
         boolean changed = (prev == null) ? nowRed : ((prev.result != 'SUCCESS') != nowRed)
         if (changed && params.SLACK_NOTIFY != false && fileExists('ci-results/selftest/slack.json')) {
-          try {
-            withCredentials([string(credentialsId: 'helm-slack-webhook', variable: 'SLACK_WEBHOOK')]) {
-              timeout(time: 2, unit: 'MINUTES') { sh(returnStatus: true, script: 'ci/scripts/slack-send.sh ci-results/selftest/slack.json') }
-            }
-          } catch (e) {
-            echo 'Slack: no webhook configured (Jenkins credential helm-slack-webhook, Secret text) or not reachable – skipped; build result unchanged'
-          }
+          sendSlack('ci-results/selftest/slack.json')
         }
       }
       junit testResults: 'ci-results/selftest/junit.xml', allowEmptyResults: true
       archiveArtifacts artifacts: 'ci-results/selftest/**, ci-results/shellcheck/**', allowEmptyArchive: true
     }
+  }
+}
+
+// sendSlack(slack.json): posts its text with Jenkins' Slack plugin (bot Jenkins-AI, must be a member of the channel).
+// The token stays inside the plugin: no shell and no script of ours ever sees it. true = Slack took the message;
+// a Slack problem is only a log line and never changes the build result.
+// The same function is in every pipeline that posts (ci/scripts/tests/slack-text_test.sh keeps the copies equal).
+boolean sendSlack(String file) {
+  if (params.SLACK_NOTIFY == false) { echo 'Slack: switched off (SLACK_NOTIFY)'; return false }
+  try {
+    timeout(time: 2, unit: 'MINUTES') {
+      String text = ''
+      withEnv(["SLACK_FILE=${file}", "SLACK_IMAGE=${params.TOOL_IMAGE ?: 'bparekhuptycs/kspm:helm-ci-tools-1.1'}"]) {
+        text = sh(returnStdout: true, script: 'docker run --rm --network=none -u "$(id -u):$(id -g)" -v "$WORKSPACE":/workspace:ro -w /workspace "$SLACK_IMAGE" ci/scripts/slack-text.sh "$SLACK_FILE"').trim()
+      }
+      String now = currentBuild.currentResult
+      // failOnError: without it slackSend only logs a refused message and we would report it as sent
+      slackSend(channel: '#helm-automation-results', color: now == 'SUCCESS' ? 'good' : now == 'UNSTABLE' ? 'warning' : 'danger',
+                message: text, tokenCredentialId: 'slack-integration-token', failOnError: true)
+    }
+    echo 'Slack: sent'
+    return true
+  } catch (e) {
+    echo "Slack: NOT sent (${e}) – the build result is not changed. Check: Jenkins credential slack-integration-token, bot Jenkins-AI in #helm-automation-results"
+    return false
   }
 }

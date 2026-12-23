@@ -42,7 +42,9 @@ jbrk "H4: matrix off by default" "booleanParam(name: 'UPGRADE_MATRIX', defaultVa
 jbrk "H4: upgrades to the workspace charts, not tonight's main" '"UM_CHARTS_DIR=.nightly-um/charts"' '"UM_CHARTS_DIR=charts"'
 jbrk "H4: exit 3 not yellow" "else if (rc == 3) { unstable('Upgrade matrix" "else if (rc == 99) { unstable('Upgrade matrix"
 jbrk "H4: exit 1 not red" "else if (rc == 1) { currentBuild.result = 'FAILURE'; echo 'Upgrade matrix" "else if (rc == 99) { currentBuild.result = 'FAILURE'; echo 'Upgrade matrix"
-jbrk "H4: matrix Slack message not sent" "timeout(time: 2, unit: 'MINUTES') { sh(returnStatus: true, script: 'ci/scripts/slack-send.sh ci-results/nightly/upgrade-matrix/slack.json') }" ":"
+jbrk "H4: matrix Slack message not sent" "['ci-results/nightly/slack.json', 'ci-results/nightly/upgrade-matrix/slack.json']" "['ci-results/nightly/slack.json']"
+jbrk "another credential" "tokenCredentialId: 'slack-integration-token'" "tokenCredentialId: 'qa-cluster-kubeconfig'"
+jbrk "Slack asked for a message that does not exist" "if (params.SLACK_NOTIFY != false && fileExists(f)) { sendSlack(f) }" "sendSlack(f)"
 jbrk "H4: matrix note lost from the build title" "if (env.UM_NOTE) { currentBuild.description = (currentBuild.description ?: '') + env.UM_NOTE }" ""
 jbrk "H4: no Slack text asked from the script" '"UM_SLACK=1", ' ''
 jbrk "H4: left-over clusters removed without their volumes" '                    docker rm -f -v $left' '                    docker rm -f $left'

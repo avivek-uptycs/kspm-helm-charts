@@ -414,9 +414,10 @@ t_jenkinsfile() {
   grep -qF "else if (rc == 3) { currentBuild.result = 'UNSTABLE' }" "$J" || fail_if "exit 3 -> UNSTABLE"
   grep -qF "else if (rc == 1) { currentBuild.result = 'FAILURE' }" "$J"  || fail_if "exit 1 -> FAILURE"
   grep -qF 'else { error("nightly.sh could not run' "$J"             || fail_if "any other exit -> error (never green)"
-  local creds; creds=$(grep -oE "credentialsId: '[^']+'" "$J" | sort -u)
-  [ "$creds" = "credentialsId: 'helm-slack-webhook'" ] || fail_if "the only credential allowed is helm-slack-webhook, found: $creds"
-  awk '/^  post \{/{p=1} !p' "$J" | grep -q withCredentials && fail_if "credentials only in post (Slack), never while main's charts run"
+  local creds; creds=$(grep -oE "[a-zA-Z]*[cC]redential(s)?Id: *[^,)]+" "$J" | sort -u)
+  [ "$creds" = "tokenCredentialId: 'slack-integration-token'" ] || fail_if "the only credential allowed is slack-integration-token (inside slackSend), found: $creds"
+  grep -q withCredentials "$J" && fail_if "no credential may reach a shell of this job"
+  awk '/^  post \{/{p=1} !p' "$J" | grep -E "sendSlack|slackSend" > /dev/null && fail_if "Slack only in post, never while main's charts run"
   grep -qF "archiveArtifacts artifacts: 'ci-results/nightly/**'" "$J" || fail_if "results must be archived"
   grep -qiE 'git push|--force' "$J" && fail_if "the nightly job must never push"
   # H4: upgrade matrix after the checks, tonight's main as the target, on the agent, never touching the workspace charts
@@ -433,7 +434,8 @@ t_jenkinsfile() {
   grep -qF "else if (rc == 1) { currentBuild.result = 'FAILURE'" <<<"$um" || fail_if "exit 1 -> FAILURE"
   grep -qF 'else { error("upgrade-matrix.sh could not run' <<<"$um" || fail_if "any other exit -> error (never green)"
   grep -qF '"UM_PREFIX=helm-um-n${env.BUILD_NUMBER}-"' <<<"$um" && grep -qF 'docker rm -f -v $left' <<<"$um" || fail_if "finally must remove only this build's clusters (helm-um-n<build>-) WITH their volumes"
-  grep -qF "slack-send.sh ci-results/nightly/upgrade-matrix/slack.json" "$J" || fail_if "post must send the upgrade matrix's Slack message"
+  grep -qF "for (String f in ['ci-results/nightly/slack.json', 'ci-results/nightly/upgrade-matrix/slack.json']) {" "$J" || fail_if "post must send the checks' and the upgrade matrix's Slack message"
+  grep -qF "if (params.SLACK_NOTIFY != false && fileExists(f)) { sendSlack(f) }" "$J" || fail_if "each message only when its slack.json exists (nothing to say = no message)"
   grep -qF "if (env.UM_NOTE) { currentBuild.description = (currentBuild.description ?: '') + env.UM_NOTE }" "$J" || fail_if "post must keep the upgrade matrix note in the build title"
   grep -q withCredentials <<<"$um" && fail_if "no credential in the Upgrade matrix stage"
 }

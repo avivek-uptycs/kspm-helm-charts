@@ -414,9 +414,11 @@ t_jenkinsfile() {
   grep -qF "else if (rc == 1) { currentBuild.result = 'FAILURE' }" "$J" || fail_if "exit 1 -> FAILURE"
   grep -qF 'else { error("selftest.sh could not run' "$J" || fail_if "any other exit -> error (never green)"
   grep -qE '(^|[^a-zA-Z])retry *\(' "$J" && fail_if "no retry: a flaky test must stay visible"
-  local creds; creds=$(grep -oE "credentialsId: '[^']+'" "$J" | sort -u)
-  [ "$creds" = "credentialsId: 'helm-slack-webhook'" ] || fail_if "the only credential allowed is helm-slack-webhook, found: $creds"
-  grep -q withCredentials <<<"$main" && fail_if "credentials only in post (Slack), never while the tests run"
+  local creds; creds=$(grep -oE "[a-zA-Z]*[cC]redential(s)?Id: *[^,)]+" "$J" | sort -u)
+  [ "$creds" = "tokenCredentialId: 'slack-integration-token'" ] || fail_if "the only credential allowed is slack-integration-token (inside slackSend), found: $creds"
+  grep -q withCredentials "$J" && fail_if "no credential may reach a shell of this job"
+  grep -qE "sendSlack|slackSend" <<<"$main" && fail_if "Slack only in post, never while the tests run"
+  grep -qF "sendSlack('ci-results/selftest/slack.json')" "$J" || fail_if "the message must be sent"
   grep -qF "if (changed && params.SLACK_NOTIFY != false && fileExists('ci-results/selftest/slack.json'))" "$J" || fail_if "Slack only when the result changed"
   grep -qF "boolean changed = (prev == null) ? nowRed : ((prev.result != 'SUCCESS') != nowRed)" "$J" || fail_if "changed = red/green differs from the last build of the same tier (first build: only when red)"
   grep -qF "junit testResults: 'ci-results/selftest/junit.xml'" "$J" || fail_if "JUnit rows must be published"

@@ -153,6 +153,7 @@ jbrk "failed approval start lost"         "              sh \"\${run} release \$
 jbrk "DRY_RUN writes the shared memory"   "\${params.DRY_RUN ? '/tmp' : '/state'}/approved-runs.txt" "/state/approved-runs.txt"
 jbrk "new commit + approval = two runs"   "            env.STARTED_NOW = " "            env.OTHER = "
 jbrk "late approval not told in Slack"    "        if (env.LATE_APPROVED && params.SLACK_NOTIFY != false) {" "        if (false) {"
+jbrk "late approval message not sent"      'sendSlack(".cache/approved/slack-${n}.json")' "echo n"
 jbrk "draft check does not wait for the agent" "booleanParam(name: 'WAIT_FOR_DRAFT', value: true)" "booleanParam(name: 'WAIT_FOR_DRAFT', value: false)"
 jbrk "AI drafts ignores the shared memory" " -e STATE=/state/ai-drafts-checked.txt" ""
 # ---- stage "AI drafts" (starts Helm-AI-draft-check)

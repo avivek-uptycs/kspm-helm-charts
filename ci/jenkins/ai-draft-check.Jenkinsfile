@@ -13,7 +13,7 @@
 //   - by hand: Build with Parameters, DRAFT_PR=<N> (checks the branch's current commit now, also when checked before)
 // Result: green READY (spec OK + validator PASS: ready for QA review) / SUPERSEDED (QA already committed files for that
 // PR) / nothing new · yellow GAPS / CONFLICT (PR conflicts with main) · red BROKEN / REJECTED · red error = could not
-// check. Slack (credential helm-slack-webhook) whenever a draft was checked; never on an empty run.
+// check. Slack (bot Jenkins-AI, credential slack-integration-token) whenever a draft was checked; never on an empty run.
 // Approval (stage "Approval", for every READY / GAPS draft): Slack asks the team to approve, up to 3 messages, 30 minutes
 //   apart. Approved = a person pushed the reviewed files to helm-automation of our fork (no pull request);
 //   ci/scripts/approved-tests.sh looks every 2 minutes. Approved -> Helm-automation starts at once for the PR (existing +
@@ -47,7 +47,7 @@ pipeline {
            description: 'Node this job runs on. Keep it the same as WATCH_NODE of Helm-PR-watch: they share one memory folder')
     string(name: 'TOOL_IMAGE', defaultValue: 'bparekhuptycs/kspm:helm-ci-tools-1.1', description: 'CI tool image')
     booleanParam(name: 'SLACK_NOTIFY', defaultValue: true,
-           description: 'Tell Slack the result when a draft was checked (credential helm-slack-webhook, Secret text). No credential = skipped; never changes the result')
+           description: 'Tell Slack the result when a draft was checked (bot Jenkins-AI, credential slack-integration-token). No credential = skipped; never changes the result')
   }
 
   triggers {
@@ -232,20 +232,6 @@ List sendRequests(List waiting, int round, int rounds, int minutes, List notes) 
   }
   return still
 }
-// true = Slack took the message. A Slack problem never changes the colour, but the title says it.
-boolean sendSlack(String file) {
-  if (params.SLACK_NOTIFY == false) { echo 'Slack: switched off (SLACK_NOTIFY)'; return false }
-  String said = ''
-  try {
-    withCredentials([string(credentialsId: 'helm-slack-webhook', variable: 'SLACK_WEBHOOK')]) {
-      said = sh(returnStdout: true, script: "ci/scripts/slack-send.sh ${file}").trim()
-    }
-  } catch (e) {
-    said = 'Slack: no webhook configured (Jenkins credential helm-slack-webhook, Secret text) or not reachable'
-  }
-  echo said
-  return said == 'Slack: sent'
-}
 
 List lookForApprovals(List waiting, List notes) {
   List still = []
@@ -268,4 +254,29 @@ List lookForApprovals(List waiting, List notes) {
     } else { echo answer; still.add(w) }
   }
   return still
+}
+
+// sendSlack(slack.json): posts its text with Jenkins' Slack plugin (bot Jenkins-AI, must be a member of the channel).
+// The token stays inside the plugin: no shell and no script of ours ever sees it. true = Slack took the message;
+// a Slack problem is only a log line and never changes the build result.
+// The same function is in every pipeline that posts (ci/scripts/tests/slack-text_test.sh keeps the copies equal).
+boolean sendSlack(String file) {
+  if (params.SLACK_NOTIFY == false) { echo 'Slack: switched off (SLACK_NOTIFY)'; return false }
+  try {
+    timeout(time: 2, unit: 'MINUTES') {
+      String text = ''
+      withEnv(["SLACK_FILE=${file}", "SLACK_IMAGE=${params.TOOL_IMAGE ?: 'bparekhuptycs/kspm:helm-ci-tools-1.1'}"]) {
+        text = sh(returnStdout: true, script: 'docker run --rm --network=none -u "$(id -u):$(id -g)" -v "$WORKSPACE":/workspace:ro -w /workspace "$SLACK_IMAGE" ci/scripts/slack-text.sh "$SLACK_FILE"').trim()
+      }
+      String now = currentBuild.currentResult
+      // failOnError: without it slackSend only logs a refused message and we would report it as sent
+      slackSend(channel: '#helm-automation-results', color: now == 'SUCCESS' ? 'good' : now == 'UNSTABLE' ? 'warning' : 'danger',
+                message: text, tokenCredentialId: 'slack-integration-token', failOnError: true)
+    }
+    echo 'Slack: sent'
+    return true
+  } catch (e) {
+    echo "Slack: NOT sent (${e}) – the build result is not changed. Check: Jenkins credential slack-integration-token, bot Jenkins-AI in #helm-automation-results"
+    return false
+  }
 }

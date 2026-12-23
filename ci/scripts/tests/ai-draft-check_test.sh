@@ -437,16 +437,17 @@ t_jenkinsfile() {
   grep -qF 'withEnv(["DRAFT_PR=${pr}", "DRAFT_SHA=${sha}", "TOOL_IMAGE=${image}"])' "$J" || fail_if "validated values go into the environment"
   grep -qF -- " -e KUBECONFIG=/nonexistent -e DRAFT_PR -e DRAFT_SHA -e BUILD_URL" <<<"$tool" || fail_if "values by NAME, no kubeconfig"
   local mounts; mounts=$(grep -oE -- ' -v +[^ ]+' "$J" | sort -u | tr '\n' '|')
-  [ "$mounts" = ' -v "$JENKINS_HOME/helm-watch-state":/state| -v "$WORKSPACE":/workspace|' ] || fail_if "only the workspace + the shared memory folder may be mounted, found: $(tr '\n' ' ' <<<"$mounts")"
+  [ "$mounts" = ' -v "$JENKINS_HOME/helm-watch-state":/state| -v "$WORKSPACE":/workspace| -v "$WORKSPACE":/workspace:ro|' ] || fail_if "only the workspace + the shared memory folder may be mounted, found: $(tr '\n' ' ' <<<"$mounts")"
   grep -qF 'then exec ci/scripts/ai-draft-check.sh check "$DRAFT_PR" $DRAFT_SHA; else exec ci/scripts/ai-draft-check.sh auto; fi' "$J" || fail_if "DRAFT_PR -> check <N> [sha], empty -> auto"
   grep -qF "sh 'git clean -ffdxq -e .cache/'" <<<"$main" || fail_if "clean workspace (an old approval.txt must never be used)"
   grep -qF "if (rc == 0) { currentBuild.result = 'SUCCESS' }" "$J" || fail_if "0 -> SUCCESS"
   grep -qF "else if (rc == 3) { unstable(" "$J" || fail_if "3 (GAPS / CONFLICT) -> UNSTABLE"
   grep -qF "else if (rc == 1) { currentBuild.result = 'FAILURE' }" "$J" || fail_if "1 (BROKEN / REJECTED) -> FAILURE"
   grep -A2 -F 'else {   // not error()' "$J" | grep -F "currentBuild.result = 'FAILURE'" > /dev/null || fail_if "any other exit -> FAILURE (never green)"
-  local creds; creds=$(grep -oE "credentialsId: '[^']+'" "$J" | sort -u)
-  [ "$creds" = "credentialsId: 'helm-slack-webhook'" ] || fail_if "the only credential allowed is helm-slack-webhook, found: $creds"
-  grep -q withCredentials <<<"$main" && fail_if "credentials only in post (Slack), never while checking"
+  local creds; creds=$(grep -oE "[a-zA-Z]*[cC]redential(s)?Id: *[^,)]+" "$J" | sort -u)
+  [ "$creds" = "tokenCredentialId: 'slack-integration-token'" ] || fail_if "the only credential allowed is slack-integration-token (inside slackSend), found: $creds"
+  grep -q withCredentials "$J" && fail_if "no credential may reach a shell of this job"
+  grep -qE "sendSlack|slackSend" <<<"$main" && fail_if "Slack only in post / Approval, never while checking"
   grep -qF "if (params.SLACK_NOTIFY != false && fileExists('ci-results/ai-draft-check/slack.json') && !fileExists('ci-results/ai-draft-check/all-ask-approval'))" "$J" || fail_if "Slack only when a draft was checked (slack.json exists)"
   grep -qF "archiveArtifacts artifacts: 'ci-results/ai-draft-check/**'" "$J" || fail_if "results must be archived"
   grep -qiE 'git push|--force' "$J" && fail_if "the check job never pushes"

@@ -561,7 +561,7 @@ test_approved_jenkinsfile() {
   grep -qF "unstable('Approved tests: could not be read" <<<"$st" || fail_if "unreadable -> yellow"
   grep -qF 'env.STARTED_NOW = "${env.STARTED_NOW ?: '"''"'} ${n}".trim()' "$J" || fail_if "Watch PRs must tell which PRs it has just started (one run covers a new commit + the approval)"
   post=$(sed -n '/^  post {/,$p' "$J")
-  grep -qF "if (env.LATE_APPROVED && params.SLACK_NOTIFY != false) {" <<<"$post" && grep -qF 'ci/scripts/slack-send.sh .cache/approved/slack-${n}.json' <<<"$post" || fail_if "Slack must be told about a late approval, in post"
+  grep -qF "if (env.LATE_APPROVED && params.SLACK_NOTIFY != false) {" <<<"$post" && grep -qF 'sendSlack(".cache/approved/slack-${n}.json")' <<<"$post" || fail_if "Slack must be told about a late approval, in post"
   sed -n "/stage('AI drafts')/,/stage('AI queue')/p" "$J" | grep -F -- '-e STATE=/state/ai-drafts-checked.txt' > /dev/null || fail_if "AI drafts must use the shared memory of checked drafts"
   st=$(sed -n "/stage('AI agent')/,/^  post {/p" "$J" | sed -n '/if (frc == 0) {/,/else {/p')
   grep -qF "build job: params.DRAFT_JOB, wait: false," <<<"$st" && grep -qF "booleanParam(name: 'WAIT_FOR_DRAFT', value: true)" <<<"$st" || fail_if "agent started -> Helm-AI-draft-check must be started with WAIT_FOR_DRAFT"

@@ -88,7 +88,7 @@ pipeline {
     booleanParam(name: 'APPROVED_TESTS', defaultValue: true,
            description: 'Start TARGET_JOB for open PRs whose AI tests were approved (pushed to helm-automation of our fork) and did not run yet. On by default. With DRY_RUN: only shows what it would start')
     booleanParam(name: 'SLACK_NOTIFY', defaultValue: true,
-           description: 'Tell Slack when approved tests were found and started (credential helm-slack-webhook, Secret text). A Slack problem never changes the result')
+           description: 'Tell Slack when approved tests were found and started (bot Jenkins-AI, credential slack-integration-token). A Slack problem never changes the result')
     booleanParam(name: 'AI_AGENT', defaultValue: true,
            description: 'Piece 7: start the Claude cloud agent for each PR that still needs an AI draft (credential claude-ai-drafts-fire-token). On by default. With DRY_RUN: only shows what it would start')
     string(name: 'AGENT_FIRE_URL', defaultValue: 'https://api.anthropic.com/v1/claude_code/routines/trig_017tGp5F4YyLbfQs8Pck8V3R/fire',
@@ -413,13 +413,7 @@ pipeline {
         }
         // late approvals: one Slack line per PR (every start is done by now; a Slack problem changes nothing)
         if (env.LATE_APPROVED && params.SLACK_NOTIFY != false) {
-          try {
-            withCredentials([string(credentialsId: 'helm-slack-webhook', variable: 'SLACK_WEBHOOK')]) {
-              for (String n in env.LATE_APPROVED.split(' ')) { sh(returnStatus: true, script: "ci/scripts/slack-send.sh .cache/approved/slack-${n}.json") }
-            }
-          } catch (e) {
-            echo 'Slack: no webhook configured (Jenkins credential helm-slack-webhook, Secret text) or not reachable – skipped; build result unchanged'
-          }
+          for (String n in env.LATE_APPROVED.split(' ')) { sendSlack(".cache/approved/slack-${n}.json") }
         }
         // the build title says in plain words what the colour means and who acts (ci/JENKINS_SETUP.md section 10)
         String r = currentBuild.currentResult
@@ -459,4 +453,29 @@ String readGitHub(String run, String script, String stageName) {
     currentBuild.description = (currentBuild.description ?: '') + ", YELLOW: ${stageName}: token helm-bot-github-token refused – renew it"
   }
   return out.trim()
+}
+
+// sendSlack(slack.json): posts its text with Jenkins' Slack plugin (bot Jenkins-AI, must be a member of the channel).
+// The token stays inside the plugin: no shell and no script of ours ever sees it. true = Slack took the message;
+// a Slack problem is only a log line and never changes the build result.
+// The same function is in every pipeline that posts (ci/scripts/tests/slack-text_test.sh keeps the copies equal).
+boolean sendSlack(String file) {
+  if (params.SLACK_NOTIFY == false) { echo 'Slack: switched off (SLACK_NOTIFY)'; return false }
+  try {
+    timeout(time: 2, unit: 'MINUTES') {
+      String text = ''
+      withEnv(["SLACK_FILE=${file}", "SLACK_IMAGE=${params.TOOL_IMAGE ?: 'bparekhuptycs/kspm:helm-ci-tools-1.1'}"]) {
+        text = sh(returnStdout: true, script: 'docker run --rm --network=none -u "$(id -u):$(id -g)" -v "$WORKSPACE":/workspace:ro -w /workspace "$SLACK_IMAGE" ci/scripts/slack-text.sh "$SLACK_FILE"').trim()
+      }
+      String now = currentBuild.currentResult
+      // failOnError: without it slackSend only logs a refused message and we would report it as sent
+      slackSend(channel: '#helm-automation-results', color: now == 'SUCCESS' ? 'good' : now == 'UNSTABLE' ? 'warning' : 'danger',
+                message: text, tokenCredentialId: 'slack-integration-token', failOnError: true)
+    }
+    echo 'Slack: sent'
+    return true
+  } catch (e) {
+    echo "Slack: NOT sent (${e}) – the build result is not changed. Check: Jenkins credential slack-integration-token, bot Jenkins-AI in #helm-automation-results"
+    return false
+  }
 }

@@ -6,8 +6,8 @@
 // check says why: INFRA (could not run) · FLAKY (green when repeated) · SUITE (red on the main our suite already has:
 // our problem) · BROKEN by PR #N (bisect over main's merges) · BEHIND (snapshots / catalog: PR #N not added to the suite
 // yet) · INCOMPLETE (culprit not found). See the header of ci/scripts/nightly.sh.
-// Result: SUCCESS = GREEN · UNSTABLE = YELLOW (only FLAKY / BEHIND) · FAILURE = RED. Slack (credential
-// helm-slack-webhook) only when not GREEN. Read-only: fetches main without credentials, pushes nothing.
+// Result: SUCCESS = GREEN · UNSTABLE = YELLOW (only FLAKY / BEHIND) · FAILURE = RED. Slack (bot
+// Jenkins-AI, credential slack-integration-token) only when not GREEN. Read-only: fetches main without credentials, pushes nothing.
 // H4 (UPGRADE_MATRIX, on): then tonight's main is the TARGET of ci/scripts/upgrade-matrix.sh – the newest release of
 // each of the 3 newest minor lines upgraded to it on throwaway kind clusters on this agent (never the QA cluster).
 // Red when an upgrade check fails, yellow when something could not be checked; no bisect (each run ~15-25 min).
@@ -33,7 +33,7 @@ pipeline {
     booleanParam(name: 'UPGRADE_MATRIX', defaultValue: true,
            description: 'H4: after the checks, upgrade the newest release of each of the 3 newest minor lines (published Helm repo) to tonight\'s main on throwaway kind clusters on this agent (~15-25 min). Red = an upgrade breaks, yellow = something could not be checked')
     booleanParam(name: 'SLACK_NOTIFY', defaultValue: true,
-           description: 'Send the summary to Slack when the night is not GREEN (credential helm-slack-webhook, Secret text). No credential = skipped; never changes the result')
+           description: 'Send the summary to Slack when the night is not GREEN (bot Jenkins-AI, credential slack-integration-token). No credential = skipped; never changes the result')
   }
 
   triggers { cron('H 2 * * *') }      // once a night, ~02:00 (H spreads the start minute)
@@ -129,18 +129,37 @@ pipeline {
           currentBuild.description = (lines.length > 0 ? lines[0].replace('Helm nightly: ', '') : '') + (red ? " – ${red}" : '')
         }
         if (env.UM_NOTE) { currentBuild.description = (currentBuild.description ?: '') + env.UM_NOTE }
-        if (params.SLACK_NOTIFY != false && (fileExists('ci-results/nightly/slack.json') || fileExists('ci-results/nightly/upgrade-matrix/slack.json'))) {
-          try {
-            withCredentials([string(credentialsId: 'helm-slack-webhook', variable: 'SLACK_WEBHOOK')]) {
-              timeout(time: 2, unit: 'MINUTES') { sh(returnStatus: true, script: 'ci/scripts/slack-send.sh ci-results/nightly/slack.json') }
-              timeout(time: 2, unit: 'MINUTES') { sh(returnStatus: true, script: 'ci/scripts/slack-send.sh ci-results/nightly/upgrade-matrix/slack.json') }
-            }
-          } catch (e) {
-            echo 'Slack: no webhook configured (Jenkins credential helm-slack-webhook, Secret text) or not reachable – skipped; build result unchanged'
-          }
+        // one message each: the checks, the upgrade matrix (its slack.json exists only when it is not green)
+        for (String f in ['ci-results/nightly/slack.json', 'ci-results/nightly/upgrade-matrix/slack.json']) {
+          if (params.SLACK_NOTIFY != false && fileExists(f)) { sendSlack(f) }
         }
       }
       archiveArtifacts artifacts: 'ci-results/nightly/**', allowEmptyArchive: true
     }
+  }
+}
+
+// sendSlack(slack.json): posts its text with Jenkins' Slack plugin (bot Jenkins-AI, must be a member of the channel).
+// The token stays inside the plugin: no shell and no script of ours ever sees it. true = Slack took the message;
+// a Slack problem is only a log line and never changes the build result.
+// The same function is in every pipeline that posts (ci/scripts/tests/slack-text_test.sh keeps the copies equal).
+boolean sendSlack(String file) {
+  if (params.SLACK_NOTIFY == false) { echo 'Slack: switched off (SLACK_NOTIFY)'; return false }
+  try {
+    timeout(time: 2, unit: 'MINUTES') {
+      String text = ''
+      withEnv(["SLACK_FILE=${file}", "SLACK_IMAGE=${params.TOOL_IMAGE ?: 'bparekhuptycs/kspm:helm-ci-tools-1.1'}"]) {
+        text = sh(returnStdout: true, script: 'docker run --rm --network=none -u "$(id -u):$(id -g)" -v "$WORKSPACE":/workspace:ro -w /workspace "$SLACK_IMAGE" ci/scripts/slack-text.sh "$SLACK_FILE"').trim()
+      }
+      String now = currentBuild.currentResult
+      // failOnError: without it slackSend only logs a refused message and we would report it as sent
+      slackSend(channel: '#helm-automation-results', color: now == 'SUCCESS' ? 'good' : now == 'UNSTABLE' ? 'warning' : 'danger',
+                message: text, tokenCredentialId: 'slack-integration-token', failOnError: true)
+    }
+    echo 'Slack: sent'
+    return true
+  } catch (e) {
+    echo "Slack: NOT sent (${e}) – the build result is not changed. Check: Jenkins credential slack-integration-token, bot Jenkins-AI in #helm-automation-results"
+    return false
   }
 }

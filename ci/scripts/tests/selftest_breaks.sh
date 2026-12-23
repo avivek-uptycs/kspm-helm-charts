@@ -132,9 +132,10 @@ jbrk "red run marked green"            "else if (rc == 1) { currentBuild.result 
 jbrk "could-not-run passes"            'else { error("selftest.sh could not run' 'else { echo("selftest.sh could not run'
 jbrk "flaky tests retried"             "          int rc" "          retry(2) { echo 'x' }
           int rc"
-jbrk "credential while tests run"      "          int rc" "          withCredentials([string(credentialsId: 'helm-slack-webhook', variable: 'W')]) { echo 'x' }
+jbrk "credential while tests run"      "          int rc" "          withCredentials([string(credentialsId: 'slack-integration-token', variable: 'W')]) { echo 'x' }
           int rc"
-jbrk "another credential"              "credentialsId: 'helm-slack-webhook', variable: 'SLACK_WEBHOOK'" "credentialsId: 'qa-cluster-kubeconfig', variable: 'SLACK_WEBHOOK'"
+jbrk "another credential"              "tokenCredentialId: 'slack-integration-token'" "tokenCredentialId: 'qa-cluster-kubeconfig'"
+jbrk "message never sent"              "          sendSlack('ci-results/selftest/slack.json')" "          echo 'x'"
 jbrk "Slack on every run"              "if (changed && params.SLACK_NOTIFY" "if (params.SLACK_NOTIFY"
 jbrk "change compared wrongly"         "((prev.result != 'SUCCESS') != nowRed)" "nowRed"
 jbrk "no JUnit"                        "      junit testResults: 'ci-results/selftest/junit.xml', allowEmptyResults: true" ""

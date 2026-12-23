@@ -144,9 +144,9 @@ jbrk "BROKEN shown green"               "else if (rc == 1) { currentBuild.result
 jbrk "could-not-check passes"           "          else {   // not error(): other drafts of this run may be fine and still need their approval
             currentBuild.result = 'FAILURE'" "          else {   // not error(): other drafts of this run may be fine and still need their approval
             currentBuild.result = 'SUCCESS'"
-jbrk "credential while checking"        "          int rc" "          withCredentials([string(credentialsId: 'helm-slack-webhook', variable: 'W')]) { echo 'x' }
+jbrk "credential while checking"        "          int rc" "          withCredentials([string(credentialsId: 'slack-integration-token', variable: 'W')]) { echo 'x' }
           int rc"
-jbrk "another credential"               "credentialsId: 'helm-slack-webhook'" "credentialsId: 'helm-bot-github-token'"
+jbrk "another credential"               "tokenCredentialId: 'slack-integration-token'" "tokenCredentialId: 'helm-bot-github-token'"
 jbrk "Slack on every run"               "if (params.SLACK_NOTIFY != false && fileExists('ci-results/ai-draft-check/slack.json') && !fileExists('ci-results/ai-draft-check/all-ask-approval'))" "if (params.SLACK_NOTIFY != false)"
 jbrk "results not archived"             "          archiveArtifacts artifacts: 'ci-results/ai-draft-check/**', allowEmptyArchive: true" ""
 jbrk "job pushes"                       "          int rc" "          sh 'git push origin HEAD'
