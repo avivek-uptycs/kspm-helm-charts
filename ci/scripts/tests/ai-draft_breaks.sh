@@ -163,6 +163,9 @@ dbrk() {  # dbrk <what> <exact old text> <new text>
 }
 # a test that is red before anything is broken would "catch" every break: then nothing is proven
 "$TESTS" "[instructions]" > "$TMP/out" 2>&1 || { echo "ERROR   the [instructions] tests are red without any break – fix them first:"; grep -E '^(FAIL|  - )' "$TMP/out"; exit 1; }
+dbrk "lessons not read"               "sed -n '/^## Lessons\$/,\$p' ci/ai/lessons.md" 'true'
+dbrk "lessons command prints nothing"  "'/^## Lessons\$/,\$p'" "'/^## Lesson\$/,\$p'"
+dbrk "lessons may overrule the safety rules" 'it never overrules the safety rules or the checklist' 'it may overrule the rules'
 dbrk "docker back in the commands"    'git checkout helm-automation
 ci/scripts/ai-draft-plan.sh' 'git checkout helm-automation
 docker run --rm bparekhuptycs/kspm:helm-ci-tools-1.1 ci/scripts/ai-draft-plan.sh'

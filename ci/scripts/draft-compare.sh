@@ -10,6 +10,8 @@
 #            most equal checks first). Says what differs: settings (which keys) · templates · environment (release, capabilities,
 #            chart, document …) · expected value · checks added · checks removed · skip
 #   DELETED  no approved partner      ADDED  an approved test without a draft partner: the draft missed it
+#            (news = the settings whose value no draft test of the chart had, and those every draft test set but this one
+#            leaves at the chart default, each with the kind of value)
 #
 # Usage: ci/scripts/draft-compare.sh <N> <draft dir> <approved dir>
 #   draft dir      holds ci/generated/pr-<N>/<chart>_test.yaml of the draft (git archive <draft commit> ci/generated/pr-<N>)
@@ -74,6 +76,11 @@ jq -n --argjson n "$N" --slurpfile ds "$T/d.json" --slurpfile as "$T/a.json" '
         (if $x.skip != $y.skip then "skip" else empty end) ];
   def keys_changed($x; $y): ($x.inputs.values) as $p | ($y.inputs.values) as $q
     | [($p + $q | keys[]) as $k | select(($p | has($k)) != ($q | has($k)) or $p[$k] != $q[$k]) | $k];
+  def kind: if . == null then "null" elif . == "" then "empty" elif . == [] then "empty list" elif . == {} then "empty map"
+    else {string: "text", array: "list", object: "map"}[type] // type end;
+  def news($y; $d): [$d[] | select(.chart == $y.chart) | .inputs.values] as $dv | $y.inputs.values as $v
+    | [($v | keys[]) as $k | select(all($dv[]; (has($k) | not) or .[$k] != $v[$k])) | {key: $k, kind: ($v[$k] | kind)}]
+      + [($dv[0] // {} | keys[]) as $k | select(all($dv[]; has($k)) and ($v | has($k) | not)) | {key: $k, kind: "default"}];
   # match($rule): pairs what is still free; of several partners the one with the most equal checks
   def pair($how; cond): reduce range(0; .d | length) as $i (.;
     if .d[$i].partner != null then . else . as $s | .d[$i] as $x
@@ -91,7 +98,7 @@ jq -n --argjson n "$N" --slurpfile ds "$T/d.json" --slurpfile as "$T/a.json" '
        | {chart, test: .it} + (if $y == null then {status: "DELETED"}
            elif .how == "same" then {status: "KEPT", renamed_to: (if .it == $y.it then null else $y.it end)}
            else {status: "CHANGED", approved_test: $y.it, differs: differs($x; $y), settings: keys_changed($x; $y)} end)),
-      (.a[] | select(.partner == null) | {chart, test: .it, status: "ADDED", settings: (.inputs.values | keys), templates: .inputs.templates}) ] as $t
+      (.a[] | select(.partner == null) | {chart, test: .it, status: "ADDED", news: news(.; $s.d), settings: (.inputs.values | keys), templates: .inputs.templates}) ] as $t
   | def cnt($st): [$t[] | select(.status == $st)] | length;
     {tool: "draft-compare.sh", pr: $n, errors: [], tests: $t,
      summary: {draft: (.d | length), approved: (.a | length), kept: cnt("KEPT"), renamed: ([$t[] | select(.renamed_to != null)] | length),
@@ -104,7 +111,7 @@ jq -r '"== PR \(.pr): the AI draft and what QA approved",
     (if .status == "CHANGED" then "          differs: \(.differs | join(", "))" + (if .settings != [] then "  (settings: \(.settings | join(", ")))" else "" end),
        (if .approved_test != .test then "          approved as: \(.approved_test)" else empty end) else empty end),
     (if .renamed_to then "          renamed: \(.renamed_to)" else empty end),
-    (if .status == "ADDED" then "          the draft missed it: \(if .settings == [] then "chart defaults" else "settings \(.settings | join(", "))" end) on \(if .templates == [] then "all templates" else .templates | join(", ") end)" else empty end)),
+    (if .status == "ADDED" then "          the draft missed it: \(if .news == [] then "no new setting" else .news | map("\(.key) (\(.kind))") | join(", ") end) on \(if .templates == [] then "all templates" else .templates | join(", ") end)" else empty end)),
   "",
   (.summary | "draft \(.draft) test(s): kept \(.kept) (renamed \(.renamed)), changed \(.changed), deleted \(.deleted) – QA added \(.added), approved \(.approved)")' "$T/report.json" | tee "$T/report.txt"
 if [ -n "${COMPARE_OUT:-}" ]; then mkdir -p "$COMPARE_OUT" && cp "$T/report.json" "$COMPARE_OUT/compare-report.json" && cp "$T/report.txt" "$COMPARE_OUT/compare-report.txt" || die "cannot write $COMPARE_OUT"; fi

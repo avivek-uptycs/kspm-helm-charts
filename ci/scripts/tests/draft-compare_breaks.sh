@@ -57,6 +57,8 @@ brk "changed value reported as checks added" "[changed] one thing" 'def target: 
 brk "switched off test counted as kept" "[changed] one thing" 'and .[0].skip == .[1].skip and .[0].it' 'and .[0].it'
 brk "environment change not named" "[changed] one thing" 'if ($x | env) != ($y | env)' 'if false'
 brk "added tests not reported" "[added] deleted" '(.a[] | select(.partner == null)' '(.a[] | select(false)'
+brk "settings the draft had already called new" "[added] deleted" 'select(all($dv[]; (has($k) | not) or .[$k] != $v[$k]))' 'select(true)'
+brk "setting left at the default not noticed" "[added] deleted" 'select(all($dv[]; has($k)) and ($v | has($k) | not))' 'select(false)'
 
 wait; cat "$TMP"/*/result
 C=$(cat "$TMP"/*/result | grep -c '^CAUGHT'); echo

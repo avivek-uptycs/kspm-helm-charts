@@ -125,7 +125,11 @@ test_added() {
   suite "$T/a/ci/generated/pr-5/web_test.yaml" "# REVIEWED 2026-12-24 qa" "$T2"
   run; want "$ST" '[["one","KEPT"],["two","DELETED"],["new","ADDED"],["two","ADDED"]]' "chart web is not chart app"
   want '[.tests[] | select(.test == "new") | .settings, .templates]' '[["z.y"],["cm.yaml"]]' "what was missed"
+  want '[.tests[] | select(.status == "ADDED") | .news]' '[[{"key":"z.y","kind":"empty"},{"key":"p","kind":"default"}],[{"key":"p","kind":"boolean"}]]' "only what is new for the draft of that chart"
+  want_out "the draft missed it: z.y (empty), p (default) on cm.yaml" "shown"
   want_out "draft 2 test(s): kept 1 (renamed 0), changed 0, deleted 1 – QA added 2, approved 3" "last line"
+  rm "$T/a/ci/generated/pr-5/web_test.yaml"; appr "$T1" "$T2" '{it: new, set: {p: true, z: 1}, asserts: [{exists: {path: q}}]}'
+  run; want '[.tests[] | select(.status == "ADDED") | .news]' '[[{"key":"z","kind":"number"}]]' "p: true was in the draft already: only z is new"
 }
 t "[added] deleted and new tests, another chart -> DELETED / ADDED with settings + templates" "$R" test_added
 
@@ -150,7 +154,7 @@ test_real() {
   git -c safe.directory='*' -C "$REPO" cat-file -e "$c^{commit}" 2>/dev/null || { SKIP="commit $c missing – git fetch fork claude/ai-tests-pr-66"; return; }
   git -c safe.directory='*' -C "$REPO" archive "$c" ci/generated/pr-66 | tar -x -C "$T/d"; run 66 "$T/d" "$REPO"
   want '.summary | [.draft, .kept, .changed, .deleted, .added]' '[8,8,0,0,4]' "QA kept all 8 and added 4"
-  want '[.tests[] | select(.status == "ADDED") | [.templates[0], (.settings | index("uptycsProtectDisabled") != null)]]' '[["configmap.yaml",false],["clusterrole.yaml",false],["configmap.yaml",true],["clusterrole.yaml",true]]' "placeholder (not set) and text false"
+  want '[.tests[] | select(.status == "ADDED") | [.templates[0], .news]]' '[["configmap.yaml",[{"key":"uptycsProtectDisabled","kind":"default"}]],["clusterrole.yaml",[{"key":"uptycsProtectDisabled","kind":"default"}]],["configmap.yaml",[{"key":"uptycsProtectDisabled","kind":"text"}]],["clusterrole.yaml",[{"key":"uptycsProtectDisabled","kind":"text"}]]]' "placeholder (not set) and text false"
 }
 t "[pr66-real] real draft of PR #66 vs the approved tests -> 8 kept, 4 added" "git archive 0d25d8a ci/generated/pr-66 | tar -x -C d; ci/scripts/draft-compare.sh 66 d ." test_real
 

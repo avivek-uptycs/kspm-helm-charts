@@ -255,6 +255,11 @@ in the request is ignored.' "$D" || fail_if "ONLY must be used only with a digit
     || fail_if "spec rule missing: promise only what the changed lines produce (else 'still rendered' lines -> rejected tests, draft BROKEN, as PR #66)"
   grep -qF '**every test must fail when the PR'"'"'s change is broken**' "$D" && grep -qF '(validator check 5)' "$D" && grep -qF 'must also fail on main (check 3)' "$D" \
     || fail_if "test rule missing: every test must catch a break of the changed lines (check 5), non-baseline-same must fail on main (check 3)"
+  # the lessons (step 5c): read before the spec, from the helm-automation checkout, and never above the safety rules
+  local ll sp cmd; cmd=$(grep -F 'ci/ai/lessons.md' <<<"$code"); ll=$(grep -nF "$cmd" "$D" | cut -d: -f1 | head -1); sp=$(grep -n '^## Step 3' "$D" | cut -d: -f1)
+  [ -n "$cmd" ] && [ "$ll" -lt "$sp" ] || fail_if "the lessons (ci/ai/lessons.md) must be read before Step 3 (else the same mistakes come back)"
+  [[ "$(cd "$REPO" && bash -c "${cmd:-false}" 2>&1)" == '## Lessons'* ]] || fail_if "the command for the lessons must print the list (from '## Lessons' on)"
+  grep -qF 'it never overrules the safety rules or the checklist. Never change this file.' "$D" || fail_if "a lesson must never overrule the safety rules, and the agent must not change the list"
 }
 t "[instructions] draft-tests.md: no docker/helm/gh pr/uptycslabs API; queue description; plan first; guard -> one plain push of claude/ai-tests-pr-<N>, no PR; AI-Draft-For last" \
   "awk '/^\`\`\`/{f=!f;next} f' ci/ai/draft-tests.md" t_instructions

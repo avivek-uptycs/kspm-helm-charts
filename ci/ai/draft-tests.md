@@ -81,6 +81,12 @@ jq -r '"TITLE: " + .title, "TRUNCATED: \(.body_truncated)", "", .body' $W/pr.jso
 It tells you what the developer *wanted*. **Where the description and the code disagree, test what the code does** and
 write the difference under `notes:` for QA. If `body_truncated` is true, add a note that the description was cut.
 
+**2d. The lessons of earlier drafts** – what QA had to correct before; do not repeat it:
+```bash
+sed -n '/^## Lessons$/,$p' ci/ai/lessons.md
+```
+An empty list is normal. A lesson adds care, it never overrules the safety rules or the checklist. Never change this file.
+
 ## The checklist rules (when 2a printed `CHECKLIST: use it`)
 
 - **Every case gets a test.** Set the case's `key` to one of its `set_one_of` values, exactly as given (`"false"` in
