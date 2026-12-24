@@ -577,7 +577,10 @@ For every red check it says **why**, and checks each answer instead of assuming 
 | `INCOMPLETE` | red, but the culprit was not found (a probe could not run, or MAX_PROBES reached); the range is given | us: rerun / raise MAX_PROBES |
 
 Build colour: green = all checks pass · yellow = only FLAKY / BEHIND · red = anything else. Slack (credential
-`slack-integration-token`) only when not green: the red / yellow checks, with the PR. Archived: `ci-results/nightly/`
+`slack-integration-token`) one message after every run, by timer or by hand:
+green = all good, yellow = needs a look, red = problem found or the run did not finish; per problem: what, since which PR,
+who does what next (`ci/scripts/nightly-message.sh`, only from the recorded results). **No message in the morning = the
+job did not run, or Slack was not reachable** (look at the build list). Archived: `ci-results/nightly/`
 (`summary.txt`, `result.json`, one log per check run under `runs/`).
 
 Create it once:
@@ -593,7 +596,7 @@ of the 3 newest minor lines to **tonight's main** (`git archive` of the fetched 
 the workspace's own charts are not touched) on throwaway kind clusters on this agent – so this agent needs **Docker**,
 like the one that runs Fresh install. On by default (`UPGRADE_MATRIX`, untick to skip). Red = an upgrade from a
 released version breaks, yellow = something could not be checked; the build title gets ` – upgrade matrix RED/YELLOW`,
-and Slack gets its own message with the failing lines. No bisect for it (~15–25 min per run). Archived:
+and the Slack message of the run lists what failed. No bisect for it (~15–25 min per run). Archived:
 `ci-results/nightly/upgrade-matrix/` (`upgrade-matrix.txt`, `junit-upgrade-matrix.xml`).
 
 Time: one pass of all checks on the agent (~the chart stages of a Helm-automation build), plus for each red check: one

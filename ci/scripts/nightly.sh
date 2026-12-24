@@ -34,9 +34,8 @@
 # Env: MAIN_REF    (refs/nightly/main) tonight's main, already fetched – this script never fetches
 #      CHECKS      ("lint unit snapshots schemas catalog coverage") any of: lint unit snapshots schemas catalog coverage
 #      MAX_PROBES  (10) most bisect runs per red check (1-99; 10 covers ~1000 merged PRs since B)
-#      OUT         (ci-results/nightly) results: summary.txt, result.txt (GREEN|YELLOW|RED), result.json,
-#                  slack.json (only when not GREEN, for the job's sendSlack()), runs/<sha>-<check>-<n>.log
-#      BUILD_URL   (optional) put into the Slack message
+#      OUT         (ci-results/nightly) results: summary.txt, result.txt (GREEN|YELLOW|RED), result.json, runs/<sha>-<check>-<n>.log
+#                  (the Slack message is made from them at the end of the job: nightly-message.sh)
 #      CHECK_CMD   tests only: replaces "ci/scripts/pr-checks.sh" (gets the stage name; runs in the worktree)
 # Each check run gets: RESULTS_DIR (its own folder), MAIN_REF=refs/nightly/probe (= the main commit under test, for the
 #   catalog check), COVERAGE_GATE=1, MUTATION=off, SCHEMA_CACHE=<repo>/.cache/kubeconform.
@@ -210,13 +209,6 @@ echo "$RESULT" > "$OUT/result.txt"
 } | jq -s --arg r "$RESULT" --arg main "$T" --arg base "$B" --arg suite "$SUITE" --argjson runs "$RUNS" \
   '{schema: 1, result: $r, main: $main, base: $base, suite: $suite, runs: $runs, checks: .}' > "$OUT/result.json" \
   || die2 "could not write result.json"
-
-if [ "$RESULT" != GREEN ]; then
-  head="Helm nightly: *$RESULT*${BUILD_URL:+ – $BUILD_URL}"
-  body=$(awk 'NR > 1 && $2 != "PASS"' "$OUT/summary.txt" | cut -c1-2800)
-  text="$head"$'\n```\n'"$body"$'\n```'
-  jq -n --arg t "${text:0:3000}" '{text: $t}' > "$OUT/slack.json" || die2 "could not write slack.json"
-fi
 
 cat "$OUT/summary.txt"
 case "$RESULT" in GREEN) exit 0 ;; YELLOW) exit 3 ;; *) exit 1 ;; esac

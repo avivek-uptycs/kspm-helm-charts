@@ -51,11 +51,15 @@ jbrk "H4: matrix off by default" "booleanParam(name: 'UPGRADE_MATRIX', defaultVa
 jbrk "H4: upgrades to the workspace charts, not tonight's main" '"UM_CHARTS_DIR=.nightly-um/charts"' '"UM_CHARTS_DIR=charts"'
 jbrk "H4: exit 3 not yellow" "else if (rc == 3) { unstable('Upgrade matrix" "else if (rc == 99) { unstable('Upgrade matrix"
 jbrk "H4: exit 1 not red" "else if (rc == 1) { currentBuild.result = 'FAILURE'; echo 'Upgrade matrix" "else if (rc == 99) { currentBuild.result = 'FAILURE'; echo 'Upgrade matrix"
-jbrk "H4: matrix Slack message not sent" "['ci-results/nightly/slack.json', 'ci-results/nightly/upgrade-matrix/slack.json']" "['ci-results/nightly/slack.json']"
+jbrk "last night's results kept" "sh 'rm -rf ci-results/nightly'" "echo 'x'"
+jbrk "upgrade test not reached = passed" "(env.UM_STATE ?: 'none')" "(env.UM_STATE ?: 'passed')"
+jbrk "upgrade crash told as passed" "rc == 3 ? 'yellow' : 'error'" "rc == 3 ? 'yellow' : 'passed'"
+jbrk "cut-off upgrade test not known" "env.UM_STATE = 'started'" ""
+jbrk "Jenkins' result not given to the message" "-e JOB_RESULT -e UM_STATE" "-e UM_STATE"
+jbrk "message never sent" "          sendSlack(msg)" ""
+jbrk "silent when the message cannot be made" "            writeFile file: msg" "            echo"
 jbrk "another credential" "tokenCredentialId: 'slack-integration-token'" "tokenCredentialId: 'qa-cluster-kubeconfig'"
-jbrk "Slack asked for a message that does not exist" "if (params.SLACK_NOTIFY != false && fileExists(f)) { sendSlack(f) }" "sendSlack(f)"
 jbrk "H4: matrix note lost from the build title" "if (env.UM_NOTE) { currentBuild.description = (currentBuild.description ?: '') + env.UM_NOTE }" ""
-jbrk "H4: no Slack text asked from the script" '"UM_SLACK=1", ' ''
 jbrk "H4: left-over clusters removed without their volumes" '                    docker rm -f -v $left' '                    docker rm -f $left'
 jbrk "H4: matrix before the checks (main not fetched yet)" "    stage('Upgrade matrix') {" "    stage('Upgrade matrixX') {"
 
@@ -129,14 +133,6 @@ brk "refs/nightly/probe not deleted" "refs/nightly/probe deleted" \
 brk "old results not cleared" "a red night then a green night" \
     'rm -rf "$OUT"; mkdir -p "$OUT/runs"' 'mkdir -p "$OUT/runs"'
 # ---- report
-brk "Slack message on a GREEN night" "all checks green" \
-    'if [ "$RESULT" != GREEN ]; then' 'if true; then'
-brk "PASS lines in the Slack text" "Slack text" \
-    $'awk \'NR > 1 && $2 != "PASS"\'' $'awk \'NR > 1\''
-brk "build URL missing from Slack" "Slack text" \
-    'head="Helm nightly: *$RESULT*${BUILD_URL:+ – $BUILD_URL}"' 'head="Helm nightly: *$RESULT*"'
-brk "Slack JSON built by string pasting" "quotes" \
-    $'jq -n --arg t "${text:0:3000}" \'{text: $t}\' > "$OUT/slack.json"' $'printf \'{"text": "%s"}\' "${text:0:3000}" > "$OUT/slack.json"'
 brk "result.json base wrong" "result.json" \
     '--arg base "$B"' '--arg base "$T"'
 # ---- usage

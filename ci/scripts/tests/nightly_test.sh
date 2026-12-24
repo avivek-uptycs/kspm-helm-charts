@@ -106,9 +106,6 @@ want_green()   { local c; c=$(jget ".checks[] | select(.check == \"$1\") | .last
 want_who()     { local c; c=$(jget ".checks[] | select(.check == \"$1\") | .who"); [ "$c" = "$2" ] || ERR+="  - $1 who: expected '$2', got '$c'"$'\n'; }
 runs_of()      { grep -c "^stage=$1 " "$FAKE_LOG"; }
 want_runs()    { local n; n=$(runs_of "$1"); [ "$n" = "$2" ] || ERR+="  - $1 should have run $2 time(s), ran $n"$'\n'; }
-want_slack()   { [ -f "$RD/slack.json" ] || { ERR+="  - slack.json missing"$'\n'; return; }
-                 jq -r .text "$RD/slack.json" | grep -qF -- "$1" || ERR+="  - Slack text should contain: $1"$'\n'; }
-want_no_slack(){ [ ! -f "$RD/slack.json" ] || ERR+="  - slack.json must not be written"$'\n'; }
 fail_if()      { ERR+="  - $1"$'\n'; }
 ONLY_UNIT="unit"
 
@@ -126,18 +123,18 @@ t() {
 # ------------------------------------------------------------------ results
 t_green() {
   merge 1 noop; merge 2 noop; merge 3 noop; run run
-  want_rc 0; want_result GREEN; want_no_slack
+  want_rc 0; want_result GREEN
   for c in lint unit snapshots schemas catalog coverage; do want_status $c PASS; want_runs $c 1; done
   want_text "3 merge(s) on main since then"
 }
-t "all checks green on tonight's main -> GREEN, exit 0, every check run once, no Slack message" "3 harmless merges; nightly.sh run" t_green
+t "all checks green on tonight's main -> GREEN, exit 0, every check run once" "3 harmless merges; nightly.sh run" t_green
 
 t_broken_middle() {
   merge 1 noop; merge 2 +BREAK-unit; merge 3 noop; merge 4 noop; run run
   want_rc 1; want_result RED; want_status unit BROKEN; want_culprit unit "${M[1]}"; want_green unit "${M[0]}"; want_who unit "PR #2"
-  want_status lint PASS; want_slack "PR #2"; want_text "unit       BROKEN"
+  want_status lint PASS; want_text "PR #2"; want_text "unit       BROKEN"
 }
-t "PR #2 of 4 breaks unit -> BROKEN, culprit = merge #2, last green = merge #1, Slack names PR #2, exit 1" "merges 1 ok, 2 BREAK-unit, 3, 4 ok" t_broken_middle
+t "PR #2 of 4 breaks unit -> BROKEN, culprit = merge #2, last green = merge #1, the summary names PR #2, exit 1" "merges 1 ok, 2 BREAK-unit, 3, 4 ok" t_broken_middle
 
 t_broken_first() {
   merge 1 +BREAK-unit; merge 2 noop; merge 3 noop; CHECKS=$ONLY_UNIT; run run
@@ -170,14 +167,14 @@ t "20 merges, #13 breaks lint -> PR #13 in at most 5 probes (binary search, not 
 t_two_culprits() {
   merge 1 noop; merge 2 +BREAK-unit; merge 3 noop; merge 4 +BREAK-schemas; merge 5 noop; CHECKS="unit schemas lint"; run run
   want_rc 1; want_who unit "PR #2"; want_who schemas "PR #4"; want_status lint PASS
-  want_slack "PR #2"; want_slack "PR #4"
+  want_text "PR #2"; want_text "PR #4"
 }
-t "two checks broken by two different PRs -> each check names its own PR, Slack lists both" "2 BREAK-unit, 4 BREAK-schemas" t_two_culprits
+t "two checks broken by two different PRs -> each check names its own PR, the summary lists both" "2 BREAK-unit, 4 BREAK-schemas" t_two_culprits
 
 t_behind_snapshots() {
   merge 1 noop; merge 2 +BREAK-snapshots; merge 3 noop; run run
   want_rc 3; want_result YELLOW; want_status snapshots BEHIND; want_who snapshots "PR #2"
-  want_slack "add PR #2 to the suite"; want_no_text "BROKEN"
+  want_text "add PR #2 to the suite"; want_no_text "BROKEN"
 }
 t "snapshots red since PR #2 -> BEHIND (suite behind main, add PR #2), YELLOW, exit 3 – not BROKEN" "2 BREAK-snapshots" t_behind_snapshots
 
@@ -196,7 +193,7 @@ t "BEHIND and BROKEN in the same night -> RED (the worse one wins)" "1 BREAK-sna
 
 t_flaky() {
   merge 1 noop; merge 2 +FLAKY-unit; CHECKS=$ONLY_UNIT; run run
-  want_rc 3; want_result YELLOW; want_status unit FLAKY; want_runs unit 2; want_slack "FLAKY"
+  want_rc 3; want_result YELLOW; want_status unit FLAKY; want_runs unit 2; want_text "FLAKY"
 }
 t "red, then green when repeated -> FLAKY, YELLOW, exit 3, not bisected (2 runs only)" "2 FLAKY-unit" t_flaky
 
@@ -221,7 +218,7 @@ t "main has nothing newer than helm-automation, all green -> GREEN" "sync suite 
 
 t_infra() {
   merge 1 noop; merge 2 noop; suite_edit "SUITE-INFRA-unit"; CHECKS="unit lint"; run run
-  want_rc 1; want_result RED; want_status unit INFRA; want_runs unit 2; want_status lint PASS; want_slack "could not run"
+  want_rc 1; want_result RED; want_status unit INFRA; want_runs unit 2; want_status lint PASS; want_text "could not run"
   local c; c=$(jget '.checks[0].culprit'); [ -z "$c" ] || fail_if "INFRA must not blame a PR, got ${c:0:7}"
 }
 t "check cannot run tonight NOR on the suite's own main -> INFRA (our tool), RED, no PR blamed, not bisected (2 runs)" "suite SUITE-INFRA-unit" t_infra
@@ -341,20 +338,12 @@ t_result_json() {
 }
 t "result.json (schema 1): result, main, base, suite, runs, one entry per check with status / culprit / who / last_green / probes" "cat ci-results/nightly/result.json" t_result_json
 
-t_slack_text() {
-  merge 1 +BREAK-unit; BURL="http://jenkins/job/x/7/"; CHECKS="unit lint schemas"; run run
-  want_slack "http://jenkins/job/x/7/"; want_slack "*RED*"
-  jq -r .text "$RD/slack.json" | grep -qE '^(lint|schemas) +PASS' && fail_if "PASS lines must not be in the Slack text"
-  [ "$(jq -r '.text | length' "$RD/slack.json")" -le 3000 ] || fail_if "Slack text must be at most 3000 characters"
-}
-t "Slack text: result, build URL, only the red / yellow checks, at most 3000 characters" "BUILD_URL=...; cat slack.json" t_slack_text
-
-t_slack_quotes() {
+t_title_quotes() {
   merge 1 noop; push_direct +BREAK-unit 'fix "quotes" & `ticks` $(x) (#9)'; CHECKS=$ONLY_UNIT; run run
-  jq -e . "$RD/slack.json" >/dev/null 2>&1 || fail_if "slack.json must be valid JSON whatever the PR title"
-  want_slack '"quotes" & `ticks` $(x)'
+  jq -e . "$RD/result.json" >/dev/null 2>&1 || fail_if "result.json must be valid JSON whatever the PR title"
+  grep -qF '"quotes" & `ticks` $(x)' <<<"$(jget '.checks[0].detail')" || fail_if "the PR title must be in the detail"
 }
-t "PR title with quotes, backticks, \$( ) -> kept as text, slack.json still valid JSON" "subject with quotes" t_slack_quotes
+t "PR title with quotes, backticks, \$( ) -> kept as text, result.json still valid JSON" "subject with quotes" t_title_quotes
 
 # ------------------------------------------------------------------ usage
 t_usage() {
@@ -386,9 +375,10 @@ t "main with no common history (wrong repo) -> exit 2, nothing run" "MAIN_REF = 
 
 t_old_results() {
   merge 1 +BREAK-unit; CHECKS="unit lint"; run run
-  [ -f "$RD/slack.json" ] || fail_if "test setup: first night should be red with a Slack message"
+  [ "$RC" = 1 ] || fail_if "test setup: first night should be red"
+  touch "$RD/slack.json"
   CHECKS=lint; run run
-  want_rc 0; want_result GREEN; want_no_slack
+  [ ! -e "$RD/slack.json" ] || fail_if "last night's message must be gone"; want_rc 0; want_result GREEN
   # shellcheck disable=SC2010  # our own log names (no spaces)
   ls "$RD/runs" | grep -q -- '-unit-' && fail_if "logs of last night's unit runs must be gone"
 }
@@ -430,14 +420,20 @@ t_jenkinsfile() {
   grep -qF "when { expression { return params.UPGRADE_MATRIX != false } }" <<<"$um" || fail_if "the stage must run unless UPGRADE_MATRIX is unticked (empty params on a new job = on)"
   grep -qF "archive refs/nightly/main charts | tar -x -C .nightly-um" <<<"$um" || fail_if "tonight's main charts must be unpacked into .nightly-um (workspace charts untouched)"
   grep -qF '"UM_CHARTS_DIR=.nightly-um/charts"' <<<"$um" || fail_if "the matrix must upgrade TO tonight's main (UM_CHARTS_DIR=.nightly-um/charts)"
-  grep -qF '"RESULTS_DIR=ci-results/nightly/upgrade-matrix", "UM_SLACK=1"' <<<"$um" || fail_if "results under ci-results/nightly/upgrade-matrix (archived) with a Slack message"
+  grep -qF '"RESULTS_DIR=ci-results/nightly/upgrade-matrix"' <<<"$um" || fail_if "results under ci-results/nightly/upgrade-matrix (archived)"
   grep -qF "rc = sh(returnStatus: true, script: 'ci/scripts/upgrade-matrix.sh')" <<<"$um" || fail_if "upgrade-matrix.sh must run on the agent itself (Docker for kind), not in docker run"
   grep -qF "else if (rc == 3) { unstable(" <<<"$um" || fail_if "exit 3 -> UNSTABLE"
   grep -qF "else if (rc == 1) { currentBuild.result = 'FAILURE'" <<<"$um" || fail_if "exit 1 -> FAILURE"
   grep -qF 'else { error("upgrade-matrix.sh could not run' <<<"$um" || fail_if "any other exit -> error (never green)"
   grep -qF '"UM_PREFIX=helm-um-n${env.BUILD_NUMBER}-"' <<<"$um" && grep -qF 'docker rm -f -v $left' <<<"$um" || fail_if "finally must remove only this build's clusters (helm-um-n<build>-) WITH their volumes"
-  grep -qF "for (String f in ['ci-results/nightly/slack.json', 'ci-results/nightly/upgrade-matrix/slack.json']) {" "$J" || fail_if "post must send the checks' and the upgrade matrix's Slack message"
-  grep -qF "if (params.SLACK_NOTIFY != false && fileExists(f)) { sendSlack(f) }" "$J" || fail_if "each message only when its slack.json exists (nothing to say = no message)"
+  grep -q "UM_SLACK" "$J" && fail_if "one message per run: the upgrade test must not make its own"
+  grep -qF "env.UM_STATE = rc == 0 ? 'passed' : rc == 1 ? 'red' : rc == 3 ? 'yellow' : 'error'" <<<"$um" || fail_if "the message must know how the upgrade test ended"
+  grep -qF "env.UM_STATE = 'started'" <<<"$um" || fail_if "an upgrade test cut off in the middle must be known as started"
+  grep -qF "\"UM_STATE=\${params.UPGRADE_MATRIX == false ? 'off' : (env.UM_STATE ?: 'none')}\"" "$J" || fail_if "stage not reached = none, never passed"
+  grep -qF '"JOB_RESULT=${currentBuild.currentResult}"' "$J" || fail_if "the message must know Jenkins' own result"
+  grep -qF -- '-e BUILD_URL -e JOB_RESULT -e UM_STATE -e MAIN_REPO ' "$J" || fail_if "the values must reach nightly-message.sh"
+  [ "$(grep -oE "rm -rf ci-results/nightly'|fetch --quiet --no-tags|ci/scripts/nightly-message.sh'|writeFile file: msg|^          sendSlack\(msg\)" "$J" | sed 's/^ *//' | paste -sd'|')" = "rm -rf ci-results/nightly'|fetch --quiet --no-tags|ci/scripts/nightly-message.sh'|writeFile file: msg|sendSlack(msg)" ] \
+    || fail_if "order: old results removed, main fetched, message made (or the fallback text), message sent once"
   grep -qF "if (env.UM_NOTE) { currentBuild.description = (currentBuild.description ?: '') + env.UM_NOTE }" "$J" || fail_if "post must keep the upgrade matrix note in the build title"
   grep -q withCredentials <<<"$um" && fail_if "no credential in the Upgrade matrix stage"
 }

@@ -294,7 +294,7 @@ merged by the bot; PR #2 `[needs QA]` left open).
 4. BROKEN/BEHIND → first-parent binary search B..T, at most `MAX_PROBES` (10) runs; the culprit must be seen red and
    its parent green; PR number from the merge subject.
 5. Output `ci-results/nightly/{summary.txt,result.txt,result.json,slack.json}`; exit 0 GREEN (SUCCESS), 3 YELLOW
-   (UNSTABLE), 1 RED (FAILURE). Slack only when not green.
+   (UNSTABLE), 1 RED (FAILURE). Slack: one plain message after every run (`nightly-message.sh`), also when it could not finish.
 
 ### 4.5 Pipeline 5 (pending) – AI draft tests via scheduled Claude cloud agent (`ci/ai/`)
 Not live. Designed flow: hourly on workdays → `ai-draft-plan.sh` (no AI; ≤1 PR per run; one draft per PR ever) → agent
@@ -525,7 +525,7 @@ that file. PR builds: first step `use-chart-branch.sh` named in the header. It o
 `pr-report.sh`'s. Exit 0 written · 3 some result unreadable / none found (row "could NOT be read", warning; yellow) ·
 2 not written (yellow). The HTML has no JavaScript (Jenkins serves artifacts with a strict CSP) and escapes every name.
 
-Slack: PR/branch builds always; helm-automation builds only on FAIL; nightly only when not GREEN.
+Slack: PR/branch builds always; helm-automation builds only on FAIL; nightly after every run.
 Every pipeline posts with `sendSlack()` = Jenkins' Slack plugin to #helm-automation-results; the bot
 Jenkins-AI must be a member of that channel. The token stays inside the plugin; a Slack problem never changes the build result.
 

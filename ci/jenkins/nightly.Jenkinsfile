@@ -7,7 +7,8 @@
 // our problem) · BROKEN by PR #N (bisect over main's merges) · BEHIND (snapshots / catalog: PR #N not added to the suite
 // yet) · INCOMPLETE (culprit not found). See the header of ci/scripts/nightly.sh.
 // Result: SUCCESS = GREEN · UNSTABLE = YELLOW (only FLAKY / BEHIND) · FAILURE = RED. Slack (bot
-// Jenkins-AI, credential slack-integration-token) only when not GREEN. Read-only: fetches main without credentials, pushes nothing.
+// Jenkins-AI, credential slack-integration-token) after every run: one message in plain words
+// (ci/scripts/nightly-message.sh), also when the run could not finish. Read-only: fetches main without credentials, pushes nothing.
 // H4 (UPGRADE_MATRIX, on): then tonight's main is the TARGET of ci/scripts/upgrade-matrix.sh – the newest release of
 // each of the 3 newest minor lines upgraded to it on throwaway kind clusters on this agent (never the QA cluster).
 // Red when an upgrade check fails, yellow when something could not be checked; no bisect (each run ~15-25 min).
@@ -33,7 +34,7 @@ pipeline {
     booleanParam(name: 'UPGRADE_MATRIX', defaultValue: true,
            description: 'H4: after the checks, upgrade the newest release of each of the 3 newest minor lines (published Helm repo) to tonight\'s main on throwaway kind clusters on this agent (~15-25 min). Red = an upgrade breaks, yellow = something could not be checked')
     booleanParam(name: 'SLACK_NOTIFY', defaultValue: true,
-           description: 'Send the summary to Slack when the night is not GREEN (bot Jenkins-AI, credential slack-integration-token). No credential = skipped; never changes the result')
+           description: 'Send one message with the result to Slack after every run, good or bad (bot Jenkins-AI, credential slack-integration-token). No credential = skipped; never changes the result')
   }
 
   // once a night, 02:00-02:59 IST (H = a fixed minute Jenkins picks); done before Helm-PR-watch at 09:00 IST
@@ -50,6 +51,7 @@ H 2 * * *''') }
     stage('Nightly') {
       steps {
         script {
+          sh 'rm -rf ci-results/nightly'     // never report last night's result when this run stops early
           // params are empty on the very first build of a new job: fall back to the defaults
           String repo = (params.MAIN_REPO ?: 'https://github.com/uptycslabs/kspm-helm-charts.git').trim()
           String branch = (params.MAIN_BRANCH ?: 'main').trim()
@@ -69,7 +71,7 @@ H 2 * * *''') }
           // values go in through the environment: -e NAME takes the value from withEnv, never pasted into the command
           withEnv(["CHECKS=${checks}", "MAX_PROBES=${probes}", "K8S_VERSIONS=${k8s}"]) {
             rc = sh(returnStatus: true, script: "docker run --rm ${params.DOCKER_RUN_ARGS ?: ''} -u \"\$(id -u):\$(id -g)\" -e HOME=/tmp" +
-                    " -e BUILD_URL -e CHECKS -e MAX_PROBES -e K8S_VERSIONS -e MAIN_REF=refs/nightly/main" +
+                    " -e CHECKS -e MAX_PROBES -e K8S_VERSIONS -e MAIN_REF=refs/nightly/main" +
                     " -v \"\$WORKSPACE\":/workspace -w /workspace ${image} ci/scripts/nightly.sh run")
           }
           if (rc == 0) { currentBuild.result = 'SUCCESS' }
@@ -87,8 +89,9 @@ H 2 * * *''') }
         script {
           String image = params.TOOL_IMAGE ?: 'bparekhuptycs/kspm:helm-ci-tools-1.1'
           int rc = 2
+          env.UM_STATE = 'started'
           withEnv(["RUN_ID=n${env.BUILD_NUMBER}", "UM_PREFIX=helm-um-n${env.BUILD_NUMBER}-", "UM_CHARTS_DIR=.nightly-um/charts",
-                   "RESULTS_DIR=ci-results/nightly/upgrade-matrix", "UM_SLACK=1", "TOOL_IMAGE=${image}", "DOCKER_RUN_ARGS=${params.DOCKER_RUN_ARGS ?: ''}"]) {
+                   "RESULTS_DIR=ci-results/nightly/upgrade-matrix", "TOOL_IMAGE=${image}", "DOCKER_RUN_ARGS=${params.DOCKER_RUN_ARGS ?: ''}"]) {
             try {
               sh 'rm -rf .nightly-um && mkdir -p .nightly-um && git -c safe.directory=\'*\' archive refs/nightly/main charts | tar -x -C .nightly-um'
               timeout(time: 120, unit: 'MINUTES') { rc = sh(returnStatus: true, script: 'ci/scripts/upgrade-matrix.sh') }
@@ -105,6 +108,7 @@ H 2 * * *''') }
               }
             }
           }
+          env.UM_STATE = rc == 0 ? 'passed' : rc == 1 ? 'red' : rc == 3 ? 'yellow' : 'error'
           // the note is added to the build title in post (post writes the title from the nightly summary)
           env.UM_NOTE = rc == 0 ? '' : " – upgrade matrix ${rc == 1 ? 'RED' : rc == 3 ? 'YELLOW' : 'did not run'}"
           if (rc == 0) { echo 'Upgrade matrix: every released line upgrades to tonight\'s main' }
@@ -131,9 +135,19 @@ H 2 * * *''') }
           currentBuild.description = (lines.length > 0 ? lines[0].replace('Helm nightly: ', '') : '') + (red ? " – ${red}" : '')
         }
         if (env.UM_NOTE) { currentBuild.description = (currentBuild.description ?: '') + env.UM_NOTE }
-        // one message each: the checks, the upgrade matrix (its slack.json exists only when it is not green)
-        for (String f in ['ci-results/nightly/slack.json', 'ci-results/nightly/upgrade-matrix/slack.json']) {
-          if (params.SLACK_NOTIFY != false && fileExists(f)) { sendSlack(f) }
+        // one message for the whole run, from the recorded results. If it cannot be made, say that – never stay silent
+        if (params.SLACK_NOTIFY != false) {
+          String msg = 'ci-results/nightly/slack.json'
+          try {
+            withEnv(["JOB_RESULT=${currentBuild.currentResult}", "UM_STATE=${params.UPGRADE_MATRIX == false ? 'off' : (env.UM_STATE ?: 'none')}",
+                     "MAIN_REPO=${params.MAIN_REPO ?: 'https://github.com/uptycslabs/kspm-helm-charts.git'}", "MSG_IMAGE=${params.TOOL_IMAGE ?: 'bparekhuptycs/kspm:helm-ci-tools-1.1'}"]) {
+              sh 'docker run --rm --network=none -u "$(id -u):$(id -g)" -e BUILD_URL -e JOB_RESULT -e UM_STATE -e MAIN_REPO -v "$WORKSPACE":/workspace -w /workspace "$MSG_IMAGE" ci/scripts/nightly-message.sh'
+            }
+          } catch (e) {
+            echo "Slack: the message could not be made (${e})"
+            writeFile file: msg, text: "{\"text\": \":red_circle: *Helm-nightly: the result message could not be made*\\nThe build ended ${currentBuild.currentResult}. Please open it: ${env.BUILD_URL}\"}"
+          }
+          sendSlack(msg)
         }
       }
       archiveArtifacts artifacts: 'ci-results/nightly/**', allowEmptyArchive: true
