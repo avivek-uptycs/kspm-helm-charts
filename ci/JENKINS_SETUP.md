@@ -513,14 +513,32 @@ A generated file counts as reviewed when it is committed in `ci/generated/pr-<N>
    wipe – harmless, Helm-add-to-suite reruns give the same branch. To see what it would start without starting
    anything: Build with Parameters with DRY_RUN ticked.
 
-### 11b. Run it by hand
-Build with Parameters: `PR_NUMBER` = the merged PR, `MERGE_SHA` = its merge commit on main
-(`git log origin/main --oneline | grep '#<N>'`), **PUBLISH** off = dry run (builds and checks the branch, pushes
-nothing), on = push + fork PR (+ merge when allowed). **Stage A: the watcher always starts it with `PUBLISH=false`**
-(passed explicitly, whatever the job's default) – every merged PR gets a dry-run build that shows what the bot would
-push, and nothing is pushed. To publish one of them, rerun it by hand with PUBLISH ticked. Publishing from the watcher
-is stage B (not built yet). Do not change PUBLISH under Configure: this job's Jenkinsfile resets the parameters on
-every run.
+### 11b. Two ways to start it, never added twice
+| Way | Who / when | What you do |
+|---|---|---|
+| **By hand** | a person, right after the merge | Helm-add-to-suite -> Build with Parameters: `PR_NUMBER` = the merged PR, tick **PUBLISH**. Leave `MERGE_SHA` empty: it is looked up on main |
+| **Automatic** | Helm-PR-watch, next run (weekdays 09:00 IST or Build Now) | nothing. It saves only when `PUBLISH_MERGES` is on (**off today** = practice runs) |
+
+```
+PR merged ─┬─ by hand (PR_NUMBER, PUBLISH) ─┐
+           └─ Helm-PR-watch, next run ──────┴─► already in the suite? ─ yes ─► stop, nothing added, no Slack
+                                                        └─ no ─► build + check ─► all reviewed + green: added
+                                                                              └─► else: PR in our fork, QA decides
+```
+**Never twice:** a PR whose `ci/generated/pr-<N>/manifest.yaml` is on helm-automation is already added -> the run stops
+green. A test whose name is already in the chart's suite, whatever the file, is not added again (QA is told). A fork PR
+that already waits with the same content is not pushed again. A branch `auto-tests/pr-<N>` a person changed is **never
+overwritten** (`kept`).
+**PUBLISH** off = practice run: builds and checks the branch, pushes nothing. PR not merged yet: the build ends grey.
+Do not change parameters under Configure: the Jenkinsfile resets them on every run.
+
+**Switch the automatic way on:** in `ci/jenkins/pr-watch.Jenkinsfile` set the default of `PUBLISH_MERGES` to `true`,
+commit, push (timed runs always use the defaults). Do it after the first real merge's practice run looked right. A merge
+that was only practised is remembered as done: save that one by hand.
+
+**Slack:** added (green) · QA must review, with the reasons and the link (yellow) · practice run, nothing saved
+(yellow) · run it again (yellow) · conflict / blocked / failed (red). Already added or still waiting: no message.
+
 `MAIN_BRANCH` (default `main`) and `BASE_BRANCH` (default `helm-automation`) are only for the end-to-end test on
 throwaway branches of our fork (`UPSTREAM_REPO` = our fork, `MAIN_BRANCH=e2e-main`, `BASE_BRANCH=e2e-<name>`): the bot
 then builds on and merges into that branch, never helm-automation. Any other BASE_BRANCH is refused (job and script).
@@ -532,7 +550,10 @@ then builds on and merges into that branch, never helm-automation. Any other BAS
 | yellow, `… – not-merged` | helm-automation moved while this ran (it was built on an older one) | rerun the job for the same PR |
 | red, `merge conflict` | main does not merge into helm-automation by itself | `git merge <MERGE_SHA>` on helm-automation by hand, push, rerun |
 | red, `BLOCKED – would weaken the suite` | the bot's own commit changed/deleted a test or catalog entry – a bug in the bot | nothing was pushed; report it (archived `weak.txt`) |
-| green, `nothing to add` | already done by hand | – |
+| green, `already in the suite – nothing to add` | added before, by hand or by the watcher | – |
+| yellow, `waits for QA review – waiting-already` | the same fork PR still waits | review it |
+| yellow, `… – kept` | a person changed the branch `auto-tests/pr-<N>`; the bot left it alone | merge its PR, or delete the branch and rerun |
+| grey, `not merged into main yet` | started by hand too early | run it after the merge |
 
 Rules: one run at a time (each builds on the helm-automation the previous one may have moved). The token is used
 only in the Publish stage, inside `add-to-suite.sh publish`, which runs only git and curl on the checked commit; the

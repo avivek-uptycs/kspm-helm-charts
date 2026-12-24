@@ -29,7 +29,18 @@
 #       fork PR auto-tests/pr-<N> -> helm-automation; decision automerge -> fast-forward helm-automation to the tested
 #       commit (no force: if helm-automation moved meanwhile, nothing is merged and the PR waits).
 #
+#   find <N>                  NO token. Prints PR #N's merge commit on main (a run by hand needs only the PR number);
+#       not merged yet -> exit 3.
+#   message <N> <slack.json>  NO token. Writes the Slack message about the result in plain words (env JOB_RESULT,
+#       PUBLISHING=yes|no); nothing new to tell (already added, still waiting for the same review) -> no file.
+#
+# Never twice: Helm-add-to-suite may be started by hand AND by Helm-PR-watch for the same PR.
+#   - PR already added (its manifest.yaml is on helm-automation for this merge) -> decision "nothing", stop at once;
+#   - a test whose name is already in the chart's suite, whatever the file -> not added again, QA decides;
+#   - the same branch already waits for QA -> not pushed again; a person changed that branch -> never overwritten.
+#
 # Usage (repo root of a helm-automation checkout; prepare + check inside the CI tool image):
+#   ci/scripts/add-to-suite.sh find 70
 #   ci/scripts/add-to-suite.sh prepare 70 <40-hex merge commit of PR #70 on main>
 #   ci/scripts/add-to-suite.sh check 70
 #   GH_TOKEN=... ci/scripts/add-to-suite.sh publish 70        (DRY_RUN=1: show what would be done, no token needed)
@@ -41,7 +52,8 @@
 #      BASE_BRANCH (publish) default helm-automation; only helm-automation or e2e-<name> (throwaway test branches);  GITHUB_API default https://api.github.com;  BUILD_URL (report)
 #      SNAPSHOT_CMD / CHECK_CMD   tests only: replace "check-snapshots.sh --update" / "pr-checks.sh <stage>"
 #      CHECK_STAGES (default "lint unit snapshots schemas catalog coverage")
-# Exit codes: 0 = done (prepare/check: branch ready, see decision; publish: pushed / nothing to do),
+#             published (publish: merged | not-merged | waiting | waiting-already | kept) and fork-pr (its URL) are in OUT too
+# Exit codes: 0 = done (prepare/check: branch ready, see decision; publish: pushed / nothing to do), 3 = find: not merged,
 #             1 = prepare: merge conflict; check: blocked or a check failed (decision says which); publish: refused or failed,
 #             2 = usage / setup error (nothing done).
 # =============================================================================
@@ -55,7 +67,7 @@ CATALOG_REL=ci/features/catalog.yaml
 CHARTS_RE='^(k8sosquery|kubequery)$'
 BOT_NAME=${BOT_NAME:-helm-add-to-suite}; BOT_EMAIL=${BOT_EMAIL:-helm-add-to-suite@noreply.invalid}
 die() { echo "ERROR: $*" >&2; exit 2; }
-usage() { echo "Usage: $0 prepare <PR number> <40-hex merge commit> | check <PR number> | publish <PR number>" >&2; exit 2; }
+usage() { echo "Usage: $0 prepare <PR number> <40-hex merge commit> | check <PR number> | publish <PR number> | find <PR number> | message <PR number> <slack.json>" >&2; exit 2; }
 g() { git -c safe.directory='*' "$@"; }
 gw() { git -c safe.directory='*' -C "$WORK" "$@"; }
 gwc() { GIT_AUTHOR_NAME=$BOT_NAME GIT_AUTHOR_EMAIL=$BOT_EMAIL GIT_COMMITTER_NAME=$BOT_NAME GIT_COMMITTER_EMAIL=$BOT_EMAIL \
@@ -70,7 +82,8 @@ chart_files() { grep -E '^charts/' | grep -Ev '^charts/[^/]+/(tests/|\.helmignor
 CMD=${1:-}; N=${2:-}
 case "$CMD" in
   prepare) [ $# -eq 3 ] || usage; MERGE=$3 ;;
-  check|publish) [ $# -eq 2 ] || usage ;;
+  check|publish|find) [ $# -eq 2 ] || usage ;;
+  message) [ $# -eq 3 ] || usage; MSG=$3 ;;
   *) usage ;;
 esac
 [[ "$N" =~ ^[1-9][0-9]*$ ]] || die "PR number must be digits without leading zeros, got '$N'"
@@ -80,6 +93,53 @@ BRANCH=auto-tests/pr-$N
 case "$WORK" in /*) ;; *) WORK=$PWD/$WORK ;; esac
 case "$OUT" in /*) ;; *) OUT=$PWD/$OUT ;; esac
 ROOT=$PWD
+# is this commit subject the merge of PR #N? ("Merge pull request #N from …" or a squash "… (#N)")
+is_merge() { [[ "$1" == "Merge pull request #$N "* || "$1" =~ \(#$N\)$ ]]; }
+
+# ============================================================================ find
+if [ "$CMD" = find ]; then
+  g rev-parse -q --verify "$MAIN_REF^{commit}" > /dev/null || die "MAIN_REF '$MAIN_REF' not found – fetch uptycslabs main into it first"
+  log=$(g log --first-parent --format='%H %s' "$MAIN_REF") || die "could not read the history of $MAIN_REF"
+  while read -r sha subj; do
+    if is_merge "$subj"; then echo "$sha"; exit 0; fi       # newest first
+  done <<<"$log"
+  echo "PR #$N is not merged into main yet – nothing to add" >&2; exit 3
+fi
+
+# ============================================================================ message
+if [ "$CMD" = message ]; then
+  rm -f "$MSG"
+  first() { [ -f "$1" ] && head -1 "$1"; }
+  esc() { sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g'; }        # text from PRs / files: no @channel, no hidden link
+  d=$(first "$OUT/decision"); p=$(first "$OUT/published"); url=$(first "$OUT/fork-pr")
+  n=$(sed -n 's/^TESTS_ADDED=\([0-9][0-9]*\)$/\1/p' "$OUT/state.env" 2>/dev/null); n=${n:-0}
+  [ "${JOB_RESULT:-}" != NOT_BUILT ] || { echo "no message: nothing was run"; exit 0; }
+  why() {   # why a person is needed, at most 5 lines
+    local r; r=$( { cat "$OUT/weak.txt" "$OUT/qa-reasons.txt"; grep ': FAIL' "$OUT/checks.txt" | sed 's/^/check /'; } 2>/dev/null)
+    [ -n "$r" ] || return 0
+    head -5 <<<"$r" | cut -c1-300 | esc | sed 's/^/• /'
+    [ "$(grep -c . <<<"$r")" -le 5 ] || echo "• … more in the build"
+  }
+  again="Helm-add-to-suite -> Build with Parameters -> PR_NUMBER = $N, tick PUBLISH"
+  tests="$n reviewed test(s)"; [ "$n" != 0 ] || tests="no new tests, only the snapshots / test list"
+  y=":large_yellow_circle:"; r=":red_circle:"
+  case "$d:${PUBLISHING:-no}:$p" in
+    nothing:*) echo "no message: PR #$N was already added"; exit 0 ;;
+    *:yes:waiting-already) echo "no message: PR #$N still waits for the same review"; exit 0 ;;
+    conflict:*) text="$r *PR #$N is merged, but its tests are NOT added: merge conflict*"$'\n'"Next: a person merges main into helm-automation of our fork (commands in the build log), then: $again" ;;
+    blocked:*) text="$r *PR #$N is merged, but its tests are NOT added: the change would weaken our suite*"$'\n'"$(why)"$'\n'"Nothing was saved. This is a fault of the bot – please report it." ;;
+    automerge:yes:merged) text=":large_green_circle: *PR #$N is merged and added to the permanent suite: $tests*"$'\n'"Every later PR is checked with them. Nothing to do (before your next local change: git pull fork helm-automation)." ;;
+    automerge:yes:not-merged) text="$y *PR #$N: tests NOT added yet – helm-automation changed while the job ran*"$'\n'"Next: run it again: $again" ;;
+    *:yes:waiting) text="$y *PR #$N is merged, its tests wait for a QA review*"$'\n'"$(why)"$'\n'"Next: QA reviews and merges the PR in our fork${url:+: $url}" ;;
+    *:yes:kept) text="$y *PR #$N: a person changed the branch auto-tests/pr-$N – the bot left it as it is*"$'\n'"Next: QA merges the PR in our fork${url:+: $url}, or deletes that branch and runs: $again" ;;
+    automerge:no:*) text="$y *PRACTICE RUN – PR #$N is merged, nothing was saved*"$'\n'"Ready to be added ($tests), all checks green."$'\n'"To save it for real: $again" ;;
+    needs-qa:no:*) text="$y *PRACTICE RUN – PR #$N is merged, nothing was saved*"$'\n'"QA must look at this first:"$'\n'"$(why)"$'\n'"To open the review PR in our fork: $again" ;;
+    *) text="$r *PR #$N is merged, but adding its tests FAILED*"$'\n'"Next: open the build log, fix the reason, then: $again" ;;
+  esac
+  [ -z "${BUILD_URL:-}" ] || text+=$'\n'"Build: $BUILD_URL"
+  jq -n --arg t "$text" '{text: $t}' > "$MSG" || die "could not write $MSG"
+  echo "Slack message written: $MSG"; exit 0
+fi
 
 # ============================================================================ prepare
 if [ "$CMD" = prepare ]; then
@@ -89,10 +149,19 @@ if [ "$CMD" = prepare ]; then
   g cat-file -e "$MERGE^{commit}" 2>/dev/null || die "merge commit $MERGE not found (fetch main first)"
   g merge-base --is-ancestor "$MERGE" "$MAIN_REF" || die "commit ${MERGE:0:7} is not on main ($MAIN_REF)"
   subj=$(g log -1 --format=%s "$MERGE")
-  [[ "$subj" == "Merge pull request #$N "* || "$subj" =~ \(#$N\)$ ]] \
+  is_merge "$subj" \
     || die "commit ${MERGE:0:7} is not the merge of PR #$N (its subject: $subj)"
 
   rm -rf "$OUT"; mkdir -p "$OUT"; : > "$OUT/qa-reasons.txt"; : > "$OUT/notes.txt"
+  # already added (by an earlier run, by hand or by the watcher)? then stop here: never add the same PR twice
+  mf=$(g show "$BASE:ci/generated/pr-$N/manifest.yaml" 2>/dev/null)
+  if [ -n "$mf" ] && [ "$(yq -r '.pr' <<<"$mf" 2>/dev/null)" = "$N" ] && [ "$(yq -r '.merged_into_main' <<<"$mf" 2>/dev/null)" = "$MERGE" ] \
+     && g merge-base --is-ancestor "$MERGE" "$BASE" && [[ "$(g ls-tree --name-only "$BASE" "ci/generated/pr-$N/")" != *_test.yaml* ]]; then
+    printf 'PR=%s\nMERGE=%s\nBASE=%s\nBOT_COMMIT=%s\n' "$N" "$MERGE" "$BASE" "$BASE" > "$OUT/state.env"
+    echo nothing > "$OUT/decision"
+    note "PR #$N is ALREADY in the suite (ci/generated/pr-$N/manifest.yaml) – nothing to add, nothing added twice"; exit 0
+  fi
+
   # fresh worktree on a fresh branch (a rerun starts again from BASE)
   g worktree remove --force "$WORK" > /dev/null 2>&1; rm -rf "$WORK"; g worktree prune
   mkdir -p "$(dirname "$WORK")"
@@ -161,6 +230,10 @@ EOF
       if [ -z "$FEATURE" ]; then qa "$GEN/$b not moved: no spec feature to name it after"; continue; fi
       to="pr${N}_${FEATURE#*.}_test.yaml"; dest="charts/$chart/tests/$to"
       if [ -e "$WORK/$dest" ]; then qa "$GEN/$b not moved: $dest already exists (never overwritten)"; continue; fi
+      # the same test under another file name (added by hand?) must not be added a second time
+      dup=$(comm -12 <(names_of "$f" | sort -u) <(names_of "$WORK/charts/$chart/tests/"*_test.yaml | sort -u))
+      if [ -n "$dup" ]; then
+        qa "$GEN/$b not moved: $(grep -c . <<<"$dup") of its tests are already in charts/$chart/tests (never added twice), e.g. '$(sed -n 1p <<<"$dup" | cut -c1-120)'"; continue; fi
       reviewed=yes
       if grep -q 'REVIEW BEFORE COMMITTING' "$f" || ! grep -qE '^# REVIEWED ' "$f"; then
         reviewed=no; qa "$GEN/$b is not marked reviewed (needs a '# REVIEWED <date> <who>' line and no 'REVIEW BEFORE COMMITTING')"
@@ -173,6 +246,9 @@ EOF
       note "moved $GEN/$b -> $dest ($nt tests, reviewed: $reviewed)"
     done
   fi
+
+  n_added=0; for m in "${MOVED[@]}"; do IFS=$'\t' read -r chart to match from nt rev <<<"$m"; n_added=$((n_added + nt)); done
+  echo "TESTS_ADDED=$n_added" >> "$OUT/state.env"
 
   # ---- 4. catalog (text edits keep comments and layout; yq checks the result)
   CAT="$WORK/$CATALOG_REL"
@@ -451,7 +527,28 @@ api() {
   [[ "$code" =~ ^2[0-9][0-9]$ ]] || { echo "API $method $path answered $code" >&2; return 1; }
 }
 
-if ! out=$(gp push --force "$FORK_URL" "$BOT_COMMIT:refs/heads/$BRANCH" 2>&1); then
+existing=$(api GET "/pulls?state=open&head=$owner:$BRANCH&base=$BASE_BRANCH") || { echo "ERROR: could not list the fork's PRs – nothing pushed"; exit 1; }
+num=$(jq -r 'if type == "array" and length > 0 then .[0].number else "" end' <<<"$existing" 2>/dev/null)
+jq -r 'if type == "array" and length > 0 then .[0].html_url // "" else "" end' <<<"$existing" > "$OUT/fork-pr" 2>/dev/null
+
+# the branch may be there from an earlier run (by hand or by the watcher): never overwrite a person's work on it
+old=$(gp ls-remote "$FORK_URL" "refs/heads/$BRANCH" 2>/dev/null) || { echo "ERROR: could not read $BRANCH of $FORK_SLUG – nothing pushed"; exit 1; }
+old=${old%%[[:space:]]*}
+if [ -n "$old" ]; then
+  gp fetch --quiet --no-tags "$FORK_URL" "+refs/heads/$BRANCH:refs/add-to-suite/published" 2>/dev/null \
+    || { echo "ERROR: could not fetch $BRANCH of $FORK_SLUG – nothing pushed"; exit 1; }
+  old=$(g rev-parse refs/add-to-suite/published)
+  if [ "$(g log -1 --format=%ce "$old")" != "$BOT_EMAIL" ]; then
+    echo "KEPT: a person changed $BRANCH (${old:0:7}) – not overwritten; merge its PR, or delete the branch and run this job again"
+    echo kept > "$OUT/published"; exit 0
+  fi
+  if [ "$DECISION" = needs-qa ] && [ -n "$num" ] && [ "$(g rev-parse "$old^{tree}")" = "$(g rev-parse "$BOT_COMMIT^{tree}")" ]; then
+    echo "already waits for QA: fork PR #$num has exactly this content – not pushed again"
+    echo waiting-already > "$OUT/published"; exit 0
+  fi
+fi
+# replaces only what was looked at above: somebody pushing right now makes this push fail instead of being lost
+if ! out=$(gp push --force-with-lease="refs/heads/$BRANCH:$old" "$FORK_URL" "$BOT_COMMIT:refs/heads/$BRANCH" 2>&1); then
   out=${out//"$GH_TOKEN"/***}; echo "ERROR: push of $BRANCH to $FORK_SLUG failed: $(tail -3 <<<"$out")"; exit 1
 fi
 echo "pushed ${BOT_COMMIT:0:7} to $FORK_SLUG $BRANCH"
@@ -459,8 +556,6 @@ echo "pushed ${BOT_COMMIT:0:7} to $FORK_SLUG $BRANCH"
 body=$(mktemp); trap 'rm -f "$body"' EXIT
 jq -n --arg t "$title" --arg b "$(cat "$OUT/report.md")" --arg h "$BRANCH" --arg base "$BASE_BRANCH" \
   '{title: $t, body: $b, head: $h, base: $base}' > "$body"
-existing=$(api GET "/pulls?state=open&head=$owner:$BRANCH&base=$BASE_BRANCH") || { echo "ERROR: could not list the fork's PRs"; exit 1; }
-num=$(jq -r 'if type == "array" and length > 0 then .[0].number else "" end' <<<"$existing" 2>/dev/null)
 if [ -n "$num" ]; then
   jq '{title, body}' "$body" > "$body.p" && mv "$body.p" "$body"
   resp=$(api PATCH "/pulls/$num" "$body") || { echo "ERROR: could not update PR #$num: $resp"; exit 1; }
@@ -468,7 +563,8 @@ if [ -n "$num" ]; then
 else
   resp=$(api POST "/pulls" "$body") || { echo "ERROR: could not open the fork PR: $(head -c 300 <<<"$resp")"; exit 1; }
   num=$(jq -r '.number // empty' <<<"$resp")
-  echo "opened fork PR #$num: $(jq -r '.html_url // empty' <<<"$resp")"
+  jq -r '.html_url // empty' <<<"$resp" > "$OUT/fork-pr"
+  echo "opened fork PR #$num: $(cat "$OUT/fork-pr")"
 fi
 
 if [ "$DECISION" = automerge ]; then

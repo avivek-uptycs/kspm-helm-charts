@@ -22,8 +22,8 @@
 //
 // Piece 9 (WATCH_MERGES, on by default since stage A): also start Helm-add-to-suite once per PR merged into main
 //   (ci/scripts/merge-watch.sh; its first run only remembers the PRs merged before, it starts none). Read-only too.
-//   Stage A: those runs are always DRY RUNS (PUBLISH=false passed explicitly) – they build and check the bot branch
-//   and push nothing. Publishing from the watcher is stage B (not built yet).
+//   PUBLISH_MERGES off (default, stage A) = practice runs: they build and check the bot branch and push nothing.
+//   On (stage B) = saved for real. A PR somebody already added by hand is not added twice (add-to-suite.sh).
 //
 // Piece 7 (AI_QUEUE, on by default): stage "AI queue" hands the open PRs to the scheduled Claude cloud agent, which
 //   cannot read uptycslabs itself: ci/scripts/ai-queue-export.sh writes queue/pr-<N>.json (title, description, head
@@ -76,7 +76,9 @@ pipeline {
            description: 'Node this job runs on. Keep it fixed: the list of started commits lives in its workspace')
     string(name: 'TOOL_IMAGE', defaultValue: 'bparekhuptycs/kspm:helm-ci-tools-1.1', description: 'CI tool image')
     booleanParam(name: 'WATCH_MERGES', defaultValue: true,
-           description: 'Piece 9: start ADD_JOB once per PR merged into main, as a DRY RUN (PUBLISH=false: builds and checks the bot branch, pushes nothing). On by default so the timer runs watch too (they always use the defaults). The first run remembers earlier merges and starts none. Untick only for a one-off run')
+           description: 'Piece 9: start ADD_JOB once per PR merged into main (practice run unless PUBLISH_MERGES). On by default so the timer runs watch too (they always use the defaults). The first run remembers earlier merges and starts none. Untick only for a one-off run')
+    booleanParam(name: 'PUBLISH_MERGES', defaultValue: false,
+           description: 'Off = ADD_JOB only practises (checks everything, saves nothing). On = it adds the merged PR\'s reviewed tests to helm-automation of our fork, or opens a PR there for QA. The timer runs use the default: to switch it on for good, change it HERE')
     string(name: 'ADD_JOB', defaultValue: 'Helm-add-to-suite',
            description: 'Job to start for each merged PR (same folder as this job)')
     booleanParam(name: 'AI_QUEUE', defaultValue: true,
@@ -181,9 +183,9 @@ pipeline {
             // Queue the run first, remember the merge only after that: a failed start is retried next time.
             build job: params.ADD_JOB, wait: false,
                   parameters: [string(name: 'PR_NUMBER', value: n), string(name: 'MERGE_SHA', value: sha),
-                               booleanParam(name: 'PUBLISH', value: false)]   // stage A: always a dry run
+                               booleanParam(name: 'PUBLISH', value: params.PUBLISH_MERGES == true)]   // off = practice run
             sh "${run} mark ${n} ${sha}"
-            echo "started ${params.ADD_JOB} (dry run) for merged PR #${n} @ ${sha.substring(0, 7)}"
+            echo "started ${params.ADD_JOB} (${params.PUBLISH_MERGES == true ? 'saves for real' : 'practice run'}) for merged PR #${n} @ ${sha.substring(0, 7)}"
             merged++
           }
           currentBuild.description = (currentBuild.description ?: '') + (params.DRY_RUN ? ", ${would} merge(s) would start" : ", ${merged} merge(s) started")

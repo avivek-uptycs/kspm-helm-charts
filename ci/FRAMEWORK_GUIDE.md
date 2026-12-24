@@ -265,8 +265,7 @@ docker run --rm ... "$TOOL_IMAGE" ci/scripts/pr-checks.sh <stage>
 2. For each START: `build job: 'Helm-automation', wait: false, parameters: [CHART_BRANCH=pr/N, PR_SHA=sha]`, then
    `pr-watch.sh mark <N> <sha>` (state is written only after the start succeeded → no lost and no double runs).
 3. If `WATCH_MERGES`: `merge-watch.sh plan` lists merged PRs not handled yet (no state file = memory rebuilt
-   from the catalog: listed merges baseline, unlisted ones started – H2; real first run remembered 45 PRs) → `build job: 'Helm-add-to-suite'` with `PUBLISH=false` (**Stage A: always dry
-   run**) → `merge-watch.sh mark`.
+   from the catalog: listed merges baseline, unlisted ones started – H2; real first run remembered 45 PRs) → `build job: 'Helm-add-to-suite'` with `PUBLISH` = `PUBLISH_MERGES` (**off by default = practice runs**) → `merge-watch.sh mark`.
 4. **Approved tests:** AI tests approved (pushed to helm-automation) after the draft check stopped waiting →
    `approved-tests.sh due` → Helm-automation once per PR commit + approved files, one Slack line (JENKINS_SETUP 14a).
 State: `.cache/pr-watch/state`, `.cache/merge-watch/state` in the job workspace.
@@ -427,7 +426,7 @@ fork, branch `helm-automation` (setup: `ci/JENKINS_SETUP.md`):
 |---|---|---|---|
 | Helm-automation | `Jenkinsfile` | manual / Helm-PR-watch | `qa-cluster-kubeconfig` (Cluster stage), `slack-integration-token` (post only, inside `slackSend`) |
 | Helm-PR-watch | `ci/jenkins/pr-watch.Jenkinsfile` | cron H/10 | none |
-| Helm-add-to-suite | `ci/jenkins/add-to-suite.Jenkinsfile` | Helm-PR-watch / manual | `helm-bot-github-token` (publish only) |
+| Helm-add-to-suite | `ci/jenkins/add-to-suite.Jenkinsfile` | Helm-PR-watch / manual (only `PR_NUMBER` needed) | `helm-bot-github-token` (publish only), `slack-integration-token` (post only) |
 | Helm-nightly | `ci/jenkins/nightly.Jenkinsfile` | cron H 2 IST | `slack-integration-token` (post only, inside `slackSend`) |
 
 Jenkins facts that matter: declarative parameters are re-read from the Jenkinsfile on every run; cron runs use
@@ -546,7 +545,7 @@ enough disk for kind node images. Agent is cgroup v1 (affects node-group swap ch
 | Credential | Type | Used by | Scope |
 |---|---|---|---|
 | `qa-cluster-kubeconfig` | secret file | Cluster stage | QA cluster, ServiceAccount `helm-automation` (cluster-admin) |
-| `slack-integration-token` | company Slack bot token (Jenkins-AI) | `slackSend` in Helm-automation, Helm-AI-draft-check, Helm-PR-watch, Helm-nightly, Helm-selftest | posts to #helm-automation-results |
+| `slack-integration-token` | company Slack bot token (Jenkins-AI) | `slackSend` in Helm-automation, Helm-add-to-suite, Helm-AI-draft-check, Helm-PR-watch, Helm-nightly, Helm-selftest | posts to #helm-automation-results |
 | `helm-bot-github-token` | secret text | add-to-suite publish; Helm-PR-watch: AI queue push + Watch PRs / Watch merges GitHub reads (5000/h instead of 60/h; expired -> yellow, reads without login) | fine-grained token, only the fork (Contents + Pull requests rw) |
 
 Network: GitHub (uptycslabs public, no login for reads), Docker Hub, kubeconform schema download (cached in
@@ -564,7 +563,7 @@ Network: GitHub (uptycslabs public, no login for reads), Docker Hub, kubeconform
   empty and `CHART_BRANCH` is exactly `pr/<N>` (a given `SPEC_FILE` still wins).
 - **L3 – PASS impossible for chart-changing PRs** – **FIXED by C2 (2026-12-20):** validator PASS is the proof; the AI
   plan is optional (checked if present, "not used" if missing).
-- **L4 – Piece 7 not live**; piece 10 not started; piece 9 Stage B not built.
+- **L4 – Piece 7 not live**; piece 10 not started; piece 9 Stage B built (2026-12-24), switched off: `PUBLISH_MERGES`.
 - **L5 – OpenShift, EKS, AKS, GKE only rendered/schema-checked**, never installed (bug #9 needs real OpenShift).
 - **L6 – Upgrade tests Helm 4 only**, only on main so far; only two fixed releases (`default/k8sosquery`,
   `default/kubequery`).

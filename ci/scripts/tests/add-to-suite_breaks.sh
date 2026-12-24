@@ -40,9 +40,9 @@ brk() {
 brk "a commit that is not on main accepted as the merge" "usage errors" \
     'g merge-base --is-ancestor "$MERGE" "$MAIN_REF" || die' 'true || die'
 brk "another PR's merge commit accepted" "usage errors" \
-    '[[ "$subj" == "Merge pull request #$N "* || "$subj" =~ \(#$N\)$ ]] \' '[[ -n "$subj" ]] \'
+    'is_merge "$subj" \' '[[ -n "$subj" ]] \'
 brk "squash merge '(#N)' not recognised" "squash merge" \
-    '[[ "$subj" == "Merge pull request #$N "* || "$subj" =~ \(#$N\)$ ]] \' '[[ "$subj" == "Merge pull request #$N "* ]] \'
+    '|| "$1" =~ \(#$N\)$ ]]; }' ']]; }'
 # ---- prepare: merge
 brk "conflict not aborted (half-merged worktree left)" "merge conflict" \
     '    gw merge --abort > /dev/null 2>&1' '    true'
@@ -180,11 +180,69 @@ brk "needs-qa branch merged into helm-automation" "needs-qa -> branch" \
 brk "automerge does not merge" "publish automerge" \
     '  if out=$(gp push "$FORK_URL" "$BOT_COMMIT:refs/heads/$BASE_BRANCH" 2>&1); then' '  if out=$(true); then'
 brk "rerun cannot update the bot branch (no force on auto-tests/)" "after a rerun" \
-    'if ! out=$(gp push --force "$FORK_URL"' 'if ! out=$(gp push "$FORK_URL"'
+    'if ! out=$(gp push --force-with-lease="refs/heads/$BRANCH:$old" "$FORK_URL"' 'if ! out=$(gp push "$FORK_URL"'
 brk "catalog match by 'names_of | grep -qF' again (broken pipe under pipefail -> first test's full name)" "3002" \
     'if names_of "$f" | grep -F "[gen pr-$N]" >/dev/null; then' 'if names_of "$f" | grep -qF "[gen pr-$N]"; then'
 brk "API failure ignored (merge without a PR)" "refuses the PR" \
     '  resp=$(api POST "/pulls" "$body") || { echo "ERROR: could not open the fork PR' '  resp=$(api POST "/pulls" "$body") || { true "ERROR: could not open the fork PR'
+
+# ---- never twice (by hand and by the watcher)
+brk "[twice] already-added check removed" "[twice] added by hand" \
+    'if [ -n "$mf" ] && [ "$(yq' 'if false && [ "$(yq'
+brk "[twice] new tests of an added PR skipped as already added" "[twice] PR was added" \
+    '"ci/generated/pr-$N/")" != *_test.yaml* ]]; then' '"ci/generated/pr-$N/")" != NEVER ]]; then'
+brk "[twice] same test under another name added again" "[twice] the same tests" \
+    '      if [ -n "$dup" ]; then' '      if false; then'
+brk "[twice] one duplicate among several not noticed" "[twice] only one" \
+    '      if [ -n "$dup" ]; then' '      if [ "$(grep -c . <<<"$dup")" -gt 1 ]; then'
+brk "[twice] waiting review pushed again" "[twice] fork PR already waits" \
+    'if [ "$DECISION" = needs-qa ] && [ -n "$num" ] &&' 'if false &&'
+brk "[twice] closed fork PR never opened again" "[twice] same content but" \
+    'if [ "$DECISION" = needs-qa ] && [ -n "$num" ] &&' 'if [ "$DECISION" = needs-qa ] &&'
+brk "[twice] QA's work on the bot branch overwritten" "[twice] QA pushed a fix" \
+    'if [ "$(g log -1 --format=%ce "$old")" != "$BOT_EMAIL" ]; then' 'if false; then'
+brk "[twice] push at the same moment overwritten" "[twice] somebody pushes" \
+    'gp push --force-with-lease="refs/heads/$BRANCH:$old" "$FORK_URL"' 'gp push --force "$FORK_URL"'
+# ---- find
+brk "[find] PR 7 matches PR 70" "[find] merge commit" \
+    '"Merge pull request #$N "* ||' '"Merge pull request #$N"* ||'
+brk "[find] squash merge not found" "[find] merge commit" \
+    '|| "$1" =~ \(#$N\)$ ]]; }' ']]; }'
+brk "[find] not merged = success" "[find][neg]" \
+    'nothing to add" >&2; exit 3' 'nothing to add" >&2; exit 0'
+# ---- message
+brk "[message] sent for an already added PR" "[twice] added by hand" \
+    '    nothing:*) echo "no message: PR #$N was already added"; exit 0 ;;' ''
+brk "[message] same review announced again" "[twice] fork PR already waits" \
+    '    *:yes:waiting-already) echo "no message: PR #$N still waits for the same review"; exit 0 ;;' ''
+brk "[message] practice run reported like a real one" "[message] practice" \
+    '    automerge:no:*) text=' '    automerge:NEVER:*) text='
+brk "[message] failed publish reported as added" "[message][neg]" \
+    '    automerge:yes:merged) text=' '    automerge:yes:*) text='
+brk "[message] not-merged reported as added" "[message] helm-automation moved" \
+    '    automerge:yes:merged) text=' '    automerge:yes:*merged) text='
+brk "[message] number of tests lost" "[message] saved" \
+    'n_added=$((n_added + nt))' 'n_added=0'
+brk "[message] @channel possible" "[message] text from files" \
+    "s/</\\&lt;/g; " ""
+brk "[message] reasons not cut" "[message] text from files" \
+    '    head -5 <<<"$r"' '    head -50 <<<"$r"'
+brk "[message] link of the review PR missing" "[message] needs QA" \
+    'Next: QA reviews and merges the PR in our fork${url:+: $url}"' 'Next: QA reviews and merges the PR in our fork"'
+brk "[message] sent for a PR that is not merged" "[message][neg]" \
+    '[ "${JOB_RESULT:-}" != NOT_BUILT ] ||' 'true ||'
+
+# ---- the Jenkins job (ci/jenkins/add-to-suite.Jenkinsfile), checked by the static [jenkinsfile] tests
+jbrk() { local SCRIPT=ci/jenkins/add-to-suite.Jenkinsfile VAR=RUN_JENKINSFILE; brk "job: $1" "[jenkinsfile]" "$2" "$3"; }
+jbrk "PUBLISH on by default" "booleanParam(name: 'PUBLISH', defaultValue: false," "booleanParam(name: 'PUBLISH', defaultValue: true,"
+jbrk "MERGE_SHA not validated" 'if (sha && !(sha ==~ /[0-9a-f]{40}/)) {' 'if (false) {'
+jbrk "found commit not validated" 'if (!(sha ==~ /[0-9a-f]{40}/)) { error("could not find' 'if (false) { error("could not find'
+jbrk "PR not merged yet = red" "              currentBuild.result = 'NOT_BUILT'" ""
+jbrk "earlier build's result kept" "sh 'rm -rf ci-results/add-to-suite'" "echo 'x'"
+jbrk "practice run not told" "PUBLISHING=\${params.PUBLISH ? 'yes' : 'no'}" "PUBLISHING=yes"
+jbrk "sent without a message file" "if (fileExists('ci-results/add-to-suite-slack.json')) { sendSlack" "if (true) { sendSlack"
+jbrk "SLACK_NOTIFY ignored" "if (env.ATS_PR && params.SLACK_NOTIFY != false) {" "if (env.ATS_PR) {"
+jbrk "token in post" 'sh "${dockerRun(false)} env JOB_RESULT' 'sh "${dockerRun(true)} env JOB_RESULT'
 
 echo
 echo "add-to-suite breaks: $CAUGHT caught, $MISSED missed, $((CAUGHT + MISSED)) total"

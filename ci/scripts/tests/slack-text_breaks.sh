@@ -21,7 +21,7 @@ brk() {
   cp -r ci/jenkins "$c/jenkins"; cp Jenkinsfile "$c/Jenkinsfile"; cp ci/scripts/slack-text.sh "$c/"
   case $where in
     script) files=("$c/slack-text.sh") ;;
-    all) for f in ai-draft-check pr-watch nightly selftest; do files+=("$c/jenkins/$f.Jenkinsfile"); done; files+=("$c/Jenkinsfile") ;;
+    all) for f in ai-draft-check pr-watch nightly selftest add-to-suite; do files+=("$c/jenkins/$f.Jenkinsfile"); done; files+=("$c/Jenkinsfile") ;;
     main) files=("$c/Jenkinsfile") ;;
     *) files=("$c/jenkins/$where.Jenkinsfile") ;;
   esac
@@ -47,6 +47,7 @@ brk "two objects accepted"                "empty file"     script 'length == 1 a
 brk "problem reported as success"         "file missing"   script 'exit 1; }' 'exit 0; }'
 brk "one pipeline posts elsewhere"        "same sendSlack" nightly "channel: '#helm-automation-results'" "channel: '#general'"
 brk "second, unguarded slackSend"         "same sendSlack" selftest "          sendSlack('ci-results/selftest/slack.json')" "          slackSend(message: 'x')"
+brk "add-to-suite posts elsewhere"        "same sendSlack" add-to-suite "channel: '#helm-automation-results'" "channel: '#general'"
 brk "main pipeline posts elsewhere"       "same sendSlack" main "channel: '#helm-automation-results'" "channel: '#general'"
 brk "main: report never sent"             "Helm-automation sends" main " { sendSlack('ci-results/slack.json') }" " { echo 'x' }"
 brk "main: sent although no message due"  "Helm-automation sends" main " && fileExists('ci-results/slack.json')) { sendSlack" ") { sendSlack"

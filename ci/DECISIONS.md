@@ -1326,6 +1326,11 @@ Open: job not yet created in Jenkins; first full nightly run not yet seen.
 - **One Slack message, not two:** a READY / GAPS draft is announced by the approval message only.
 - **GitHub API** is asked only after an approval / per reminder (is the PR still open?), without login; no answer = not
   started, asked again.
+- **Add to suite is hybrid (2026-12-24, user decision):** after a merge a person can start Helm-add-to-suite at once
+  (only `PR_NUMBER` + PUBLISH), else the next Helm-PR-watch run starts it. Both may happen: the job first checks whether
+  the PR / the test is already in the suite and adds only what is missing. It never overwrites a person's commits on
+  `auto-tests/pr-<N>` (before, every publish forced the branch). Automatic saving stays off (`PUBLISH_MERGES`) until the
+  first real merge's practice run was looked at.
 - **Night jobs in India time (2026-12-24):** Helm-nightly ~02:00 IST, Helm-selftest full tier ~03:00 IST (TZ=Asia/Kolkata;
   before, the Jenkins server's clock decided). Both take up to ~4 h, so they end before Helm-PR-watch at 09:00 IST.
 

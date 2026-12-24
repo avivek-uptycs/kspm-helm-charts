@@ -518,8 +518,8 @@ t "[jenkinsfile] read token: readGitHub checks scripts unchanged, then helm-bot-
 
 # Piece 9: stage "Watch merges" (merge-watch.sh) starts Helm-add-to-suite once per merged PR.
 # Expect:    ON by default (WATCH_MERGES – the 10-minute runs only use defaults), plan from merge-watch.sh, every MERGED
-#            line validated, ADD_JOB queued without waiting with PR_NUMBER + MERGE_SHA and PUBLISH=false (stage A: always a
-#            dry run, never PUBLISH true anywhere in the watcher), the merge marked only AFTER that, DRY_RUN starts and
+#            line validated, ADD_JOB queued without waiting with PR_NUMBER + MERGE_SHA and PUBLISH = PUBLISH_MERGES (off by default: a
+#            practice run; the watcher never saves without the switch), the merge marked only AFTER that, DRY_RUN starts and
 #            marks nothing.
 test_watch_merges_jenkinsfile() {
   local J="${RUN_JENKINSFILE:-$REPO/ci/jenkins/pr-watch.Jenkinsfile}"   # RUN_JENKINSFILE: a broken copy (pr-watch_breaks.sh) st
@@ -532,14 +532,15 @@ test_watch_merges_jenkinsfile() {
   grep -qF "build job: params.ADD_JOB, wait: false," <<<"$st"         || fail_if "Helm-add-to-suite not queued without waiting"
   grep -qF "parameters: [string(name: 'PR_NUMBER', value: n), string(name: 'MERGE_SHA', value: sha)," <<<"$st" || fail_if "PR_NUMBER / MERGE_SHA not passed"
   local bl; bl=$(awk '/build job: params.ADD_JOB/{f=1} f{print} f&&/\]/{exit}' <<<"$st")
-  grep -qF "booleanParam(name: 'PUBLISH', value: false)" <<<"$bl"    || fail_if "stage A: Helm-add-to-suite must be started with PUBLISH=false (dry run), passed explicitly"
-  ! grep -qiE "PUBLISH'?, *(value|defaultValue): *true|PUBLISH=true" "$J" || fail_if "stage A: the watcher must never pass PUBLISH true"
+  grep -qF "booleanParam(name: 'PUBLISH', value: params.PUBLISH_MERGES == true)" <<<"$bl" || fail_if "Helm-add-to-suite must get PUBLISH from PUBLISH_MERGES (parameter not known yet = off)"
+  grep -qF "booleanParam(name: 'PUBLISH_MERGES', defaultValue: false," "$J" || fail_if "PUBLISH_MERGES must be off by default (practice runs until the user switches it on)"
+  ! grep -qiE "PUBLISH'?, *value: *true|PUBLISH=true" "$J" || fail_if "the watcher must never save without the switch"
   local b m d; b=$(grep -n "build job: params.ADD_JOB" <<<"$st" | cut -d: -f1); m=$(grep -n 'sh "${run} mark ${n} ${sha}"' <<<"$st" | cut -d: -f1)
   d=$(grep -n 'if (params.DRY_RUN) {' <<<"$st" | cut -d: -f1)
   [ -n "$b" ] && [ -n "$m" ] && [ "$b" -lt "$m" ] || fail_if "the merge must be marked AFTER its run was queued (else a failed start is lost)"
   [ -n "$d" ] && [ "$d" -lt "$b" ] && grep 'if (params.DRY_RUN) {' <<<"$st" | grep -F 'continue }' >/dev/null || fail_if "DRY_RUN must start and mark nothing"
 }
-t "[jenkinsfile] Watch merges: on by default, validated MERGED, Helm-add-to-suite queued as a dry run (PUBLISH=false) before marked, DRY_RUN inert" \
+t "[jenkinsfile] Watch merges: on by default, validated MERGED, Helm-add-to-suite queued (saves only with PUBLISH_MERGES, off by default) before marked, DRY_RUN inert" \
   "awk \"/stage\\\\('Watch merges'/,0\" ci/jenkins/pr-watch.Jenkinsfile" test_watch_merges_jenkinsfile
 
 # Stage "Approved tests": tests approved after the draft check stopped waiting (no new PR commit) are started once.

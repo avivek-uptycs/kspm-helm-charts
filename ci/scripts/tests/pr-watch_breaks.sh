@@ -112,6 +112,9 @@ jbrk() {  # jbrk <what> <exact old text> <new text>
   if [ $? = 0 ]; then echo "MISSED  job: $what   (tests '[jenkinsfile]' all passed)"; MISSED=$((MISSED + 1)); MISSED_LIST+=("job: $what")
   else echo "CAUGHT  job: $what   by: $(grep '^  - ' "$TMP/out" | head -1 | cut -c5-84)"; CAUGHT=$((CAUGHT + 1)); fi
 }
+jbrk "merges saved without the switch"     "value: params.PUBLISH_MERGES == true)" "value: params.PUBLISH_MERGES != false)"
+jbrk "merges saved: switch on by default" "booleanParam(name: 'PUBLISH_MERGES', defaultValue: false," "booleanParam(name: 'PUBLISH_MERGES', defaultValue: true,"
+jbrk "merges: switch has no effect"       "value: params.PUBLISH_MERGES == true)" "value: false)"
 jbrk "AI queue off by default"            "booleanParam(name: 'AI_QUEUE', defaultValue: true," "booleanParam(name: 'AI_QUEUE', defaultValue: false,"
 jbrk "case lists switched off"            " -e FIND_CASES=1" ""
 jbrk "case lists may take 45 min (kills the watcher)" " -e FIND_MAX=2 -e FIND_TIMEOUT=300" ""

@@ -62,7 +62,7 @@ echo "$method $url auth=$auth" >> "$FAKE_GH_LOG"
 [ -n "$data" ] && { cat "${data#@}"; echo; } >> "$FAKE_GH_LOG.body"
 code=200; body='{}'
 case "$method" in
-  GET)   if [ -n "${FAKE_GH_EXISTING:-}" ]; then body="[{\"number\":$FAKE_GH_EXISTING}]"; else body='[]'; fi ;;
+  GET)   if [ -n "${FAKE_GH_EXISTING:-}" ]; then body="[{\"number\":$FAKE_GH_EXISTING,\"html_url\":\"https://github.com/fork/pulls/$FAKE_GH_EXISTING\"}]"; else body='[]'; fi ;;
   POST)  code=201; body='{"number":7,"html_url":"https://github.com/fork/pulls/7"}' ;;
   PATCH) body="{\"number\":$FAKE_GH_EXISTING,\"html_url\":\"https://github.com/fork/pulls/$FAKE_GH_EXISTING\"}" ;;
 esac
@@ -631,9 +631,116 @@ t_bad_base() {
 t "publish refuses any BASE_BRANCH other than helm-automation or e2e-<name> -> exit 2, nothing pushed, no API call" \
   "BASE_BRANCH=main publish 70" t_bad_base
 
+# =============================================================== never twice: by hand AND by the watcher
+new_ws() { workspace; }     # the next job run starts from a fresh checkout of the fork's helm-automation
+t_twice_merged() {
+  full70; GHT=$TOKEN; run publish 70; want_text "MERGED: helm-automation"; local ha br; ha=$(fork_ref helm-automation); br=$(fork_ref auto-tests/pr-70)
+  FAKE_SNAP=change; new_ws; : > "$GHLOG"; run prepare 70 "$MERGE70"; want_rc 0; want_decision nothing; want_text "ALREADY in the suite"
+  run publish 70; want_rc 0; want_text "nothing published"
+  [ "$(fork_ref helm-automation)" = "$ha" ] && [ "$(fork_ref auto-tests/pr-70)" = "$br" ] && [ ! -s "$GHLOG" ] || fail_if "the second run must change nothing and call no API"
+  XENV=(PUBLISHING=yes JOB_RESULT=SUCCESS); run message 70 "$O/s.json"; want_rc 0; [ ! -f "$O/s.json" ] || fail_if "already added -> no Slack message"
+  [ "$(git -C "$WS" show HEAD:ci/features/catalog.yaml | grep -c 'pr70_image_test.yaml')" = 1 ] || fail_if "the catalog must list the test file once"
+}
+t "[twice] added by hand, then the watcher starts it too -> already in the suite, nothing added, no message" "prepare/check/publish 70, fresh checkout, prepare 70" t_twice_merged
+
+t_twice_later_work() {
+  full70; GHT=$TOKEN; run publish 70; more() { gen 70 k8sosquery; }; qa_commit more; new_ws; run prepare 70 "$MERGE70"
+  want_no_text "ALREADY in the suite"
+  grep -qF "never overwritten" "$O/qa-reasons.txt" || fail_if "new tests for an added PR must be reported to QA, not skipped silently"
+}
+t "[twice] PR was added, QA commits more tests for it -> not skipped as already added, QA decides" "gen 70 again after publish" t_twice_later_work
+
+t_dup_name() {
+  local m; m=$(pr_merge 70 tmpl)
+  dupq() { qa70; cp ci/generated/pr-70/k8sosquery_test.yaml charts/k8sosquery/tests/added_by_hand_test.yaml; }
+  qa_commit dupq; workspace; run prepare 70 "$m"
+  want_rc 0; want_qa "2 of its tests are already in charts/k8sosquery/tests (never added twice)"; want_no_file 70 charts/k8sosquery/tests/pr70_image_test.yaml
+  want_file 70 ci/generated/pr-70/k8sosquery_test.yaml
+}
+t "[twice] the same tests are in the suite under another file name -> not added again, QA reason" "copy the generated file to charts/k8sosquery/tests/added_by_hand_test.yaml" t_dup_name
+
+t_dup_one() {
+  local m; m=$(pr_merge 70 tmpl)
+  dup1() { qa70; printf 'suite: x\ntests:\n  - it: "[gen pr-70] key unset -> default"\n    asserts: [{hasDocuments: {count: 1}}]\n' > charts/k8sosquery/tests/one_test.yaml; }
+  qa_commit dup1; workspace; run prepare 70 "$m"; want_qa "1 of its tests are already in"; want_qa "key unset -> default"
+}
+t "[twice] only one of the tests is already there -> not added, the test is named for QA" "one_test.yaml has one of the two names" t_dup_one
+
+t_wait_same() {
+  FAKE_FAIL=unit; full70; GHT=$TOKEN; run publish 70; local br; br=$(fork_ref auto-tests/pr-70)
+  sleep 1; new_ws; run prepare 70 "$MERGE70"; run check 70; : > "$GHLOG"; FAKE_GH_EXISTING=7; run publish 70
+  want_rc 0; want_text "already waits for QA"; [ "$(fork_ref auto-tests/pr-70)" = "$br" ] || fail_if "the same content must not be pushed again"
+  ! grep -qE '^(POST|PATCH)' "$GHLOG" || fail_if "the fork PR must not be touched"
+  XENV=(PUBLISHING=yes JOB_RESULT=UNSTABLE); run message 70 "$O/s.json"; [ ! -f "$O/s.json" ] || fail_if "the same review must not be announced twice"
+}
+t "[twice] fork PR already waits for QA with the same content -> not pushed, no second message" "publish needs-qa twice" t_wait_same
+
+t_wait_closed() {
+  FAKE_FAIL=unit; full70; GHT=$TOKEN; run publish 70; new_ws; run prepare 70 "$MERGE70"; run check 70; run publish 70
+  want_rc 0; want_text "opened fork PR"; want_text "waits for QA"
+}
+t "[twice] same content but its fork PR was closed -> a PR is opened again" "publish needs-qa twice, no open PR" t_wait_closed
+
+t_kept() {
+  FAKE_FAIL=unit; full70; GHT=$TOKEN; run publish 70
+  ( cd "$DEV" && git fetch -q "file://$FORK" auto-tests/pr-70 && git checkout -q -B fix FETCH_HEAD && echo "# QA fix" >> charts/k8sosquery/tests/pr70_image_test.yaml \
+      && git commit -qam "QA fix" && git push -q "file://$FORK" fix:auto-tests/pr-70 ) > /dev/null 2>&1 || fail_if "test setup: QA fix"
+  local br ha; br=$(fork_ref auto-tests/pr-70); ha=$(fork_ref helm-automation)
+  FAKE_FAIL=""; new_ws; run prepare 70 "$MERGE70"; run check 70; want_decision automerge; FAKE_GH_EXISTING=7; run publish 70
+  want_rc 0; want_text "KEPT: a person changed"; [ "$(fork_ref auto-tests/pr-70)" = "$br" ] || fail_if "QA's fix on the branch was overwritten"
+  [ "$(fork_ref helm-automation)" = "$ha" ] || fail_if "nothing may be merged past QA's changes"
+  XENV=(PUBLISHING=yes JOB_RESULT=UNSTABLE); run message 70 "$O/s.json"; jq -r .text "$O/s.json" | grep -F "left it as it is" | grep -F "PR #70" > /dev/null || fail_if "Slack must say the bot left the branch alone"
+}
+t "[twice] QA pushed a fix to the bot's branch -> never overwritten, nothing merged" "publish, QA commit on auto-tests/pr-70, publish again" t_kept
+
+t_race() {
+  FAKE_FAIL=unit; full70; GHT=$TOKEN; run publish 70; sleep 1; new_ws; FAKE_FAIL=""; run prepare 70 "$MERGE70"; run check 70
+  # somebody pushes after the bot looked: a git that moves the branch just before the bot's own push
+  local other; other=$(fork_ref helm-automation); mkdir -p "$TMPROOT/racebin"
+  printf '#!/usr/bin/env bash\nfor a in "$@"; do [ "$a" != push ] || %s --git-dir=%q update-ref refs/heads/auto-tests/pr-70 %s; done\nexec %s "$@"\n' "$(command -v git)" "$FORK" "$other" "$(command -v git)" > "$TMPROOT/racebin/git"
+  chmod +x "$TMPROOT/racebin/git"; XENV=("PATH=$TMPROOT/racebin:$FAKES/bin:$PATH"); run publish 70
+  want_rc 1; want_text "push of auto-tests/pr-70"; [ "$(fork_ref auto-tests/pr-70)" = "$other" ] || fail_if "a push that came in between was overwritten"
+}
+t "[twice] somebody pushes to the branch at the same moment -> the bot's push fails, nothing lost" "git wrapper moves the branch before the push" t_race
+
+# =============================================================== find: by hand with the PR number only
+t_find() {
+  local m s; m=$(pr_merge 70 tmpl); s=$(pr_merge 71 tmpl squash); workspace
+  run find 70; want_rc 0; [ "$OUT" = "$m" ] || fail_if "find 70 must print only $m, got: $OUT"
+  run find 71; want_rc 0; [ "$OUT" = "$s" ] || fail_if "find 71 (squash) must print $s, got: $OUT"
+  run find 7; want_rc 0; [ "$OUT" != "$m" ] || fail_if "PR 7 is not PR 70"
+}
+t "[find] merge commit found from the PR number (merge and squash), PR 7 is not PR 70" "find 70" t_find
+t_find_not() { workspace; run find 70; want_rc 3; want_text "is not merged into main yet"; [ ! -e "$O" ] || fail_if "nothing may be created"; run find x; want_rc 2; run find; want_rc 2; }
+t "[find][neg] PR not merged yet -> exit 3 and says so; bad number -> exit 2" "find 70 before the merge" t_find_not
+
+# =============================================================== message
+msg() { XENV=("PUBLISHING=$1" "JOB_RESULT=$2" BUILD_URL=http://j/9/); run message 70 "$O/s.json"; want_rc 0; M=$(jq -r .text "$O/s.json" 2>/dev/null); }
+want_msg() { grep -qF -- "$1" <<<"$M" || fail_if "message should contain '$1', got: $M"; }
+t_msg_merged() { full70; GHT=$TOKEN; run publish 70; msg yes SUCCESS; want_msg ":large_green_circle:"; want_msg "added to the permanent suite: 2 reviewed test(s)"; want_msg "Build: http://j/9/"; }
+t "[message] saved -> green, how many tests were added" "publish automerge, message 70" t_msg_merged
+t_msg_wait() { FAKE_FAIL=unit; full70; GHT=$TOKEN; run publish 70; msg yes UNSTABLE; want_msg "wait for a QA review"; want_msg "check unit: FAIL"; want_msg "https://github.com/fork/pulls/7"; }
+t "[message] needs QA -> yellow, the reasons and the link of the PR in our fork" "publish needs-qa, message 70" t_msg_wait
+t_msg_practice() { full70; XENV=(DRY_RUN=1); run publish 70; msg no UNSTABLE; want_msg "PRACTICE RUN"; want_msg "nothing was saved"; want_msg "PR_NUMBER = 70, tick PUBLISH"
+  FAKE_FAIL=unit; run prepare 70 "$MERGE70"; run check 70; msg no UNSTABLE; want_msg "PRACTICE RUN"; want_msg "QA must look at this first"; want_msg "check unit: FAIL"; }
+t "[message] practice run -> says nothing was saved and how to save it" "message 70 with PUBLISHING=no" t_msg_practice
+t_msg_moved() { full70; mv_ha() { echo m >> ci/README.md; }; qa_commit mv_ha; GHT=$TOKEN; run publish 70; msg yes UNSTABLE; want_msg "NOT added yet"; want_msg "run it again"; }
+t "[message] helm-automation moved meanwhile -> NOT added yet, run it again" "message after not-merged" t_msg_moved
+t_msg_red() {
+  full70; GHT=$TOKEN; FAKE_GH_FAIL=POST; run publish 70; msg yes FAILURE; want_msg ":red_circle:"; want_msg "FAILED"      # never "added"
+  echo blocked > "$O/decision"; echo "removed a test" > "$O/weak.txt"; msg yes FAILURE; want_msg "weaken our suite"; want_msg "removed a test"
+  echo conflict > "$O/decision"; msg yes FAILURE; want_msg "merge conflict"
+  rm -rf "$O"; mkdir -p "$O"; msg yes FAILURE; want_msg "FAILED"
+  msg yes NOT_BUILT; [ ! -f "$O/s.json" ] || fail_if "PR not merged yet -> no message"
+}
+t "[message][neg] publish failed / blocked / conflict / no result -> red, never 'added'; not merged yet -> no message" "message 70 after each failure" t_msg_red
+t_msg_escape() { full70; GHT=$TOKEN; echo needs-qa > "$O/decision"; echo waiting > "$O/published"; for i in 1 2 3 4 5 6 7; do echo "<!channel> & reason $i"; done > "$O/qa-reasons.txt"
+  msg yes UNSTABLE; want_msg "&lt;!channel&gt; &amp; reason 1"; ! grep -qF '<!channel>' <<<"$M" || fail_if "@channel must be impossible"; want_msg "more in the build"; ! grep -qF "reason 6" <<<"$M" || fail_if "at most 5 reasons"; }
+t "[message] text from files cannot call @channel; at most 5 reasons" "qa-reasons.txt with <!channel>" t_msg_escape
+
 # =============================================================== Jenkins job (static: what the job file promises)
 t_jenkinsfile() {
-  local J="$REPO/ci/jenkins/add-to-suite.Jenkinsfile" code pub before
+  local J="${RUN_JENKINSFILE:-$REPO/ci/jenkins/add-to-suite.Jenkinsfile}" code pub before
   [ -f "$J" ] || { fail_if "ci/jenkins/add-to-suite.Jenkinsfile missing"; return; }
   code=$(sed 's|//.*$||' "$J")
   grep -qF "booleanParam(name: 'PUBLISH', defaultValue: false," "$J"   || fail_if "PUBLISH must be off by default (dry run until switched on)"
@@ -646,7 +753,7 @@ t_jenkinsfile() {
   grep -qF "(withToken ? ' -e GH_TOKEN' : '')" "$J" && ! grep -qE 'GH_TOKEN=\$|\$GH_TOKEN|\$\{GH_TOKEN' <<<"$code" || fail_if "the token must go to docker by NAME only (-e GH_TOKEN), never its value"
   grep -qF "git -c safe.directory='*' diff --quiet HEAD -- ci/scripts/add-to-suite.sh" <<<"$pub" || fail_if "the job's script must be checked unchanged before the token is used"
   grep -qF "sh \"\${dockerRun(false)} env DRY_RUN=1 ci/scripts/add-to-suite.sh publish" <<<"$pub" || fail_if "PUBLISH off must be a dry run"
-  grep -qF "if (!(sha ==~ /[0-9a-f]{40}/))" "$J" && grep -qF "if (!(n ==~ /[1-9][0-9]*/))" "$J" || fail_if "PR_NUMBER / MERGE_SHA must be validated before the shell line"
+  grep -qF "if (sha && !(sha ==~ /[0-9a-f]{40}/)) { error(" "$J" && grep -qF "if (!(n ==~ /[1-9][0-9]*/))" "$J" || fail_if "PR_NUMBER / MERGE_SHA must be validated before the shell line"
   grep -qF "if (d == 'blocked') { currentBuild.result = 'FAILURE' }" "$J" || fail_if "BLOCKED must make the build red"
   # e2e support: MAIN_BRANCH / BASE_BRANCH, defaults = the real branches, BASE_BRANCH guarded
   grep -qF "string(name: 'MAIN_BRANCH', defaultValue: 'main'," "$J" && grep -qF "string(name: 'BASE_BRANCH', defaultValue: 'helm-automation'," "$J" \
@@ -658,6 +765,22 @@ t_jenkinsfile() {
     || fail_if "helm-automation = the job's checkout; an e2e branch = fetched into refs/add-to-suite/base"
   grep -qF '" -e BASE_REF=${env.ATS_BASE_REF} -e BASE_BRANCH=${env.ATS_BASE_BRANCH}"' "$J" || fail_if "BASE_REF / BASE_BRANCH must reach the script"
 }
+t_jenkinsfile_hybrid() {
+  local J="${RUN_JENKINSFILE:-$REPO/ci/jenkins/add-to-suite.Jenkinsfile}" prep post
+  prep=$(awk "/stage\\('Prepare'\\)/{f=1} /stage\\('Check'\\)/{exit} f" "$J"); post=$(awk '/^  post \{/{f=1} /^}/{exit} f' "$J")
+  grep -qF 'ci/scripts/add-to-suite.sh find ${n} > ci-results/merge-sha.txt' <<<"$prep" || fail_if "without MERGE_SHA the merge commit must be looked up (add-to-suite.sh find)"
+  local a b c; a=$(grep -nF 'refs/add-to-suite/main"' <<<"$prep" | cut -d: -f1); b=$(grep -nF 'add-to-suite.sh find' <<<"$prep" | cut -d: -f1); c=$(grep -nF 'add-to-suite.sh prepare' <<<"$prep" | cut -d: -f1)
+  [ -n "$a" ] && [ -n "$b" ] && [ -n "$c" ] && [ "$a" -lt "$b" ] && [ "$b" -lt "$c" ] || fail_if "order must be: fetch main, find the merge, prepare"
+  grep -qF "currentBuild.result = 'NOT_BUILT'" <<<"$(grep -A5 'if (frc == 3) {' <<<"$prep")" || fail_if "a PR that is not merged yet must end grey (NOT_BUILT), not red"
+  grep -qF 'if (!(sha ==~ /[0-9a-f]{40}/)) { error("could not find' <<<"$prep" || fail_if "the commit that was found must be validated too"
+  grep -qF "sh 'rm -rf ci-results/add-to-suite'" <<<"$prep" || fail_if "an earlier build's result must be removed first (else its Slack message is sent again)"
+  grep -qF "PUBLISHING=\${params.PUBLISH ? 'yes' : 'no'} ci/scripts/add-to-suite.sh message \${env.ATS_PR} ci-results/add-to-suite-slack.json" <<<"$post" || fail_if "post must write the message (and say if it was a practice run)"
+  grep -qF "if (fileExists('ci-results/add-to-suite-slack.json')) { sendSlack('ci-results/add-to-suite-slack.json') }" <<<"$post" || fail_if "no message file = nothing is sent"
+  grep -qF 'if (env.ATS_PR && params.SLACK_NOTIFY != false) {' <<<"$post" || fail_if "SLACK_NOTIFY off or no PR number -> no message"
+  ! grep -qF 'dockerRun(true)' <<<"$post" || fail_if "the token must never be in post"
+}
+t "[jenkinsfile] by hand with the PR number only: merge looked up, not merged = grey; Slack in post without the token" \
+  "grep -n 'find\|NOT_BUILT\|message\|sendSlack' ci/jenkins/add-to-suite.Jenkinsfile" t_jenkinsfile_hybrid
 t "[jenkinsfile] Helm-add-to-suite: PUBLISH off by default, one run at a time, token only in Publish by name, script checked first, inputs validated" \
   "grep -n 'PUBLISH\|withCredentials\|GH_TOKEN\|disableConcurrent' ci/jenkins/add-to-suite.Jenkinsfile" t_jenkinsfile
 

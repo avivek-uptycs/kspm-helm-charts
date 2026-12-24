@@ -52,7 +52,7 @@ t "[text][neg] empty file, broken JSON, no / empty / non-text message, two objec
 
 # ------------------------------------------------------------ sendSlack() ---
 fn() { sed -n '/^boolean sendSlack(/,/^}/p' "$1"; }
-USERS=("$JD/ai-draft-check.Jenkinsfile" "$JD/pr-watch.Jenkinsfile" "$JD/nightly.Jenkinsfile" "$JD/selftest.Jenkinsfile" "$JF")
+USERS=("$JD/ai-draft-check.Jenkinsfile" "$JD/pr-watch.Jenkinsfile" "$JD/nightly.Jenkinsfile" "$JD/selftest.Jenkinsfile" "$JD/add-to-suite.Jenkinsfile" "$JF")
 t_same() {
   local n first; first=$(fn "${USERS[0]}")
   [ -n "$first" ] || fail_if "no sendSlack() in ${USERS[0]}"
