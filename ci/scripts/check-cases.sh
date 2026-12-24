@@ -19,7 +19,8 @@
 #     the same type (a field no real item has is ignored; empty or null is neither filled in nor left out).
 #     An element set by index (a.b[0].x) matches nothing. A key whose PARENT is null (a: null for a.b) matches nothing, also
 #     when a.b is set too: the chart usually stops at the parent, so the case itself was not exercised. Every match says which (exact / by kind).
-# A template the case changes that no such test renders = PARTLY covered; none = MISSING.
+# A template marked "collateral" by FIND (it only came back or went away because the whole chart failed on one side) needs
+# no test; the failure itself (RENDER-FAILED) does. A template the case changes that no such test renders = PARTLY covered; none = MISSING.
 # untested_cases (spec): a case listed there with a reason is SKIPPED – except a QUESTION case (FIND: text vs real
 # value, or ""/null): its behaviour must be locked by a test until the developer answers -> SKIP REFUSED. A listed ID
 # that is not in cases.json = UNKNOWN SKIP (stale or typo). A listed case that is covered anyway = a warning.
@@ -103,7 +104,8 @@ def tplname: sub("^[^/]+/templates/"; "");
 | [$cj[0].keys[] | .chart as $c | .key as $k | .real_items.fields as $fields | .cases[]
    | . as $case
    | ([.inputs[] | {slug, value: (if .slug == "unset" then {"__unset__": true} else (.value | try fromjson catch .) end)}]) as $ins
-   | ([.changed_by_pr[].templates[].template | select(. != "CHART-ABSENT") | if . == "RENDER-FAILED" then "*" else tplname end] | unique) as $need
+   | ([.changed_by_pr[].templates[] | select(.collateral == null) | .template | select(. != "CHART-ABSENT") | if . == "RENDER-FAILED" then "*" else tplname end] | unique) as $need
+   | (([.changed_by_pr[].templates[] | select(.collateral != null) | .template | tplname] | unique) - $need) as $coll
    | ([$tests[] | select(.chart == $c) | . as $t | ($t.inputs.values | valueof($k)) as $v | ($v | kind) as $kd
        | ($ins | map(select(.slug == $kd or ($fields != null and (.slug | test("^list-(real|without-)"))
                               and (.value as $o | $v | sameshape($fields; $o))))) | first) as $hit | select($hit != null)
@@ -113,7 +115,7 @@ def tplname: sub("^[^/]+/templates/"; "");
    | ([$need[] as $n | select(any($by[]; (.templates | length) == 0 or $n == "*" or (.templates | index($n)))) | $n]) as $have
    | (.status == "question") as $q
    | {id, chart: $c, key: $k, inputs: [.inputs[].label], slugs: [.inputs[].slug], question: $q, find_status: .status,
-      required: .pr_changes_output, templates_needed: $need, templates_covered: $have, templates_missing: ($need - $have),
+      required: .pr_changes_output, templates_needed: $need, templates_collateral: $coll, templates_covered: $have, templates_missing: ($need - $have),
       covered_by: $by, repro, skip_reason: $skipmap[.id]}
    | .status = (if (.required | not) then "not-required"
                 elif (.templates_missing | length) == 0 then "covered"
@@ -141,6 +143,7 @@ jq -r '
      "\(.status | ascii_upcase | .[0:12] | . + (" " * (12 - length)))  \(.id)\(if .question then "  (question)" else "" end)  inputs: \(.inputs | join(" , "))",
      (.covered_by[] | "      <- \(.test)  [\(.file)] value \(.value | tojson) \(.match)"),
      (if .templates_missing != [] and (.status != "skipped") then "      needs: an accepted test setting \(.key) to \(.inputs | join(" or "))\(if any(.slugs[]; IN("text", "text-special", "one", "minus-one", "list-one", "list-two", "map-one")) then " (or another value of the same kind)" elif any(.slugs[]; test("^list-(real|without-)")) then " (value: see the Repro; other texts are fine when the items have the same fields)" else "" end) on \(.templates_missing | join(", "))\n      Repro: \(.repro)" else empty end),
+     (if .templates_collateral != [] then "      no test asked for \(.templates_collateral | join(", ")): only there / gone because the chart fails on one side" else empty end),
      (if .status == "skipped" then "      skipped: \(.skip_reason)" else empty end),
      (if .status == "skip-refused" then "      skip refused: a question case must be locked by a test until the developer answers (reason given: \(.skip_reason))" else empty end)),
   (.unknown_skips[] | "UNKNOWN SKIP  \(.) – not a case of cases.json (stale or typo)"),

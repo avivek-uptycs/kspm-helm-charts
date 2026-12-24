@@ -313,7 +313,7 @@ t_instr_cases_run() {
   local good; good=$(jq -n --arg s "$sha" '{pr: 70, head_sha: $s, status: "ok", reason: "", cases: {keys: [{chart: "app", key: "p", cases: [
       {id: "app.p:false", status: "observed", pr_changes_output: true, inputs: [{label: "false", slug: "false", value: "false"}], questions: [], notes: ["n1"],
        changed_by_pr: [{profile: "default", templates: [{template: "app/templates/cm.yaml", lines: ["+a"]}]},
-                       {profile: "protect", templates: [{template: "app/templates/cm.yaml", lines: ["+a"]}, {template: "app/templates/hook.yaml", lines: ["+h"]}]}]},
+                       {profile: "protect", templates: [{template: "app/templates/cm.yaml", lines: ["+a"]}, {template: "app/templates/hook.yaml", lines: ["+h"]}, {template: "app/templates/same.yaml", lines: [], collateral: "main fails"}]}]},
       {id: "app.p:empty", status: "question", pr_changes_output: true, inputs: [{label: "\"\"", slug: "empty", value: "\"\""}, {label: "null", slug: "null", value: "null"}],
        questions: [{kind: "empty-or-null", question: "what should it render?", differs_from_unset: [{profile: "default", templates: ["app/templates/cm.yaml"]}, {profile: "protect", templates: ["app/templates/cm.yaml"]}]}, {question: "same as false?", differs_in: [{profile: "default", templates: ["app/templates/hook.yaml"]}]}], notes: [], changed_by_pr: [{profile: "default", templates: [{template: "RENDER-FAILED", lines: ["+e"]}]}]},
       {id: "app.p:true", status: "unchanged-by-pr", pr_changes_output: false, inputs: [], questions: [], notes: [], changed_by_pr: []}]}]}}')
@@ -321,6 +321,7 @@ t_instr_cases_run() {
   [ "$(jq -s -c '.[0]' <<<"$out" 2>/dev/null)" = '"CHECKLIST: use it"' ] || fail_if "a good checklist must be used"
   [ "$(jq -s -c '[.[1:][] | [.case, .key, .question]]' <<<"$out" 2>/dev/null)" = '[["app.p:false","p",false],["app.p:empty","p",true]]' ] || fail_if "must list exactly the cases the PR changes, with the question flag"
   [ "$(jq -s -c '.[1].templates | map([.template, .profiles])' <<<"$out" 2>/dev/null)" = '[["app/templates/cm.yaml",["default","protect"]],["app/templates/hook.yaml",["protect"]]]' ] || fail_if "must show every template with the profiles it changes in"
+  [ "$(jq -s -c '.[1].no_test_needed' <<<"$out" 2>/dev/null)" = '[{"template":"app/templates/same.yaml","why":"main fails"}]' ] || fail_if "templates that need no test must be shown apart, with the reason"
   [ "$(jq -s -c '.[2] | [.questions, [.set_one_of[].value]]' <<<"$out" 2>/dev/null)" = '[[{"question":"what should it render?","differs_from_unset":[{"template":"app/templates/cm.yaml","profiles":["default","protect"]}]},{"question":"same as false?","differs_in":[{"template":"app/templates/hook.yaml","profiles":["default"]}]}],["\"\"","null"]]' ] || fail_if "must show each question, where the output differs, and the exact values"
   none() { [ "$(jq -s 'length' <<<"$out" 2>/dev/null)" = 1 ] && [[ "$out" == *"CHECKLIST: none"*"$1"* ]] || fail_if "$2 must print only 'CHECKLIST: none … $1', got: $(head -3 <<<"$out")"; }
   cases_run "$(jq '.head_sha = "ffff"' <<<"$good")"; none "another commit" "a checklist of an older commit"

@@ -77,6 +77,10 @@ brk "render-error case needs a template that does not exist" "[cover] render-err
     'if . == "RENDER-FAILED" then "*"' 'if . == "RENDER-FAILED" then "RENDER-FAILED"'
 brk "cases the PR does not change required anyway" "[cover][neg] case the PR" \
     'if (.required | not) then "not-required"' 'if false then "not-required"'
+brk "collateral templates ask for tests" "[cover] collateral" \
+    'select(.collateral == null) | .template | select(. != "CHART-ABSENT")' '.template | select(. != "CHART-ABSENT")'
+brk "collateral in one profile hides a real change in another" "[cover] collateral" \
+    '"RENDER-FAILED" then "*" else tplname end] | unique) as $need' '"RENDER-FAILED" then "*" else tplname end] | unique | . - [$case.changed_by_pr[].templates[] | select(.collateral != null) | .template | tplname]) as $need'
 # ---- skips
 brk "question case may be skipped" "[skip][neg] question" \
     'elif .skip_reason != null and .question then "skip-refused"' 'elif false then "skip-refused"'

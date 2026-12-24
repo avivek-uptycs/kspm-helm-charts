@@ -197,6 +197,21 @@ test_templates_scope() {
 }
 t "[cover] suite-level templates count; no template named = all" "$R" test_templates_scope
 
+# Situation: main crashed, the PR fixes it: FIND marks unchanged templates "collateral". Expect: no test asked for them
+# (named in the report); the changed template and the crash still need one – also when a template is collateral in one
+# profile but really changed in another.
+test_collateral() {
+  cases "$(case_json false observed RENDER-FAILED,configmap.yaml,secret.yaml)"
+  jq -c '.keys[0].cases[0].changed_by_pr[0].templates[2].collateral = "same"' "$T/cases.json" > "$T/c" && mv "$T/c" "$T/cases.json"
+  suite s <<<$'templates: [templates/configmap.yaml]\ntests:\n  - it: t1\n    set: {p: false}'; report s:t1:accepted; run s
+  want "$(st p:false)" '["covered"]' "secret.yaml is not asked for"; want '.cases[0].templates_collateral' '["secret.yaml"]' "but named"
+  grep -q 'no test asked for secret.yaml' <<<"$OUT" || fail_if "the report must name it"
+  report; run s; want "$(st p:false)" '["missing"]' "the crash fix itself needs a test"
+  jq -c '.keys[0].cases[0].changed_by_pr += [{profile: "b", templates: [{template: "app/templates/secret.yaml", lines: ["+x"]}]}]' "$T/cases.json" > "$T/c" && mv "$T/c" "$T/cases.json"
+  report s:t1:accepted; run s; want '.cases[0].templates_missing' '["secret.yaml"]' "really changed in another profile"
+}
+t "[cover] collateral template needs no test; the crash and a real change in another profile do" "$R" test_collateral
+
 # Situation: the case's output is a render error (RENDER-FAILED). Expect: any accepted test with the input covers it.
 test_render_failed() {
   cases "$(case_json list-two observed RENDER-FAILED)"

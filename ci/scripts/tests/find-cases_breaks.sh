@@ -108,6 +108,19 @@ brk "unstable render not recorded" "[stable] random output" \
     'UNSTABLE=$(jq -c --arg c' 'true || UNSTABLE=$(jq -c --arg c'
 brk "unstable render exits 0 (looks complete)" "[stable] random output" \
     "[ \"\$UNSTABLE\" = '[]' ] || exit 3" 'exit 0'
+# ---- templates that only came back / went away (chart fails on one side)
+brk "unchanged templates not told apart after a crash fix" "[collateral] main crashes" \
+    'cmp -s "$bd/$f" "$ad/$f" && echo' 'false && echo'
+brk "every template collateral after a crash fix" "[collateral] main crashes" \
+    'cmp -s "$bd/$f" "$ad/$f" && echo' 'echo'
+brk "in doubt collateral (cannot be rendered alone)" "[collateral][neg]" \
+    'cmp -s "$bd/$f" "$ad/$f" && echo' '{ [ ! -f "$bd/$f" ] || cmp -s "$bd/$f" "$ad/$f"; } && echo'
+brk "helper files missing when rendered alone" "[collateral] main crashes" \
+    "-type f ! -name '_*' -delete" '-type f -delete'
+brk "refused input: gone templates still ask for tests" "[collateral] the PR refuses" \
+    '. + {collateral: "the PR makes' '. + {note: "the PR makes'
+brk "refused input: the failure itself needs no test" "[collateral] the PR refuses" \
+    'if .template == "RENDER-FAILED" or .template == "CHART-ABSENT"' 'if .template == "CHART-ABSENT"'
 # ---- size and parallel renders
 brk "changed lines passed as one argument (128 KB limit)" "[big] changed" \
     '--slurpfile chf <(printf '"'%s'"' "$changes")' '--argjson chf "[$changes]"'

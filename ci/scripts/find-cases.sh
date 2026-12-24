@@ -30,6 +30,12 @@
 #     - text "false"/"true"/"1" renders differently from the real false/true/1
 #     - the case is only "" / null (empty values are rarely designed for)
 #   (questions only for cases whose output the PR changes; a render error is an output too: RENDER-FAILED)
+# When the whole chart fails on one side only, every template "appears" or "disappears". Those that need no test of their
+# own carry "collateral": "<why>" (check-cases.sh does not ask for them); RENDER-FAILED itself is never collateral:
+#   - main fails, the PR renders: each template main has is rendered from main ALONE (with the helper files, without the
+#     template that fails). Same output as the PR = collateral; other output = the real changed lines are listed; not
+#     possible alone, or new in the PR = listed as new output, as before (when in doubt a test is asked for).
+#   - main renders, the PR fails: nothing is rendered any more, so every other template is collateral.
 # Notes: the chart default is a placeholder (_LIKE_THIS_) that reaches the rendered output.
 #
 # Impact map per key: where it is defined (file, line, default, before and after), every template line of every
@@ -174,6 +180,23 @@ diff_lines() { local b=$1 a=$2 f out='[]' d n
 differ_templates() { local x=$1 y=$2 f; for f in $( { ls "$x"; ls "$y"; } 2>/dev/null | LC_ALL=C sort -u); do
   cmp -s "$x/$f" "$y/$f" 2>/dev/null || echo "${f//__//}"; done | jq -R -s -c 'split("\n") | map(select(. != ""))'; }
 
+# alone <chart> <profile-prep dir> <override file> <before-dir> <after-dir> <new dir>: main fails, the PR renders ->
+# <new dir>/out = main's output as far as each template of <after-dir> can be rendered alone (+ main's RENDER-FAILED)
+alone() {
+  local c=$1 pd=$2 ov=$3 b=$4 a=$5 o=$6 f rel one
+  mkdir -p "$o/out"; cp "$b/RENDER-FAILED" "$o/out/"
+  for f in "$a"/*; do f=${f##*/}; rel=${f#"${c}__templates__"}; [ "$rel" != "$f" ] || continue; rel=${rel//__//}   # subcharts: not alone
+    [ -f "$B/charts/$c/templates/$rel" ] || continue                                                       # new in the PR
+    one="$T/alone/$c/$f"
+    if [ ! -d "$one" ]; then mkdir -p "$one/charts"; cp -R "$B/charts/$c" "$one/charts/"
+      find "$one/charts/$c/templates" -type f ! -name '_*' -delete
+      cp "$B/charts/$c/templates/$rel" "$one/charts/$c/templates/$rel"; fi
+    while [ "$(jobs -rp | wc -l)" -ge "$JOBS" ]; do wait -n; done
+    render "$one" "$c" "$pd" "$ov" "$o/one/$f" &
+  done; wait
+  for f in "$a"/*; do f=${f##*/}; [ -f "$o/one/$f/$f" ] && cp "$o/one/$f/$f" "$o/out/"; done; return 0
+}
+
 # --------------------------------------------------------------- per key ---
 # Big JSON goes to jq as a file (<(...)), never as an argument: Linux allows 128 KB per argument, real diffs are bigger.
 : > "$T/all.jsonl"; NKEYS=0; UNSTABLE='[]'
@@ -255,7 +278,16 @@ for ck in $KEYS; do
     mapfile -t mem < <(grep . <<<"${GROUP[$g]}"); first=${mem[0]}; fi_=$(idx "$first"); id=${CASE_ID[$first]}
     changes='[]'; rep=""
     for pe in "${PROFS[@]}"; do i=${pe%%:*}; nm=${pe#*:}
-      dl=$(diff_lines "$W/$fi_/$nm/before" "$W/$fi_/$nm/after")
+      bd="$W/$fi_/$nm/before"; ad="$W/$fi_/$nm/after"; coll='[]'; why=""
+      if [ -f "$bd/RENDER-FAILED" ] && [ ! -f "$ad/RENDER-FAILED" ]; then
+        alone "$c" "$W/prof/$nm" "$W/ov.$fi_.yaml" "$bd" "$ad" "$W/$fi_/$nm/alone"; bd="$W/$fi_/$nm/alone/out"
+        why="main fails for this input, the PR does not; this template itself is the same"
+        coll=$(for f in "$ad"/*; do f=${f##*/}; cmp -s "$bd/$f" "$ad/$f" && echo "${f//__//}"; done | jq -R -s -c 'split("\n") | map(select(. != ""))')
+      fi
+      dl=$(diff_lines "$bd" "$ad")
+      if [ -f "$ad/RENDER-FAILED" ] && [ ! -f "$bd/RENDER-FAILED" ]; then
+        dl=$(jq -c 'map(if .template == "RENDER-FAILED" or .template == "CHART-ABSENT" then . else . + {collateral: "the PR makes the chart fail for this input, so nothing is rendered"} end)' <<<"$dl"); fi
+      [ "$coll" = '[]' ] || dl=$(jq -c --argjson co "$coll" --arg w "$why" '. + [$co[] | {template: ., lines: [], truncated: 0, collateral: $w}] | sort_by(.template)' <<<"$dl")
       [ -n "$dl" ] || { echo "ERROR: $c.$k input $first, profile $nm: changed lines could not be read" >&2; exit 2; }
       [ "$dl" = '[]' ] && continue
       [ -n "$rep" ] || rep=$(repro "$c" "$i" "$k" "$first" "${VAL[$first]}")

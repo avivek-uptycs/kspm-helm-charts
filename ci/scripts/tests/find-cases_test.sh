@@ -409,6 +409,51 @@ test_render_failed() {
 }
 t "[render] render error for an input -> shown as RENDER-FAILED, exit 0" "FIND_ONLY_PROFILES=default FIND_KEYS=app:items ... (users.yaml reads .name of text items)" test_render_failed
 
+crash_charts() {  # main fails for groups without sel (len of nil); the PR fixes that and changes only clusterrole + helper
+  groups_chart; local d
+  for d in "$B" "$A"; do printf '{{- define "app.role" -}}\nrole: r1\n{{- end }}\n' > "$d/charts/app/templates/_helpers.tpl"
+    printf 'kind: ViaHelper\n{{ include "app.role" . }}\n' > "$d/charts/app/templates/viahelper.yaml"
+    printf 'kind: Plain\nname: {{ .Values.name }}\n' > "$d/charts/app/templates/plain.yaml"; done
+  sed -i 's/r1/r2/' "$A/charts/app/templates/_helpers.tpl"; echo 'kind: Fresh' > "$A/charts/app/templates/fresh.yaml"
+  printf '{{- range .Values.groups }}\n---\nkind: G\nn: {{ len .sel }}\n{{- end }}\n' > "$B/charts/app/templates/groups.yaml"
+}
+CO='.changed_by_pr[].templates[] | select(.collateral != null) | .template | sub(".*/"; "")'
+CR="FIND_ONLY_PROFILES=default FIND_KEYS=app:groups ... (main: len of a missing field fails; the PR fixes it)"
+
+# Situation: main crashes for an input, the PR fixes the crash. Expect: templates that are the same on main (rendered
+# alone) are collateral; what the PR really changes is NOT: its own lines (configmap), via a helper (viahelper), a new
+# template (fresh), the template that crashed (groups), the crash itself. PR #62: nginx-secret & co were asked for.
+test_crash_fixed() {
+  crash_charts; fnd FIND_ONLY_PROFILES=default FIND_KEYS=app:groups; [ "$RC" = 0 ] || fail_if "must exit 0, got $RC: $(head -3 "$T/err")"
+  want "[$(case_of '[real item without sel]') | $CO]" '["clusterrole.yaml","deployment.yaml","plain.yaml"]' "same output only (the PR's clusterrole rules are off in this profile)"
+  want "[$(case_of '[real item without sel]') | .changed_by_pr[].templates[] | select(.collateral == null) | .template | sub(\".*/\"; \"\")]" \
+    '["RENDER-FAILED","configmap.yaml","fresh.yaml","groups.yaml","viahelper.yaml"]' "everything the PR changes still asks for a test"
+  want "[$(case_of '[real item without sel]') | .changed_by_pr[].templates[] | select(.template | test(\"viahelper\")) | .lines[]]" '["-role: r1","+role: r2"]' "the real changed lines, not 'new output'"
+  want "[$(case_of '[real item]') | $CO]" '[]' "no crash: nothing is collateral"
+}
+t "[collateral] main crashes, the PR does not -> only templates unchanged on main are collateral" "$CR" test_crash_fixed
+
+# Situation: a template main cannot render alone either (its helper crashes). Expect: not collateral – in doubt, ask.
+test_crash_doubt() {
+  crash_charts; local d; for d in "$B" "$A"; do printf 'kind: Doubt\n{{ include "app.n" . }}\n' > "$d/charts/app/templates/doubt.yaml"; done
+  printf '{{- define "app.n" -}}\n{{ range .Values.groups }}n: {{ len .sel }}{{ end }}\n{{- end }}\n' >> "$B/charts/app/templates/_helpers.tpl"
+  printf '{{- define "app.n" -}}\nn: 1\n{{- end }}\n' >> "$A/charts/app/templates/_helpers.tpl"
+  fnd FIND_ONLY_PROFILES=default FIND_KEYS=app:groups
+  want "[$(case_of '[real item without sel]') | .changed_by_pr[].templates[] | select(.template | test(\"doubt\")) | .collateral]" '[null]' "cannot be compared -> a test is asked for"
+}
+t "[collateral][neg] template that main cannot render alone -> not collateral" "$CR + a helper that fails" test_crash_doubt
+
+# Situation: the other way round: main renders, the PR refuses the input. Expect: all templates that went away are
+# collateral (no test can render them), the failure itself is not.
+test_refused() {
+  chart "$B" before; chart "$A" after; repo "$RP"
+  printf '{{- if eq (toString .Values.protectDisabled) "true" }}{{ fail "no" }}{{ end }}\n' > "$A/charts/app/templates/stop.yaml"
+  fnd FIND_ONLY_PROFILES=default FIND_KEYS=app:protectDisabled
+  want "[$(case_of true) | .changed_by_pr[].templates[] | select(.collateral == null) | .template]" '["RENDER-FAILED"]' "only the failure asks for a test"
+  want "[$(case_of true) | $CO]" '["clusterrole.yaml","configmap.yaml","deployment.yaml"]' "the rest is listed with the reason"
+}
+t "[collateral] the PR refuses an input -> gone templates are collateral, the failure is not" "a new template that fails for true" test_refused
+
 # Situation: the PR adds a whole chart. Expect: before = CHART-ABSENT, every case shows new output, exit 0.
 test_chart_absent() {
   chart "$B" before; chart "$A" after; repo "$RP"; mkdir -p "$A/charts/new/templates"
