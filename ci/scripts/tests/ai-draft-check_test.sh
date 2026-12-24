@@ -358,6 +358,7 @@ t_ask() {
   draft 5; run check 5; [ "$(cat "$A/approval.txt")" = "5 $DSHA READY" ] && [ -e "$A/all-ask-approval" ] || fail_if "READY must ask for approval"
   E+=(VAL_RC=3); run check 5; [ "$(cat "$A/approval.txt")" = "5 $DSHA GAPS" ] || fail_if "GAPS must ask for approval"
   E+=(VAL_RC=1); run check 5; [ ! -e "$A/approval.txt" ] && [ ! -e "$A/all-ask-approval" ] || fail_if "BROKEN must never ask for approval"
+  [ "$(cat "$A/verdicts.txt")" = "5 $DSHA BROKEN" ] || fail_if "verdicts.txt must name every checked draft of THIS run once (draft-learn.sh scores it)"
 }
 t "[approval] READY / GAPS ask for approval, BROKEN never does" "$RP '[approval]'" t_ask
 
@@ -459,6 +460,19 @@ t_jenkinsfile() {
   grep -qF "when { expression { (env.ASK ?: '') != '' } }" "$J" || fail_if "approval only for READY / GAPS drafts"
   grep -qF "long end = currentBuild.duration + 120 * 60000L" "$J" || fail_if "wait at most 2 hours for the draft"
   grep -qF 'unstable("PR #${n}: the cloud agent pushed no draft within 2 hours")' "$J" || fail_if "no draft after 2 hours -> yellow"
+  # step 5d (score + learn): only extra information – it may never change the colour, the approval or the test start
+  local sc le; sc=$(grep -n "tool('ci/scripts/draft-learn.sh score')" "$J" | cut -d: -f1); le=$(grep -n "tool('ci/scripts/draft-learn.sh learn')" "$J" | cut -d: -f1)
+  [ -n "$sc" ] && [ -n "$le" ] || fail_if "the job must run draft-learn.sh score and learn"
+  grep -F 'ci/scripts/draft-learn.sh score' "$J" | grep -qF 'returnStatus: true' || fail_if "a failed score must not turn the build red"
+  [ "$sc" -gt "$(grep -n "currentBuild.description = (currentBuild.description ?: '').replace(' running', '') + ': '" "$J" | cut -d: -f1)" ] \
+    && [ "$sc" -lt "$(grep -n "archiveArtifacts artifacts: 'ci-results/ai-draft-check/\*\*'" "$J" | cut -d: -f1)" ] || fail_if "score: after the title is made, before the results are kept"
+  [ "$le" -gt "$(grep -n "stage('Approval')" "$J" | cut -d: -f1)" ] || fail_if "learn comes after the approval"
+  grep -A3 "stage('Learn')" "$J" | grep -qF "when { expression { env.DRAFT_WAIT != 'stop' } }" || fail_if "Learn: not in a run that stopped because another run has the draft"
+  awk '/^void learn\(\)/,/^}/' "$J" | grep -qF "catchError(buildResult: 'SUCCESS', stageResult: 'UNSTABLE'" || fail_if "a problem while learning must never change the build's colour"
+  awk '/^void learn\(\)/,/^}/' "$J" | grep -qF 'checkout(' || fail_if "Learn needs a fresh checkout (tests approved during the wait)"
+  awk '/^void learn\(\)/,/^}/' "$J" | grep -qF 'git clean -ffdxq -e .cache/' || fail_if "Learn: nothing left over from the check may count as approved; .cache is kept"
+  awk '/^void learn\(\)/,/^}/' "$J" | grep -qE 'unstable\(|currentBuild.result|error\(' && fail_if "Learn must not set a result"
+  grep -qF -- '-e LEARN_DIR=/state' "$J" || fail_if "scores must be kept in the shared memory folder, not in the workspace"
   grep -qE '(^|[^a-zA-Z])retry *\(' "$J" && fail_if "no retry"
 }
 t "[jenkinsfile] Helm-AI-draft-check: 18:00 IST safety net only, validated DRAFT_PR/DRAFT_SHA by name, no kubeconfig/extra mounts, 0/3/1/other -> green/yellow/red/red, 2 h draft wait without executor, 3 x 30 min approval, Helm-automation only on START" \

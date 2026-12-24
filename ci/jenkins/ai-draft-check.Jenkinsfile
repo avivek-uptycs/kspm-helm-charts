@@ -19,9 +19,12 @@
 //   ci/scripts/approved-tests.sh looks every 2 minutes. Approved -> Helm-automation starts at once for the PR (existing +
 //   approved tests). Nobody after 90 minutes -> the build keeps its colour (green for a READY draft), title
 //   NOT_APPROVED_TIMEOUT. Approved later -> the 09:00 Helm-PR-watch run starts it, or a person runs Helm-automation.
+// Learning (ci/ai/README.md; for information only, never changes the colour): every checked draft gets a score (scores.txt,
+//   a few words in the title); stage "Learn" compares drafts with the tests a person approved, also a late approval, and
+//   suggests lessons (artifacts draft-learn/pr-<N>/). A person copies the useful ones to ci/ai/lessons.md.
 // While it waits it holds no executor (only a few seconds per look), so several PRs can wait at the same time. Memory
 //   outside the workspace, shared by all runs and jobs: $JENKINS_HOME/helm-watch-state (ai-drafts-checked.txt,
-//   approved-runs.txt) – so the job is pinned to one node (RUN_NODE).
+//   approved-runs.txt, ai-draft-scores.jsonl, ai-drafts/, ai-learned.txt) – so the job is pinned to one node (RUN_NODE).
 // Safe: no credentials while checking, no kubeconfig, no cluster; network only to fetch the public repos (and the GitHub
 // API, no login, for the PR's origin). The draft branch's own scripts / Jenkinsfile never run – only its YAML files are
 // used, after our guard allowed them.
@@ -113,6 +116,13 @@ H 18 * * 1-5''')
             } else {
               currentBuild.description = (currentBuild.description ?: '').replace(' running', '') + ' – no summary (could not run): see the log'
             }
+            // step 5a: the draft's score, for information only (a problem never changes the colour or the approval)
+            if (fileExists('ci-results/ai-draft-check/verdicts.txt')) {
+              withEnv(["TOOL_IMAGE=${toolImage()}"]) {
+                int src = sh(returnStatus: true, script: tool('ci/scripts/draft-learn.sh score'))
+                addNote('ci-results/draft-learn/score-note.txt', src)
+              }
+            }
             // slack.json exists only when at least one draft was checked; when all of them ask for approval, that message says it all
             if (params.SLACK_NOTIFY != false && fileExists('ci-results/ai-draft-check/slack.json') && !fileExists('ci-results/ai-draft-check/all-ask-approval')) {
               sendSlack('ci-results/ai-draft-check/slack.json')
@@ -126,6 +136,11 @@ H 18 * * 1-5''')
       when { expression { (env.ASK ?: '') != '' } }
       steps { script { askForApproval() } }
     }
+    // steps 5b + 5c: every scored draft whose tests a person approved by now (also long ago) is compared with them, once
+    stage('Learn') {
+      when { expression { env.DRAFT_WAIT != 'stop' } }
+      steps { script { learn() } }
+    }
   }
 }
 
@@ -134,8 +149,32 @@ H 18 * * 1-5''')
 // and the shared memory folder. DRAFT_PR / DRAFT_SHA go in by NAME.
 String tool(String line) {
   return 'docker run --rm --init -u "$(id -u):$(id -g)" -e HOME=/tmp -e KUBECONFIG=/nonexistent -e DRAFT_PR -e DRAFT_SHA -e BUILD_URL' +
-         ' -e STATE=/state/ai-drafts-checked.txt -e RUNS=/state/approved-runs.txt' +
+         ' -e STATE=/state/ai-drafts-checked.txt -e RUNS=/state/approved-runs.txt -e LEARN_DIR=/state' +
          ' -v "$WORKSPACE":/workspace -v "$JENKINS_HOME/helm-watch-state":/state -w /workspace "$TOOL_IMAGE" ' + line
+}
+// a few words of draft-learn.sh at the end of the build title; rc = its exit code
+void addNote(String file, int rc) {
+  String note = fileExists(file) ? readFile(file).trim() : ''
+  if (rc != 0 && !note) { note = 'score / lessons: could not run, see the log' }
+  if (note) { currentBuild.description = (currentBuild.description ?: '') + ' | ' + note }
+}
+// Learn: a fresh checkout (the approved tests came while we waited), then draft-learn.sh. For information only: whatever
+// goes wrong here, the build keeps its colour; the next run (18:00 IST at the latest) tries again.
+void learn() {
+  catchError(buildResult: 'SUCCESS', stageResult: 'UNSTABLE', message: 'Learn: could not run – tried again by the next run') {
+    node("${params.RUN_NODE ?: 'built-in'}") {
+      checkout(changelog: false, poll: false, scm: scm)
+      sh 'git clean -ffdxq -e .cache/ && git status --short'   // only committed files may count as approved
+      memoryFolder()
+      timeout(time: 15, unit: 'MINUTES') {
+        withEnv(["TOOL_IMAGE=${toolImage()}"]) {
+          int learned = sh(returnStatus: true, script: tool('ci/scripts/draft-learn.sh learn'))
+          addNote('ci-results/draft-learn/learn-note.txt', learned)
+        }
+      }
+      archiveArtifacts artifacts: 'ci-results/draft-learn/**', allowEmptyArchive: true
+    }
+  }
 }
 String toolImage() {
   String image = (params.TOOL_IMAGE ?: 'bparekhuptycs/kspm:helm-ci-tools-1.1').trim()

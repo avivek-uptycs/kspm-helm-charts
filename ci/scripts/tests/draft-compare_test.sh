@@ -67,7 +67,9 @@ t "[usage] wrong arguments, no draft, suite without tests or broken -> exit 2" "
 # the draft compared with itself would be "all kept".
 test_not_approved() {
   draft "$T1"; run; want_rc 3 "no approved tests"; want_out "NOT APPROVED YET" "said"
-  cp -R "$T/d/ci" "$T/a/"; run; want_rc 3 "not reviewed"; want_out "has no '# REVIEWED' line" "why"; [ ! -e "$T/out" ] || fail_if "no report may be written"
+  cp -R "$T/d/ci" "$T/a/"; run; want_rc 3 "not reviewed"; want_out "has no '# REVIEWED' line" "why"; 
+  sed -i '1a # REVIEWED 2026-12-24 qa' "$T/a/ci/generated/pr-5/app_test.yaml"; run; want_rc 3 "half reviewed: approved-tests.sh does not count it either"; want_out "still marked REVIEW BEFORE COMMITTING" "why"
+  [ ! -e "$T/out" ] || fail_if "no report may be written"
 }
 t "[usage][neg] not approved, or no '# REVIEWED' line -> exit 3, no report" "$R (approved = the draft itself)" test_not_approved
 
@@ -143,6 +145,9 @@ test_moved() {
   draft "$T1"; appr "$T2"; suite "$T/a/charts/app/tests/pr5_x_test.yaml" "# REVIEWED 2026-12-24 qa" "$T1"
   suite "$T/a/charts/app/tests/pr55_x_test.yaml" "# REVIEWED 2026-12-24 qa" "$T2"
   run; want_rc 0 "compared"; want "$ST" '[["one","KEPT"]]' "only the file in the suite counts"
+  local id; id=$(jq -r .approved_id <<<"$J"); [[ "$id" =~ ^[0-9a-f]{40}$ ]] || fail_if "approved_id expected, got $id"
+  rm "$T/a/charts/app/tests/pr5_x_test.yaml"; appr "$T1"; run; want .approved_id "\"$id\"" "same content before the move: same id"
+  appr "$T1" "$T2"; run; [ "$(jq -r .approved_id <<<"$J")" != "$id" ] || fail_if "edited tests must get another id"
 }
 t "[added] tests already moved into the suite -> found there; pr55 is not pr5" "charts/app/tests/pr5_x_test.yaml" test_moved
 

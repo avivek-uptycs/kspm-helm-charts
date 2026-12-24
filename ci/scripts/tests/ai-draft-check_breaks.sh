@@ -149,6 +149,14 @@ jbrk "credential while checking"        "          int rc" "          withCreden
 jbrk "another credential"               "tokenCredentialId: 'slack-integration-token'" "tokenCredentialId: 'helm-bot-github-token'"
 jbrk "Slack on every run"               "if (params.SLACK_NOTIFY != false && fileExists('ci-results/ai-draft-check/slack.json') && !fileExists('ci-results/ai-draft-check/all-ask-approval'))" "if (params.SLACK_NOTIFY != false)"
 jbrk "results not archived"             "          archiveArtifacts artifacts: 'ci-results/ai-draft-check/**', allowEmptyArchive: true" ""
+jbrk "score not saved"                 "tool('ci/scripts/draft-learn.sh score')" "tool('true')"
+jbrk "failed score turns the build red" "int src = sh(returnStatus: true, script:" "int src = 0; sh(script:"
+jbrk "scores lost with the workspace"  " -e LEARN_DIR=/state" ""
+jbrk "problem while learning turns the build red" "catchError(buildResult: 'SUCCESS', stageResult: 'UNSTABLE'" "catchError(buildResult: 'FAILURE', stageResult: 'FAILURE'"
+jbrk "Learn looks at the old checkout" "      checkout(changelog: false, poll: false, scm: scm)
+      sh 'git clean -ffdxq -e .cache/ &&" "      sh 'git clean -ffdxq -e .cache/ &&"
+jbrk "Learn also in a run that stopped" "    stage('Learn') {
+      when { expression { env.DRAFT_WAIT != 'stop' } }" "    stage('Learn') {"
 jbrk "job pushes"                       "          int rc" "          sh 'git push origin HEAD'
           int rc"
 

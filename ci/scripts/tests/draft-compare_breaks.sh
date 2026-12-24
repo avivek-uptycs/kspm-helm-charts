@@ -39,6 +39,8 @@ one() {
 
 # ---- which files
 brk "unreviewed draft compared with itself" "[usage][neg]" "grep -q '^# REVIEWED' \"\${e#*|}\" ||" 'true ||'
+brk "half-reviewed file counted as approved" "[usage][neg]" "! grep -q 'REVIEW BEFORE COMMITTING' \"\${e#*|}\" ||" 'true ||'
+brk "edited tests keep their id" "[added] tests already" 'sha1sum < "${e#*|}"; done' 'echo x; done'
 brk "suite without tests accepted" "[usage] wrong" 'type == "array" and length > 0' 'type == "array"'
 brk "moved tests in the suite not found" "[added] tests already" 'for f in "$A"/charts/*/tests/pr"$N"_*_test.yaml' 'for f in "$A"/charts/*/tests/none"$N"_*_test.yaml'
 brk "pr55 taken for pr5" "[added] tests already" 'tests/pr"$N"_*_test.yaml' 'tests/pr"$N"*_test.yaml'

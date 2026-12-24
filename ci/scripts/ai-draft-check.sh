@@ -44,7 +44,8 @@
 # validate.log, chart-under-test.txt, validate/, cases/ (cases.json, cases-report.*), flaky/), summary.txt (one line per draft; last line "AI DRAFT CHECK: …"),
 # slack.json (only when at least one draft was checked – the job sends it), approval.txt ("<N> <draft commit> <verdict>"
 # for each READY / GAPS draft: the job asks for approval), all-ask-approval (exists when every checked draft is in
-# approval.txt: the approval message says it all, slack.json is not needed). State: $STATE (default
+# approval.txt: the approval message says it all, slack.json is not needed), verdicts.txt ("<N> <draft commit> <verdict>"
+# for every checked draft: read by draft-learn.sh). State: $STATE (default
 # .cache/ai-draft-check/checked.txt: "<N> <draft commit> <verdict> <date>"), shared by runs that run at the same time (the
 # jobs keep it outside the workspace). "CHECKING <epoch>" = a run works on it now; older than 4 h = that run died, so the
 # draft counts as new. The watcher's memory of started checks: $STARTED (default .cache/pr-watch/ai-drafts-started.txt).
@@ -253,6 +254,7 @@ run_list() {
     if [ "$VERDICT" != ERROR ] && [ -n "$DSHA" ]; then locked remember "$n" "$DSHA" "$VERDICT" "$(date -u +%Y-%m-%dT%H:%MZ)" || exit 2
     elif [ -n "$DSHA" ]; then locked remember "$n" "$DSHA" || exit 2; fi        # ERROR: free for the next run
     [ -z "$want" ] || [ "$want" = "$DSHA" ] || locked remember "$n" "$want" SUPERSEDED "$(date -u +%Y-%m-%dT%H:%MZ)" || exit 2
+    [ -z "$DSHA" ] || echo "$n $DSHA $VERDICT" >> "$OUT/verdicts.txt"
     case $VERDICT in READY|GAPS) echo "$n $DSHA $VERDICT" >> "$OUT/approval.txt" ;; esac
   done
   local overall
@@ -338,7 +340,7 @@ case ${1:-} in
 esac
 SUITE=$(g rev-parse -q --verify HEAD) || die "no HEAD commit"
 mkdir -p "$OUT" || die "cannot write $OUT"
-rm -f "$OUT/summary.txt" "$OUT/slack.json" "$OUT/approval.txt" "$OUT/all-ask-approval"
+rm -f "$OUT/summary.txt" "$OUT/slack.json" "$OUT/verdicts.txt" "$OUT/approval.txt" "$OUT/all-ask-approval"
 case $1 in
   check) { [ $# = 2 ] || { [ $# = 3 ] && [[ "$3" =~ ^[0-9a-f]{40}$ ]]; }; } && [[ "$2" =~ ^[1-9][0-9]{0,5}$ ]] || usage
          run_list "$2${3:+=$3}" ;;

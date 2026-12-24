@@ -61,7 +61,7 @@ Helm-AI-draft-check: it makes the list again itself, compares it with the tests 
 | File | What |
 |---|---|
 | `draft-tests.md` | the agent's instructions (the task's prompt says: follow this file, plus the push permission – Setup step 4; Jenkins adds `Draft ONLY PR #<N>`) |
-| `lessons.md` | what earlier drafts got wrong (at most 20 lines); the agent reads it before it writes. `ci/scripts/lessons.sh suggest <N>` proposes lines, a person commits them |
+| `lessons.md` | what earlier drafts got wrong (at most 20 lines); the agent reads it before it writes. `ci/scripts/lessons.sh suggest <N>` proposes lines (Jenkins runs it after the approval: Helm-AI-draft-check, artifacts `draft-learn/`), a person commits them |
 | `ci/scripts/ai-queue-export.sh` | Jenkins (Helm-PR-watch, stage AI queue): the open PRs -> branch `ai-queue` of our fork |
 | `ci/scripts/ai-draft-plan.sh` | which PR needs a draft (cheap, no AI, no GitHub API): reads `ai-queue`; at most 1 per run, one draft per PR ever; `ONLY=<N>` = just that PR |
 | `ci/scripts/ai-agent-fire.sh` | Jenkins (Helm-PR-watch, stage AI agent): `plan` = which PRs to start the agent for (FIRE / WAITING / STUCK), `fire` = the API call; remembers a start only after the API accepted it (JENKINS_SETUP 10b) |

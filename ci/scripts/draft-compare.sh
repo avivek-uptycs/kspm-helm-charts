@@ -18,8 +18,8 @@
 #   approved dir   a checkout of helm-automation after the approval: charts/<chart>/tests/pr<N>_*_test.yaml (added to the
 #                  suite), else ci/generated/pr-<N>/<chart>_test.yaml. Values files of both sides are read from here.
 #   COMPARE_OUT    also write compare-report.json + compare-report.txt to this folder
-# Every approved file needs QA's "# REVIEWED" line, otherwise nothing is compared (a draft would be compared with itself).
-# Exit: 0 compared · 3 not approved yet (no approved tests, or a file without "# REVIEWED") · 2 usage / a file that cannot be read.
+# Every approved file needs QA's "# REVIEWED" line and no "REVIEW BEFORE COMMITTING" (as approved-tests.sh), otherwise nothing is compared (a draft would be compared with itself).
+# Exit: 0 compared · 3 not approved yet (no approved tests, or a file not fully reviewed) · 2 usage / a file that cannot be read.
 # Needs: bash, jq, yq (v4) (the CI tool image).
 # =============================================================================
 set -uo pipefail
@@ -57,10 +57,13 @@ for f in "$A"/charts/*/tests/pr"$N"_*_test.yaml; do [ -f "$f" ] || continue; c=$
 for f in "$A/ci/generated/pr-$N"/*_test.yaml; do [ -f "$f" ] || continue; c=$(basename "$f" _test.yaml)
   case "|${appr[*]+"${appr[*]}"}" in *"$A/charts/$c/tests/"*) ;; *) appr+=("$c|$f") ;; esac; done
 [ ${#appr[@]} -gt 0 ] || { echo "NOT APPROVED YET  PR #$N: no approved tests in $3"; exit 3; }
-for e in "${appr[@]}"; do grep -q '^# REVIEWED' "${e#*|}" || { echo "NOT APPROVED YET  PR #$N: ${e#*|} has no '# REVIEWED' line"; exit 3; }; done
+for e in "${appr[@]}"; do grep -q '^# REVIEWED' "${e#*|}" || { echo "NOT APPROVED YET  PR #$N: ${e#*|} has no '# REVIEWED' line"; exit 3; }
+  ! grep -q 'REVIEW BEFORE COMMITTING' "${e#*|}" || { echo "NOT APPROVED YET  PR #$N: ${e#*|} is still marked REVIEW BEFORE COMMITTING"; exit 3; }; done
+# the approved content (not its place: moved into the suite = the same)
+ID=$(for e in "${appr[@]}"; do sha1sum < "${e#*|}"; done | sort | sha1sum | cut -c1-40)
 read_side "$T/d.json" "${draft[@]}"; read_side "$T/a.json" "${appr[@]}"
 
-jq -n --argjson n "$N" --slurpfile ds "$T/d.json" --slurpfile as "$T/a.json" '
+jq -n --argjson n "$N" --arg id "$ID" --slurpfile ds "$T/d.json" --slurpfile as "$T/a.json" '
   def env: .inputs | del(.values, .templates);
   def common($x; $y): [$x.asserts[] as $q | select($y.asserts | index([$q]) != null)] | length;
   def target: [.type, .not, .template, .documentIndex, .documentSelector, (.params | if type == "object" then .path else null end)];
@@ -100,7 +103,7 @@ jq -n --argjson n "$N" --slurpfile ds "$T/d.json" --slurpfile as "$T/a.json" '
            else {status: "CHANGED", approved_test: $y.it, differs: differs($x; $y), settings: keys_changed($x; $y)} end)),
       (.a[] | select(.partner == null) | {chart, test: .it, status: "ADDED", news: news(.; $s.d), settings: (.inputs.values | keys), templates: .inputs.templates}) ] as $t
   | def cnt($st): [$t[] | select(.status == $st)] | length;
-    {tool: "draft-compare.sh", pr: $n, errors: [], tests: $t,
+    {tool: "draft-compare.sh", pr: $n, approved_id: $id, errors: [], tests: $t,
      summary: {draft: (.d | length), approved: (.a | length), kept: cnt("KEPT"), renamed: ([$t[] | select(.renamed_to != null)] | length),
                changed: cnt("CHANGED"), deleted: cnt("DELETED"), added: cnt("ADDED"),
                changed_parts: ([$t[] | .differs[]?] | group_by(.) | map({(.[0]): length}) | add // {})}}' > "$T/report.json" \
