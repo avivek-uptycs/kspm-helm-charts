@@ -905,8 +905,8 @@ t "[pr][jenkinsfile] 8b: Validate (tool image) + Cluster scenarios (agent, CLUST
 #            the log; 3 or anything else -> yellow, never green; ci-results/*.html archived.
 test_jenkinsfile_test_case_list() {
   local b; b=$(sed -n '/^def buildReport()/,/^}/p' Jenkinsfile)
-  local order; order=$(grep -noE "ci/scripts/pr-report.sh|testCaseList\(\)|slack-send.sh" <<<"$b" | cut -d: -f2 | paste -sd' ')
-  [ "$order" = "ci/scripts/pr-report.sh testCaseList() slack-send.sh" ] || fail_if "buildReport order must be pr-report.sh, testCaseList(), slack-send.sh – got: $order"
+  local order; order=$(grep -noE "ci/scripts/pr-report.sh|testCaseList\(\)|sendSlack\(" <<<"$b" | cut -d: -f2 | paste -sd' ')
+  [ "$order" = "ci/scripts/pr-report.sh testCaseList() sendSlack(" ] || fail_if "buildReport order must be pr-report.sh, testCaseList(), sendSlack() – got: $order"
   local f; f=$(sed -n '/^def testCaseList()/,/^}/p' Jenkinsfile)
   [ -n "$f" ] || fail_if "no testCaseList() function"
   [[ "$f" == *'"$TOOL_IMAGE" ci/scripts/test-report.sh'* ]] || fail_if "test-report.sh must run in the tool image"

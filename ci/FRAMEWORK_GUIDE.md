@@ -127,8 +127,8 @@ Planned (not live): a scheduled Claude cloud agent drafts spec + tests
 | `ci/scripts/validate-tests.sh` + `lib/test-meaning*.jq`, `lib/mutate.awk` | Proves each new test is real (8 checks) |
 | `ci/scripts/cluster-scenarios.sh` + `lib/scenario.sh`, `lib/kind.sh` | Cluster scenarios as data on kind (main vs PR) |
 | `ci/scripts/pr-prove.sh` | Jenkins wrapper for validator + scenarios |
-| `ci/scripts/pr-report.sh`, `slack-send.sh` | One result per build; Slack (Helm-automation, still the webhook) |
-| `ci/scripts/slack-text.sh` | Message text for `sendSlack()` in the `ci/jenkins/` pipelines (Slack plugin, bot Jenkins-AI) |
+| `ci/scripts/pr-report.sh` | One result per build + its Slack message (slack.json) |
+| `ci/scripts/slack-text.sh` | Message text for `sendSlack()` in `Jenkinsfile` and the `ci/jenkins/` pipelines (Slack plugin, bot Jenkins-AI) |
 | `ci/scripts/fresh-install.sh`, `sweep-kind.sh` | Fresh install tests on kind; cleanup of leftover kind clusters |
 | `ci/scripts/upgrade-matrix.sh` | H4: upgrade from released versions (3 newest minor lines) to this build / tonight's main on kind, with rollback |
 | `ci/scripts/cluster-lock.sh`, `cluster-run.sh`, `cluster-check.sh`, `cluster-upgrade.sh` | QA cluster: lock, smoke check, upgrade + rollback |
@@ -167,7 +167,7 @@ cluster-run.sh   ─► junit-cluster-*.xml + ci-results/cluster/
        │
 pr-report.sh (reads ALL of the above) ─► report.txt / report.json / report-result.txt / slack.json
 test-report.sh (junit-*.xml + validate/report.json) ─► test-cases.txt / .html / .json + link line in slack.json
-slack-send.sh (only step with the webhook) ─► Slack
+sendSlack() (Jenkins' Slack plugin, bot Jenkins-AI) ─► Slack
 ```
 
 ---
@@ -425,7 +425,7 @@ fork, branch `helm-automation` (setup: `ci/JENKINS_SETUP.md`):
 
 | Job | Script Path | Trigger | Credentials |
 |---|---|---|---|
-| Helm-automation | `Jenkinsfile` | manual / Helm-PR-watch | `qa-cluster-kubeconfig` (Cluster stage), `helm-slack-webhook` (Slack, post only) |
+| Helm-automation | `Jenkinsfile` | manual / Helm-PR-watch | `qa-cluster-kubeconfig` (Cluster stage), `slack-integration-token` (post only, inside `slackSend`) |
 | Helm-PR-watch | `ci/jenkins/pr-watch.Jenkinsfile` | cron H/10 | none |
 | Helm-add-to-suite | `ci/jenkins/add-to-suite.Jenkinsfile` | Helm-PR-watch / manual | `helm-bot-github-token` (publish only) |
 | Helm-nightly | `ci/jenkins/nightly.Jenkinsfile` | cron H 2 | `slack-integration-token` (post only, inside `slackSend`) |
@@ -526,10 +526,10 @@ that file. PR builds: first step `use-chart-branch.sh` named in the header. It o
 `pr-report.sh`'s. Exit 0 written · 3 some result unreadable / none found (row "could NOT be read", warning; yellow) ·
 2 not written (yellow). The HTML has no JavaScript (Jenkins serves artifacts with a strict CSP) and escapes every name.
 
-Slack: PR/branch builds always; helm-automation builds only on FAIL; nightly only when not GREEN. Webhook only in
-`slack-send.sh` (curl reads it from stdin; never printed; never fails the build).
-The pipelines in `ci/jenkins/` post with `sendSlack()` = Jenkins' Slack plugin to #helm-automation-results; the bot
-Jenkins-AI must be a member of that channel. Helm-automation (`Jenkinsfile`) is the last one still on the webhook.
+Slack: PR/branch builds always; helm-automation builds only on FAIL; nightly only when not GREEN.
+Every pipeline posts with `sendSlack()` = Jenkins' Slack plugin to #helm-automation-results; the bot
+Jenkins-AI must be a member of that channel. The token stays inside the plugin; a Slack problem never changes the build result.
+`slack-send.sh` (the old webhook) is not used any more and will be removed.
 
 ---
 
@@ -547,8 +547,7 @@ enough disk for kind node images. Agent is cgroup v1 (affects node-group swap ch
 | Credential | Type | Used by | Scope |
 |---|---|---|---|
 | `qa-cluster-kubeconfig` | secret file | Cluster stage | QA cluster, ServiceAccount `helm-automation` (cluster-admin) |
-| `slack-integration-token` | company Slack bot token (Jenkins-AI) | `slackSend` in Helm-AI-draft-check, Helm-PR-watch, Helm-nightly, Helm-selftest | posts to #helm-automation-results |
-| `helm-slack-webhook` (not created) | secret text | Helm-automation post step, until it is switched too | Slack |
+| `slack-integration-token` | company Slack bot token (Jenkins-AI) | `slackSend` in Helm-automation, Helm-AI-draft-check, Helm-PR-watch, Helm-nightly, Helm-selftest | posts to #helm-automation-results |
 | `helm-bot-github-token` | secret text | add-to-suite publish; Helm-PR-watch: AI queue push + Watch PRs / Watch merges GitHub reads (5000/h instead of 60/h; expired -> yellow, reads without login) | fine-grained token, only the fork (Contents + Pull requests rw) |
 
 Network: GitHub (uptycslabs public, no login for reads), Docker Hub, kubeconform schema download (cached in

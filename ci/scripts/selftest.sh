@@ -271,7 +271,7 @@ run() {
   [ "${#red[@]}" = 0 ]
 }
 
-# write_slack <tier> <last line>: the message for ci/scripts/slack-send.sh. Always written; the job decides whether it
+# write_slack <tier> <last line>: the message for the job's sendSlack(). Always written; the job decides whether it
 # is sent (only when the result of this tier changes). A problem here never changes the verdict.
 write_slack() {
   local text="Helm-selftest ($1): ${2#SELFTEST: }" reds

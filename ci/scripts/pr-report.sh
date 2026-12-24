@@ -33,7 +33,7 @@
 #   UPGRADE_TESTS (true/false) · JENKINS_RESULT (SUCCESS/UNSTABLE/FAILURE/ABORTED/NOT_BUILT; empty = local run) ·
 #   BUILD_URL · SLACK_NOTIFY (true: default)
 # Output: report.txt (also stdout), report.json, report-result.txt (one line: the result) and – only when Slack must
-#   be told (PR / branch builds always; helm-automation builds only on FAIL) – slack.json for ci/scripts/slack-send.sh.
+#   be told (PR / branch builds always; helm-automation builds only on FAIL) – slack.json for the pipeline's sendSlack().
 # Exit: 0 PASS · 1 FAIL · 3 INCOMPLETE · 4 PASS WITH LIMITATIONS · 5 superseded (NOT_BUILT: no report, no Slack) ·
 #       2 usage / the report itself broke (Jenkins: yellow, never green)
 # =============================================================================

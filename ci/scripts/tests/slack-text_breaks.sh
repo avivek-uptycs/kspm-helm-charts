@@ -14,14 +14,15 @@ TESTS=ci/scripts/tests/slack-text_test.sh
 TMP=$(mktemp -d) || exit 2; trap 'rm -rf "${TMP:?}"' EXIT
 CAUGHT=0; MISSED=0; MISSED_LIST=()
 miss() { echo "$1"; MISSED=$((MISSED + 1)); MISSED_LIST+=("$2"); }
-# brk <what> <tests to run> <file: script | all | a pipeline name> <exact old text, once per file> <new text>
+# brk <what> <tests to run> <file: script | all | main (Jenkinsfile) | a pipeline name> <exact old text, once per file> <new text>
 brk() {
   local what=$1 filter=$2 where=$3 old=$4 new=$5 c f src rest n files=()
   c=$(mktemp -d "$TMP/XXXXXX") || exit 2          # a fresh copy per break
-  cp -r ci/jenkins "$c/jenkins"; cp ci/scripts/slack-text.sh "$c/"
+  cp -r ci/jenkins "$c/jenkins"; cp Jenkinsfile "$c/Jenkinsfile"; cp ci/scripts/slack-text.sh "$c/"
   case $where in
     script) files=("$c/slack-text.sh") ;;
-    all) for f in ai-draft-check pr-watch nightly selftest; do files+=("$c/jenkins/$f.Jenkinsfile"); done ;;
+    all) for f in ai-draft-check pr-watch nightly selftest; do files+=("$c/jenkins/$f.Jenkinsfile"); done; files+=("$c/Jenkinsfile") ;;
+    main) files=("$c/Jenkinsfile") ;;
     *) files=("$c/jenkins/$where.Jenkinsfile") ;;
   esac
   shopt -u patsub_replacement 2>/dev/null   # bash 5.2: "&" in the new text must stay "&"
@@ -31,7 +32,7 @@ brk() {
     [ "$n" = 1 ] || { miss "ERROR   break text found $n times in ${f##*/} (must be exactly 1): $what" "$what (text found $n times)"; return; }
     printf '%s\n' "${src/"$old"/"$new"}" > "$f"
   done
-  RUN_SCRIPT="$c/slack-text.sh" RUN_JENKINS="$c/jenkins" timeout 120 "$TESTS" "$filter" > "$TMP/out" 2>&1; local rc=$?
+  RUN_SCRIPT="$c/slack-text.sh" RUN_JENKINS="$c/jenkins" RUN_JENKINSFILE="$c/Jenkinsfile" timeout 120 "$TESTS" "$filter" > "$TMP/out" 2>&1; local rc=$?
   grep -E '^(PASS|FAIL)  ' "$TMP/out" > /dev/null || { miss "ERROR   no test matches '$filter': $what" "$what (no test ran)"; return; }
   if [ "$rc" = 0 ]; then miss "MISSED  $what   (tests '$filter' all passed)" "$what"
   else echo "CAUGHT  $what   by: $(sed -n 's/^FAIL  //p' "$TMP/out" | sed -n 1p | cut -c1-90)"; CAUGHT=$((CAUGHT + 1)); fi
@@ -46,6 +47,12 @@ brk "two objects accepted"                "empty file"     script 'length == 1 a
 brk "problem reported as success"         "file missing"   script 'exit 1; }' 'exit 0; }'
 brk "one pipeline posts elsewhere"        "same sendSlack" nightly "channel: '#helm-automation-results'" "channel: '#general'"
 brk "second, unguarded slackSend"         "same sendSlack" selftest "          sendSlack('ci-results/selftest/slack.json')" "          slackSend(message: 'x')"
+brk "main pipeline posts elsewhere"       "same sendSlack" main "channel: '#helm-automation-results'" "channel: '#general'"
+brk "main: report never sent"             "Helm-automation sends" main " { sendSlack('ci-results/slack.json') }" " { echo 'x' }"
+brk "main: sent although no message due"  "Helm-automation sends" main " && fileExists('ci-results/slack.json')) { sendSlack" ") { sendSlack"
+brk "main: report sent twice"             "Helm-automation sends" main "{ sendSlack('ci-results/slack.json') }" "{ sendSlack('ci-results/slack.json') }
+  sendSlack('ci-results/slack.json')"
+brk "main: old webhook back"              "old webhook"    main "// sendSlack(slack.json):" "// helm-slack-webhook sendSlack(slack.json):"
 brk "wrong channel"                       "sendSlack():"   all "channel: '#helm-automation-results'" "channel: '#general'"
 brk "wrong credential"                    "sendSlack():"   all "tokenCredentialId: 'slack-integration-token'" "tokenCredentialId: 'helm-slack-webhook'"
 brk "refused message counts as sent"      "sendSlack():"   all ", failOnError: true)" ")"

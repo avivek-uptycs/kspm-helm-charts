@@ -77,7 +77,7 @@ pipeline {
     booleanParam(name: 'CLUSTER_SCENARIOS', defaultValue: true,
            description: 'Piece 8b: for a PR / branch build, run its cluster scenarios (ci/cluster-cases/pr-<N>/) on throwaway kind clusters on this agent – only when its branch is proven to be in uptycslabs (forks never run on a cluster); one cluster at a time, all deleted at the end; never the QA cluster. Off = skipped (the report then says so)')
     booleanParam(name: 'SLACK_NOTIFY', defaultValue: true,
-           description: 'Piece 8: send the build report to Slack (Jenkins credential helm-slack-webhook, Secret text) – PR / branch builds always, helm-automation builds only when they FAIL. No credential = skipped; a Slack problem never changes the build result')
+           description: 'Piece 8: send the build report to Slack (#helm-automation-results, bot Jenkins-AI, Jenkins credential slack-integration-token) – PR / branch builds always, helm-automation builds only when they FAIL. A Slack problem is only a log line and never changes the build result')
     booleanParam(name: 'UPGRADE_TESTS', defaultValue: false,
            description: 'E3: upgrade the releases on the QA cluster to this build\'s charts (main or CHART_BRANCH), check (incl. the agent checks before, after the upgrade and after the rollback), ALWAYS roll back (Helm 4). Runs in the Cluster stage after the check (ticks CLUSTER_TESTS for you). Skipped if an earlier stage is red. ~10-20 min.')
   }
@@ -290,8 +290,8 @@ pipeline {
 // Piece 8: ci/scripts/pr-report.sh reads ci-results/ (no credentials, tool image) and decides ONE result. It can only
 // make the build WORSE, never better: Jenkins itself never lets a result improve, and the report also counts the result
 // so far (JENKINS_RESULT). A broken report is yellow, never green. Superseded builds (NOT_BUILT) get no report.
-// Slack last, after every step that touches PR code: ci/scripts/slack-send.sh on the agent, the only step that sees the
-// webhook; any Slack problem (no credential, HTTP error, timeout) is only a log line.
+// Slack last, after every step that touches PR code: sendSlack() below, the token stays inside Jenkins' Slack plugin; any
+// Slack problem (no credential, message refused, timeout) is only a log line.
 // SPEC_FILE given -> used as it is. Empty and CHART_BRANCH is pr/<N> and helm-automation has ci/specs/pr-<N>.yaml -> that
 // spec (Helm-PR-watch starts PR runs without SPEC_FILE; without this, Spec / Validate never ran automatically even after
 // QA committed the spec). Anything else -> '' (unchanged behaviour: a chart change without a spec is INCOMPLETE).
@@ -363,14 +363,31 @@ def buildReport() {
   }
   currentBuild.description = (currentBuild.description ?: '') + " – RESULT: ${r ?: 'INCOMPLETE (report failed)'}"
   testCaseList()
-  if (params.SLACK_NOTIFY != false && fileExists('ci-results/slack.json')) {
-    try {
-      withCredentials([string(credentialsId: 'helm-slack-webhook', variable: 'SLACK_WEBHOOK')]) {
-        timeout(time: 2, unit: 'MINUTES') { sh(returnStatus: true, script: 'ci/scripts/slack-send.sh ci-results/slack.json') }
+  if (params.SLACK_NOTIFY != false && fileExists('ci-results/slack.json')) { sendSlack('ci-results/slack.json') }
+}
+
+// sendSlack(slack.json): posts its text with Jenkins' Slack plugin (bot Jenkins-AI, must be a member of the channel).
+// The token stays inside the plugin: no shell and no script of ours ever sees it. true = Slack took the message;
+// a Slack problem is only a log line and never changes the build result.
+// The same function is in every pipeline that posts (ci/scripts/tests/slack-text_test.sh keeps the copies equal).
+boolean sendSlack(String file) {
+  if (params.SLACK_NOTIFY == false) { echo 'Slack: switched off (SLACK_NOTIFY)'; return false }
+  try {
+    timeout(time: 2, unit: 'MINUTES') {
+      String text = ''
+      withEnv(["SLACK_FILE=${file}", "SLACK_IMAGE=${params.TOOL_IMAGE ?: 'bparekhuptycs/kspm:helm-ci-tools-1.1'}"]) {
+        text = sh(returnStdout: true, script: 'docker run --rm --network=none -u "$(id -u):$(id -g)" -v "$WORKSPACE":/workspace:ro -w /workspace "$SLACK_IMAGE" ci/scripts/slack-text.sh "$SLACK_FILE"').trim()
       }
-    } catch (e) {
-      echo 'Slack: no webhook configured (Jenkins credential helm-slack-webhook, Secret text) or not reachable – skipped; build result unchanged'
+      String now = currentBuild.currentResult
+      // failOnError: without it slackSend only logs a refused message and we would report it as sent
+      slackSend(channel: '#helm-automation-results', color: now == 'SUCCESS' ? 'good' : now == 'UNSTABLE' ? 'warning' : 'danger',
+                message: text, tokenCredentialId: 'slack-integration-token', failOnError: true)
     }
+    echo 'Slack: sent'
+    return true
+  } catch (e) {
+    echo "Slack: NOT sent (${e}) – the build result is not changed. Check: Jenkins credential slack-integration-token, bot Jenkins-AI in #helm-automation-results"
+    return false
   }
 }
 

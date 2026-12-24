@@ -3,6 +3,9 @@
 # slack-send.sh – plan piece 8: post the Slack message ci/scripts/pr-report.sh wrote. The ONLY step that sees the
 # webhook (Jenkins credential helm-slack-webhook -> env SLACK_WEBHOOK); it runs after every step that touches PR code.
 #
+# NOT USED any more (2026-12-24): every pipeline posts with sendSlack() = Jenkins' Slack plugin. Kept until the first real
+# Helm-automation message arrived, then it is removed together with its tests in tests/pr-report_*.sh.
+#
 # Never changes the build result: every problem is a WARNING and the exit code is always 0.
 # The webhook URL is never printed: it reaches curl on stdin (curl -K -), not on the command line.
 #

@@ -35,7 +35,7 @@
 #      CHECKS      ("lint unit snapshots schemas catalog coverage") any of: lint unit snapshots schemas catalog coverage
 #      MAX_PROBES  (10) most bisect runs per red check (1-99; 10 covers ~1000 merged PRs since B)
 #      OUT         (ci-results/nightly) results: summary.txt, result.txt (GREEN|YELLOW|RED), result.json,
-#                  slack.json (only when not GREEN, for ci/scripts/slack-send.sh), runs/<sha>-<check>-<n>.log
+#                  slack.json (only when not GREEN, for the job's sendSlack()), runs/<sha>-<check>-<n>.log
 #      BUILD_URL   (optional) put into the Slack message
 #      CHECK_CMD   tests only: replaces "ci/scripts/pr-checks.sh" (gets the stage name; runs in the worktree)
 # Each check run gets: RESULTS_DIR (its own folder), MAIN_REF=refs/nightly/probe (= the main commit under test, for the

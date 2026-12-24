@@ -1,18 +1,19 @@
 #!/usr/bin/env bash
 # =============================================================================
-# Tests for ci/scripts/slack-text.sh (text of a slack.json) and for sendSlack(), the function every pipeline in
-# ci/jenkins/ uses to post it with Jenkins' Slack plugin: same function everywhere, right channel and credential, a
+# Tests for ci/scripts/slack-text.sh (text of a slack.json) and for sendSlack(), the function every pipeline
+# (Jenkinsfile and ci/jenkins/) uses to post it with Jenkins' Slack plugin: same function everywhere, right channel and credential, a
 # refused message is noticed, a Slack problem never changes the build, no webhook left.
 #
 # Run (from the repo root, a few seconds):
 #   docker run --rm -u $(id -u):$(id -g) -v $PWD:/workspace -w /workspace bparekhuptycs/kspm:helm-ci-tools-1.1 \
 #     ci/scripts/tests/slack-text_test.sh          # all;  add a part of a test name to run only those
-# RUN_SCRIPT = a copy of slack-text.sh, RUN_JENKINS = a copy of the folder ci/jenkins (slack-text_breaks.sh)
+# RUN_SCRIPT = a copy of slack-text.sh, RUN_JENKINS = a copy of the folder ci/jenkins, RUN_JENKINSFILE = a copy of Jenkinsfile
+# (slack-text_breaks.sh)
 # =============================================================================
 # shellcheck disable=SC2016  # the searched texts are literal Groovy, never expanded
 set -uo pipefail
 [ -f ci/scripts/slack-text.sh ] || { echo "ERROR: run from the repo root" >&2; exit 2; }
-SCRIPT=${RUN_SCRIPT:-ci/scripts/slack-text.sh}; JD=${RUN_JENKINS:-ci/jenkins}; FILTER=${1:-}
+SCRIPT=${RUN_SCRIPT:-ci/scripts/slack-text.sh}; JD=${RUN_JENKINS:-ci/jenkins}; JF=${RUN_JENKINSFILE:-Jenkinsfile}; FILTER=${1:-}
 T=$(mktemp -d) || exit 2; trap 'rm -rf "${T:?}"' EXIT
 PASS=0; FAILN=0; FAILED=(); ERR=""
 fail_if() { ERR+="  - $1"$'\n'; }
@@ -51,16 +52,16 @@ t "[text][neg] empty file, broken JSON, no / empty / non-text message, two objec
 
 # ------------------------------------------------------------ sendSlack() ---
 fn() { sed -n '/^boolean sendSlack(/,/^}/p' "$1"; }
-USERS=(ai-draft-check pr-watch nightly selftest)
+USERS=("$JD/ai-draft-check.Jenkinsfile" "$JD/pr-watch.Jenkinsfile" "$JD/nightly.Jenkinsfile" "$JD/selftest.Jenkinsfile" "$JF")
 t_same() {
-  local n first; first=$(fn "$JD/${USERS[0]}.Jenkinsfile")
+  local n first; first=$(fn "${USERS[0]}")
   [ -n "$first" ] || fail_if "no sendSlack() in ${USERS[0]}"
   for n in "${USERS[@]}"; do
-    [ "$(fn "$JD/$n.Jenkinsfile")" = "$first" ] || fail_if "$n.Jenkinsfile: sendSlack() differs from ${USERS[0]}.Jenkinsfile"
-    [ "$(grep -c 'slackSend(' "$JD/$n.Jenkinsfile")" = 1 ] || fail_if "$n.Jenkinsfile: slackSend only inside sendSlack()"
+    [ "$(fn "$n")" = "$first" ] || fail_if "${n##*/}: sendSlack() differs from ${USERS[0]##*/}"
+    [ "$(grep -c 'slackSend(' "$n")" = 1 ] || fail_if "${n##*/}: slackSend only inside sendSlack()"
   done
 }
-t "[pipelines] every pipeline that posts has the same sendSlack()" "grep -n -A24 '^boolean sendSlack' ci/jenkins/*.Jenkinsfile" t_same
+t "[pipelines] every pipeline that posts has the same sendSlack()" "grep -n -A24 '^boolean sendSlack' Jenkinsfile ci/jenkins/*.Jenkinsfile" t_same
 t_fn() {
   local f; f=$(fn "$JD/ai-draft-check.Jenkinsfile")
   grep -qF "channel: '#helm-automation-results'," <<<"$f" || fail_if "channel must be #helm-automation-results"
@@ -74,11 +75,18 @@ t_fn() {
   grep -E "unstable\(|error\(|currentBuild.result *=|throw" <<<"$f" > /dev/null && fail_if "a Slack problem must never change the build result"
 }
 t "[pipelines] sendSlack(): channel, credential, refused message noticed, 2 min limit, never changes the result" "grep -n -A24 '^boolean sendSlack' ci/jenkins/ai-draft-check.Jenkinsfile" t_fn
+t_main() {
+  local b; b=$(sed -n '/^def buildReport()/,/^}/p' "$JF")
+  grep -qF "if (params.SLACK_NOTIFY != false && fileExists('ci-results/slack.json')) { sendSlack('ci-results/slack.json') }" <<<"$b" \
+    || fail_if "buildReport() must send ci-results/slack.json when it exists (no file = pr-report.sh decided: no message)"
+  [ "$(grep -vE '^ *//' "$JF" | grep -c "sendSlack('")" = 1 ] || fail_if "Helm-automation must send exactly one message per build"
+}
+t "[pipelines] Helm-automation sends its build report once, only when there is one" "sed -n '/^def buildReport()/,/^}/p' Jenkinsfile" t_main
 t_old() {
-  local g; g=$(grep -nE "helm-slack-webhook|slack-send\.sh|SLACK_WEBHOOK" "$JD"/*.Jenkinsfile)
+  local g; g=$(grep -nE "helm-slack-webhook|slack-send\.sh|SLACK_WEBHOOK" "$JF" "$JD"/*.Jenkinsfile)
   [ -z "$g" ] || fail_if "old webhook still used: $g"
 }
-t "[pipelines][neg] no pipeline in ci/jenkins/ uses the old webhook" "grep -n 'helm-slack-webhook' ci/jenkins/*" t_old
+t "[pipelines][neg] no pipeline uses the old webhook" "grep -n 'helm-slack-webhook' Jenkinsfile ci/jenkins/*" t_old
 
 echo
 echo "Slack text tests: $PASS passed, $FAILN failed, $((PASS + FAILN)) total"

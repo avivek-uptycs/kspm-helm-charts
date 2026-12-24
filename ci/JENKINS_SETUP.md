@@ -556,7 +556,7 @@ For every red check it says **why**, and checks each answer instead of assuming 
 | `INCOMPLETE` | red, but the culprit was not found (a probe could not run, or MAX_PROBES reached); the range is given | us: rerun / raise MAX_PROBES |
 
 Build colour: green = all checks pass · yellow = only FLAKY / BEHIND · red = anything else. Slack (credential
-`helm-slack-webhook`) only when not green: the red / yellow checks, with the PR. Archived: `ci-results/nightly/`
+`slack-integration-token`) only when not green: the red / yellow checks, with the PR. Archived: `ci-results/nightly/`
 (`summary.txt`, `result.json`, one log per check run under `runs/`).
 
 Create it once:
@@ -613,7 +613,7 @@ CPUs free) · `TOOL_IMAGE` · `SLACK_NOTIFY`.
 | Red, title `… shellcheck (1 finding(s) in 1 file(s): ci/scripts/x.sh:12:1: warning: … [SC2034])` | a script has a shellcheck **warning** (or error). Info / style notes (e.g. SC2086 unquoted `$x`) do not count. Fix it, or add a `# shellcheck disable=SCxxxx` with the reason on the line above |
 | Red, `shellcheck … not trusted` / `could not run (exit N)` | the gate did not give a clean proof: image not pulled (exit 125), bad options (3), output while exit 0, the list of checked scripts differs from the repo's tracked `ci/*.sh` – never counted as green |
 | Red, title `… no self-test summary` | a script does not parse (`bash -n`) or selftest.sh could not run – see the log |
-| Slack (credential `helm-slack-webhook`) | only when a tier's result **changes** (green -> red, red -> green); quick and full are compared separately |
+| Slack (credential `slack-integration-token`) | only when a tier's result **changes** (green -> red, red -> green); quick and full are compared separately |
 
 ### 13a. If it is red
 1. Open `ci-results/selftest/summary.txt` (archived): one line per file, and for a red file its **Repro** command.
@@ -663,7 +663,7 @@ Create it once:
 | ERROR | RED | could not check (fetch, tool or network problem) – nothing proven | re-run with `DRAFT_PR=<N>`; the 18:00 check also retries |
 
 A `WARNING: PR #5 moved on since the draft …` on a line means the developer pushed after the draft was written: the
-draft may miss the newest change. Slack (credential `helm-slack-webhook`) gets the
+draft may miss the newest change. Slack (credential `slack-integration-token`) gets the
 result of every checked draft (READY / GAPS: as the approval message, 14a), never an empty run. Archived: `ci-results/ai-draft-check/` (`summary.txt`, per PR `guard.log`, `chart-branch.log`,
 `spec.log`, `validate.log`, `validate/`).
 
@@ -693,7 +693,7 @@ node runs as usual but is not remembered (a log line says so).
 
 **First time after this change:** run **Helm-AI-draft-check once by hand** (Build Now) before the next watcher run:
 Jenkins learns the new parameter `WAIT_FOR_DRAFT` only from a run, and drops it until then. The credential
-`helm-slack-webhook` must exist, or no approval message is sent (the build title then says `NOT sent to Slack`).
+`slack-integration-token` must exist and the bot Jenkins-AI must be a member of #helm-automation-results, or no approval message is sent (the build title then says `NOT sent to Slack`).
 
 ## 15. Upgrade matrix from released versions (review item H4)
 E3 (section 9) only upgrades what the QA cluster happens to run. Customers run **released** versions, and an upgrade
