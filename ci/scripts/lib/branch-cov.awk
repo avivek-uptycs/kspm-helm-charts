@@ -10,6 +10,8 @@
 #   same block or the end of the render (also right for a range: each reach is one pass over the list).
 # A render that stopped at {{ fail }} (E record) prints nothing; the fail line itself proves which side
 # of every block around it was taken (innermost and all outer blocks of that file).
+# A chart crash (K record: nil pointer, wrong type) proves NO side: a condition that crashed was never decided. Its
+# test simply counts for nothing here – another test must take the side (never a false 100%).
 # Output, one line per block:
 #   id <TAB> reached(0/1) <TAB> seen sides <TAB> missing sides <TAB> first test per seen side ("1=suite: it|E=...")
 #   plus "UNMAPPED <TAB> test <TAB> file:line" for a {{ fail }} line that is in no block (caller: error)

@@ -82,16 +82,20 @@ write the difference under `notes:` for QA. If `body_truncated` is true, add a n
 ## The checklist rules (when 2a printed `CHECKLIST: use it`)
 
 - **Every case gets a test.** Set the case's `key` to one of its `set_one_of` values, exactly as given (`"false"` in
-  quotes is text, `false` is not; `unset` = do not set the key). Inputs in one case render the same, so one is enough.
+  quotes is text, `false` is not; `unset` = do not set the key; when the profile you load sets it, use `null` if the case
+  lists it, else do not load that profile). Inputs in one case render the same, so one is enough.
 - **Cover every template of the case.** A template listed only for some `profiles` renders only with that profile's
   values: load its file (`ci/values-profiles/profiles.yaml`) in the test. `RENDER-FAILED` = the chart refuses this input:
-  test that with `failedTemplate`.
+  test that with `failedTemplate`. For a crash (nil pointer, wrong type, `error calling …`) the `errorPattern` is a short
+  part of the message itself: the test tool shows no file name or line there (nor for the chart's own `fail` messages).
 - **Give every case its spec line** in `expected_behavior`, and put the case ID in the test's name after the
   tags: `[spec negative 1] [baseline-same] <case id> <what happens>` (without `[baseline-same]`: `[spec edge 1] <case id> …`).
 - **Leave a case out only with a reason**: list it under `untested_cases` in the spec (`ci/specs/README.md`), with its
   exact ID and a reason QA can judge. "Hard to test" is no reason.
 - **A case with `question: true` can never be left out.** Test what the chart renders today, and copy its question to
   `notes:` for the developer. Do not decide which answer is right.
+- **`null` means the key itself**: for the case `a.b:null` set `a.b: null`. A test that sets the parent `a: null` does not
+  count for it.
 - **The checklist is not everything.** Changed lines of the diff that no case reaches (for example a new object
   without a values key) need tests as well.
 - **No test for lines that change no behaviour**: comments, blank lines and the chart version in `Chart.yaml`. Jenkins

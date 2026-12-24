@@ -246,17 +246,27 @@ EOF
 }
 t "[values] a.b dotted / nested / values file; suite set beats a test values file (as helm-unittest)" "$R" test_values_forms
 
-# Situation: test never sets p; test sets p: null; parent of a.b set to null. Expect: unset != null; a null parent = null.
+# Situation: test never sets p; test sets p: null; a test sets a.b: null / only its parent a: null.
+# Expect:    unset != null. A null PARENT covers neither a.b null nor a.b unset: the chart usually stops at the parent already
+#            (nil pointer on .Values.a.b), another output than a.b: null. PR #62: nodeGroups: null was counted for the
+#            question case nodeGroups.groups: null, whose own test was rejected – a hole shown as covered.
 test_unset_vs_null() {
   cases "$(case_json unset observed configmap.yaml)" "$(case_json null question configmap.yaml)"
   suite s <<<$'templates: [templates/configmap.yaml]\ntests:\n  - it: none\n  - it: nul\n    set: {p: null}'
   report s:none:accepted s:nul:accepted; run s
   want "[.cases[] | {id, by: [.covered_by[].test]}]" '[{"id":"app.p:unset","by":["none"]},{"id":"app.p:null","by":["nul"]}]' "unset and null are different inputs"
   cases "$(case_json null question configmap.yaml true a.b)"
+  suite s <<<$'templates: [templates/configmap.yaml]\ntests:\n  - it: own\n    set: {a.b: null}'
+  report s:own:accepted; run s; want "$(st a.b:null)" '["covered"]' "a.b itself set to null"
+  cases "$(case_json null question configmap.yaml true a.b)" "$(case_json unset observed configmap.yaml true a.b)"
   suite s <<<$'templates: [templates/configmap.yaml]\ntests:\n  - it: parent\n    set: {a: null}'
-  report s:parent:accepted; run s; want "$(st a.b:null)" '["covered"]' "a: null removes a.b -> null"
+  report s:parent:accepted; run s; want "$(st a.b:null)" '["missing"]' "a: null is not a.b: null"
+  want "$(st a.b:unset)" '["missing"]' "a: null is not the chart default of a.b"
+  suite s <<<$'templates: [templates/configmap.yaml]\ntests:\n  - it: parent\n    values: [v.yaml]\n    set: {a: null}'
+  mkdir -p "$T/after/charts/app/tests"; echo 'a: {b: null}' > "$T/after/charts/app/tests/v.yaml"
+  report s:parent:accepted; run s; want "$(st a.b:null)" '["missing"]' "a: null after a values file with a.b: the parent wins"
 }
-t "[values] not set = unset, set null = null, parent null = null" "$R" test_unset_vs_null
+t "[values] not set = unset, set null = null, parent null = neither" "$R" test_unset_vs_null
 
 # Situation: a map key (labels): the test sets labels: {team: qa, tier: "1"}; another sets labels: {}. Expect: the
 # reader flattens maps (labels.team ...), so the map is rebuilt: map-one by kind, and {} exactly map-empty.

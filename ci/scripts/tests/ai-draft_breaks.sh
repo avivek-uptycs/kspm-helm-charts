@@ -216,6 +216,9 @@ if mine; then   # the README example: a real key again
   elif RUN_SPEC_README=$TMP/specs-readme.md "$TESTS" "[instructions]" > "$TMP/out" 2>&1; then echo "MISSED  README example uses a real key"; MISSED=$((MISSED + 1)); MISSED_LIST+=("README example uses a real key")
   else echo "CAUGHT  README example uses a real key   by: $(grep '^  - ' "$TMP/out" | head -1 | cut -c5-84)"; CAUGHT=$((CAUGHT + 1)); fi
 fi
+dbrk "crash messages: no file name not told"     'the test tool shows no file name or line there' 'name the file too'
+dbrk "unset with a profile not told"             'when the profile you load sets it, use `null` if the case' 'always'
+dbrk "null of the parent allowed"                '**`null` means the key itself**' '**`null` of the parent is fine**'
 dbrk "no checklist -> the command crashes"       " 2>/dev/null || echo '{\"status\": \"absent\"}' > \$W/cases.json" ''
 
 # ---- ONLY=<N> (the request names the PR: one stuck PR cannot block newer ones)

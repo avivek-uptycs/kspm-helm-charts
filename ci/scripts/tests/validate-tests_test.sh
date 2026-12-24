@@ -445,6 +445,23 @@ t "[blocks] changed block: every side; changed line in an unchanged block: the s
 k_gap() { vt "$(suite a "$GOOD_EXTRA")"   # every accepted test sets extra (any test rendering the default would take side N)
   want '[.blocks[] | select(.line == 10 and .side == "N") | .status]' '["NOT COVERED"]' "no accepted test renders without extra"
   rc 3 "an uncovered side is a gap"; }
+# Situation: a good test expects a chart CRASH on a changed line (sub: null -> nil pointer), next to the good tests.
+# Expect:    PASS with the test accepted – once every such test ended in ERROR "branch coverage self-check failed" (PR #62).
+k_crash() {
+  printf '  sub: {x: 1}\n' > "$T/sub"; sed -i "/^  port: 8080/r $T/sub" "$A/charts/app/values.yaml"
+  sed -i 's/^  port: .*/&\n  deep: {{ .Values.feat.sub.x | quote }}/' "$A/charts/app/templates/cm.yaml"
+  vt "$(suite n "$GOOD_EXTRA" "$GOOD_MODE" "$GOOD_NOEXTRA" "$GOOD_PORT" '  - it: "sub null -> crash [spec edge 1]"
+    set: {feat.enabled: true, feat.sub: null}
+    asserts:
+      - failedTemplate: {errorPattern: "nil pointer"}' '  - it: "deep rendered [spec edge 1]"
+    set: {feat.enabled: true}
+    asserts:
+      - equal: {path: data.deep, value: "1"}')"
+  want '.errors' '[]' "a crash a test expects is no tool error"
+  want '[.tests[] | select(.it | startswith("sub null")) | .status]' '["accepted"]' "the crash test proves today's behaviour"
+  rc 0 "all good tests"
+}
+t "[blocks] accepted test that expects a chart crash (nil pointer) -> measured, no ERROR" "$REPRO '[blocks]'" k_crash
 t "[blocks][neg] side of a changed block no accepted test takes -> NOT COVERED, exit 3" "$REPRO '[blocks]'" k_gap
 k_onlyside() {  # a changed COMMENT inside the unchanged unrelated block: nothing to break, but its side must be taken
   sed -i 's|^  u: "1"$|  u: "1"\n{{- /* reviewed */}}|' "$A/charts/app/templates/cm.yaml"

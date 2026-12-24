@@ -14,7 +14,8 @@
 #     anywhere = unset (the chart default). Values match EXACTLY, or by KIND when the case's input is made up:
 #     any other non-empty text = text, text with a space or colon = text-special, a positive number = one, a negative
 #     number = minus-one, a list of 2+ = list-two, a non-empty map = map-one. true/false, "true"/"false", "", null,
-#     0, "1", [], {} and unset always match exactly. Every match says which (exact / by kind).
+#     0, "1", [], {} and unset always match exactly. A key whose PARENT is null (a: null for a.b) matches nothing, also
+#     when a.b is set too: the chart usually stops at the parent, so the case itself was not exercised. Every match says which (exact / by kind).
 # A template the case changes that no such test renders = PARTLY covered; none = MISSING.
 # untested_cases (spec): a case listed there with a reason is SKIPPED – except a QUESTION case (FIND: text vs real
 # value, or ""/null): its behaviour must be locked by a test until the developer answers -> SKIP REFUSED. A listed ID
@@ -73,19 +74,19 @@ done
 jq -n --slurpfile cj "$CJ" --slurpfile rj "$RJ" --slurpfile ms "$T/m.json" --argjson skips "$SKIPS" \
   --argjson errs "$(printf '%s\n' "${ERRORS[@]+"${ERRORS[@]}"}" | jq -R -s -c 'split("\n") | map(select(. != ""))')" '
 def kind:   # the input name a test value counts as (FIND slugs); "unset" when absent
-  if . == {"__unset__": true} then "unset"
+  if . == {"__unset__": true} then "unset" elif . == {"__null_parent__": true} then "null-parent"
   elif . == null then "null" elif type == "boolean" then tostring
   elif type == "string" then (if . == "" then "empty" elif . == "true" then "text-true" elif . == "false" then "text-false"
                               elif . == "1" then "text-one" elif test("[[:space:]:]") then "text-special" else "text" end)
   elif type == "number" then (if . == 0 then "zero" elif . < 0 then "minus-one" else "one" end)
   elif type == "array" then (if length == 0 then "list-empty" elif length == 1 then "list-one" else "list-two" end)
   elif type == "object" then (if length == 0 then "map-empty" else "map-one" end) else "other" end;
-def valueof($k):   # the key in a flat values map: exact, a map built from "k.x" entries, null from a null parent
+def valueof($k):   # the key in a flat values map: exact, or a map built from "k.x" entries; under a null parent: no case
   . as $v
-  | if has($k) then $v[$k]
+  | if ([($k | split(".")) as $p | range(1; $p | length) | $p[:.] | join(".") | . as $pp | select(($v | has($pp)) and $v[$pp] == null)] | length) > 0 then {"__null_parent__": true}
+    elif has($k) then $v[$k]
     elif ([keys[] | select(startswith($k + "."))] | length) > 0
       then reduce ([to_entries[] | select(.key | startswith($k + "."))][]) as $e ({}; setpath($e.key[($k | length) + 1:] | split("."); $e.value))
-    elif ([($k | split(".")) as $p | range(1; $p | length) | $p[:.] | join(".") | . as $pp | select(($v | has($pp)) and $v[$pp] == null)] | length) > 0 then null
     else {"__unset__": true} end;
 def tplname: sub("^[^/]+/templates/"; "");
 ($rj[0].tests | map(select(.status == "accepted") | {file, it})) as $acc

@@ -15,10 +15,14 @@ SCRIPT=ci/scripts/check-cases.sh
 [ -f "$SCRIPT" ] || { echo "ERROR: run from the repo root" >&2; exit 2; }
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 CAUGHT=0; MISSED=0; MISSED_LIST=()
+# PART / PARTS: run only every PARTS-th break, e.g. PARTS=4 PART=0..3 in four containers at the same time (default: all)
+PART=${PART:-0}; PARTS=${PARTS:-1}; K=0
+mine() { K=$((K + 1)); [ $((K % PARTS)) = "$PART" ]; }
 
 # brk <what it breaks, in words> <tests to run (name part)> <exact old text> <new text>
 # The old text must occur exactly once (plain text, no regex).
 brk() {
+  mine || return 0
   local what=$1 filter=$2 old=$3 new=$4 copy="$TMP/check-cases.sh" src rest n=0
   src=$(<"$SCRIPT"); rest=$src
   while [[ "$rest" == *"$old"* ]]; do n=$((n + 1)); rest=${rest#*"$old"}; done
@@ -43,8 +47,10 @@ brk "skipped helm tests counted" "[cover][neg] skipped" \
 brk "tests of another chart counted" "[cover][neg] skipped" \
     'select(.chart == $c) | . as $t' '. as $t'
 # ---- which value a test sets
-brk "null parent (a: null) not read as null for a.b" "[values] not set" \
-    '. as $pp | select(($v | has($pp)) and $v[$pp] == null)]' '. as $pp | select(false)]'
+brk "null parent (a: null) counted for a.b: null" "[values] not set" \
+    'then {"__null_parent__": true}' 'then null'
+brk "null parent (a: null) counted as a.b unset" "[values] not set" \
+    'select(($v | has($pp)) and $v[$pp] == null)]' 'select(false)]'
 brk "map value not rebuilt from flat labels.x entries" "[values] map" \
     'then reduce ([to_entries[] | select(.key | startswith($k + "."))][]) as $e' 'then {"__unset__": true} | reduce ([][]) as $e'
 brk "text \"false\" counted as plain text (would mix kinds)" "[values][neg] text" \

@@ -277,6 +277,9 @@ t_instr_cases() {
 **Leave a case out only with a reason**: list it under `untested_cases`
 **A case with `question: true` can never be left out.**
 **The checklist is not everything.**
+the test tool shows no file name or line there
+when the profile you load sets it, use `null` if the case
+**`null` means the key itself**
 `[spec negative 1] [baseline-same] <case id> <what happens>`
 **No test for lines that change no behaviour**: comments, blank lines and the chart version
 `CHECKLIST: none` → work from 2b and 2c alone, and write that line under `notes:`. Never make up a case ID

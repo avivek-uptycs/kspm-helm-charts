@@ -134,8 +134,8 @@ branches_chart() {   # $1 = chart; writes $TMP/br.<chart>.result and prints the 
   fi
   # failures only where a failure is expected, and every expected failure happened
   local unexpected missing
-  unexpected=$(awk -F'\t' 'NR==FNR {want[$1]=$4; next} $1=="E" && want[$2]==0 {print $2}' "$W/map.tsv" "$W/inst.rec" | sort -u)
-  missing=$(awk -F'\t' 'NR==FNR {if ($1=="E") e[$2]=1; next} $4>0 && !($1 in e) {print $1}' "$W/inst.rec" "$W/map.tsv")
+  unexpected=$(awk -F'\t' 'NR==FNR {want[$1]=$4; next} ($1=="E" || $1=="K") && want[$2]==0 {print $2}' "$W/map.tsv" "$W/inst.rec" | sort -u)
+  missing=$(awk -F'\t' 'NR==FNR {if ($1=="E" || $1=="K") e[$2]=1; next} $4>0 && !($1 in e) {print $1}' "$W/inst.rec" "$W/map.tsv")
   if [ -n "$unexpected" ] || [ -n "$missing" ]; then
     echo "SELF-CHECK FAIL  $chart: render failures do not match the tests that expect one"
     [ -z "$unexpected" ] || echo "                 failed but not expected: $(echo $unexpected)"
@@ -153,7 +153,7 @@ branches_chart() {   # $1 = chart; writes $TMP/br.<chart>.result and prints the 
   if grep -q '^UNMAPPED' "$W/cov.tsv"; then
     echo "ERROR: a {{ fail }} line is inside no block – cannot count it:"; grep '^UNMAPPED' "$W/cov.tsv" >&2; KEEP_TMP=1; return 2
   fi
-  local nfail; nfail=$(grep -c '^E' "$W/inst.rec")
+  local nfail; nfail=$(grep -c '^[EK]' "$W/inst.rec")
   echo "self-check ok: $ntests active tests in both copies, output identical with markers removed, $nfail expected failures at the same lines"
   # result: table columns + coverage columns, joined on id
   # empty fields become "-": bash read with IFS=tab merges empty fields

@@ -10,6 +10,7 @@
 #       certificate on every render (tls.crt, tls.key, caBundle – the key line itself stays) and a
 #       cluster name <tenant>-<unix time> when none is set (the two runs can be seconds apart)
 #   E lines ({{ fail }}): the column is blanked – markers shift columns in the instrumented copy
+#   K lines (chart crash): the columns are blanked, in the message too (places inside helpers); lines are kept
 # Everything else – every character of every line with content, indentation included – is kept.
 # =============================================================================
 BEGIN { FS = OFS = "\t" }
@@ -21,4 +22,9 @@ $1 == "C" {
     $4 = substr($4, 1, RSTART) "<unix time>" substr($4, RSTART + 11)
 }
 $1 == "E" { $5 = "" }
+$1 == "K" { $5 = ""; r = $6; $6 = ""
+  while (match(r, /\.(txt|tpl|yaml|yml):[0-9]+:[0-9]+/)) {
+    p = substr(r, RSTART, RLENGTH); sub(/:[0-9]+$/, "", p); $6 = $6 substr(r, 1, RSTART - 1) p; r = substr(r, RSTART + RLENGTH) }
+  $6 = $6 r
+}
 { print }

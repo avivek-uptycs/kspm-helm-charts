@@ -543,6 +543,82 @@ test_parser_assert_level_error() {
 t "[branches][parser] error inside an assert / at test level / {{ fail }} -> X, X, E records" \
   "printf a helm-unittest error block | awk -f ci/scripts/lib/branch-raw.awk" test_parser_assert_level_error
 
+# Situation: the chart CRASHES on a value (nil pointer, wrong type), directly or inside a helper, as helm-unittest prints it.
+# Expect:    one K record with the place and the whole message (the driver compares both runs); the next test and the
+#            totals are still read. A bare "file:line:col" without the "executing" line is NOT a crash we know -> X.
+test_parser_crash() {
+  local nl=$'\n' tb=$'\t'
+  OUT=$(printf '%s\n' "${tb}- COVT-1-0" "${tb}${tb}Error: app/templates/a.txt:52:22" '  executing "app/templates/a.txt" at <include "h" .>:' \
+    '    error calling include:' 'app/templates/_helpers.tpl:143:27' '  executing "h" at <.x>:' "    can't evaluate field x in type interface {}" '' \
+    "${tb}- COVT-1-1" "${tb}${tb}Error: app/templates/a.txt:1:2" '' "${tb}- COVT-1-2" "${tb}${tb}Error: app/templates/b.txt:3:4" \
+    '  executing "app/templates/b.txt" at <.a.b>:' '    nil pointer evaluating interface {}.b' | awk -f ci/scripts/lib/branch-raw.awk)
+  want_line "^K	COVT-1-0	a\.txt	52	22	.*calling include.*_helpers\.tpl:143:27.*can't evaluate field x in type interface"
+  want_line "^T	COVT-1-1$"
+  want_line "^X	COVT-1-1	Error: app/templates/a\.txt:1:2$"
+  want_line "^K	COVT-1-2	b\.txt	3	4	.*nil pointer evaluating interface"
+  [ "$(wc -l <<<"$OUT")" = 6 ] || fail_if "exactly 6 records expected (3 T, 2 K, 1 X)$nl$OUT"
+}
+t "[branches][parser] chart crash (nil pointer, inside a helper) -> K record with the whole message; unknown shape -> X" \
+  "printf a helm-unittest crash block | awk -f ci/scripts/lib/branch-raw.awk" test_parser_crash
+
+# Situation: tests expect a chart crash (failedTemplate), real helm-unittest output: a nil pointer in a condition, one on a
+#            line inside an if, one inside a helper. PR #62's checklist asks for such tests; the measurement stopped on them.
+# Expect:    exit 0 and "self-check ok" with 3 expected failures. NO side is credited to a crash: whether a condition that
+#            crashed would have been true is unknown, so zz-crash.yaml:2 and :5 side 1 stay gaps (never a false 100%).
+crash_tpl() {
+  cat > "$CH/templates/zz-crash.yaml" <<'EOF'
+crash: probe
+{{- if .Values.crashA.on }}
+a: yes
+{{- end }}
+{{- if .Values.crashB }}
+b: {{ .Values.crashB.sub.x }}
+{{- end }}
+c: {{ include "crash.h" . }}
+EOF
+  printf '{{- define "crash.h" -}}\n{{- range .Values.crashL }}{{ .name }}{{- end }}\n{{- end }}\n' > "$CH/templates/_crash.tpl"
+}
+crash_tests() {   # crash_tests <asserts of the crash tests>
+  rm -f "$CH"/tests/*_test.yaml
+  cat > "$CH/tests/zz_crash_test.yaml" <<EOF
+suite: crash
+templates: [templates/zz-crash.yaml]
+tests:
+  - it: "off"
+    set: {crashA: {on: false}}
+    asserts: [{matchRegexRaw: {pattern: probe}}]
+  - it: "condition crashes"
+    asserts: $1
+  - it: "line in the if crashes"
+    set: {crashA: {on: false}, crashB: {y: 1}}
+    asserts: $1
+  - it: "helper crashes"
+    set: {crashA: {on: false}, crashL: [text]}
+    asserts: $1
+EOF
+}
+test_crash_expected() {
+  crash_tpl; crash_tests '[{failedTemplate: {}}]'
+  run_check
+  want_rc 0
+  want_text "self-check ok: 4 active tests in both copies, output identical with markers removed, 3 expected failures at the same lines"
+  want_no_text "SELF-CHECK FAIL"
+  want_line "NOT COVERED +zz-crash\.yaml:2 "
+  want_line "NOT COVERED +zz-crash\.yaml:5 "
+}
+t "[branches] tests that expect a chart crash (condition, line, helper) -> measured, the crash proves no side" \
+  "zz-crash.yaml: .Values.crashA.on without crashA, test with failedTemplate" test_crash_expected
+
+# Situation: the same crashes, but the tests do not expect them. Expect: exit 2, no numbers (as for {{ fail }}).
+test_crash_unexpected() {
+  crash_tpl; crash_tests '[{matchRegexRaw: {pattern: probe}}]'
+  run_check
+  want_rc 2
+  want_text "failed but not expected: COVT-1-1 COVT-1-2 COVT-1-3"
+}
+t "[branches][self-check] a test hits a chart crash without failedTemplate -> exit 2, no numbers" \
+  "the crash probe with normal asserts" test_crash_unexpected
+
 # Situation: the cleanup applied to both runs before comparing (lib/branch-norm.awk), fed sample records.
 # Expect:    ONLY these change: trailing spaces, lines with no text, tls.crt/tls.key/caBundle values,
 #            a -<10 digit unix time>, the column of a {{ fail }}. Everything else stays byte for byte –

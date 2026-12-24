@@ -15,10 +15,14 @@ TESTS=ci/scripts/tests/validate-tests_test.sh
 ONLY=${1:-}
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 CAUGHT=0; MISSED=0; MISSED_LIST=()
+# PART / PARTS: run only every PARTS-th break, e.g. PARTS=4 PART=0..3 in four containers at the same time (default: all)
+PART=${PART:-0}; PARTS=${PARTS:-1}; K=0
+mine() { K=$((K + 1)); [ $((K % PARTS)) = "$PART" ]; }
 
 # brk <what it breaks, in words> <tests to run (name part)> <file under ci/scripts> <exact old text> <new text>
 # The old text must occur exactly once in that file (plain text, no regex).
 brk() {
+  mine || return 0
   local what=$1 filter=$2 file=$3 old=$4 new=$5 src rest n=0
   [ -n "$ONLY" ] && [[ "$what" != *"$ONLY"* ]] && return
   rm -rf "$TMP/s"; cp -r ci/scripts "$TMP/s"
@@ -68,6 +72,11 @@ brk "suite without tests: accepted as a suite" "[format][neg] YAML that is not a
     'if (type != "object") or ((.tests | type) != "array") or (.tests | length) == 0 then' 'if false then'
 brk "chart missing in the PR not caught" "[format][neg] chart not in the PR" $V \
     'if [ ! -d "$A/charts/$chart" ]; then fmt=' 'if false; then fmt='
+# ---- chart crashes in the branch measurement (lib/branch-raw.awk, lib/coverage-branches.sh)
+brk "chart crash not understood by the parser (every such draft: ERROR)" "chart crash" lib/branch-raw.awk \
+    'if ($0 ~ /^\t\tError: [^ ]+\/templates\/' 'if (0 && $0 ~ /^\t\tError: [^ ]+\/templates\/'
+brk "expected crash not counted as a failure" "chart crash" lib/coverage-branches.sh \
+    '{if ($1=="E" || $1=="K") e[$2]=1; next}' '{if ($1=="E") e[$2]=1; next}'
 # ---- check 7 duplicates
 brk "reader: test values file after the suite set again (not helm-unittest's order)" "[dup] suite set + test values file" lib/test-meaning.jq \
     'valuesof($s.values) + valuesof($c.values) + ($s.set | flatmap) + ($c.set | flatmap)' 'valuesof($s.values) + ($s.set | flatmap) + valuesof($c.values) + ($c.set | flatmap)'
