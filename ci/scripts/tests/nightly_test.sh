@@ -399,7 +399,9 @@ t "a red night then a green night -> old slack.json and old run logs gone (resul
 t_jenkinsfile() {
   local J="${RUN_JENKINSFILE:-$REPO/ci/jenkins/nightly.Jenkinsfile}"   # RUN_JENKINSFILE: a broken copy (nightly_breaks.sh)
   [ -f "$J" ] || { fail_if "ci/jenkins/nightly.Jenkinsfile missing"; return; }
-  grep -qF "triggers { cron('H 2 * * *') }" "$J"  || fail_if "must run once a night (cron H 2 * * *)"
+  grep -A1 -F "triggers { cron('''TZ=Asia/Kolkata" "$J" | grep -xF "H 2 * * *''') }" > /dev/null \
+    || fail_if "must run once a night at ~02:00 IST: TZ=Asia/Kolkata + H 2 * * * (without TZ it is the Jenkins server's clock)"
+  [ "$(grep -vE '^ *//' "$J" | grep -c 'cron(')" = 1 ] || fail_if "exactly one timer"
   grep -qF "disableConcurrentBuilds()" "$J"       || fail_if "one nightly at a time"
   grep -qF "+refs/heads/\${branch}:refs/nightly/main" "$J" || fail_if "main must be fetched into refs/nightly/main"
   grep -qF -- "-e MAIN_REF=refs/nightly/main" "$J" || fail_if "nightly.sh must get MAIN_REF=refs/nightly/main"

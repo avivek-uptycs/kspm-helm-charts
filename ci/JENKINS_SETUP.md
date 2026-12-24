@@ -540,7 +540,7 @@ stages before it render main's charts with no credentials. The bot never writes 
 script, whatever FORK_SLUG says) and never force-pushes helm-automation.
 
 ## 12. Nightly run + which PR broke it (Helm-nightly, Phase F)
-Every night (~02:00) the job **Helm-nightly** tests the **latest uptycslabs `main`** with **our suite** (its checkout
+Every night (~02:00 IST) the job **Helm-nightly** tests the **latest uptycslabs `main`** with **our suite** (its checkout
 of `helm-automation`: tests, snapshots, profiles, catalog) – the same checks as every build: lint, unit, snapshots,
 schemas, catalog, coverage (gate on; mutation is not a nightly check). It does not wait for a PR: it finds what changed
 on main since the main our suite was last brought up to date with (`merge-base` of helm-automation and main).
@@ -588,7 +588,7 @@ change to a CI script that breaks another one is seen at the next push, not week
 | When | Tier | What runs | Time |
 |---|---|---|---|
 | every push to `helm-automation` (Jenkins polls the fork every 5 min) | **quick** | `bash -n` on every script + every `*_test.sh`, except the 3 slow ones (fresh-install, cluster-scenarios, pr-checks) – those still run when something they use changed since the last green build | ~25 min |
-| every night ~03:00 (after Helm-nightly) | **full** | every `*_test.sh` AND every `*_breaks.sh` | ~3-4 h (estimate, first nightly will tell) |
+| every night ~03:00 IST (after Helm-nightly) | **full** | every `*_test.sh` AND every `*_breaks.sh` | ~3-4 h (estimate, first nightly will tell) |
 | both tiers, before the tests | **shellcheck gate** | `koalaman/shellcheck:v0.10.0` (pinned by digest) `-S warning` on every tracked `ci/*.sh` – no network, workspace read-only, no credentials; result = one row `shellcheck` in the verdict | ~10 s |
 
 Safe: it runs only this branch's own code, in the tool image, with **no credentials and no kubeconfig**

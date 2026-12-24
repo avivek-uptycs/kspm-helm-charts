@@ -118,7 +118,13 @@ jbrk "shellcheck rc not passed"        ", \"SHELLCHECK_RC=\${scRc}\"])" "])"
 jbrk "shellcheck rc not to docker"     " -e SHELLCHECK_RC -e SHELLCHECK_IMAGE'" " -e SHELLCHECK_IMAGE'"
 jbrk "shellcheck output not archived"  "'ci-results/selftest/**, ci-results/shellcheck/**'" "'ci-results/selftest/**'"
 jbrk "no push trigger"                 "    pollSCM('H/5 * * * *')" "    // no poll"
-jbrk "no nightly run"                  "    cron('H 3 * * *')" "    // no cron"
+jbrk "no nightly run"                  "    cron('''TZ=Asia/Kolkata
+H 3 * * *''')" "    // no cron"
+jbrk "nightly on the server's clock"   "    cron('''TZ=Asia/Kolkata
+H 3 * * *''')" "    cron('H 3 * * *')"
+jbrk "nightly at another hour"         "H 3 * * *''')" "H 9 * * *''')"
+jbrk "second timer"                    "H 3 * * *''')" "H 3 * * *''')
+    cron('H * * * *')"
 jbrk "two runs at once"                "    disableConcurrentBuilds()" "    // concurrent"
 jbrk "nightly runs only the quick tier" "? 'full' : 'quick'" "? 'quick' : 'quick'"
 jbrk "JOBS not validated"              "if (!(jobs ==~ /[1-8]/))" "if (false)"

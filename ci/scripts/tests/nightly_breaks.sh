@@ -37,6 +37,15 @@ brk() {
 
 jbrk() { local SCRIPT=ci/jenkins/nightly.Jenkinsfile VAR=RUN_JENKINSFILE; brk "$1" "[jenkinsfile]" "$2" "$3"; }
 
+# ---- the timer
+jbrk "timer: no nightly run" "  triggers { cron('''TZ=Asia/Kolkata
+H 2 * * *''') }" "  // no timer"
+jbrk "timer: on the server's clock" "cron('''TZ=Asia/Kolkata
+H 2 * * *''')" "cron('H 2 * * *')"
+jbrk "timer: another time zone" "TZ=Asia/Kolkata" "TZ=UTC"
+jbrk "timer: another hour" "H 2 * * *''')" "H 9 * * *''')"
+jbrk "timer: a second one" "H 2 * * *''') }" "H 2 * * *''')
+    cron('H * * * *') }"
 # ---- H4: the Upgrade matrix stage in ci/jenkins/nightly.Jenkinsfile
 jbrk "H4: matrix off by default" "booleanParam(name: 'UPGRADE_MATRIX', defaultValue: true," "booleanParam(name: 'UPGRADE_MATRIX', defaultValue: false,"
 jbrk "H4: upgrades to the workspace charts, not tonight's main" '"UM_CHARTS_DIR=.nightly-um/charts"' '"UM_CHARTS_DIR=charts"'

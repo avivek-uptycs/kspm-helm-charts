@@ -36,7 +36,9 @@ pipeline {
            description: 'Send the summary to Slack when the night is not GREEN (bot Jenkins-AI, credential slack-integration-token). No credential = skipped; never changes the result')
   }
 
-  triggers { cron('H 2 * * *') }      // once a night, ~02:00 (H spreads the start minute)
+  // once a night, 02:00-02:59 IST (H = a fixed minute Jenkins picks); done before Helm-PR-watch at 09:00 IST
+  triggers { cron('''TZ=Asia/Kolkata
+H 2 * * *''') }
 
   options {
     disableConcurrentBuilds()

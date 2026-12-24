@@ -94,7 +94,7 @@ Jenkins folder kspm-qa-automation – every job checks out helm-automation from 
      ├─ new PR commit ──► Helm-automation  CHART_BRANCH=pr/N  ──► report + Slack
      └─ merged PR    ──► Helm-add-to-suite (Stage A: dry run)
                           └─ Stage B (pending): fork PR / auto-merge
-  Helm-nightly   (cron ~02:00)
+  Helm-nightly   (cron ~02:00 IST)
      └─ latest main + our suite, bisect ──► GREEN / YELLOW / RED + Slack
   Helm-automation (manual or from the watcher)
      └─ offline checks ──► optional kind / QA-cluster stages ──► report
@@ -113,7 +113,7 @@ Planned (not live): a scheduled Claude cloud agent drafts spec + tests
 | `Jenkinsfile` | Main pipeline **Helm-automation**: all stages, parameters, report, Slack |
 | `ci/jenkins/pr-watch.Jenkinsfile` | Job **Helm-PR-watch**: cron `H/10 * * * *`, starts PR builds and merged-PR runs |
 | `ci/jenkins/add-to-suite.Jenkinsfile` | Job **Helm-add-to-suite**: merged PR → tests into the suite (prepare/check/publish) |
-| `ci/jenkins/nightly.Jenkinsfile` | Job **Helm-nightly**: cron `H 2 * * *`, latest main + bisect |
+| `ci/jenkins/nightly.Jenkinsfile` | Job **Helm-nightly**: cron `H 2 * * *` IST, latest main + bisect |
 | `ci/tool-image/Dockerfile`, `versions.sh` | The CI tool image `bparekhuptycs/kspm:helm-ci-tools-1.1` (all tool versions pinned) |
 | `ci/scripts/pr-checks.sh` | The offline check stages: `spec generate lint unit snapshots schemas catalog coverage mutation` |
 | `ci/scripts/use-chart-branch.sh` | Puts a branch / PR's chart code into the workspace (merged with latest main, in memory) |
@@ -286,7 +286,7 @@ already exists in the catalog, and all checks are green. Proven end-to-end on th
 merged by the bot; PR #2 `[needs QA]` left open).
 
 ### 4.4 Pipeline 4 – Helm-nightly (`ci/jenkins/nightly.Jenkinsfile`, `ci/scripts/nightly.sh`)
-**Trigger:** `cron('H 2 * * *')`, `disableConcurrentBuilds`, timeout 4 h.
+**Trigger:** every night ~02:00 IST (`TZ=Asia/Kolkata`, `H 2 * * *`), `disableConcurrentBuilds`, timeout 4 h.
 
 1. Fetch uptycslabs `main` into `refs/nightly/main` (T). B = `merge-base(HEAD, T)` (the main our suite knows).
 2. Worktree `.cache/nightly/wt`: main's chart code at T + our tests; run `CHECKS` (lint unit snapshots schemas
@@ -428,7 +428,7 @@ fork, branch `helm-automation` (setup: `ci/JENKINS_SETUP.md`):
 | Helm-automation | `Jenkinsfile` | manual / Helm-PR-watch | `qa-cluster-kubeconfig` (Cluster stage), `slack-integration-token` (post only, inside `slackSend`) |
 | Helm-PR-watch | `ci/jenkins/pr-watch.Jenkinsfile` | cron H/10 | none |
 | Helm-add-to-suite | `ci/jenkins/add-to-suite.Jenkinsfile` | Helm-PR-watch / manual | `helm-bot-github-token` (publish only) |
-| Helm-nightly | `ci/jenkins/nightly.Jenkinsfile` | cron H 2 | `slack-integration-token` (post only, inside `slackSend`) |
+| Helm-nightly | `ci/jenkins/nightly.Jenkinsfile` | cron H 2 IST | `slack-integration-token` (post only, inside `slackSend`) |
 
 Jenkins facts that matter: declarative parameters are re-read from the Jenkinsfile on every run; cron runs use
 defaults; the first "Build Now" of a new job runs with the defaults (live).

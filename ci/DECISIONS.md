@@ -1326,7 +1326,8 @@ Open: job not yet created in Jenkins; first full nightly run not yet seen.
 - **One Slack message, not two:** a READY / GAPS draft is announced by the approval message only.
 - **GitHub API** is asked only after an approval / per reminder (is the PR still open?), without login; no answer = not
   started, asked again.
-- **Not decided yet:** Helm-nightly / Helm-selftest run on the Jenkins server's clock (no TZ line).
+- **Night jobs in India time (2026-12-24):** Helm-nightly ~02:00 IST, Helm-selftest full tier ~03:00 IST (TZ=Asia/Kolkata;
+  before, the Jenkins server's clock decided). Both take up to ~4 h, so they end before Helm-PR-watch at 09:00 IST.
 
 ## QA enrollment checks (2026-12-22, real kind run 2026-12-23)
 - **Why:** a pod can be Running 1/1 while the agent sends nothing. Kind clusters use a fake Uptycs address, so only the
