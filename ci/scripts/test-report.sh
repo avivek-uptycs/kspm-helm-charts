@@ -21,7 +21,7 @@
 #                     tricks: Jenkins serves archived HTML with a strict Content-Security-Policy, so the page must read
 #                     well without styles (status words + symbols, plain tables).
 #   test-cases.json   the rows (group, sub, name, status, why, repro) – what the two files are made from
-#   slack.json        when it exists and BUILD_URL is set: a "Test cases:" link line is added to its text
+#   slack.json        when it exists and BUILD_URL is set: a "See all test cases" link line is added to its text
 # Stdout: header + totals per group + every failed / need-a-look test with its Repro (the Jenkins console).
 #
 # Usage (repo root, tool image: bash, yq, jq):   ci/scripts/test-report.sh
@@ -280,7 +280,7 @@ jq -r --argjson incomplete "$([ "$RC" = 3 ] && echo true || echo false)" '
 
 # ---------------------------------------------------------------- Slack link
 if [ -n "${BUILD_URL:-}" ] && [ -f "$SLACK" ]; then
-  if jq --arg l "Test cases (name, result, repro): ${BUILD_URL%/}/artifact/$RD/test-cases.html" '.text += "\n" + $l' "$SLACK" > "$TMP/slack.json" 2>/dev/null; then
+  if jq --arg l "<${BUILD_URL%/}/artifact/$RD/test-cases.html|See all test cases>" '.text += "\n" + $l' "$SLACK" > "$TMP/slack.json" 2>/dev/null; then
     cp "$TMP/slack.json" "$SLACK"
   else echo "WARNING: could not add the test case link to $SLACK (Slack message unchanged)"; fi
 fi

@@ -374,22 +374,73 @@ j_old() { good_main; JR=SUCCESS; for f in report.txt report.json slack.json; do 
 t "[jenkins] old report files from an earlier run are replaced, old slack.json removed" j_old
 
 # =========================================================== Slack payload ===
-s_escape() { good_pr; sed -i 's/"k8sosquery: command\/args override"/"<!channel> <http:\/\/evil|click> \& more"/' "$R/chart-under-test.txt"; run
+# The message is for the whole team: line 1 what happened, line 2 result + link, then what a person must do, then numbers.
+stext() { jq -r .text "$R/slack.json" 2>/dev/null; }
+shas() { grep -qF -- "$1" <<<"$(stext)" || fail_if "Slack message must contain: $1 ($2); it is: $(stext)"; }
+shasnt() { ! grep -qF -- "$1" <<<"$(stext)" || fail_if "Slack message must NOT contain: $1 ($2)"; }
+s_exact() { good_pr; rm "$R/cluster-scenarios.txt"; rm -r "$R/ai"
+  jx "$R/junit-snapshots.xml" snapshots.kubequery "fail:default:diff" "fail:openshift:diff" "pass:gke"; stage snapshots "OUTPUT CHANGED by branch 'pr/61'"
+  JR=UNSTABLE; run; rc 4 PWL
+  local want; want=$(printf '%s\n' ':large_yellow_circle: *PR #61 "k8sosquery: command/args override"* – nothing failed, but a person must look' \
+    'PASS WITH LIMITATIONS · commit 3f2a1bc · <https://jenkins/job/x/9/|Open the build>' \
+    ':eyes: *Please look* (1)' '• Chart output changed in 2 kubequery setups. Please confirm it is intended.' \
+    ':white_check_mark: Existing tests: 3 passed, 0 failed' \
+    ':white_check_mark: New tests: 1 accepted, 0 rejected · they caught 2 of 2 deliberate breaks' ':white_circle: Not tested on a cluster')
+  [ "$(stext)" = "$want" ] || fail_if "the whole message must be exactly:
+$want
+--- but is:
+$(stext)"; }
+t "[slack] PR with changed chart output (like PR #66) -> the exact short message: what happened, what to do, numbers" s_exact
+s_pass() { good_pr; run; [ "$(stext | head -1)" = ':large_green_circle: *PR #61 "k8sosquery: command/args override"* – everything passed' ] || fail_if "first line for PASS, got: $(stext | head -1)"
+  shasnt "Please look" "nothing to do"; shasnt "Failed" "nothing failed"; shas "Cluster tests run: PR scenarios" "the scenario really ran"; }
+t "[slack] PASS -> green first line 'everything passed', nothing to do listed" s_pass
+s_fail() { good_main; stage unit FAILED "fail:tolerations kept:expected 1, got 0"; run
+  [ "$(stext | head -1)" = ':red_circle: *helm-automation* – FAILED' ] || fail_if "first line for FAIL, got: $(stext | head -1)"
+  shas ":x: *Failed* (1)" "heading"; shas "• unit: tolerations kept – expected 1, got 0" "names the test and why"; shasnt "Repro" "the command stays in the build"
+  has "Repro: helm unittest" "the full report keeps the command"; shas ":x: Existing tests: 3 passed, 1 failed" "red number line"; shasnt "New " "no PR = no line about new tests"; }
+t "[slack] failing test on helm-automation -> red, names the test, no Repro command, no 'New tests' line" s_fail
+s_inc() { good_pr; rm -r "$R/validate"; run; [[ "$(stext | head -1)" == ':large_yellow_circle: '*' – not finished, no verdict yet' ]] || fail_if "first line for INCOMPLETE, got: $(stext | head -1)"
+  shas ":warning: *Could not be checked* (1)" "heading"; shas ":white_circle: New behaviour: not tested" "never looks tested"; shasnt "New tests" "no made-up numbers"; }
+t "[slack][neg] validator did not run -> 'no verdict yet' and 'New behaviour: not tested', never a check mark" s_inc
+s_valfail() { good_pr; val '.result = "FAIL" | .summary.accepted = 0 | .summary.rejected = 1 | .tests[0].status = "rejected" | .tests[0].check = 3 | .tests[0].reason = "passes on main"'; run
+  shas ":x: New tests: 0 accepted, 1 rejected" "red number line"; }
+t "[slack][neg] a new test rejected -> red cross at 'New tests'" s_valfail
+s_gaps() { good_pr; val '.result = "GAPS" | .summary.breaks_caught = 1 | .mutations = [{"status":"SURVIVED","chart":"k","file":"d.yaml","line":1,"kind":"c","change":"x"}]'; run
+  shas ":warning: New tests: 1 accepted, 0 rejected · they caught 1 of 2 deliberate breaks" "warning, not a check mark"; }
+t "[slack][neg] a deliberate break not caught -> warning at 'New tests', real numbers" s_gaps
+s_nounit() { good_pr; rm "$R"/junit-unit*.xml; run; shas ":white_circle: Existing tests: no results" "0 tests is not a pass"; shasnt "Existing tests: 0 passed" "not shown as numbers"; }
+t "[slack][neg] no unit test results -> 'no results', never '0 failed' with a check mark" s_nounit
+s_cluster() { good_pr; FI=true; CT=true; UM=true; jx "$R/junit-fresh-install.xml" fresh "pass:a"; jx "$R/junit-cluster-check.xml" cluster "pass:a"
+  printf '  PASS upgrade.kq-1 | x\n-- 0 failed, 0 could not be checked, 0 warning(s)\n' > "$R/upgrade-matrix.txt"; run
+  shas "Cluster tests run: PR scenarios, fresh install, QA cluster, upgrade from older versions" "every cluster test that ran"; }
+t "[slack] cluster tests ran -> each one named" s_cluster
+s_nocluster() { good_pr; rm "$R/cluster-scenarios.txt"; ai '.rows |= .[:1]'; jx "$R/junit-fresh-install.xml" fresh "pass:a"; jx "$R/junit-cluster-check.xml" cluster "pass:a"; echo x > "$R/upgrade-matrix.txt"; run
+  shas "Not tested on a cluster" "files of tests nobody asked for do not count"
+  FI=true; UM=true; echo "refused: fork" > "$R/fresh-install-refused.txt"; echo "refused: fork" > "$R/upgrade-matrix-refused.txt"; run; shas "Not tested on a cluster" "refused tests did not run"; }
+t "[slack][neg] cluster tests not asked for or refused (left-over files there) -> 'Not tested on a cluster'" s_nocluster
+s_two() { good_pr; jx "$R/junit-snapshots-a.xml" snapshots.kubequery "fail:default:d"; jx "$R/junit-snapshots-b.xml" snapshots.k8sosquery "fail:gke:d" "fail:default:d"
+  rm "$R/junit-snapshots.xml"; printf "STAGE snapshots: OUTPUT CHANGED\n" > "$R/snapshots.log"; run; shas "Chart output changed in 2 k8sosquery setups and 1 kubequery setup. " "both charts, right plural"; }
+t "[slack][edge] output changed in both charts -> counted per chart, 'setup' / 'setups'" s_two
+s_escape() { good_pr; sed -i 's/"k8sosquery: command\/args override"/"<!channel> @channel <http:\/\/evil|click> \& `more`"/' "$R/chart-under-test.txt"; run
   slack "PR"; jq -e . "$R/slack.json" >/dev/null || fail_if "slack.json must be valid JSON"
-  local tx; tx=$(jq -r .text "$R/slack.json")
-  ! grep -qE '<!channel>|<http' <<<"$tx" || fail_if "Slack text must not contain <!channel> or <http (would ping everyone / hide a link): $tx"
-  grep -qF '&lt;!channel&gt; &lt;http://evil|click&gt; &amp; more' <<<"$tx" || fail_if "Slack text must show the escaped title"; }
-t "[slack] hostile PR title (<!channel>, hidden link, &) is escaped, payload is valid JSON" s_escape
+  ! grep -qE '<!channel>|<http://evil|@channel|`' <<<"$(stext)" || fail_if "Slack text must not contain <!channel>, @channel, <http://evil or a backtick (would ping everyone / hide a link): $(stext)"
+  shas '&lt;!channel&gt; ' "escaped title"; shas "&lt;http://evil|click&gt; &amp; 'more'" "escaped title"; }
+t "[slack][neg] hostile PR title (<!channel>, @channel, hidden link, &, backticks) is made safe, payload is valid JSON" s_escape
+s_escape_test() { good_main; stage unit FAILED "fail:bad &lt;!here&gt; @here name:m"; run
+  ! grep -qE '<!here>|@here' <<<"$(stext)" || fail_if "a test name must not ping people: $(stext)"; shas "&lt;!here&gt;" "escaped test name"; }
+t "[slack][neg] hostile test name in a failure line is made safe too" s_escape_test
 s_long() { good_main; local c=(); for i in $(seq 1 10); do c+=("fail:$(printf 'x%.0s' $(seq 1 400)) $i:m"); done; stage unit FAILED "${c[@]}"; run
-  slack "FAIL"; local n; n=$(jq -r '.text | length' "$R/slack.json"); [ "$n" -le 3000 ] || fail_if "Slack text must be at most 3000 characters, got $n"
-  jq -r .text "$R/slack.json" | grep -qF "cut – full report in the build" || fail_if "cut must be said"; }
-t "[slack] very long report is cut to <= 3000 characters and says so" s_long
+  slack "FAIL"; local n; n=$(jq -r '.text | length' "$R/slack.json"); [ "$n" -le 2800 ] || fail_if "Slack text must be at most 2800 characters, got $n"
+  shas ":x: *Failed* (10)" "the real number"; shas "… +5 more in the build" "the cut must be said"; shas "xxx…" "a cut line says so"; }
+t "[slack][edge] ten very long failures -> five short lines, '+5 more in the build'" s_long
+s_amp() { good_main; local c=() a; a=$(printf '&amp;%.0s' $(seq 1 400)); for i in $(seq 1 10); do c+=("fail:$a $i:m"); done; stage unit FAILED "${c[@]}"; run
+  local n; n=$(jq -r '.text | length' "$R/slack.json"); [ "$n" -le 2800 ] || fail_if "at most 2800 characters also when every character is escaped, got $n"
+  ! stext | sed 's/&amp;//g; s/&lt;//g; s/&gt;//g' | grep -q '&' || fail_if "an escaped character was cut in half"; shas "more in the build" "the cut must be said"; }
+t "[slack][edge] lines full of & (5x longer when escaped) -> still <= 2800 characters, no half '&amp;'" s_amp
 s_off() { good_pr; SN=false; run; noslack "SLACK_NOTIFY=false"; result PASS "result unchanged"; }
 t "[slack] SLACK_NOTIFY=false -> no message, same result" s_off
-s_branch() { good_pr; CB=my-branch; sed -i 's/  PR:      #61 (refs\/pull\/61\/head)/  branch:  my-branch/' "$R/chart-under-test.txt"; val '.pr = 61'; run; slack "developer branch builds are sent too"; has "branch my-branch" "title"; }
+s_branch() { good_pr; CB=my-branch; sed -i 's/  PR:      #61 (refs\/pull\/61\/head)/  branch:  my-branch/' "$R/chart-under-test.txt"; val '.pr = 61'; run; slack "developer branch builds are sent too"; has "branch my-branch" "title"; shas "*branch my-branch " "title"; }
 t "[slack] developer branch (not pr/N) build -> message written" s_branch
-s_icon() { good_pr; run; jq -r .text "$R/slack.json" | head -1 | grep -qF ':large_green_circle: *PASS*' || fail_if "first line: icon + result"; }
-t "[slack] first line = colour icon + result + title" s_icon
 
 # ================================================================= usage ===
 u_args() { OUT=$("$SCRIPT" extra 2>&1); RC=$?; rc 2 usage; grep -q Usage <<<"$OUT" || fail_if "usage text"; }

@@ -219,10 +219,10 @@ n_slack() {
   junit junit-lint.xml "$(tc lint.k8sosquery values.yaml)"; put ci-results/slack.json '{"text":"PR #66 RESULT: INCOMPLETE"}'
   run BUILD_URL=http://jenkins/job/Helm-automation/71/; rc 0 "ok"
   [ "$(jq -r .text "$WS/ci-results/slack.json")" = "PR #66 RESULT: INCOMPLETE
-Test cases (name, result, repro): http://jenkins/job/Helm-automation/71/artifact/ci-results/test-cases.html" ] || fail_if "slack.json text must end with the link line, got: $(cat "$WS/ci-results/slack.json")"
+<http://jenkins/job/Helm-automation/71/artifact/ci-results/test-cases.html|See all test cases>" ] || fail_if "slack.json text must end with the link line, got: $(cat "$WS/ci-results/slack.json")"
   txt "Build: http://jenkins/job/Helm-automation/71/" "build link in the text"
 }
-t "[normal] Slack message gets a 'Test cases' link line; the text names the build" n_slack
+t "[normal] Slack message gets a 'See all test cases' link line; the text names the build" n_slack
 
 # -------------------------------------------------------------- negative ---
 # A broken result file: listed as a FAILED row (its tests are missing), other files still listed, exit 3.

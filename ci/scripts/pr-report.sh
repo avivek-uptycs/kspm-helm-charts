@@ -333,15 +333,50 @@ echo "$R" > "$RD/report-result.txt"
 cat "$RD/report.txt"
 
 # ------------------------------------------------------------ Slack payload ---
-# PR / branch builds always; helm-automation builds only on FAIL (decision 2026-12-18). Text written by others
-# (PR title, test names) is escaped: & < > – so no @channel, no hidden link. At most ~3000 characters.
+# PR / branch builds always; helm-automation builds only on FAIL (decision 2026-12-18).
+# Short and in plain words (2026-12-24), for the whole team: what happened, then what a person must do, then the numbers;
+# everything else is in the build. Text written by others (PR title, test names) is cut first, then made safe:
+# & < > escaped (no hidden link, no <!channel>), @ followed by an invisible space (Jenkins' Slack plugin links names, so a
+# plain "@channel" could ping everyone), ` replaced. At most 2800 characters: long lists show fewer lines and say so.
 if yes_ "${SLACK_NOTIFY:-true}" && { [ -n "$CB" ] || [ "$R" = FAIL ]; }; then
-  esc() { sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g'; }
-  icon=$(case $R in PASS) echo ":large_green_circle:";; FAIL) echo ":red_circle:";; *) echo ":large_yellow_circle:";; esac)
-  body=$(esc < "$RD/report.txt")
-  if [ "${#body}" -gt 2800 ]; then body="${body:0:2800}"$'\n'"… cut – full report in the build"; fi
-  head="$icon *$(printf '%s' "$R" | esc)* – $(printf '%s' "$TITLE" | esc)"
-  jq -n --arg t "$head"$'\n```\n'"$body"$'\n```' '{text: $t}' > "$RD/slack.json" || exit 2
+  # which cluster tests really wrote a result in this build
+  ran=()
+  [ -f "$CS" ] && ran+=("PR scenarios")
+  yes_ "${FRESH_INSTALL_TESTS:-}" && [ ! -f "$RD/fresh-install-refused.txt" ] && [ -f "$RD/junit-fresh-install.xml" ] && ran+=("fresh install")
+  { yes_ "${CLUSTER_TESTS:-}" || yes_ "${UPGRADE_TESTS:-}"; } && compgen -G "$RD/junit-cluster-[!s]*.xml" >/dev/null && ran+=("QA cluster")
+  yes_ "${UPGRADE_MATRIX:-}" && [ ! -f "$RD/upgrade-matrix-refused.txt" ] && [ -f "$RD/upgrade-matrix.txt" ] && ran+=("upgrade from older versions")
+  vsum=null; [ "${SECT[code]+x}" ] && vsum=$(jq -c '{r: .result, s: .summary}' "$VJ")
+  jq -n --arg r "$R" --arg what "$WHAT" --arg subject "$SUBJECT" --arg commit "${COMMIT:0:7}" --arg url "${BUILD_URL:-}" --arg change "$CHANGE" \
+    --argjson up "$(count "$UJ" pass)" --argjson uf "$(count "$UJ" fail)" --argjson v "$vsum" --argjson ran "$(arr "${ran[@]+"${ran[@]}"}")" \
+    --slurpfile rep "$RD/report.json" '
+    def cut($n): if length > $n then .[:$n] + "…" else . end;
+    def esc: gsub("&"; "&amp;") | gsub("<"; "&lt;") | gsub(">"; "&gt;") | gsub("@"; "@\u200b") | gsub("`"; "\u0027");
+    # report.json reason -> plain words; the Repro command stays in the build
+    def plain: split(" | Repro")[0]
+      | if test("^snapshots: chart output changed in [0-9]+ profile\\(s\\) – review the diff: ") then
+          (sub("^.*review the diff: "; "") | split(", ") | group_by(split("/")[0])
+           | map("\(length) \(.[0] | split("/")[0]) setup\(if length == 1 then "" else "s" end)") | join(" and ")) as $w
+          | "Chart output changed in \($w). Please confirm it is intended."
+        else . end;
+    def list($head; $n; $c): if length == 0 then empty else "\($head) (\(length))", (.[:$n][] | "• " + (plain | cut($c) | esc)),
+      (if length > $n then "… +\(length - $n) more in the build" else empty end) end;
+    def msg($n; $c): [
+      ({"PASS": ":large_green_circle:", "FAIL": ":red_circle:"}[$r] // ":large_yellow_circle:")
+        + " *\($what | sub(" \\(no CHART_BRANCH\\)$"; "") | cut($c) | esc)\(if $subject == "" then "" else " \"\($subject | cut($c) | esc)\"" end)* – "
+        + {"PASS": "everything passed", "FAIL": "FAILED", "INCOMPLETE": "not finished, no verdict yet",
+           "PASS WITH LIMITATIONS": "nothing failed, but a person must look"}[$r],
+      ([$r, (if $commit == "" then empty else "commit \($commit)" end), (if $url == "" then empty else "<\($url)|Open the build>" end)] | join(" · ")),
+      ($rep[0].failures | list(":x: *Failed*"; $n; $c)),
+      ($rep[0].incomplete | list(":warning: *Could not be checked*"; $n; $c)),
+      ($rep[0].limitations | list(":eyes: *Please look*"; $n; $c)),
+      (if $up + $uf == 0 then ":white_circle: Existing tests: no results"
+       else (if $uf > 0 then ":x:" else ":white_check_mark:" end) + " Existing tests: \($up) passed, \($uf) failed" end),
+      (if $v != null then ({"PASS": ":white_check_mark:", "FAIL": ":x:"}[$v.r] // ":warning:")
+         + " New tests: \($v.s.accepted) accepted, \($v.s.rejected) rejected · they caught \($v.s.breaks_caught) of \($v.s.breaks) deliberate breaks"
+       elif $change == "yes" then ":white_circle: New behaviour: not tested" else empty end),
+      (if ($ran | length) > 0 then ":white_circle: Cluster tests run: \($ran | join(", "))" else ":white_circle: Not tested on a cluster" end)
+    ] | join("\n");
+    {text: (first((msg(5; 250), msg(3; 200), msg(2; 100)) | select(length <= 2800)) // msg(1; 60))}' > "$RD/slack.json" || exit 2
   echo "(Slack message written: $RD/slack.json)"
 else
   echo "(no Slack message: $([ "${SLACK_NOTIFY:-true}" = false ] && echo "SLACK_NOTIFY off" || echo "helm-automation build, result $R"))"

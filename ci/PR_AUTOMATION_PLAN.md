@@ -491,7 +491,10 @@ LIMITATIONS · 5 superseded · 2 report broken (yellow, never green). Decisions 
 - **Slack never changes the build:** `sendSlack()` in the Jenkinsfile posts with Jenkins' Slack plugin (bot Jenkins-AI);
   no credential, message refused, timeout = a log line. The token stays inside the plugin. (Until 2026-12-24 a webhook
   and its own script were planned; the webhook was never created, the script is removed.) Text written by others
-  (PR subject, test names) is escaped (`& < >`: no `@channel`, no hidden link) and cut at ~3000 characters.
+  (PR subject, test names) is made safe (`& < >` escaped, `@` cannot ping, no hidden link).
+- **Short message in plain words (2026-12-24):** what happened · result + build link · what a person must do (failed / could not
+  be checked / please look, at most 5 lines each, the rest counted) · existing tests, new tests, cluster. At most 2800
+  characters. The full report and the Repro commands stay in the build (`report.txt`).
 - Superseded builds (NOT_BUILT) get no report and no message.
 
 ### AI result file – `ci-results/ai/result.json`, schema 1 (piece 7 MUST write exactly this)
