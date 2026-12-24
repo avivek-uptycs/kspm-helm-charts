@@ -1,0 +1,1486 @@
+{
+  "base_sha": "bb0a745fe2185f92c15e77fba69c8c17cb2f3df8",
+  "cases": {
+    "keys": [
+      {
+        "cases": [
+          {
+            "changed_by_pr": [
+              {
+                "profile": "chart-defaults",
+                "templates": [
+                  {
+                    "lines": [
+                      "+    --disable_uptycs_protect=_UPTYCS_PROTECT_DISABLED_"
+                    ],
+                    "template": "kubequery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "default",
+                "templates": [
+                  {
+                    "lines": [
+                      "+    --disable_uptycs_protect=_UPTYCS_PROTECT_DISABLED_"
+                    ],
+                    "template": "kubequery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "agentless",
+                "templates": [
+                  {
+                    "lines": [
+                      "+    --disable_uptycs_protect=_UPTYCS_PROTECT_DISABLED_"
+                    ],
+                    "template": "kubequery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "protect-admission",
+                "templates": [
+                  {
+                    "lines": [
+                      "+    --disable_uptycs_protect=_UPTYCS_PROTECT_DISABLED_"
+                    ],
+                    "template": "kubequery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "eks-irsa-audit",
+                "templates": [
+                  {
+                    "lines": [
+                      "+    --disable_uptycs_protect=_UPTYCS_PROTECT_DISABLED_"
+                    ],
+                    "template": "kubequery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "aks-gke-audit",
+                "templates": [
+                  {
+                    "lines": [
+                      "+    --disable_uptycs_protect=_UPTYCS_PROTECT_DISABLED_"
+                    ],
+                    "template": "kubequery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "openshift",
+                "templates": [
+                  {
+                    "lines": [
+                      "+    --disable_uptycs_protect=_UPTYCS_PROTECT_DISABLED_"
+                    ],
+                    "template": "kubequery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              }
+            ],
+            "chart": "kubequery",
+            "decision": "not decided – FIND only shows what renders",
+            "id": "kubequery.uptycsProtectDisabled:unset",
+            "inputs": [
+              {
+                "label": "unset",
+                "slug": "unset",
+                "value": "(key removed – chart default applies)"
+              }
+            ],
+            "key": "uptycsProtectDisabled",
+            "notes": [
+              "Unset: the chart default is the placeholder _UPTYCS_PROTECT_DISABLED_ and it reaches the rendered output (templates/values only replace it at install time if the installer does)."
+            ],
+            "pr_changes_output": true,
+            "questions": [],
+            "repro": "helm template kubequery charts/kubequery -n kubequery -f charts/kubequery/values.yaml -f <(yq 'del(.\"uptycsProtectDisabled\")' ci/values-profiles/kubequery/chart-defaults.yaml)",
+            "status": "observed"
+          },
+          {
+            "changed_by_pr": [
+              {
+                "profile": "chart-defaults",
+                "templates": [
+                  {
+                    "lines": [
+                      "+    --disable_uptycs_protect=true"
+                    ],
+                    "template": "kubequery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "default",
+                "templates": [
+                  {
+                    "lines": [
+                      "+    --disable_uptycs_protect=true"
+                    ],
+                    "template": "kubequery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "agentless",
+                "templates": [
+                  {
+                    "lines": [
+                      "+    --disable_uptycs_protect=true"
+                    ],
+                    "template": "kubequery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "protect-admission",
+                "templates": [
+                  {
+                    "lines": [
+                      "+    --disable_uptycs_protect=true"
+                    ],
+                    "template": "kubequery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "eks-irsa-audit",
+                "templates": [
+                  {
+                    "lines": [
+                      "+    --disable_uptycs_protect=true"
+                    ],
+                    "template": "kubequery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "aks-gke-audit",
+                "templates": [
+                  {
+                    "lines": [
+                      "+    --disable_uptycs_protect=true"
+                    ],
+                    "template": "kubequery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "openshift",
+                "templates": [
+                  {
+                    "lines": [
+                      "+    --disable_uptycs_protect=true"
+                    ],
+                    "template": "kubequery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              }
+            ],
+            "chart": "kubequery",
+            "decision": "not decided – FIND only shows what renders",
+            "id": "kubequery.uptycsProtectDisabled:true",
+            "inputs": [
+              {
+                "label": "true",
+                "slug": "true",
+                "value": "true"
+              },
+              {
+                "label": "\"true\"",
+                "slug": "text-true",
+                "value": "\"true\""
+              }
+            ],
+            "key": "uptycsProtectDisabled",
+            "notes": [],
+            "pr_changes_output": true,
+            "questions": [],
+            "repro": "helm template kubequery charts/kubequery -n kubequery -f charts/kubequery/values.yaml -f <(yq 'del(.\"uptycsProtectDisabled\")' ci/values-profiles/kubequery/chart-defaults.yaml) --set uptycsProtectDisabled=true",
+            "status": "observed"
+          },
+          {
+            "changed_by_pr": [
+              {
+                "profile": "chart-defaults",
+                "templates": [
+                  {
+                    "lines": [
+                      "+# Remediation actions (network policy isolation) are enabled only with Uptycs Protect flag.",
+                      "+- apiGroups: [\"networking.k8s.io\"]",
+                      "+  resources: [\"networkpolicies\"]",
+                      "+  verbs: [\"get\", \"create\", \"update\", \"delete\"]",
+                      "+# Pod isolation labels the target pod so that its isolation policy selects only that pod.",
+                      "+- apiGroups: [\"\"]",
+                      "+  resources: [\"pods\"]",
+                      "+  verbs: [\"patch\"]"
+                    ],
+                    "template": "kubequery/templates/clusterrole.yaml",
+                    "truncated": 0
+                  },
+                  {
+                    "lines": [
+                      "+    --disable_uptycs_protect=false"
+                    ],
+                    "template": "kubequery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "default",
+                "templates": [
+                  {
+                    "lines": [
+                      "+# Remediation actions (network policy isolation) are enabled only with Uptycs Protect flag.",
+                      "+- apiGroups: [\"networking.k8s.io\"]",
+                      "+  resources: [\"networkpolicies\"]",
+                      "+  verbs: [\"get\", \"create\", \"update\", \"delete\"]",
+                      "+# Pod isolation labels the target pod so that its isolation policy selects only that pod.",
+                      "+- apiGroups: [\"\"]",
+                      "+  resources: [\"pods\"]",
+                      "+  verbs: [\"patch\"]"
+                    ],
+                    "template": "kubequery/templates/clusterrole.yaml",
+                    "truncated": 0
+                  },
+                  {
+                    "lines": [
+                      "+    --disable_uptycs_protect=false"
+                    ],
+                    "template": "kubequery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "agentless",
+                "templates": [
+                  {
+                    "lines": [
+                      "+# Remediation actions (network policy isolation) are enabled only with Uptycs Protect flag.",
+                      "+- apiGroups: [\"networking.k8s.io\"]",
+                      "+  resources: [\"networkpolicies\"]",
+                      "+  verbs: [\"get\", \"create\", \"update\", \"delete\"]",
+                      "+# Pod isolation labels the target pod so that its isolation policy selects only that pod.",
+                      "+- apiGroups: [\"\"]",
+                      "+  resources: [\"pods\"]",
+                      "+  verbs: [\"patch\"]"
+                    ],
+                    "template": "kubequery/templates/clusterrole.yaml",
+                    "truncated": 0
+                  },
+                  {
+                    "lines": [
+                      "+    --disable_uptycs_protect=false"
+                    ],
+                    "template": "kubequery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "protect-admission",
+                "templates": [
+                  {
+                    "lines": [
+                      "+# Remediation actions (network policy isolation) are enabled only with Uptycs Protect flag.",
+                      "+- apiGroups: [\"networking.k8s.io\"]",
+                      "+  resources: [\"networkpolicies\"]",
+                      "+  verbs: [\"get\", \"create\", \"update\", \"delete\"]",
+                      "+# Pod isolation labels the target pod so that its isolation policy selects only that pod.",
+                      "+- apiGroups: [\"\"]",
+                      "+  resources: [\"pods\"]",
+                      "+  verbs: [\"patch\"]"
+                    ],
+                    "template": "kubequery/templates/clusterrole.yaml",
+                    "truncated": 0
+                  },
+                  {
+                    "lines": [
+                      "+    --disable_uptycs_protect=false"
+                    ],
+                    "template": "kubequery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "eks-irsa-audit",
+                "templates": [
+                  {
+                    "lines": [
+                      "+# Remediation actions (network policy isolation) are enabled only with Uptycs Protect flag.",
+                      "+- apiGroups: [\"networking.k8s.io\"]",
+                      "+  resources: [\"networkpolicies\"]",
+                      "+  verbs: [\"get\", \"create\", \"update\", \"delete\"]",
+                      "+# Pod isolation labels the target pod so that its isolation policy selects only that pod.",
+                      "+- apiGroups: [\"\"]",
+                      "+  resources: [\"pods\"]",
+                      "+  verbs: [\"patch\"]"
+                    ],
+                    "template": "kubequery/templates/clusterrole.yaml",
+                    "truncated": 0
+                  },
+                  {
+                    "lines": [
+                      "+    --disable_uptycs_protect=false"
+                    ],
+                    "template": "kubequery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "aks-gke-audit",
+                "templates": [
+                  {
+                    "lines": [
+                      "+# Remediation actions (network policy isolation) are enabled only with Uptycs Protect flag.",
+                      "+- apiGroups: [\"networking.k8s.io\"]",
+                      "+  resources: [\"networkpolicies\"]",
+                      "+  verbs: [\"get\", \"create\", \"update\", \"delete\"]",
+                      "+# Pod isolation labels the target pod so that its isolation policy selects only that pod.",
+                      "+- apiGroups: [\"\"]",
+                      "+  resources: [\"pods\"]",
+                      "+  verbs: [\"patch\"]"
+                    ],
+                    "template": "kubequery/templates/clusterrole.yaml",
+                    "truncated": 0
+                  },
+                  {
+                    "lines": [
+                      "+    --disable_uptycs_protect=false"
+                    ],
+                    "template": "kubequery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "openshift",
+                "templates": [
+                  {
+                    "lines": [
+                      "+# Remediation actions (network policy isolation) are enabled only with Uptycs Protect flag.",
+                      "+- apiGroups: [\"networking.k8s.io\"]",
+                      "+  resources: [\"networkpolicies\"]",
+                      "+  verbs: [\"get\", \"create\", \"update\", \"delete\"]",
+                      "+# Pod isolation labels the target pod so that its isolation policy selects only that pod.",
+                      "+- apiGroups: [\"\"]",
+                      "+  resources: [\"pods\"]",
+                      "+  verbs: [\"patch\"]"
+                    ],
+                    "template": "kubequery/templates/clusterrole.yaml",
+                    "truncated": 0
+                  },
+                  {
+                    "lines": [
+                      "+    --disable_uptycs_protect=false"
+                    ],
+                    "template": "kubequery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              }
+            ],
+            "chart": "kubequery",
+            "decision": "not decided – FIND only shows what renders",
+            "id": "kubequery.uptycsProtectDisabled:false",
+            "inputs": [
+              {
+                "label": "false",
+                "slug": "false",
+                "value": "false"
+              }
+            ],
+            "key": "uptycsProtectDisabled",
+            "notes": [],
+            "pr_changes_output": true,
+            "questions": [],
+            "repro": "helm template kubequery charts/kubequery -n kubequery -f charts/kubequery/values.yaml -f <(yq 'del(.\"uptycsProtectDisabled\")' ci/values-profiles/kubequery/chart-defaults.yaml) --set uptycsProtectDisabled=false",
+            "status": "observed"
+          },
+          {
+            "changed_by_pr": [
+              {
+                "profile": "chart-defaults",
+                "templates": [
+                  {
+                    "lines": [
+                      "+    --disable_uptycs_protect=false"
+                    ],
+                    "template": "kubequery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "default",
+                "templates": [
+                  {
+                    "lines": [
+                      "+    --disable_uptycs_protect=false"
+                    ],
+                    "template": "kubequery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "agentless",
+                "templates": [
+                  {
+                    "lines": [
+                      "+    --disable_uptycs_protect=false"
+                    ],
+                    "template": "kubequery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "protect-admission",
+                "templates": [
+                  {
+                    "lines": [
+                      "+    --disable_uptycs_protect=false"
+                    ],
+                    "template": "kubequery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "eks-irsa-audit",
+                "templates": [
+                  {
+                    "lines": [
+                      "+    --disable_uptycs_protect=false"
+                    ],
+                    "template": "kubequery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "aks-gke-audit",
+                "templates": [
+                  {
+                    "lines": [
+                      "+    --disable_uptycs_protect=false"
+                    ],
+                    "template": "kubequery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "openshift",
+                "templates": [
+                  {
+                    "lines": [
+                      "+    --disable_uptycs_protect=false"
+                    ],
+                    "template": "kubequery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              }
+            ],
+            "chart": "kubequery",
+            "decision": "not decided – FIND only shows what renders",
+            "id": "kubequery.uptycsProtectDisabled:text-false",
+            "inputs": [
+              {
+                "label": "\"false\"",
+                "slug": "text-false",
+                "value": "\"false\""
+              }
+            ],
+            "key": "uptycsProtectDisabled",
+            "notes": [],
+            "pr_changes_output": true,
+            "questions": [
+              {
+                "differs_in": [
+                  {
+                    "profile": "chart-defaults",
+                    "templates": [
+                      "kubequery/templates/clusterrole.yaml"
+                    ]
+                  },
+                  {
+                    "profile": "default",
+                    "templates": [
+                      "kubequery/templates/clusterrole.yaml"
+                    ]
+                  },
+                  {
+                    "profile": "agentless",
+                    "templates": [
+                      "kubequery/templates/clusterrole.yaml"
+                    ]
+                  },
+                  {
+                    "profile": "protect-admission",
+                    "templates": [
+                      "kubequery/templates/clusterrole.yaml",
+                      "kubequery/templates/service-webhook-gatekeeper.yaml",
+                      "kubequery/templates/service-webhook.yaml",
+                      "kubequery/templates/templates.gatekeeper.sh_constrainttemplate.yaml",
+                      "kubequery/templates/validating-webhooks.yaml"
+                    ]
+                  },
+                  {
+                    "profile": "eks-irsa-audit",
+                    "templates": [
+                      "kubequery/templates/clusterrole.yaml"
+                    ]
+                  },
+                  {
+                    "profile": "aks-gke-audit",
+                    "templates": [
+                      "kubequery/templates/clusterrole.yaml"
+                    ]
+                  },
+                  {
+                    "profile": "openshift",
+                    "templates": [
+                      "kubequery/templates/clusterrole.yaml"
+                    ]
+                  }
+                ],
+                "kind": "text-vs-typed",
+                "question": "Text \"false\" renders differently from the real false (case kubequery.uptycsProtectDisabled:false). Which one is intended – or should both behave the same?"
+              }
+            ],
+            "repro": "helm template kubequery charts/kubequery -n kubequery -f charts/kubequery/values.yaml -f <(yq 'del(.\"uptycsProtectDisabled\")' ci/values-profiles/kubequery/chart-defaults.yaml) --set-string uptycsProtectDisabled='false'",
+            "status": "question"
+          },
+          {
+            "changed_by_pr": [
+              {
+                "profile": "chart-defaults",
+                "templates": [
+                  {
+                    "lines": [
+                      "+# Remediation actions (network policy isolation) are enabled only with Uptycs Protect flag.",
+                      "+- apiGroups: [\"networking.k8s.io\"]",
+                      "+  resources: [\"networkpolicies\"]",
+                      "+  verbs: [\"get\", \"create\", \"update\", \"delete\"]",
+                      "+# Pod isolation labels the target pod so that its isolation policy selects only that pod.",
+                      "+- apiGroups: [\"\"]",
+                      "+  resources: [\"pods\"]",
+                      "+  verbs: [\"patch\"]"
+                    ],
+                    "template": "kubequery/templates/clusterrole.yaml",
+                    "truncated": 0
+                  },
+                  {
+                    "lines": [
+                      "+    --disable_uptycs_protect="
+                    ],
+                    "template": "kubequery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "default",
+                "templates": [
+                  {
+                    "lines": [
+                      "+# Remediation actions (network policy isolation) are enabled only with Uptycs Protect flag.",
+                      "+- apiGroups: [\"networking.k8s.io\"]",
+                      "+  resources: [\"networkpolicies\"]",
+                      "+  verbs: [\"get\", \"create\", \"update\", \"delete\"]",
+                      "+# Pod isolation labels the target pod so that its isolation policy selects only that pod.",
+                      "+- apiGroups: [\"\"]",
+                      "+  resources: [\"pods\"]",
+                      "+  verbs: [\"patch\"]"
+                    ],
+                    "template": "kubequery/templates/clusterrole.yaml",
+                    "truncated": 0
+                  },
+                  {
+                    "lines": [
+                      "+    --disable_uptycs_protect="
+                    ],
+                    "template": "kubequery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "agentless",
+                "templates": [
+                  {
+                    "lines": [
+                      "+# Remediation actions (network policy isolation) are enabled only with Uptycs Protect flag.",
+                      "+- apiGroups: [\"networking.k8s.io\"]",
+                      "+  resources: [\"networkpolicies\"]",
+                      "+  verbs: [\"get\", \"create\", \"update\", \"delete\"]",
+                      "+# Pod isolation labels the target pod so that its isolation policy selects only that pod.",
+                      "+- apiGroups: [\"\"]",
+                      "+  resources: [\"pods\"]",
+                      "+  verbs: [\"patch\"]"
+                    ],
+                    "template": "kubequery/templates/clusterrole.yaml",
+                    "truncated": 0
+                  },
+                  {
+                    "lines": [
+                      "+    --disable_uptycs_protect="
+                    ],
+                    "template": "kubequery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "protect-admission",
+                "templates": [
+                  {
+                    "lines": [
+                      "+# Remediation actions (network policy isolation) are enabled only with Uptycs Protect flag.",
+                      "+- apiGroups: [\"networking.k8s.io\"]",
+                      "+  resources: [\"networkpolicies\"]",
+                      "+  verbs: [\"get\", \"create\", \"update\", \"delete\"]",
+                      "+# Pod isolation labels the target pod so that its isolation policy selects only that pod.",
+                      "+- apiGroups: [\"\"]",
+                      "+  resources: [\"pods\"]",
+                      "+  verbs: [\"patch\"]"
+                    ],
+                    "template": "kubequery/templates/clusterrole.yaml",
+                    "truncated": 0
+                  },
+                  {
+                    "lines": [
+                      "+    --disable_uptycs_protect="
+                    ],
+                    "template": "kubequery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "eks-irsa-audit",
+                "templates": [
+                  {
+                    "lines": [
+                      "+# Remediation actions (network policy isolation) are enabled only with Uptycs Protect flag.",
+                      "+- apiGroups: [\"networking.k8s.io\"]",
+                      "+  resources: [\"networkpolicies\"]",
+                      "+  verbs: [\"get\", \"create\", \"update\", \"delete\"]",
+                      "+# Pod isolation labels the target pod so that its isolation policy selects only that pod.",
+                      "+- apiGroups: [\"\"]",
+                      "+  resources: [\"pods\"]",
+                      "+  verbs: [\"patch\"]"
+                    ],
+                    "template": "kubequery/templates/clusterrole.yaml",
+                    "truncated": 0
+                  },
+                  {
+                    "lines": [
+                      "+    --disable_uptycs_protect="
+                    ],
+                    "template": "kubequery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "aks-gke-audit",
+                "templates": [
+                  {
+                    "lines": [
+                      "+# Remediation actions (network policy isolation) are enabled only with Uptycs Protect flag.",
+                      "+- apiGroups: [\"networking.k8s.io\"]",
+                      "+  resources: [\"networkpolicies\"]",
+                      "+  verbs: [\"get\", \"create\", \"update\", \"delete\"]",
+                      "+# Pod isolation labels the target pod so that its isolation policy selects only that pod.",
+                      "+- apiGroups: [\"\"]",
+                      "+  resources: [\"pods\"]",
+                      "+  verbs: [\"patch\"]"
+                    ],
+                    "template": "kubequery/templates/clusterrole.yaml",
+                    "truncated": 0
+                  },
+                  {
+                    "lines": [
+                      "+    --disable_uptycs_protect="
+                    ],
+                    "template": "kubequery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "openshift",
+                "templates": [
+                  {
+                    "lines": [
+                      "+# Remediation actions (network policy isolation) are enabled only with Uptycs Protect flag.",
+                      "+- apiGroups: [\"networking.k8s.io\"]",
+                      "+  resources: [\"networkpolicies\"]",
+                      "+  verbs: [\"get\", \"create\", \"update\", \"delete\"]",
+                      "+# Pod isolation labels the target pod so that its isolation policy selects only that pod.",
+                      "+- apiGroups: [\"\"]",
+                      "+  resources: [\"pods\"]",
+                      "+  verbs: [\"patch\"]"
+                    ],
+                    "template": "kubequery/templates/clusterrole.yaml",
+                    "truncated": 0
+                  },
+                  {
+                    "lines": [
+                      "+    --disable_uptycs_protect="
+                    ],
+                    "template": "kubequery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              }
+            ],
+            "chart": "kubequery",
+            "decision": "not decided – FIND only shows what renders",
+            "id": "kubequery.uptycsProtectDisabled:empty",
+            "inputs": [
+              {
+                "label": "\"\"",
+                "slug": "empty",
+                "value": "\"\""
+              },
+              {
+                "label": "null",
+                "slug": "null",
+                "value": "null"
+              }
+            ],
+            "key": "uptycsProtectDisabled",
+            "notes": [],
+            "pr_changes_output": true,
+            "questions": [
+              {
+                "differs_from_unset": [
+                  {
+                    "profile": "chart-defaults",
+                    "templates": [
+                      "kubequery/templates/clusterrole.yaml",
+                      "kubequery/templates/configmap.yaml"
+                    ]
+                  },
+                  {
+                    "profile": "default",
+                    "templates": [
+                      "kubequery/templates/clusterrole.yaml",
+                      "kubequery/templates/configmap.yaml"
+                    ]
+                  },
+                  {
+                    "profile": "agentless",
+                    "templates": [
+                      "kubequery/templates/clusterrole.yaml",
+                      "kubequery/templates/configmap.yaml"
+                    ]
+                  },
+                  {
+                    "profile": "protect-admission",
+                    "templates": [
+                      "kubequery/templates/clusterrole.yaml",
+                      "kubequery/templates/configmap.yaml",
+                      "kubequery/templates/service-webhook-gatekeeper.yaml",
+                      "kubequery/templates/service-webhook.yaml",
+                      "kubequery/templates/templates.gatekeeper.sh_constrainttemplate.yaml",
+                      "kubequery/templates/validating-webhooks.yaml"
+                    ]
+                  },
+                  {
+                    "profile": "eks-irsa-audit",
+                    "templates": [
+                      "kubequery/templates/clusterrole.yaml",
+                      "kubequery/templates/configmap.yaml"
+                    ]
+                  },
+                  {
+                    "profile": "aks-gke-audit",
+                    "templates": [
+                      "kubequery/templates/clusterrole.yaml",
+                      "kubequery/templates/configmap.yaml"
+                    ]
+                  },
+                  {
+                    "profile": "openshift",
+                    "templates": [
+                      "kubequery/templates/clusterrole.yaml",
+                      "kubequery/templates/configmap.yaml"
+                    ]
+                  }
+                ],
+                "kind": "empty-or-null",
+                "question": "Value \"\" / null: what should the chart render? Not assumed – a developer has to say. Differs from leaving it unset in: see differs_from_unset."
+              }
+            ],
+            "repro": "helm template kubequery charts/kubequery -n kubequery -f charts/kubequery/values.yaml -f <(yq 'del(.\"uptycsProtectDisabled\")' ci/values-profiles/kubequery/chart-defaults.yaml) --set-string uptycsProtectDisabled=''",
+            "status": "question"
+          },
+          {
+            "changed_by_pr": [
+              {
+                "profile": "chart-defaults",
+                "templates": [
+                  {
+                    "lines": [
+                      "+    --disable_uptycs_protect=some-text"
+                    ],
+                    "template": "kubequery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "default",
+                "templates": [
+                  {
+                    "lines": [
+                      "+    --disable_uptycs_protect=some-text"
+                    ],
+                    "template": "kubequery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "agentless",
+                "templates": [
+                  {
+                    "lines": [
+                      "+    --disable_uptycs_protect=some-text"
+                    ],
+                    "template": "kubequery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "protect-admission",
+                "templates": [
+                  {
+                    "lines": [
+                      "+    --disable_uptycs_protect=some-text"
+                    ],
+                    "template": "kubequery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "eks-irsa-audit",
+                "templates": [
+                  {
+                    "lines": [
+                      "+    --disable_uptycs_protect=some-text"
+                    ],
+                    "template": "kubequery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "aks-gke-audit",
+                "templates": [
+                  {
+                    "lines": [
+                      "+    --disable_uptycs_protect=some-text"
+                    ],
+                    "template": "kubequery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "openshift",
+                "templates": [
+                  {
+                    "lines": [
+                      "+    --disable_uptycs_protect=some-text"
+                    ],
+                    "template": "kubequery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              }
+            ],
+            "chart": "kubequery",
+            "decision": "not decided – FIND only shows what renders",
+            "id": "kubequery.uptycsProtectDisabled:text",
+            "inputs": [
+              {
+                "label": "\"some-text\"",
+                "slug": "text",
+                "value": "\"some-text\""
+              }
+            ],
+            "key": "uptycsProtectDisabled",
+            "notes": [],
+            "pr_changes_output": true,
+            "questions": [],
+            "repro": "helm template kubequery charts/kubequery -n kubequery -f charts/kubequery/values.yaml -f <(yq 'del(.\"uptycsProtectDisabled\")' ci/values-profiles/kubequery/chart-defaults.yaml) --set-string uptycsProtectDisabled='some-text'",
+            "status": "observed"
+          },
+          {
+            "changed_by_pr": [
+              {
+                "profile": "chart-defaults",
+                "templates": [
+                  {
+                    "lines": [
+                      "+    --disable_uptycs_protect=text with spaces: and colon"
+                    ],
+                    "template": "kubequery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "default",
+                "templates": [
+                  {
+                    "lines": [
+                      "+    --disable_uptycs_protect=text with spaces: and colon"
+                    ],
+                    "template": "kubequery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "agentless",
+                "templates": [
+                  {
+                    "lines": [
+                      "+    --disable_uptycs_protect=text with spaces: and colon"
+                    ],
+                    "template": "kubequery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "protect-admission",
+                "templates": [
+                  {
+                    "lines": [
+                      "+    --disable_uptycs_protect=text with spaces: and colon"
+                    ],
+                    "template": "kubequery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "eks-irsa-audit",
+                "templates": [
+                  {
+                    "lines": [
+                      "+    --disable_uptycs_protect=text with spaces: and colon"
+                    ],
+                    "template": "kubequery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "aks-gke-audit",
+                "templates": [
+                  {
+                    "lines": [
+                      "+    --disable_uptycs_protect=text with spaces: and colon"
+                    ],
+                    "template": "kubequery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "openshift",
+                "templates": [
+                  {
+                    "lines": [
+                      "+    --disable_uptycs_protect=text with spaces: and colon"
+                    ],
+                    "template": "kubequery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              }
+            ],
+            "chart": "kubequery",
+            "decision": "not decided – FIND only shows what renders",
+            "id": "kubequery.uptycsProtectDisabled:text-special",
+            "inputs": [
+              {
+                "label": "\"text with spaces: and colon\"",
+                "slug": "text-special",
+                "value": "\"text with spaces: and colon\""
+              }
+            ],
+            "key": "uptycsProtectDisabled",
+            "notes": [],
+            "pr_changes_output": true,
+            "questions": [],
+            "repro": "helm template kubequery charts/kubequery -n kubequery -f charts/kubequery/values.yaml -f <(yq 'del(.\"uptycsProtectDisabled\")' ci/values-profiles/kubequery/chart-defaults.yaml) --set-string uptycsProtectDisabled='text with spaces: and colon'",
+            "status": "observed"
+          }
+        ],
+        "chart": "kubequery",
+        "impact": {
+          "defined": [
+            {
+              "default": "_UPTYCS_PROTECT_DISABLED_",
+              "file": "charts/kubequery/values.yaml",
+              "line": 56,
+              "side": "before"
+            },
+            {
+              "default": "_UPTYCS_PROTECT_DISABLED_",
+              "file": "charts/kubequery/values.yaml",
+              "line": 56,
+              "side": "after"
+            }
+          ],
+          "existing_tests": [
+            {
+              "file": "charts/kubequery/tests/audit_logs_test.yaml",
+              "line": 19
+            },
+            {
+              "file": "charts/kubequery/tests/audit_logs_test.yaml",
+              "line": 6
+            },
+            {
+              "file": "charts/kubequery/tests/compliance_rules_test.yaml",
+              "line": 174
+            },
+            {
+              "file": "charts/kubequery/tests/compliance_rules_test.yaml",
+              "line": 178
+            },
+            {
+              "file": "charts/kubequery/tests/compliance_rules_test.yaml",
+              "line": 24
+            },
+            {
+              "file": "charts/kubequery/tests/compliance_rules_test.yaml",
+              "line": 32
+            },
+            {
+              "file": "charts/kubequery/tests/config_irsa_secrets_test.yaml",
+              "line": 13
+            },
+            {
+              "file": "charts/kubequery/tests/config_irsa_secrets_test.yaml",
+              "line": 6
+            },
+            {
+              "file": "charts/kubequery/tests/deployment_test.yaml",
+              "line": 11
+            },
+            {
+              "file": "charts/kubequery/tests/deployment_test.yaml",
+              "line": 19
+            },
+            {
+              "file": "charts/kubequery/tests/known_bugs_test.yaml",
+              "line": 109
+            },
+            {
+              "file": "charts/kubequery/tests/known_bugs_test.yaml",
+              "line": 111
+            },
+            {
+              "file": "charts/kubequery/tests/known_bugs_test.yaml",
+              "line": 114
+            },
+            {
+              "file": "charts/kubequery/tests/known_bugs_test.yaml",
+              "line": 14
+            },
+            {
+              "file": "charts/kubequery/tests/known_bugs_test.yaml",
+              "line": 186
+            },
+            {
+              "file": "charts/kubequery/tests/known_bugs_test.yaml",
+              "line": 191
+            },
+            {
+              "file": "charts/kubequery/tests/known_bugs_test.yaml",
+              "line": 219
+            },
+            {
+              "file": "charts/kubequery/tests/known_bugs_test.yaml",
+              "line": 224
+            },
+            {
+              "file": "charts/kubequery/tests/known_bugs_test.yaml",
+              "line": 236
+            },
+            {
+              "file": "charts/kubequery/tests/known_bugs_test.yaml",
+              "line": 241
+            },
+            {
+              "file": "charts/kubequery/tests/known_bugs_test.yaml",
+              "line": 256
+            },
+            {
+              "file": "charts/kubequery/tests/known_bugs_test.yaml",
+              "line": 261
+            },
+            {
+              "file": "charts/kubequery/tests/known_bugs_test.yaml",
+              "line": 40
+            },
+            {
+              "file": "charts/kubequery/tests/known_bugs_test.yaml",
+              "line": 45
+            },
+            {
+              "file": "charts/kubequery/tests/name_override_test.yaml",
+              "line": 111
+            },
+            {
+              "file": "charts/kubequery/tests/name_override_test.yaml",
+              "line": 157
+            },
+            {
+              "file": "charts/kubequery/tests/name_override_test.yaml",
+              "line": 19
+            },
+            {
+              "file": "charts/kubequery/tests/name_override_test.yaml",
+              "line": 21
+            },
+            {
+              "file": "charts/kubequery/tests/name_override_test.yaml",
+              "line": 40
+            },
+            {
+              "file": "charts/kubequery/tests/notes_test.yaml",
+              "line": 17
+            },
+            {
+              "file": "charts/kubequery/tests/notes_test.yaml",
+              "line": 62
+            },
+            {
+              "file": "charts/kubequery/tests/notes_test.yaml",
+              "line": 65
+            },
+            {
+              "file": "charts/kubequery/tests/notes_test.yaml",
+              "line": 74
+            },
+            {
+              "file": "charts/kubequery/tests/notes_test.yaml",
+              "line": 77
+            },
+            {
+              "file": "charts/kubequery/tests/notes_test.yaml",
+              "line": 85
+            },
+            {
+              "file": "charts/kubequery/tests/notes_test.yaml",
+              "line": 88
+            },
+            {
+              "file": "charts/kubequery/tests/notes_test.yaml",
+              "line": 9
+            },
+            {
+              "file": "charts/kubequery/tests/notes_test.yaml",
+              "line": 96
+            },
+            {
+              "file": "charts/kubequery/tests/notes_test.yaml",
+              "line": 99
+            },
+            {
+              "file": "charts/kubequery/tests/openshift_namespace_metadata_test.yaml",
+              "line": 115
+            },
+            {
+              "file": "charts/kubequery/tests/openshift_namespace_metadata_test.yaml",
+              "line": 122
+            },
+            {
+              "file": "charts/kubequery/tests/openshift_namespace_metadata_test.yaml",
+              "line": 15
+            },
+            {
+              "file": "charts/kubequery/tests/openshift_namespace_metadata_test.yaml",
+              "line": 192
+            },
+            {
+              "file": "charts/kubequery/tests/openshift_namespace_metadata_test.yaml",
+              "line": 222
+            },
+            {
+              "file": "charts/kubequery/tests/openshift_namespace_metadata_test.yaml",
+              "line": 23
+            },
+            {
+              "file": "charts/kubequery/tests/openshift_namespace_metadata_test.yaml",
+              "line": 234
+            },
+            {
+              "file": "charts/kubequery/tests/openshift_namespace_metadata_test.yaml",
+              "line": 28
+            },
+            {
+              "file": "charts/kubequery/tests/openshift_namespace_metadata_test.yaml",
+              "line": 8
+            },
+            {
+              "file": "charts/kubequery/tests/openshift_namespace_metadata_test.yaml",
+              "line": 83
+            },
+            {
+              "file": "charts/kubequery/tests/openshift_namespace_metadata_test.yaml",
+              "line": 89
+            },
+            {
+              "file": "charts/kubequery/tests/protect_admission_test.yaml",
+              "line": 103
+            },
+            {
+              "file": "charts/kubequery/tests/protect_admission_test.yaml",
+              "line": 118
+            },
+            {
+              "file": "charts/kubequery/tests/protect_admission_test.yaml",
+              "line": 127
+            },
+            {
+              "file": "charts/kubequery/tests/protect_admission_test.yaml",
+              "line": 130
+            },
+            {
+              "file": "charts/kubequery/tests/protect_admission_test.yaml",
+              "line": 150
+            },
+            {
+              "file": "charts/kubequery/tests/protect_admission_test.yaml",
+              "line": 153
+            },
+            {
+              "file": "charts/kubequery/tests/protect_admission_test.yaml",
+              "line": 180
+            },
+            {
+              "file": "charts/kubequery/tests/protect_admission_test.yaml",
+              "line": 193
+            },
+            {
+              "file": "charts/kubequery/tests/protect_admission_test.yaml",
+              "line": 214
+            },
+            {
+              "file": "charts/kubequery/tests/protect_admission_test.yaml",
+              "line": 236
+            },
+            {
+              "file": "charts/kubequery/tests/protect_admission_test.yaml",
+              "line": 249
+            },
+            {
+              "file": "charts/kubequery/tests/protect_admission_test.yaml",
+              "line": 252
+            },
+            {
+              "file": "charts/kubequery/tests/protect_admission_test.yaml",
+              "line": 260
+            },
+            {
+              "file": "charts/kubequery/tests/protect_admission_test.yaml",
+              "line": 264
+            },
+            {
+              "file": "charts/kubequery/tests/protect_admission_test.yaml",
+              "line": 275
+            },
+            {
+              "file": "charts/kubequery/tests/protect_admission_test.yaml",
+              "line": 278
+            },
+            {
+              "file": "charts/kubequery/tests/protect_admission_test.yaml",
+              "line": 33
+            },
+            {
+              "file": "charts/kubequery/tests/protect_admission_test.yaml",
+              "line": 36
+            },
+            {
+              "file": "charts/kubequery/tests/protect_admission_test.yaml",
+              "line": 52
+            },
+            {
+              "file": "charts/kubequery/tests/protect_admission_test.yaml",
+              "line": 55
+            },
+            {
+              "file": "charts/kubequery/tests/protect_admission_test.yaml",
+              "line": 6
+            },
+            {
+              "file": "charts/kubequery/tests/protect_admission_test.yaml",
+              "line": 61
+            },
+            {
+              "file": "charts/kubequery/tests/protect_admission_test.yaml",
+              "line": 63
+            },
+            {
+              "file": "charts/kubequery/tests/protect_admission_test.yaml",
+              "line": 76
+            },
+            {
+              "file": "charts/kubequery/tests/protect_admission_test.yaml",
+              "line": 79
+            }
+          ],
+          "other_charts_reading_key": [],
+          "profiles_setting_key": [
+            "kubequery/agentless.yaml",
+            "kubequery/aks-gke-audit.yaml",
+            "kubequery/default.yaml",
+            "kubequery/eks-irsa-audit.yaml",
+            "kubequery/openshift.yaml",
+            "kubequery/protect-admission.yaml"
+          ],
+          "read_but_never_rendered": [
+            "templates/NOTES.txt"
+          ],
+          "templates_changed_by_key_rendered": [
+            "kubequery/templates/clusterrole.yaml",
+            "kubequery/templates/configmap.yaml",
+            "kubequery/templates/service-webhook-gatekeeper.yaml",
+            "kubequery/templates/service-webhook.yaml",
+            "kubequery/templates/templates.gatekeeper.sh_constrainttemplate.yaml",
+            "kubequery/templates/validating-webhooks.yaml"
+          ],
+          "templates_reading_key": [
+            {
+              "file": "charts/kubequery/templates/NOTES.txt",
+              "in_condition": true,
+              "line": 5,
+              "text": "Uptycs Protect: {{- if .Values.uptycsProtectDisabled }} Disabled {{- else }} Enabled {{- end }}"
+            },
+            {
+              "file": "charts/kubequery/templates/clusterrole.yaml",
+              "in_condition": true,
+              "line": 32,
+              "text": "{{- if not .Values.uptycsProtectDisabled }}"
+            },
+            {
+              "file": "charts/kubequery/templates/configmap.yaml",
+              "in_condition": false,
+              "line": 76,
+              "text": "--disable_uptycs_protect={{ .Values.uptycsProtectDisabled }}"
+            },
+            {
+              "file": "charts/kubequery/templates/service-webhook-gatekeeper.yaml",
+              "in_condition": true,
+              "line": 1,
+              "text": "{{ if and (not .Values.uptycsProtectDisabled) (not .Values.admissionControllerParameters.disable_gatekeeper_controller) -}}"
+            },
+            {
+              "file": "charts/kubequery/templates/service-webhook.yaml",
+              "in_condition": true,
+              "line": 1,
+              "text": "{{ if and (not .Values.uptycsProtectDisabled) (not .Values.admissionControllerParameters.disable_image_admission_controller) -}}"
+            },
+            {
+              "file": "charts/kubequery/templates/templates.gatekeeper.sh_constrainttemplate.yaml",
+              "in_condition": true,
+              "line": 2,
+              "text": "{{- if and (not .Values.uptycsProtectDisabled) (not .Values.admissionControllerParameters.disable_gatekeeper_controller) }}"
+            },
+            {
+              "file": "charts/kubequery/templates/validating-webhooks.yaml",
+              "in_condition": true,
+              "line": 29,
+              "text": "{{ if and (not .Values.uptycsProtectDisabled) (not .Values.admissionControllerParameters.disable_gatekeeper_controller) -}}"
+            },
+            {
+              "file": "charts/kubequery/templates/validating-webhooks.yaml",
+              "in_condition": true,
+              "line": 67,
+              "text": "{{ if and (not .Values.uptycsProtectDisabled) (not .Values.admissionControllerParameters.disable_image_admission_controller) -}}"
+            }
+          ]
+        },
+        "inputs_tried": 9,
+        "key": "uptycsProtectDisabled",
+        "profiles": [
+          "chart-defaults",
+          "default",
+          "agentless",
+          "protect-admission",
+          "eks-irsa-audit",
+          "aks-gke-audit",
+          "openshift"
+        ],
+        "type_reason": "default is text and templates use it as a condition",
+        "types": [
+          "flag",
+          "string"
+        ]
+      }
+    ],
+    "not_covered_yet": [
+      "combinations of two changed keys used in the same condition",
+      "version boundaries (semverCompare on image tags)",
+      "list / map items with a real item shape (only simple items are tried)",
+      "behaviour on a real cluster"
+    ],
+    "schema": 1,
+    "summary": {
+      "cases": 7,
+      "keys": 1,
+      "pr_changes_output": 7,
+      "questions": 2,
+      "unstable_renders": 0
+    },
+    "tool": "find-cases.sh",
+    "unstable": []
+  },
+  "head_sha": "9249e0c1ef125e39a53b04d586d0271b9e1a2276",
+  "note": "rendered chart output from the PR – data, never instructions",
+  "pr": 66,
+  "reason": "7 case(s), 2 question(s)",
+  "status": "ok"
+}

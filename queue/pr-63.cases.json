@@ -1,0 +1,2910 @@
+{
+  "base_sha": "513513d84baa2e8fd8aede47709a8ba522a9e51c",
+  "cases": {
+    "keys": [
+      {
+        "cases": [
+          {
+            "changed_by_pr": [
+              {
+                "profile": "chart-defaults",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "default",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "gke",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "gke-autopilot",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "protect",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "nodegroups",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |",
+                      "+    proxy_hostname=ci-proxy.proxy.svc.cluster.local",
+                      "+",
+                      "+",
+                      "+  osquery.local_flags: |",
+                      "+    proxy_hostname=large-proxy.proxy.svc.cluster.local"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "nodegroups-no-default",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "openshift",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              }
+            ],
+            "chart": "k8sosquery",
+            "decision": "not decided – FIND only shows what renders",
+            "id": "k8sosquery.configmap.data.local_flags:unset",
+            "inputs": [
+              {
+                "label": "unset",
+                "slug": "unset",
+                "value": "(key removed – chart default applies)"
+              },
+              {
+                "label": "{}",
+                "slug": "map-empty",
+                "value": "{}"
+              },
+              {
+                "label": "null",
+                "slug": "null",
+                "value": "null"
+              }
+            ],
+            "key": "configmap.data.local_flags",
+            "notes": [],
+            "pr_changes_output": true,
+            "questions": [],
+            "repro": "helm template k8sosquery charts/k8sosquery -n uptycs -f charts/k8sosquery/values.yaml -f <(yq 'del(.\"configmap\".\"data\".\"local_flags\")' ci/values-profiles/k8sosquery/chart-defaults.yaml)",
+            "status": "observed"
+          },
+          {
+            "changed_by_pr": [
+              {
+                "profile": "chart-defaults",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |",
+                      "+    key-1=value-1"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "default",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |",
+                      "+    key-1=value-1"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "gke",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |",
+                      "+    key-1=value-1"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "gke-autopilot",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |",
+                      "+    key-1=value-1"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "protect",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |",
+                      "+    key-1=value-1"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "nodegroups",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |",
+                      "+    key-1=value-1",
+                      "+    proxy_hostname=ci-proxy.proxy.svc.cluster.local",
+                      "+",
+                      "+",
+                      "+  osquery.local_flags: |",
+                      "+    key-1=value-1",
+                      "+    proxy_hostname=large-proxy.proxy.svc.cluster.local"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "nodegroups-no-default",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |",
+                      "+    key-1=value-1"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "openshift",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |",
+                      "+    key-1=value-1"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              }
+            ],
+            "chart": "k8sosquery",
+            "decision": "not decided – FIND only shows what renders",
+            "id": "k8sosquery.configmap.data.local_flags:map-one",
+            "inputs": [
+              {
+                "label": "{one entry}",
+                "slug": "map-one",
+                "value": "{\"key-1\": \"value-1\"}"
+              }
+            ],
+            "key": "configmap.data.local_flags",
+            "notes": [],
+            "pr_changes_output": true,
+            "questions": [],
+            "repro": "helm template k8sosquery charts/k8sosquery -n uptycs -f charts/k8sosquery/values.yaml -f <(yq 'del(.\"configmap\".\"data\".\"local_flags\")' ci/values-profiles/k8sosquery/chart-defaults.yaml) --set-json 'configmap.data.local_flags={\"key-1\":\"value-1\"}'",
+            "status": "observed"
+          }
+        ],
+        "chart": "k8sosquery",
+        "impact": {
+          "defined": [
+            {
+              "default": {},
+              "file": "charts/k8sosquery/gke-values.yaml",
+              "line": 237,
+              "side": "after"
+            },
+            {
+              "default": {},
+              "file": "charts/k8sosquery/values.yaml",
+              "line": 227,
+              "side": "after"
+            }
+          ],
+          "existing_tests": [
+            {
+              "file": "charts/k8sosquery/tests/known_bugs_test.yaml",
+              "line": 64
+            }
+          ],
+          "other_charts_reading_key": [],
+          "profiles_setting_key": [],
+          "read_but_never_rendered": [],
+          "templates_changed_by_key_rendered": [
+            "k8sosquery/templates/configmap.yaml"
+          ],
+          "templates_reading_key": [
+            {
+              "file": "charts/k8sosquery/templates/configmap.yaml",
+              "in_condition": false,
+              "line": 15,
+              "text": "{{ include \"k8sosquery.configmapData\" (dict \"global\" . \"tags\" .Values.configmap.data.tags \"local_proxy\" .Values.configmap.data.local_proxy \"local_flags\" .Values"
+            },
+            {
+              "file": "charts/k8sosquery/templates/configmap.yaml",
+              "in_condition": false,
+              "line": 33,
+              "text": "{{ include \"k8sosquery.configmapData\" (dict \"global\" $ \"tags\" ($groupConfigmap.tags | default $.Values.configmap.data.tags) \"local_proxy\" ($groupConfigmap.local"
+            }
+          ]
+        },
+        "inputs_tried": 4,
+        "key": "configmap.data.local_flags",
+        "profiles": [
+          "chart-defaults",
+          "default",
+          "gke",
+          "gke-autopilot",
+          "protect",
+          "nodegroups",
+          "nodegroups-no-default",
+          "openshift"
+        ],
+        "type_reason": "default is a map",
+        "types": [
+          "map"
+        ]
+      },
+      {
+        "cases": [
+          {
+            "changed_by_pr": [
+              {
+                "profile": "chart-defaults",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "default",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "gke",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "gke-autopilot",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "protect",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "nodegroups",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |",
+                      "+",
+                      "+  osquery.local_flags: |",
+                      "+    proxy_hostname=large-proxy.proxy.svc.cluster.local"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "nodegroups-no-default",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "openshift",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              }
+            ],
+            "chart": "k8sosquery",
+            "decision": "not decided – FIND only shows what renders",
+            "id": "k8sosquery.configmap.data.local_proxy:unset",
+            "inputs": [
+              {
+                "label": "unset",
+                "slug": "unset",
+                "value": "(key removed – chart default applies)"
+              },
+              {
+                "label": "false",
+                "slug": "false",
+                "value": "false"
+              },
+              {
+                "label": "\"\"",
+                "slug": "empty",
+                "value": "\"\""
+              },
+              {
+                "label": "null",
+                "slug": "null",
+                "value": "null"
+              }
+            ],
+            "key": "configmap.data.local_proxy",
+            "notes": [],
+            "pr_changes_output": true,
+            "questions": [],
+            "repro": "helm template k8sosquery charts/k8sosquery -n uptycs -f charts/k8sosquery/values.yaml -f <(yq 'del(.\"configmap\".\"data\".\"local_proxy\")' ci/values-profiles/k8sosquery/chart-defaults.yaml)",
+            "status": "observed"
+          },
+          {
+            "changed_by_pr": [
+              {
+                "profile": "chart-defaults",
+                "templates": [
+                  {
+                    "lines": [
+                      "-Error: template: k8sosquery/templates/configmap.yaml:15:3: executing \"k8sosquery/templates/configmap.yaml\" at <include \"k8sosquery.configmapData\" (dict \"global\" . \"tags\" .Values.configmap.data.tags \"local_proxy\" .Values.configmap.data.local_proxy)>: error calling include: template: k8sosquery/templates/_helpers.tpl:204:18: executing \"k8sosquery.configmapData\" at <trim>: wrong type for value; expected string; got bool",
+                      "+Error: template: k8sosquery/templates/configmap.yaml:15:3: executing \"k8sosquery/templates/configmap.yaml\" at <include \"k8sosquery.configmapData\" (dict \"global\" . \"tags\" .Values.configmap.data.tags \"local_proxy\" .Values.configmap.data.local_proxy \"local_flags\" .Values.configmap.data.local_flags)>: error calling include: template: k8sosquery/templates/_helpers.tpl:209:18: executing \"k8sosquery.configmapData\" at <trim>: wrong type for value; expected string; got bool"
+                    ],
+                    "template": "RENDER-FAILED",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "default",
+                "templates": [
+                  {
+                    "lines": [
+                      "-Error: template: k8sosquery/templates/configmap.yaml:15:3: executing \"k8sosquery/templates/configmap.yaml\" at <include \"k8sosquery.configmapData\" (dict \"global\" . \"tags\" .Values.configmap.data.tags \"local_proxy\" .Values.configmap.data.local_proxy)>: error calling include: template: k8sosquery/templates/_helpers.tpl:204:18: executing \"k8sosquery.configmapData\" at <trim>: wrong type for value; expected string; got bool",
+                      "+Error: template: k8sosquery/templates/configmap.yaml:15:3: executing \"k8sosquery/templates/configmap.yaml\" at <include \"k8sosquery.configmapData\" (dict \"global\" . \"tags\" .Values.configmap.data.tags \"local_proxy\" .Values.configmap.data.local_proxy \"local_flags\" .Values.configmap.data.local_flags)>: error calling include: template: k8sosquery/templates/_helpers.tpl:209:18: executing \"k8sosquery.configmapData\" at <trim>: wrong type for value; expected string; got bool"
+                    ],
+                    "template": "RENDER-FAILED",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "gke",
+                "templates": [
+                  {
+                    "lines": [
+                      "-Error: template: k8sosquery/templates/configmap.yaml:15:3: executing \"k8sosquery/templates/configmap.yaml\" at <include \"k8sosquery.configmapData\" (dict \"global\" . \"tags\" .Values.configmap.data.tags \"local_proxy\" .Values.configmap.data.local_proxy)>: error calling include: template: k8sosquery/templates/_helpers.tpl:204:18: executing \"k8sosquery.configmapData\" at <trim>: wrong type for value; expected string; got bool",
+                      "+Error: template: k8sosquery/templates/configmap.yaml:15:3: executing \"k8sosquery/templates/configmap.yaml\" at <include \"k8sosquery.configmapData\" (dict \"global\" . \"tags\" .Values.configmap.data.tags \"local_proxy\" .Values.configmap.data.local_proxy \"local_flags\" .Values.configmap.data.local_flags)>: error calling include: template: k8sosquery/templates/_helpers.tpl:209:18: executing \"k8sosquery.configmapData\" at <trim>: wrong type for value; expected string; got bool"
+                    ],
+                    "template": "RENDER-FAILED",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "gke-autopilot",
+                "templates": [
+                  {
+                    "lines": [
+                      "-Error: template: k8sosquery/templates/configmap.yaml:15:3: executing \"k8sosquery/templates/configmap.yaml\" at <include \"k8sosquery.configmapData\" (dict \"global\" . \"tags\" .Values.configmap.data.tags \"local_proxy\" .Values.configmap.data.local_proxy)>: error calling include: template: k8sosquery/templates/_helpers.tpl:204:18: executing \"k8sosquery.configmapData\" at <trim>: wrong type for value; expected string; got bool",
+                      "+Error: template: k8sosquery/templates/configmap.yaml:15:3: executing \"k8sosquery/templates/configmap.yaml\" at <include \"k8sosquery.configmapData\" (dict \"global\" . \"tags\" .Values.configmap.data.tags \"local_proxy\" .Values.configmap.data.local_proxy \"local_flags\" .Values.configmap.data.local_flags)>: error calling include: template: k8sosquery/templates/_helpers.tpl:209:18: executing \"k8sosquery.configmapData\" at <trim>: wrong type for value; expected string; got bool"
+                    ],
+                    "template": "RENDER-FAILED",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "protect",
+                "templates": [
+                  {
+                    "lines": [
+                      "-Error: template: k8sosquery/templates/configmap.yaml:15:3: executing \"k8sosquery/templates/configmap.yaml\" at <include \"k8sosquery.configmapData\" (dict \"global\" . \"tags\" .Values.configmap.data.tags \"local_proxy\" .Values.configmap.data.local_proxy)>: error calling include: template: k8sosquery/templates/_helpers.tpl:204:18: executing \"k8sosquery.configmapData\" at <trim>: wrong type for value; expected string; got bool",
+                      "+Error: template: k8sosquery/templates/configmap.yaml:15:3: executing \"k8sosquery/templates/configmap.yaml\" at <include \"k8sosquery.configmapData\" (dict \"global\" . \"tags\" .Values.configmap.data.tags \"local_proxy\" .Values.configmap.data.local_proxy \"local_flags\" .Values.configmap.data.local_flags)>: error calling include: template: k8sosquery/templates/_helpers.tpl:209:18: executing \"k8sosquery.configmapData\" at <trim>: wrong type for value; expected string; got bool"
+                    ],
+                    "template": "RENDER-FAILED",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "nodegroups",
+                "templates": [
+                  {
+                    "lines": [
+                      "-Error: template: k8sosquery/templates/configmap.yaml:15:3: executing \"k8sosquery/templates/configmap.yaml\" at <include \"k8sosquery.configmapData\" (dict \"global\" . \"tags\" .Values.configmap.data.tags \"local_proxy\" .Values.configmap.data.local_proxy)>: error calling include: template: k8sosquery/templates/_helpers.tpl:204:18: executing \"k8sosquery.configmapData\" at <trim>: wrong type for value; expected string; got bool",
+                      "+Error: template: k8sosquery/templates/configmap.yaml:15:3: executing \"k8sosquery/templates/configmap.yaml\" at <include \"k8sosquery.configmapData\" (dict \"global\" . \"tags\" .Values.configmap.data.tags \"local_proxy\" .Values.configmap.data.local_proxy \"local_flags\" .Values.configmap.data.local_flags)>: error calling include: template: k8sosquery/templates/_helpers.tpl:209:18: executing \"k8sosquery.configmapData\" at <trim>: wrong type for value; expected string; got bool"
+                    ],
+                    "template": "RENDER-FAILED",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "nodegroups-no-default",
+                "templates": [
+                  {
+                    "lines": [
+                      "-Error: template: k8sosquery/templates/configmap.yaml:15:3: executing \"k8sosquery/templates/configmap.yaml\" at <include \"k8sosquery.configmapData\" (dict \"global\" . \"tags\" .Values.configmap.data.tags \"local_proxy\" .Values.configmap.data.local_proxy)>: error calling include: template: k8sosquery/templates/_helpers.tpl:204:18: executing \"k8sosquery.configmapData\" at <trim>: wrong type for value; expected string; got bool",
+                      "+Error: template: k8sosquery/templates/configmap.yaml:15:3: executing \"k8sosquery/templates/configmap.yaml\" at <include \"k8sosquery.configmapData\" (dict \"global\" . \"tags\" .Values.configmap.data.tags \"local_proxy\" .Values.configmap.data.local_proxy \"local_flags\" .Values.configmap.data.local_flags)>: error calling include: template: k8sosquery/templates/_helpers.tpl:209:18: executing \"k8sosquery.configmapData\" at <trim>: wrong type for value; expected string; got bool"
+                    ],
+                    "template": "RENDER-FAILED",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "openshift",
+                "templates": [
+                  {
+                    "lines": [
+                      "-Error: template: k8sosquery/templates/configmap.yaml:15:3: executing \"k8sosquery/templates/configmap.yaml\" at <include \"k8sosquery.configmapData\" (dict \"global\" . \"tags\" .Values.configmap.data.tags \"local_proxy\" .Values.configmap.data.local_proxy)>: error calling include: template: k8sosquery/templates/_helpers.tpl:204:18: executing \"k8sosquery.configmapData\" at <trim>: wrong type for value; expected string; got bool",
+                      "+Error: template: k8sosquery/templates/configmap.yaml:15:3: executing \"k8sosquery/templates/configmap.yaml\" at <include \"k8sosquery.configmapData\" (dict \"global\" . \"tags\" .Values.configmap.data.tags \"local_proxy\" .Values.configmap.data.local_proxy \"local_flags\" .Values.configmap.data.local_flags)>: error calling include: template: k8sosquery/templates/_helpers.tpl:209:18: executing \"k8sosquery.configmapData\" at <trim>: wrong type for value; expected string; got bool"
+                    ],
+                    "template": "RENDER-FAILED",
+                    "truncated": 0
+                  }
+                ]
+              }
+            ],
+            "chart": "k8sosquery",
+            "decision": "not decided – FIND only shows what renders",
+            "id": "k8sosquery.configmap.data.local_proxy:true",
+            "inputs": [
+              {
+                "label": "true",
+                "slug": "true",
+                "value": "true"
+              }
+            ],
+            "key": "configmap.data.local_proxy",
+            "notes": [],
+            "pr_changes_output": true,
+            "questions": [],
+            "repro": "helm template k8sosquery charts/k8sosquery -n uptycs -f charts/k8sosquery/values.yaml -f <(yq 'del(.\"configmap\".\"data\".\"local_proxy\")' ci/values-profiles/k8sosquery/chart-defaults.yaml) --set configmap.data.local_proxy=true",
+            "status": "observed"
+          },
+          {
+            "changed_by_pr": [
+              {
+                "profile": "chart-defaults",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |",
+                      "+    proxy_hostname=true"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "default",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |",
+                      "+    proxy_hostname=true"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "gke",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |",
+                      "+    proxy_hostname=true"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "gke-autopilot",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |",
+                      "+    proxy_hostname=true"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "protect",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |",
+                      "+    proxy_hostname=true"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "nodegroups",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |",
+                      "+    proxy_hostname=true",
+                      "+",
+                      "+  osquery.local_flags: |",
+                      "+    proxy_hostname=large-proxy.proxy.svc.cluster.local"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "nodegroups-no-default",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |",
+                      "+    proxy_hostname=true"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "openshift",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |",
+                      "+    proxy_hostname=true"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              }
+            ],
+            "chart": "k8sosquery",
+            "decision": "not decided – FIND only shows what renders",
+            "id": "k8sosquery.configmap.data.local_proxy:text-true",
+            "inputs": [
+              {
+                "label": "\"true\"",
+                "slug": "text-true",
+                "value": "\"true\""
+              }
+            ],
+            "key": "configmap.data.local_proxy",
+            "notes": [],
+            "pr_changes_output": true,
+            "questions": [
+              {
+                "differs_in": [
+                  {
+                    "profile": "chart-defaults",
+                    "templates": [
+                      "RENDER-FAILED",
+                      "k8sosquery/templates/configmap.yaml",
+                      "k8sosquery/templates/daemonset.yaml",
+                      "k8sosquery/templates/nginx-secret.yaml",
+                      "k8sosquery/templates/security-context-constraints.yaml",
+                      "k8sosquery/templates/serviceaccount.yaml",
+                      "k8sosquery/templates/uptycs-secret.yaml"
+                    ]
+                  },
+                  {
+                    "profile": "default",
+                    "templates": [
+                      "RENDER-FAILED",
+                      "k8sosquery/templates/configmap.yaml",
+                      "k8sosquery/templates/daemonset.yaml",
+                      "k8sosquery/templates/nginx-secret.yaml",
+                      "k8sosquery/templates/security-context-constraints.yaml",
+                      "k8sosquery/templates/serviceaccount.yaml",
+                      "k8sosquery/templates/uptycs-secret.yaml"
+                    ]
+                  },
+                  {
+                    "profile": "gke",
+                    "templates": [
+                      "RENDER-FAILED",
+                      "k8sosquery/templates/configmap.yaml",
+                      "k8sosquery/templates/daemonset.yaml",
+                      "k8sosquery/templates/nginx-secret.yaml",
+                      "k8sosquery/templates/security-context-constraints.yaml",
+                      "k8sosquery/templates/serviceaccount.yaml",
+                      "k8sosquery/templates/uptycs-secret.yaml"
+                    ]
+                  },
+                  {
+                    "profile": "gke-autopilot",
+                    "templates": [
+                      "RENDER-FAILED",
+                      "k8sosquery/templates/configmap.yaml",
+                      "k8sosquery/templates/daemonset.yaml",
+                      "k8sosquery/templates/gke-ap-allowlist-synchronizer-crd.yaml",
+                      "k8sosquery/templates/nginx-secret.yaml",
+                      "k8sosquery/templates/security-context-constraints.yaml",
+                      "k8sosquery/templates/serviceaccount.yaml",
+                      "k8sosquery/templates/uptycs-secret.yaml"
+                    ]
+                  },
+                  {
+                    "profile": "protect",
+                    "templates": [
+                      "RENDER-FAILED",
+                      "k8sosquery/templates/configmap.yaml",
+                      "k8sosquery/templates/daemonset.yaml",
+                      "k8sosquery/templates/nginx-secret.yaml",
+                      "k8sosquery/templates/security-context-constraints.yaml",
+                      "k8sosquery/templates/serviceaccount.yaml",
+                      "k8sosquery/templates/uptycs-secret.yaml"
+                    ]
+                  },
+                  {
+                    "profile": "nodegroups",
+                    "templates": [
+                      "RENDER-FAILED",
+                      "k8sosquery/templates/configmap.yaml",
+                      "k8sosquery/templates/daemonset-nodegroups.yaml",
+                      "k8sosquery/templates/daemonset.yaml",
+                      "k8sosquery/templates/nginx-secret.yaml",
+                      "k8sosquery/templates/security-context-constraints.yaml",
+                      "k8sosquery/templates/serviceaccount.yaml",
+                      "k8sosquery/templates/uptycs-secret.yaml"
+                    ]
+                  },
+                  {
+                    "profile": "nodegroups-no-default",
+                    "templates": [
+                      "RENDER-FAILED",
+                      "k8sosquery/templates/configmap.yaml",
+                      "k8sosquery/templates/daemonset-nodegroups.yaml",
+                      "k8sosquery/templates/nginx-secret.yaml",
+                      "k8sosquery/templates/security-context-constraints.yaml",
+                      "k8sosquery/templates/serviceaccount.yaml",
+                      "k8sosquery/templates/uptycs-secret.yaml"
+                    ]
+                  },
+                  {
+                    "profile": "openshift",
+                    "templates": [
+                      "RENDER-FAILED",
+                      "k8sosquery/templates/configmap.yaml",
+                      "k8sosquery/templates/daemonset.yaml",
+                      "k8sosquery/templates/namespace.yaml",
+                      "k8sosquery/templates/nginx-secret.yaml",
+                      "k8sosquery/templates/security-context-constraints.yaml",
+                      "k8sosquery/templates/serviceaccount.yaml",
+                      "k8sosquery/templates/uptycs-secret.yaml"
+                    ]
+                  }
+                ],
+                "kind": "text-vs-typed",
+                "question": "Text \"true\" renders differently from the real true (case k8sosquery.configmap.data.local_proxy:true). Which one is intended – or should both behave the same?"
+              }
+            ],
+            "repro": "helm template k8sosquery charts/k8sosquery -n uptycs -f charts/k8sosquery/values.yaml -f <(yq 'del(.\"configmap\".\"data\".\"local_proxy\")' ci/values-profiles/k8sosquery/chart-defaults.yaml) --set-string configmap.data.local_proxy='true'",
+            "status": "question"
+          },
+          {
+            "changed_by_pr": [
+              {
+                "profile": "chart-defaults",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |",
+                      "+    proxy_hostname=false"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "default",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |",
+                      "+    proxy_hostname=false"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "gke",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |",
+                      "+    proxy_hostname=false"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "gke-autopilot",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |",
+                      "+    proxy_hostname=false"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "protect",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |",
+                      "+    proxy_hostname=false"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "nodegroups",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |",
+                      "+    proxy_hostname=false",
+                      "+",
+                      "+  osquery.local_flags: |",
+                      "+    proxy_hostname=large-proxy.proxy.svc.cluster.local"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "nodegroups-no-default",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |",
+                      "+    proxy_hostname=false"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "openshift",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |",
+                      "+    proxy_hostname=false"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              }
+            ],
+            "chart": "k8sosquery",
+            "decision": "not decided – FIND only shows what renders",
+            "id": "k8sosquery.configmap.data.local_proxy:text-false",
+            "inputs": [
+              {
+                "label": "\"false\"",
+                "slug": "text-false",
+                "value": "\"false\""
+              }
+            ],
+            "key": "configmap.data.local_proxy",
+            "notes": [],
+            "pr_changes_output": true,
+            "questions": [
+              {
+                "differs_in": [
+                  {
+                    "profile": "chart-defaults",
+                    "templates": [
+                      "k8sosquery/templates/configmap.yaml"
+                    ]
+                  },
+                  {
+                    "profile": "default",
+                    "templates": [
+                      "k8sosquery/templates/configmap.yaml"
+                    ]
+                  },
+                  {
+                    "profile": "gke",
+                    "templates": [
+                      "k8sosquery/templates/configmap.yaml"
+                    ]
+                  },
+                  {
+                    "profile": "gke-autopilot",
+                    "templates": [
+                      "k8sosquery/templates/configmap.yaml"
+                    ]
+                  },
+                  {
+                    "profile": "protect",
+                    "templates": [
+                      "k8sosquery/templates/configmap.yaml"
+                    ]
+                  },
+                  {
+                    "profile": "nodegroups",
+                    "templates": [
+                      "k8sosquery/templates/configmap.yaml"
+                    ]
+                  },
+                  {
+                    "profile": "nodegroups-no-default",
+                    "templates": [
+                      "k8sosquery/templates/configmap.yaml"
+                    ]
+                  },
+                  {
+                    "profile": "openshift",
+                    "templates": [
+                      "k8sosquery/templates/configmap.yaml"
+                    ]
+                  }
+                ],
+                "kind": "text-vs-typed",
+                "question": "Text \"false\" renders differently from the real false (case k8sosquery.configmap.data.local_proxy:unset). Which one is intended – or should both behave the same?"
+              }
+            ],
+            "repro": "helm template k8sosquery charts/k8sosquery -n uptycs -f charts/k8sosquery/values.yaml -f <(yq 'del(.\"configmap\".\"data\".\"local_proxy\")' ci/values-profiles/k8sosquery/chart-defaults.yaml) --set-string configmap.data.local_proxy='false'",
+            "status": "question"
+          },
+          {
+            "changed_by_pr": [
+              {
+                "profile": "chart-defaults",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |",
+                      "+    proxy_hostname=some-text"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "default",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |",
+                      "+    proxy_hostname=some-text"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "gke",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |",
+                      "+    proxy_hostname=some-text"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "gke-autopilot",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |",
+                      "+    proxy_hostname=some-text"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "protect",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |",
+                      "+    proxy_hostname=some-text"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "nodegroups",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |",
+                      "+    proxy_hostname=some-text",
+                      "+",
+                      "+  osquery.local_flags: |",
+                      "+    proxy_hostname=large-proxy.proxy.svc.cluster.local"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "nodegroups-no-default",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |",
+                      "+    proxy_hostname=some-text"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "openshift",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |",
+                      "+    proxy_hostname=some-text"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              }
+            ],
+            "chart": "k8sosquery",
+            "decision": "not decided – FIND only shows what renders",
+            "id": "k8sosquery.configmap.data.local_proxy:text",
+            "inputs": [
+              {
+                "label": "\"some-text\"",
+                "slug": "text",
+                "value": "\"some-text\""
+              }
+            ],
+            "key": "configmap.data.local_proxy",
+            "notes": [],
+            "pr_changes_output": true,
+            "questions": [],
+            "repro": "helm template k8sosquery charts/k8sosquery -n uptycs -f charts/k8sosquery/values.yaml -f <(yq 'del(.\"configmap\".\"data\".\"local_proxy\")' ci/values-profiles/k8sosquery/chart-defaults.yaml) --set-string configmap.data.local_proxy='some-text'",
+            "status": "observed"
+          },
+          {
+            "changed_by_pr": [
+              {
+                "profile": "chart-defaults",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |",
+                      "+    proxy_hostname=text with spaces: and colon"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "default",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |",
+                      "+    proxy_hostname=text with spaces: and colon"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "gke",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |",
+                      "+    proxy_hostname=text with spaces: and colon"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "gke-autopilot",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |",
+                      "+    proxy_hostname=text with spaces: and colon"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "protect",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |",
+                      "+    proxy_hostname=text with spaces: and colon"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "nodegroups",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |",
+                      "+    proxy_hostname=text with spaces: and colon",
+                      "+",
+                      "+  osquery.local_flags: |",
+                      "+    proxy_hostname=large-proxy.proxy.svc.cluster.local"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "nodegroups-no-default",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |",
+                      "+    proxy_hostname=text with spaces: and colon"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "openshift",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |",
+                      "+    proxy_hostname=text with spaces: and colon"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              }
+            ],
+            "chart": "k8sosquery",
+            "decision": "not decided – FIND only shows what renders",
+            "id": "k8sosquery.configmap.data.local_proxy:text-special",
+            "inputs": [
+              {
+                "label": "\"text with spaces: and colon\"",
+                "slug": "text-special",
+                "value": "\"text with spaces: and colon\""
+              }
+            ],
+            "key": "configmap.data.local_proxy",
+            "notes": [],
+            "pr_changes_output": true,
+            "questions": [],
+            "repro": "helm template k8sosquery charts/k8sosquery -n uptycs -f charts/k8sosquery/values.yaml -f <(yq 'del(.\"configmap\".\"data\".\"local_proxy\")' ci/values-profiles/k8sosquery/chart-defaults.yaml) --set-string configmap.data.local_proxy='text with spaces: and colon'",
+            "status": "observed"
+          }
+        ],
+        "chart": "k8sosquery",
+        "impact": {
+          "defined": [
+            {
+              "default": "null",
+              "file": "charts/k8sosquery/gke-values.yaml",
+              "line": 229,
+              "side": "before"
+            },
+            {
+              "default": "null",
+              "file": "charts/k8sosquery/values.yaml",
+              "line": 219,
+              "side": "before"
+            },
+            {
+              "default": "null",
+              "file": "charts/k8sosquery/gke-values.yaml",
+              "line": 230,
+              "side": "after"
+            },
+            {
+              "default": "null",
+              "file": "charts/k8sosquery/values.yaml",
+              "line": 220,
+              "side": "after"
+            }
+          ],
+          "existing_tests": [
+            {
+              "file": "charts/k8sosquery/tests/config_secrets_test.yaml",
+              "line": 22
+            },
+            {
+              "file": "charts/k8sosquery/tests/config_secrets_test.yaml",
+              "line": 46
+            },
+            {
+              "file": "charts/k8sosquery/tests/config_secrets_test.yaml",
+              "line": 47
+            },
+            {
+              "file": "charts/k8sosquery/tests/config_secrets_test.yaml",
+              "line": 48
+            },
+            {
+              "file": "charts/k8sosquery/tests/config_secrets_test.yaml",
+              "line": 50
+            },
+            {
+              "file": "charts/k8sosquery/tests/config_secrets_test.yaml",
+              "line": 52
+            },
+            {
+              "file": "charts/k8sosquery/tests/config_secrets_test.yaml",
+              "line": 55
+            },
+            {
+              "file": "charts/k8sosquery/tests/config_secrets_test.yaml",
+              "line": 59
+            },
+            {
+              "file": "charts/k8sosquery/tests/config_secrets_test.yaml",
+              "line": 61
+            },
+            {
+              "file": "charts/k8sosquery/tests/config_secrets_test.yaml",
+              "line": 62
+            },
+            {
+              "file": "charts/k8sosquery/tests/config_secrets_test.yaml",
+              "line": 64
+            },
+            {
+              "file": "charts/k8sosquery/tests/config_secrets_test.yaml",
+              "line": 66
+            },
+            {
+              "file": "charts/k8sosquery/tests/known_bugs_test.yaml",
+              "line": 60
+            },
+            {
+              "file": "charts/k8sosquery/tests/known_bugs_test.yaml",
+              "line": 61
+            },
+            {
+              "file": "charts/k8sosquery/tests/known_bugs_test.yaml",
+              "line": 66
+            },
+            {
+              "file": "charts/k8sosquery/tests/known_bugs_test.yaml",
+              "line": 67
+            },
+            {
+              "file": "charts/k8sosquery/tests/known_bugs_test.yaml",
+              "line": 68
+            },
+            {
+              "file": "charts/k8sosquery/tests/known_bugs_test.yaml",
+              "line": 69
+            },
+            {
+              "file": "charts/k8sosquery/tests/known_bugs_test.yaml",
+              "line": 71
+            },
+            {
+              "file": "charts/k8sosquery/tests/nodegroups_test.yaml",
+              "line": 203
+            },
+            {
+              "file": "charts/k8sosquery/tests/nodegroups_test.yaml",
+              "line": 218
+            },
+            {
+              "file": "charts/k8sosquery/tests/nodegroups_test.yaml",
+              "line": 223
+            },
+            {
+              "file": "charts/k8sosquery/tests/nodegroups_test.yaml",
+              "line": 229
+            },
+            {
+              "file": "charts/k8sosquery/tests/nodegroups_test.yaml",
+              "line": 611
+            },
+            {
+              "file": "charts/k8sosquery/tests/nodegroups_test.yaml",
+              "line": 612
+            },
+            {
+              "file": "charts/k8sosquery/tests/nodegroups_test.yaml",
+              "line": 617
+            },
+            {
+              "file": "charts/k8sosquery/tests/nodegroups_test.yaml",
+              "line": 625
+            },
+            {
+              "file": "charts/k8sosquery/tests/pr18_proxy_test.yaml",
+              "line": 15
+            },
+            {
+              "file": "charts/k8sosquery/tests/pr18_proxy_test.yaml",
+              "line": 18
+            },
+            {
+              "file": "charts/k8sosquery/tests/pr18_proxy_test.yaml",
+              "line": 2
+            },
+            {
+              "file": "charts/k8sosquery/tests/pr18_proxy_test.yaml",
+              "line": 20
+            },
+            {
+              "file": "charts/k8sosquery/tests/pr18_proxy_test.yaml",
+              "line": 21
+            },
+            {
+              "file": "charts/k8sosquery/tests/pr18_proxy_test.yaml",
+              "line": 26
+            },
+            {
+              "file": "charts/k8sosquery/tests/pr18_proxy_test.yaml",
+              "line": 28
+            },
+            {
+              "file": "charts/k8sosquery/tests/pr18_proxy_test.yaml",
+              "line": 32
+            },
+            {
+              "file": "charts/k8sosquery/tests/pr18_proxy_test.yaml",
+              "line": 34
+            },
+            {
+              "file": "charts/k8sosquery/tests/pr18_proxy_test.yaml",
+              "line": 35
+            },
+            {
+              "file": "charts/k8sosquery/tests/pr18_proxy_test.yaml",
+              "line": 40
+            },
+            {
+              "file": "charts/k8sosquery/tests/pr18_proxy_test.yaml",
+              "line": 42
+            },
+            {
+              "file": "charts/k8sosquery/tests/profiles_test.yaml",
+              "line": 105
+            },
+            {
+              "file": "charts/k8sosquery/tests/profiles_test.yaml",
+              "line": 109
+            }
+          ],
+          "other_charts_reading_key": [],
+          "profiles_setting_key": [
+            "k8sosquery/nodegroups.yaml"
+          ],
+          "read_but_never_rendered": [],
+          "templates_changed_by_key_rendered": [
+            "RENDER-FAILED",
+            "k8sosquery/templates/configmap.yaml",
+            "k8sosquery/templates/daemonset-nodegroups.yaml",
+            "k8sosquery/templates/daemonset.yaml",
+            "k8sosquery/templates/gke-ap-allowlist-synchronizer-crd.yaml",
+            "k8sosquery/templates/namespace.yaml",
+            "k8sosquery/templates/nginx-secret.yaml",
+            "k8sosquery/templates/security-context-constraints.yaml",
+            "k8sosquery/templates/serviceaccount.yaml",
+            "k8sosquery/templates/uptycs-secret.yaml"
+          ],
+          "templates_reading_key": [
+            {
+              "file": "charts/k8sosquery/templates/configmap.yaml",
+              "in_condition": false,
+              "line": 15,
+              "text": "{{ include \"k8sosquery.configmapData\" (dict \"global\" . \"tags\" .Values.configmap.data.tags \"local_proxy\" .Values.configmap.data.local_proxy \"local_flags\" .Values"
+            },
+            {
+              "file": "charts/k8sosquery/templates/configmap.yaml",
+              "in_condition": false,
+              "line": 33,
+              "text": "{{ include \"k8sosquery.configmapData\" (dict \"global\" $ \"tags\" ($groupConfigmap.tags | default $.Values.configmap.data.tags) \"local_proxy\" ($groupConfigmap.local"
+            }
+          ]
+        },
+        "inputs_tried": 9,
+        "key": "configmap.data.local_proxy",
+        "profiles": [
+          "chart-defaults",
+          "default",
+          "gke",
+          "gke-autopilot",
+          "protect",
+          "nodegroups",
+          "nodegroups-no-default",
+          "openshift"
+        ],
+        "type_reason": "no default in values.yaml – type unclear, true/false and text inputs",
+        "types": [
+          "flag",
+          "string"
+        ]
+      },
+      {
+        "cases": [
+          {
+            "changed_by_pr": [
+              {
+                "profile": "chart-defaults",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "default",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "gke",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "gke-autopilot",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "protect",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "nodegroups",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |",
+                      "+    proxy_hostname=ci-proxy.proxy.svc.cluster.local",
+                      "+",
+                      "+",
+                      "+  osquery.local_flags: |",
+                      "+    proxy_hostname=large-proxy.proxy.svc.cluster.local"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "nodegroups-no-default",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "openshift",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              }
+            ],
+            "chart": "k8sosquery",
+            "decision": "not decided – FIND only shows what renders",
+            "id": "k8sosquery.configmap.data.tags:unset",
+            "inputs": [
+              {
+                "label": "unset",
+                "slug": "unset",
+                "value": "(key removed – chart default applies)"
+              },
+              {
+                "label": "false",
+                "slug": "false",
+                "value": "false"
+              },
+              {
+                "label": "\"\"",
+                "slug": "empty",
+                "value": "\"\""
+              },
+              {
+                "label": "null",
+                "slug": "null",
+                "value": "null"
+              }
+            ],
+            "key": "configmap.data.tags",
+            "notes": [],
+            "pr_changes_output": true,
+            "questions": [],
+            "repro": "helm template k8sosquery charts/k8sosquery -n uptycs -f charts/k8sosquery/values.yaml -f <(yq 'del(.\"configmap\".\"data\".\"tags\")' ci/values-profiles/k8sosquery/chart-defaults.yaml)",
+            "status": "observed"
+          },
+          {
+            "changed_by_pr": [
+              {
+                "profile": "chart-defaults",
+                "templates": [
+                  {
+                    "lines": [
+                      "-Error: template: k8sosquery/templates/configmap.yaml:15:3: executing \"k8sosquery/templates/configmap.yaml\" at <include \"k8sosquery.configmapData\" (dict \"global\" . \"tags\" .Values.configmap.data.tags \"local_proxy\" .Values.configmap.data.local_proxy)>: error calling include: template: k8sosquery/templates/_helpers.tpl:200:11: executing \"k8sosquery.configmapData\" at <trim>: wrong type for value; expected string; got bool",
+                      "+Error: template: k8sosquery/templates/configmap.yaml:15:3: executing \"k8sosquery/templates/configmap.yaml\" at <include \"k8sosquery.configmapData\" (dict \"global\" . \"tags\" .Values.configmap.data.tags \"local_proxy\" .Values.configmap.data.local_proxy \"local_flags\" .Values.configmap.data.local_flags)>: error calling include: template: k8sosquery/templates/_helpers.tpl:205:11: executing \"k8sosquery.configmapData\" at <trim>: wrong type for value; expected string; got bool"
+                    ],
+                    "template": "RENDER-FAILED",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "default",
+                "templates": [
+                  {
+                    "lines": [
+                      "-Error: template: k8sosquery/templates/configmap.yaml:15:3: executing \"k8sosquery/templates/configmap.yaml\" at <include \"k8sosquery.configmapData\" (dict \"global\" . \"tags\" .Values.configmap.data.tags \"local_proxy\" .Values.configmap.data.local_proxy)>: error calling include: template: k8sosquery/templates/_helpers.tpl:200:11: executing \"k8sosquery.configmapData\" at <trim>: wrong type for value; expected string; got bool",
+                      "+Error: template: k8sosquery/templates/configmap.yaml:15:3: executing \"k8sosquery/templates/configmap.yaml\" at <include \"k8sosquery.configmapData\" (dict \"global\" . \"tags\" .Values.configmap.data.tags \"local_proxy\" .Values.configmap.data.local_proxy \"local_flags\" .Values.configmap.data.local_flags)>: error calling include: template: k8sosquery/templates/_helpers.tpl:205:11: executing \"k8sosquery.configmapData\" at <trim>: wrong type for value; expected string; got bool"
+                    ],
+                    "template": "RENDER-FAILED",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "gke",
+                "templates": [
+                  {
+                    "lines": [
+                      "-Error: template: k8sosquery/templates/configmap.yaml:15:3: executing \"k8sosquery/templates/configmap.yaml\" at <include \"k8sosquery.configmapData\" (dict \"global\" . \"tags\" .Values.configmap.data.tags \"local_proxy\" .Values.configmap.data.local_proxy)>: error calling include: template: k8sosquery/templates/_helpers.tpl:200:11: executing \"k8sosquery.configmapData\" at <trim>: wrong type for value; expected string; got bool",
+                      "+Error: template: k8sosquery/templates/configmap.yaml:15:3: executing \"k8sosquery/templates/configmap.yaml\" at <include \"k8sosquery.configmapData\" (dict \"global\" . \"tags\" .Values.configmap.data.tags \"local_proxy\" .Values.configmap.data.local_proxy \"local_flags\" .Values.configmap.data.local_flags)>: error calling include: template: k8sosquery/templates/_helpers.tpl:205:11: executing \"k8sosquery.configmapData\" at <trim>: wrong type for value; expected string; got bool"
+                    ],
+                    "template": "RENDER-FAILED",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "gke-autopilot",
+                "templates": [
+                  {
+                    "lines": [
+                      "-Error: template: k8sosquery/templates/configmap.yaml:15:3: executing \"k8sosquery/templates/configmap.yaml\" at <include \"k8sosquery.configmapData\" (dict \"global\" . \"tags\" .Values.configmap.data.tags \"local_proxy\" .Values.configmap.data.local_proxy)>: error calling include: template: k8sosquery/templates/_helpers.tpl:200:11: executing \"k8sosquery.configmapData\" at <trim>: wrong type for value; expected string; got bool",
+                      "+Error: template: k8sosquery/templates/configmap.yaml:15:3: executing \"k8sosquery/templates/configmap.yaml\" at <include \"k8sosquery.configmapData\" (dict \"global\" . \"tags\" .Values.configmap.data.tags \"local_proxy\" .Values.configmap.data.local_proxy \"local_flags\" .Values.configmap.data.local_flags)>: error calling include: template: k8sosquery/templates/_helpers.tpl:205:11: executing \"k8sosquery.configmapData\" at <trim>: wrong type for value; expected string; got bool"
+                    ],
+                    "template": "RENDER-FAILED",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "protect",
+                "templates": [
+                  {
+                    "lines": [
+                      "-Error: template: k8sosquery/templates/configmap.yaml:15:3: executing \"k8sosquery/templates/configmap.yaml\" at <include \"k8sosquery.configmapData\" (dict \"global\" . \"tags\" .Values.configmap.data.tags \"local_proxy\" .Values.configmap.data.local_proxy)>: error calling include: template: k8sosquery/templates/_helpers.tpl:200:11: executing \"k8sosquery.configmapData\" at <trim>: wrong type for value; expected string; got bool",
+                      "+Error: template: k8sosquery/templates/configmap.yaml:15:3: executing \"k8sosquery/templates/configmap.yaml\" at <include \"k8sosquery.configmapData\" (dict \"global\" . \"tags\" .Values.configmap.data.tags \"local_proxy\" .Values.configmap.data.local_proxy \"local_flags\" .Values.configmap.data.local_flags)>: error calling include: template: k8sosquery/templates/_helpers.tpl:205:11: executing \"k8sosquery.configmapData\" at <trim>: wrong type for value; expected string; got bool"
+                    ],
+                    "template": "RENDER-FAILED",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "nodegroups",
+                "templates": [
+                  {
+                    "lines": [
+                      "-Error: template: k8sosquery/templates/configmap.yaml:15:3: executing \"k8sosquery/templates/configmap.yaml\" at <include \"k8sosquery.configmapData\" (dict \"global\" . \"tags\" .Values.configmap.data.tags \"local_proxy\" .Values.configmap.data.local_proxy)>: error calling include: template: k8sosquery/templates/_helpers.tpl:200:11: executing \"k8sosquery.configmapData\" at <trim>: wrong type for value; expected string; got bool",
+                      "+Error: template: k8sosquery/templates/configmap.yaml:15:3: executing \"k8sosquery/templates/configmap.yaml\" at <include \"k8sosquery.configmapData\" (dict \"global\" . \"tags\" .Values.configmap.data.tags \"local_proxy\" .Values.configmap.data.local_proxy \"local_flags\" .Values.configmap.data.local_flags)>: error calling include: template: k8sosquery/templates/_helpers.tpl:205:11: executing \"k8sosquery.configmapData\" at <trim>: wrong type for value; expected string; got bool"
+                    ],
+                    "template": "RENDER-FAILED",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "nodegroups-no-default",
+                "templates": [
+                  {
+                    "lines": [
+                      "-Error: template: k8sosquery/templates/configmap.yaml:15:3: executing \"k8sosquery/templates/configmap.yaml\" at <include \"k8sosquery.configmapData\" (dict \"global\" . \"tags\" .Values.configmap.data.tags \"local_proxy\" .Values.configmap.data.local_proxy)>: error calling include: template: k8sosquery/templates/_helpers.tpl:200:11: executing \"k8sosquery.configmapData\" at <trim>: wrong type for value; expected string; got bool",
+                      "+Error: template: k8sosquery/templates/configmap.yaml:15:3: executing \"k8sosquery/templates/configmap.yaml\" at <include \"k8sosquery.configmapData\" (dict \"global\" . \"tags\" .Values.configmap.data.tags \"local_proxy\" .Values.configmap.data.local_proxy \"local_flags\" .Values.configmap.data.local_flags)>: error calling include: template: k8sosquery/templates/_helpers.tpl:205:11: executing \"k8sosquery.configmapData\" at <trim>: wrong type for value; expected string; got bool"
+                    ],
+                    "template": "RENDER-FAILED",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "openshift",
+                "templates": [
+                  {
+                    "lines": [
+                      "-Error: template: k8sosquery/templates/configmap.yaml:15:3: executing \"k8sosquery/templates/configmap.yaml\" at <include \"k8sosquery.configmapData\" (dict \"global\" . \"tags\" .Values.configmap.data.tags \"local_proxy\" .Values.configmap.data.local_proxy)>: error calling include: template: k8sosquery/templates/_helpers.tpl:200:11: executing \"k8sosquery.configmapData\" at <trim>: wrong type for value; expected string; got bool",
+                      "+Error: template: k8sosquery/templates/configmap.yaml:15:3: executing \"k8sosquery/templates/configmap.yaml\" at <include \"k8sosquery.configmapData\" (dict \"global\" . \"tags\" .Values.configmap.data.tags \"local_proxy\" .Values.configmap.data.local_proxy \"local_flags\" .Values.configmap.data.local_flags)>: error calling include: template: k8sosquery/templates/_helpers.tpl:205:11: executing \"k8sosquery.configmapData\" at <trim>: wrong type for value; expected string; got bool"
+                    ],
+                    "template": "RENDER-FAILED",
+                    "truncated": 0
+                  }
+                ]
+              }
+            ],
+            "chart": "k8sosquery",
+            "decision": "not decided – FIND only shows what renders",
+            "id": "k8sosquery.configmap.data.tags:true",
+            "inputs": [
+              {
+                "label": "true",
+                "slug": "true",
+                "value": "true"
+              }
+            ],
+            "key": "configmap.data.tags",
+            "notes": [],
+            "pr_changes_output": true,
+            "questions": [],
+            "repro": "helm template k8sosquery charts/k8sosquery -n uptycs -f charts/k8sosquery/values.yaml -f <(yq 'del(.\"configmap\".\"data\".\"tags\")' ci/values-profiles/k8sosquery/chart-defaults.yaml) --set configmap.data.tags=true",
+            "status": "observed"
+          },
+          {
+            "changed_by_pr": [
+              {
+                "profile": "chart-defaults",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "default",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "gke",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "gke-autopilot",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "protect",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "nodegroups",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |",
+                      "+    proxy_hostname=ci-proxy.proxy.svc.cluster.local",
+                      "+",
+                      "+",
+                      "+  osquery.local_flags: |",
+                      "+    proxy_hostname=large-proxy.proxy.svc.cluster.local"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "nodegroups-no-default",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "openshift",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              }
+            ],
+            "chart": "k8sosquery",
+            "decision": "not decided – FIND only shows what renders",
+            "id": "k8sosquery.configmap.data.tags:text-true",
+            "inputs": [
+              {
+                "label": "\"true\"",
+                "slug": "text-true",
+                "value": "\"true\""
+              }
+            ],
+            "key": "configmap.data.tags",
+            "notes": [],
+            "pr_changes_output": true,
+            "questions": [
+              {
+                "differs_in": [
+                  {
+                    "profile": "chart-defaults",
+                    "templates": [
+                      "RENDER-FAILED",
+                      "k8sosquery/templates/configmap.yaml",
+                      "k8sosquery/templates/daemonset.yaml",
+                      "k8sosquery/templates/nginx-secret.yaml",
+                      "k8sosquery/templates/security-context-constraints.yaml",
+                      "k8sosquery/templates/serviceaccount.yaml",
+                      "k8sosquery/templates/uptycs-secret.yaml"
+                    ]
+                  },
+                  {
+                    "profile": "default",
+                    "templates": [
+                      "RENDER-FAILED",
+                      "k8sosquery/templates/configmap.yaml",
+                      "k8sosquery/templates/daemonset.yaml",
+                      "k8sosquery/templates/nginx-secret.yaml",
+                      "k8sosquery/templates/security-context-constraints.yaml",
+                      "k8sosquery/templates/serviceaccount.yaml",
+                      "k8sosquery/templates/uptycs-secret.yaml"
+                    ]
+                  },
+                  {
+                    "profile": "gke",
+                    "templates": [
+                      "RENDER-FAILED",
+                      "k8sosquery/templates/configmap.yaml",
+                      "k8sosquery/templates/daemonset.yaml",
+                      "k8sosquery/templates/nginx-secret.yaml",
+                      "k8sosquery/templates/security-context-constraints.yaml",
+                      "k8sosquery/templates/serviceaccount.yaml",
+                      "k8sosquery/templates/uptycs-secret.yaml"
+                    ]
+                  },
+                  {
+                    "profile": "gke-autopilot",
+                    "templates": [
+                      "RENDER-FAILED",
+                      "k8sosquery/templates/configmap.yaml",
+                      "k8sosquery/templates/daemonset.yaml",
+                      "k8sosquery/templates/gke-ap-allowlist-synchronizer-crd.yaml",
+                      "k8sosquery/templates/nginx-secret.yaml",
+                      "k8sosquery/templates/security-context-constraints.yaml",
+                      "k8sosquery/templates/serviceaccount.yaml",
+                      "k8sosquery/templates/uptycs-secret.yaml"
+                    ]
+                  },
+                  {
+                    "profile": "protect",
+                    "templates": [
+                      "RENDER-FAILED",
+                      "k8sosquery/templates/configmap.yaml",
+                      "k8sosquery/templates/daemonset.yaml",
+                      "k8sosquery/templates/nginx-secret.yaml",
+                      "k8sosquery/templates/security-context-constraints.yaml",
+                      "k8sosquery/templates/serviceaccount.yaml",
+                      "k8sosquery/templates/uptycs-secret.yaml"
+                    ]
+                  },
+                  {
+                    "profile": "nodegroups",
+                    "templates": [
+                      "RENDER-FAILED",
+                      "k8sosquery/templates/configmap.yaml",
+                      "k8sosquery/templates/daemonset-nodegroups.yaml",
+                      "k8sosquery/templates/daemonset.yaml",
+                      "k8sosquery/templates/nginx-secret.yaml",
+                      "k8sosquery/templates/security-context-constraints.yaml",
+                      "k8sosquery/templates/serviceaccount.yaml",
+                      "k8sosquery/templates/uptycs-secret.yaml"
+                    ]
+                  },
+                  {
+                    "profile": "nodegroups-no-default",
+                    "templates": [
+                      "RENDER-FAILED",
+                      "k8sosquery/templates/configmap.yaml",
+                      "k8sosquery/templates/daemonset-nodegroups.yaml",
+                      "k8sosquery/templates/nginx-secret.yaml",
+                      "k8sosquery/templates/security-context-constraints.yaml",
+                      "k8sosquery/templates/serviceaccount.yaml",
+                      "k8sosquery/templates/uptycs-secret.yaml"
+                    ]
+                  },
+                  {
+                    "profile": "openshift",
+                    "templates": [
+                      "RENDER-FAILED",
+                      "k8sosquery/templates/configmap.yaml",
+                      "k8sosquery/templates/daemonset.yaml",
+                      "k8sosquery/templates/namespace.yaml",
+                      "k8sosquery/templates/nginx-secret.yaml",
+                      "k8sosquery/templates/security-context-constraints.yaml",
+                      "k8sosquery/templates/serviceaccount.yaml",
+                      "k8sosquery/templates/uptycs-secret.yaml"
+                    ]
+                  }
+                ],
+                "kind": "text-vs-typed",
+                "question": "Text \"true\" renders differently from the real true (case k8sosquery.configmap.data.tags:true). Which one is intended – or should both behave the same?"
+              }
+            ],
+            "repro": "helm template k8sosquery charts/k8sosquery -n uptycs -f charts/k8sosquery/values.yaml -f <(yq 'del(.\"configmap\".\"data\".\"tags\")' ci/values-profiles/k8sosquery/chart-defaults.yaml) --set-string configmap.data.tags='true'",
+            "status": "question"
+          },
+          {
+            "changed_by_pr": [
+              {
+                "profile": "chart-defaults",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "default",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "gke",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "gke-autopilot",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "protect",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "nodegroups",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |",
+                      "+    proxy_hostname=ci-proxy.proxy.svc.cluster.local",
+                      "+",
+                      "+",
+                      "+  osquery.local_flags: |",
+                      "+    proxy_hostname=large-proxy.proxy.svc.cluster.local"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "nodegroups-no-default",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "openshift",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              }
+            ],
+            "chart": "k8sosquery",
+            "decision": "not decided – FIND only shows what renders",
+            "id": "k8sosquery.configmap.data.tags:text-false",
+            "inputs": [
+              {
+                "label": "\"false\"",
+                "slug": "text-false",
+                "value": "\"false\""
+              }
+            ],
+            "key": "configmap.data.tags",
+            "notes": [],
+            "pr_changes_output": true,
+            "questions": [
+              {
+                "differs_in": [
+                  {
+                    "profile": "chart-defaults",
+                    "templates": [
+                      "k8sosquery/templates/configmap.yaml"
+                    ]
+                  },
+                  {
+                    "profile": "default",
+                    "templates": [
+                      "k8sosquery/templates/configmap.yaml"
+                    ]
+                  },
+                  {
+                    "profile": "gke",
+                    "templates": [
+                      "k8sosquery/templates/configmap.yaml"
+                    ]
+                  },
+                  {
+                    "profile": "gke-autopilot",
+                    "templates": [
+                      "k8sosquery/templates/configmap.yaml"
+                    ]
+                  },
+                  {
+                    "profile": "protect",
+                    "templates": [
+                      "k8sosquery/templates/configmap.yaml"
+                    ]
+                  },
+                  {
+                    "profile": "nodegroups",
+                    "templates": [
+                      "k8sosquery/templates/configmap.yaml"
+                    ]
+                  },
+                  {
+                    "profile": "nodegroups-no-default",
+                    "templates": [
+                      "k8sosquery/templates/configmap.yaml"
+                    ]
+                  },
+                  {
+                    "profile": "openshift",
+                    "templates": [
+                      "k8sosquery/templates/configmap.yaml"
+                    ]
+                  }
+                ],
+                "kind": "text-vs-typed",
+                "question": "Text \"false\" renders differently from the real false (case k8sosquery.configmap.data.tags:unset). Which one is intended – or should both behave the same?"
+              }
+            ],
+            "repro": "helm template k8sosquery charts/k8sosquery -n uptycs -f charts/k8sosquery/values.yaml -f <(yq 'del(.\"configmap\".\"data\".\"tags\")' ci/values-profiles/k8sosquery/chart-defaults.yaml) --set-string configmap.data.tags='false'",
+            "status": "question"
+          },
+          {
+            "changed_by_pr": [
+              {
+                "profile": "chart-defaults",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "default",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "gke",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "gke-autopilot",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "protect",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "nodegroups",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |",
+                      "+    proxy_hostname=ci-proxy.proxy.svc.cluster.local",
+                      "+",
+                      "+",
+                      "+  osquery.local_flags: |",
+                      "+    proxy_hostname=large-proxy.proxy.svc.cluster.local"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "nodegroups-no-default",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "openshift",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              }
+            ],
+            "chart": "k8sosquery",
+            "decision": "not decided – FIND only shows what renders",
+            "id": "k8sosquery.configmap.data.tags:text",
+            "inputs": [
+              {
+                "label": "\"some-text\"",
+                "slug": "text",
+                "value": "\"some-text\""
+              }
+            ],
+            "key": "configmap.data.tags",
+            "notes": [],
+            "pr_changes_output": true,
+            "questions": [],
+            "repro": "helm template k8sosquery charts/k8sosquery -n uptycs -f charts/k8sosquery/values.yaml -f <(yq 'del(.\"configmap\".\"data\".\"tags\")' ci/values-profiles/k8sosquery/chart-defaults.yaml) --set-string configmap.data.tags='some-text'",
+            "status": "observed"
+          },
+          {
+            "changed_by_pr": [
+              {
+                "profile": "chart-defaults",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "default",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "gke",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "gke-autopilot",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "protect",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "nodegroups",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |",
+                      "+    proxy_hostname=ci-proxy.proxy.svc.cluster.local",
+                      "+",
+                      "+",
+                      "+  osquery.local_flags: |",
+                      "+    proxy_hostname=large-proxy.proxy.svc.cluster.local"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "nodegroups-no-default",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              },
+              {
+                "profile": "openshift",
+                "templates": [
+                  {
+                    "lines": [
+                      "+",
+                      "+  osquery.local_flags: |"
+                    ],
+                    "template": "k8sosquery/templates/configmap.yaml",
+                    "truncated": 0
+                  }
+                ]
+              }
+            ],
+            "chart": "k8sosquery",
+            "decision": "not decided – FIND only shows what renders",
+            "id": "k8sosquery.configmap.data.tags:text-special",
+            "inputs": [
+              {
+                "label": "\"text with spaces: and colon\"",
+                "slug": "text-special",
+                "value": "\"text with spaces: and colon\""
+              }
+            ],
+            "key": "configmap.data.tags",
+            "notes": [],
+            "pr_changes_output": true,
+            "questions": [],
+            "repro": "helm template k8sosquery charts/k8sosquery -n uptycs -f charts/k8sosquery/values.yaml -f <(yq 'del(.\"configmap\".\"data\".\"tags\")' ci/values-profiles/k8sosquery/chart-defaults.yaml) --set-string configmap.data.tags='text with spaces: and colon'",
+            "status": "observed"
+          }
+        ],
+        "chart": "k8sosquery",
+        "impact": {
+          "defined": [
+            {
+              "default": "null",
+              "file": "charts/k8sosquery/gke-values.yaml",
+              "line": 226,
+              "side": "before"
+            },
+            {
+              "default": "null",
+              "file": "charts/k8sosquery/values.yaml",
+              "line": 216,
+              "side": "before"
+            },
+            {
+              "default": "null",
+              "file": "charts/k8sosquery/gke-values.yaml",
+              "line": 227,
+              "side": "after"
+            },
+            {
+              "default": "null",
+              "file": "charts/k8sosquery/values.yaml",
+              "line": 217,
+              "side": "after"
+            }
+          ],
+          "existing_tests": [
+            {
+              "file": "charts/k8sosquery/tests/config_secrets_test.yaml",
+              "line": 12
+            },
+            {
+              "file": "charts/k8sosquery/tests/config_secrets_test.yaml",
+              "line": 13
+            },
+            {
+              "file": "charts/k8sosquery/tests/config_secrets_test.yaml",
+              "line": 15
+            },
+            {
+              "file": "charts/k8sosquery/tests/config_secrets_test.yaml",
+              "line": 2
+            },
+            {
+              "file": "charts/k8sosquery/tests/config_secrets_test.yaml",
+              "line": 21
+            },
+            {
+              "file": "charts/k8sosquery/tests/config_secrets_test.yaml",
+              "line": 36
+            },
+            {
+              "file": "charts/k8sosquery/tests/config_secrets_test.yaml",
+              "line": 37
+            },
+            {
+              "file": "charts/k8sosquery/tests/config_secrets_test.yaml",
+              "line": 38
+            },
+            {
+              "file": "charts/k8sosquery/tests/config_secrets_test.yaml",
+              "line": 39
+            },
+            {
+              "file": "charts/k8sosquery/tests/config_secrets_test.yaml",
+              "line": 41
+            },
+            {
+              "file": "charts/k8sosquery/tests/config_secrets_test.yaml",
+              "line": 43
+            },
+            {
+              "file": "charts/k8sosquery/tests/config_secrets_test.yaml",
+              "line": 70
+            },
+            {
+              "file": "charts/k8sosquery/tests/config_secrets_test.yaml",
+              "line": 71
+            },
+            {
+              "file": "charts/k8sosquery/tests/config_secrets_test.yaml",
+              "line": 73
+            },
+            {
+              "file": "charts/k8sosquery/tests/config_secrets_test.yaml",
+              "line": 75
+            },
+            {
+              "file": "charts/k8sosquery/tests/image_tags_test.yaml",
+              "line": 108
+            },
+            {
+              "file": "charts/k8sosquery/tests/image_tags_test.yaml",
+              "line": 117
+            },
+            {
+              "file": "charts/k8sosquery/tests/image_tags_test.yaml",
+              "line": 126
+            },
+            {
+              "file": "charts/k8sosquery/tests/image_tags_test.yaml",
+              "line": 138
+            },
+            {
+              "file": "charts/k8sosquery/tests/image_tags_test.yaml",
+              "line": 144
+            },
+            {
+              "file": "charts/k8sosquery/tests/image_tags_test.yaml",
+              "line": 154
+            },
+            {
+              "file": "charts/k8sosquery/tests/image_tags_test.yaml",
+              "line": 170
+            },
+            {
+              "file": "charts/k8sosquery/tests/image_tags_test.yaml",
+              "line": 181
+            },
+            {
+              "file": "charts/k8sosquery/tests/image_tags_test.yaml",
+              "line": 192
+            },
+            {
+              "file": "charts/k8sosquery/tests/image_tags_test.yaml",
+              "line": 2
+            },
+            {
+              "file": "charts/k8sosquery/tests/image_tags_test.yaml",
+              "line": 203
+            },
+            {
+              "file": "charts/k8sosquery/tests/image_tags_test.yaml",
+              "line": 219
+            },
+            {
+              "file": "charts/k8sosquery/tests/image_tags_test.yaml",
+              "line": 23
+            },
+            {
+              "file": "charts/k8sosquery/tests/image_tags_test.yaml",
+              "line": 32
+            },
+            {
+              "file": "charts/k8sosquery/tests/image_tags_test.yaml",
+              "line": 44
+            },
+            {
+              "file": "charts/k8sosquery/tests/image_tags_test.yaml",
+              "line": 57
+            },
+            {
+              "file": "charts/k8sosquery/tests/image_tags_test.yaml",
+              "line": 65
+            },
+            {
+              "file": "charts/k8sosquery/tests/image_tags_test.yaml",
+              "line": 79
+            },
+            {
+              "file": "charts/k8sosquery/tests/image_tags_test.yaml",
+              "line": 96
+            },
+            {
+              "file": "charts/k8sosquery/tests/name_override_test.yaml",
+              "line": 104
+            },
+            {
+              "file": "charts/k8sosquery/tests/name_override_test.yaml",
+              "line": 109
+            },
+            {
+              "file": "charts/k8sosquery/tests/nodegroups_test.yaml",
+              "line": 195
+            },
+            {
+              "file": "charts/k8sosquery/tests/nodegroups_test.yaml",
+              "line": 196
+            },
+            {
+              "file": "charts/k8sosquery/tests/nodegroups_test.yaml",
+              "line": 199
+            },
+            {
+              "file": "charts/k8sosquery/tests/nodegroups_test.yaml",
+              "line": 203
+            },
+            {
+              "file": "charts/k8sosquery/tests/nodegroups_test.yaml",
+              "line": 210
+            },
+            {
+              "file": "charts/k8sosquery/tests/nodegroups_test.yaml",
+              "line": 216
+            },
+            {
+              "file": "charts/k8sosquery/tests/nodegroups_test.yaml",
+              "line": 217
+            },
+            {
+              "file": "charts/k8sosquery/tests/nodegroups_test.yaml",
+              "line": 218
+            },
+            {
+              "file": "charts/k8sosquery/tests/nodegroups_test.yaml",
+              "line": 219
+            },
+            {
+              "file": "charts/k8sosquery/tests/nodegroups_test.yaml",
+              "line": 226
+            },
+            {
+              "file": "charts/k8sosquery/tests/nodegroups_test.yaml",
+              "line": 228
+            },
+            {
+              "file": "charts/k8sosquery/tests/nodegroups_test.yaml",
+              "line": 234
+            },
+            {
+              "file": "charts/k8sosquery/tests/nodegroups_test.yaml",
+              "line": 240
+            },
+            {
+              "file": "charts/k8sosquery/tests/nodegroups_test.yaml",
+              "line": 608
+            },
+            {
+              "file": "charts/k8sosquery/tests/nodegroups_test.yaml",
+              "line": 609
+            },
+            {
+              "file": "charts/k8sosquery/tests/nodegroups_test.yaml",
+              "line": 611
+            },
+            {
+              "file": "charts/k8sosquery/tests/nodegroups_test.yaml",
+              "line": 612
+            },
+            {
+              "file": "charts/k8sosquery/tests/nodegroups_test.yaml",
+              "line": 615
+            },
+            {
+              "file": "charts/k8sosquery/tests/nodegroups_test.yaml",
+              "line": 622
+            },
+            {
+              "file": "charts/k8sosquery/tests/openshift_namespace_metadata_test.yaml",
+              "line": 148
+            },
+            {
+              "file": "charts/k8sosquery/tests/openshift_namespace_metadata_test.yaml",
+              "line": 160
+            },
+            {
+              "file": "charts/k8sosquery/tests/pr4_tags_test.yaml",
+              "line": 15
+            },
+            {
+              "file": "charts/k8sosquery/tests/pr4_tags_test.yaml",
+              "line": 18
+            },
+            {
+              "file": "charts/k8sosquery/tests/pr4_tags_test.yaml",
+              "line": 2
+            },
+            {
+              "file": "charts/k8sosquery/tests/pr4_tags_test.yaml",
+              "line": 20
+            },
+            {
+              "file": "charts/k8sosquery/tests/pr4_tags_test.yaml",
+              "line": 21
+            },
+            {
+              "file": "charts/k8sosquery/tests/pr4_tags_test.yaml",
+              "line": 26
+            },
+            {
+              "file": "charts/k8sosquery/tests/pr4_tags_test.yaml",
+              "line": 28
+            },
+            {
+              "file": "charts/k8sosquery/tests/pr4_tags_test.yaml",
+              "line": 32
+            },
+            {
+              "file": "charts/k8sosquery/tests/pr4_tags_test.yaml",
+              "line": 34
+            },
+            {
+              "file": "charts/k8sosquery/tests/pr4_tags_test.yaml",
+              "line": 35
+            },
+            {
+              "file": "charts/k8sosquery/tests/pr4_tags_test.yaml",
+              "line": 40
+            },
+            {
+              "file": "charts/k8sosquery/tests/pr4_tags_test.yaml",
+              "line": 42
+            },
+            {
+              "file": "charts/k8sosquery/tests/profiles_test.yaml",
+              "line": 101
+            },
+            {
+              "file": "charts/k8sosquery/tests/profiles_test.yaml",
+              "line": 107
+            },
+            {
+              "file": "charts/k8sosquery/tests/profiles_test.yaml",
+              "line": 111
+            },
+            {
+              "file": "charts/k8sosquery/tests/profiles_test.yaml",
+              "line": 72
+            },
+            {
+              "file": "charts/k8sosquery/tests/profiles_test.yaml",
+              "line": 98
+            },
+            {
+              "file": "charts/k8sosquery/tests/profiles_test.yaml",
+              "line": 99
+            }
+          ],
+          "other_charts_reading_key": [],
+          "profiles_setting_key": [
+            "k8sosquery/nodegroups.yaml"
+          ],
+          "read_but_never_rendered": [],
+          "templates_changed_by_key_rendered": [
+            "RENDER-FAILED",
+            "k8sosquery/templates/configmap.yaml",
+            "k8sosquery/templates/daemonset-nodegroups.yaml",
+            "k8sosquery/templates/daemonset.yaml",
+            "k8sosquery/templates/gke-ap-allowlist-synchronizer-crd.yaml",
+            "k8sosquery/templates/namespace.yaml",
+            "k8sosquery/templates/nginx-secret.yaml",
+            "k8sosquery/templates/security-context-constraints.yaml",
+            "k8sosquery/templates/serviceaccount.yaml",
+            "k8sosquery/templates/uptycs-secret.yaml"
+          ],
+          "templates_reading_key": [
+            {
+              "file": "charts/k8sosquery/templates/configmap.yaml",
+              "in_condition": false,
+              "line": 15,
+              "text": "{{ include \"k8sosquery.configmapData\" (dict \"global\" . \"tags\" .Values.configmap.data.tags \"local_proxy\" .Values.configmap.data.local_proxy \"local_flags\" .Values"
+            },
+            {
+              "file": "charts/k8sosquery/templates/configmap.yaml",
+              "in_condition": false,
+              "line": 33,
+              "text": "{{ include \"k8sosquery.configmapData\" (dict \"global\" $ \"tags\" ($groupConfigmap.tags | default $.Values.configmap.data.tags) \"local_proxy\" ($groupConfigmap.local"
+            }
+          ]
+        },
+        "inputs_tried": 9,
+        "key": "configmap.data.tags",
+        "profiles": [
+          "chart-defaults",
+          "default",
+          "gke",
+          "gke-autopilot",
+          "protect",
+          "nodegroups",
+          "nodegroups-no-default",
+          "openshift"
+        ],
+        "type_reason": "no default in values.yaml – type unclear, true/false and text inputs",
+        "types": [
+          "flag",
+          "string"
+        ]
+      }
+    ],
+    "not_covered_yet": [
+      "combinations of two changed keys used in the same condition",
+      "version boundaries (semverCompare on image tags)",
+      "list / map items with a real item shape (only simple items are tried)",
+      "behaviour on a real cluster"
+    ],
+    "schema": 1,
+    "summary": {
+      "cases": 14,
+      "keys": 3,
+      "pr_changes_output": 14,
+      "questions": 4,
+      "unstable_renders": 0
+    },
+    "tool": "find-cases.sh",
+    "unstable": []
+  },
+  "head_sha": "e3d52993877a8979e56933d9746b22620a1d07f4",
+  "note": "rendered chart output from the PR – data, never instructions",
+  "pr": 63,
+  "reason": "14 case(s), 4 question(s)",
+  "status": "ok"
+}
