@@ -60,7 +60,8 @@ jq --arg sha <sha> '
   elif .head_sha != $sha then "CHECKLIST: none (made for another commit of the PR: \(.head_sha))"
   else "CHECKLIST: use it", (.cases.keys[] | .chart as $c | .key as $k | .cases[] | select(.pr_changes_output)
     | {case: .id, chart: $c, key: $k, question: (.status == "question"), set_one_of: [.inputs[] | {input: .label, value}],
-       templates: ([.changed_by_pr[] | .profile as $p | .templates[] | select(.collateral == null) | {template, lines, profile: $p}] | group_by(.template)
+       templates: ([.changed_by_pr[] | .profile as $p | .templates[] | select(.collateral == null) | {template, lines, profile: $p}]
+                   | group_by([.template, (if .template == "RENDER-FAILED" then .lines else 0 end)])
                    | map({template: .[0].template, profiles: map(.profile), changed_lines: .[0].lines})),
        no_test_needed: ([.changed_by_pr[].templates[] | select(.collateral != null) | {template, why: .collateral}] | unique),
        questions: [.questions[] | {question} + (with_entries(select(.key == "differs_in" or .key == "differs_from_unset"))
@@ -89,10 +90,16 @@ write the difference under `notes:` for QA. If `body_truncated` is true, add a n
   values: load its file (`ci/values-profiles/profiles.yaml`) in the test. `RENDER-FAILED` = the chart refuses this input:
   test that with `failedTemplate`. For a crash (nil pointer, wrong type, `error calling …`) the `errorPattern` is a short
   part of the message itself: the test tool shows no file name or line there (nor for the chart's own `fail` messages).
+- **Test a failure where it happens**: a `RENDER-FAILED` entry shows the error per group of profiles, `-` = main, `+` = the PR.
+  Load a profile of the entry you test and name the template of its `+` line in `templates:`. Use `[baseline-same]` only
+  when its `-` line names the same template and message; when main fails in another template, leave the tag out.
 - **`no_test_needed`**: these templates only came back or went away because the whole chart fails on main or on the PR.
   Test the failure (or that it is gone), not these.
-- **Give every case its spec line** in `expected_behavior`, and put the case ID in the test's name after the
+- **Give every case its spec line** (cases may share one, see below) in `expected_behavior`, and put the case ID in the test's name after the
   tags: `[spec negative 1] [baseline-same] <case id> <what happens>` (without `[baseline-same]`: `[spec edge 1] <case id> …`).
+- **One test may cover several cases**: when cases need the same values and the same templates, write one spec line and one
+  test, and put all their case IDs in its name. Two tests with the same meaning are dropped as duplicates, and the spec
+  line of the dropped one is then unproven. Never two `[spec …]` tags in one name.
 - **Leave a case out only with a reason**: list it under `untested_cases` in the spec (`ci/specs/README.md`), with its
   exact ID and a reason QA can judge. "Hard to test" is no reason.
 - **A case with `question: true` can never be left out.** Test what the chart renders today, and copy its question to

@@ -561,6 +561,42 @@ test_parser_crash() {
 t "[branches][parser] chart crash (nil pointer, inside a helper) -> K record with the whole message; unknown shape -> X" \
   "printf a helm-unittest crash block | awk -f ci/scripts/lib/branch-raw.awk" test_parser_crash
 
+# Situation: the second way helm-unittest prints a crash: everything on ONE line ("Error: template: <place>: executing …",
+#            seen for len of null – PR #62, groups: null). Expect: the same K record; without "executing" it stays X.
+test_parser_crash_oneline() {
+  local tb=$'\t'
+  OUT=$(printf '%s\n' "${tb}- COVT-1-0" "${tb}${tb}Error: template: app/templates/a.txt:53:133: executing \"app/templates/a.txt\" at <len \$g>: error calling len: reflect: call of reflect.Value.Type on zero Value" '' \
+    "${tb}- COVT-1-1" "${tb}${tb}Error: template: app/templates/a.txt:7:1: something new" '' "${tb}- COVT-1-2" | awk -f ci/scripts/lib/branch-raw.awk)
+  want_line "^K	COVT-1-0	a\.txt	53	133	executing .*error calling len: reflect: call of"
+  want_line "^X	COVT-1-1	Error: template: app/templates/a\.txt:7:1: something new$"
+  want_line "^T	COVT-1-2$"
+  [ "$(wc -l <<<"$OUT")" = 5 ] || fail_if "exactly 5 records expected (3 T, 1 K, 1 X): $OUT"
+}
+t "[branches][parser] crash printed on one line (len of null) -> K record; same start without 'executing' -> X" \
+  "printf the one-line crash | awk -f ci/scripts/lib/branch-raw.awk" test_parser_crash_oneline
+
+# Situation: real helm-unittest, tests expect one-line crashes: len of null in a line behind a marked if (the marker moves
+#            the column), and the same inside a helper. Expect: measured (exit 0), 2 expected failures, no side credited.
+test_crash_oneline() {
+  printf 'crash: probe\nn: {{ if .Values.crashA }}x{{ end }}{{ len .Values.crashN }}\nh: {{ if .Values.crashA }}x{{ end }}{{ include "crash.n" . }}\n' > "$CH/templates/zz-crash.yaml"
+  printf '{{- define "crash.n" -}}\n{{ if .Values.crashA }}y{{ end }}{{ len .Values.crashH }}\n{{- end }}\n' > "$CH/templates/_crash.tpl"
+  rm -f "$CH"/tests/*_test.yaml
+  cat > "$CH/tests/zz_crash_test.yaml" <<'EOF'
+suite: crash
+templates: [templates/zz-crash.yaml]
+tests:
+  - {it: "ok", set: {crashN: [a], crashH: [a]}, asserts: [{matchRegexRaw: {pattern: probe}}]}
+  - {it: "len of null", set: {crashN: null, crashH: [a]}, asserts: [{failedTemplate: {errorPattern: "error calling len"}}]}
+  - {it: "len of null in a helper", set: {crashN: [a], crashH: null}, asserts: [{failedTemplate: {errorPattern: "error calling len"}}]}
+EOF
+  run_check
+  want_rc 0
+  want_text "self-check ok: 3 active tests in both copies, output identical with markers removed, 2 expected failures at the same lines"
+  want_line "NOT COVERED +zz-crash\.yaml:2 "
+}
+t "[branches] tests that expect a one-line crash (len of null, also in a helper) -> measured, proves no side" \
+  "zz-crash.yaml: len .Values.crashN with crashN: null, test with failedTemplate" test_crash_oneline
+
 # Situation: tests expect a chart crash (failedTemplate), real helm-unittest output: a nil pointer in a condition, one on a
 #            line inside an if, one inside a helper. PR #62's checklist asks for such tests; the measurement stopped on them.
 # Expect:    exit 0 and "self-check ok" with 3 expected failures. NO side is credited to a crash: whether a condition that

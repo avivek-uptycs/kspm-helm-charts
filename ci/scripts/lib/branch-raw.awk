@@ -15,6 +15,7 @@
 #   \t\t\tTemplate:\tchart/templates/x.txt   \t\t\tActual:   \t\t\t\t<text line>
 #   crash: \t\tError: chart/templates/x.txt:1:23, then lines WITHOUT a leading tab up to an empty line:
 #   '  executing "chart/templates/x.txt" at <.Values.a.b>:' and '    nil pointer evaluating interface {}.b'.
+#   crash on one line: \t\tError: template: chart/templates/x.txt:1:23: executing "chart/templates/x.txt" at <len .x>: error calling len: …
 #   Only a place followed by such an "executing" line is a crash; anything else stays X (unknown).
 # =============================================================================
 BEGIN { cap = 0; test = ""; tpl = ""; crash = "" }
@@ -45,6 +46,10 @@ END { crash_end() }
     n = split(loc, part, ":"); f = part[1]; sub(/^.*\//, "", f)
     print "E\t" test "\t" f "\t" part[2] "\t" part[3] "\t" msg; next }
   if ($0 ~ /^\t\tError: [^ ]+\/templates\/[^ :]+:[0-9]+:[0-9]+$/) { crash = $0; sub(/^\t\tError: /, "", crash); crash_msg = ""; next }
+  if ($0 ~ /^\t\tError: template: [^ ]+\/templates\/[^ :]+:[0-9]+:[0-9]+: executing "/) {
+    m = $0; sub(/^\t\tError: template: /, "", m); loc = m; sub(/: executing ".*$/, "", loc); msg = substr(m, length(loc) + 3)
+    n = split(loc, part, ":"); f = part[1]; sub(/^.*\//, "", f); gsub(/\t/, " ", msg)
+    print "K\t" test "\t" f "\t" part[2] "\t" part[3] "\t" msg; next }
   # any other error, at test level (\t\tError: msg) or inside an assert (\t\t\tError: + message on the next
   # line, e.g. 'template "x" not exists or not selected in test suite'): something was not rendered
   if ($0 ~ /^\t\t\t?Error:/) { m = $0; sub(/^\t+/, "", m)

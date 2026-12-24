@@ -282,6 +282,10 @@ when the profile you load sets it, use `null` if the case
 **`null` means the key itself**
 every item keeps the same fields, filled in with the same type
 Set the whole list, never one element
+**Test a failure where it happens**
+when main fails in another template, leave the tag out
+**One test may cover several cases**
+Never two `[spec …]` tags in one name
 `[spec negative 1] [baseline-same] <case id> <what happens>`
 **No test for lines that change no behaviour**: comments, blank lines and the chart version
 `CHECKLIST: none` → work from 2b and 2c alone, and write that line under `notes:`. Never make up a case ID
@@ -323,6 +327,11 @@ t_instr_cases_run() {
   [ "$(jq -s -c '.[1].templates | map([.template, .profiles])' <<<"$out" 2>/dev/null)" = '[["app/templates/cm.yaml",["default","protect"]],["app/templates/hook.yaml",["protect"]]]' ] || fail_if "must show every template with the profiles it changes in"
   [ "$(jq -s -c '.[1].no_test_needed' <<<"$out" 2>/dev/null)" = '[{"template":"app/templates/same.yaml","why":"main fails"}]' ] || fail_if "templates that need no test must be shown apart, with the reason"
   [ "$(jq -s -c '.[2] | [.questions, [.set_one_of[].value]]' <<<"$out" 2>/dev/null)" = '[[{"question":"what should it render?","differs_from_unset":[{"template":"app/templates/cm.yaml","profiles":["default","protect"]}]},{"question":"same as false?","differs_in":[{"template":"app/templates/hook.yaml","profiles":["default"]}]}],["\"\"","null"]]' ] || fail_if "must show each question, where the output differs, and the exact values"
+  # the chart fails in every profile, but main fails in another template in one of them: both errors must be shown (PR #62)
+  cases_run "$(jq '.cases.keys[0].cases[0].changed_by_pr = [
+      {profile: "default", templates: [{template: "RENDER-FAILED", lines: ["-a.yaml:1", "+a.yaml:2"]}]}, {profile: "gke", templates: [{template: "RENDER-FAILED", lines: ["-a.yaml:1", "+a.yaml:2"]}]},
+      {profile: "groups", templates: [{template: "RENDER-FAILED", lines: ["-b.yaml:1", "+a.yaml:2"]}]}]' <<<"$good")"
+  [ "$(jq -s -c '.[1].templates | map([.profiles, .changed_lines[0]])' <<<"$out" 2>/dev/null)" = '[[["default","gke"],"-a.yaml:1"],[["groups"],"-b.yaml:1"]]' ] || fail_if "every different error must be shown with its profiles, got: $(jq -s -c '.[1].templates' <<<"$out" 2>/dev/null)"
   none() { [ "$(jq -s 'length' <<<"$out" 2>/dev/null)" = 1 ] && [[ "$out" == *"CHECKLIST: none"*"$1"* ]] || fail_if "$2 must print only 'CHECKLIST: none … $1', got: $(head -3 <<<"$out")"; }
   cases_run "$(jq '.head_sha = "ffff"' <<<"$good")"; none "another commit" "a checklist of an older commit"
   cases_run "$(jq '.status = "unstable" | .reason = "2 unstable renders"' <<<"$good")"; none "2 unstable renders" "an unstable checklist"

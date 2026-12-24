@@ -99,7 +99,7 @@ or a `values:` file -> covered; default value, skipped test or parent set to nul
 keys; keys with no effect (unread, uncalled helper) and helper chains; lists and empty maps; exceptions (100% gate,
 stale, unknown key, bad file); gate; JUnit; broken test file; usage. 13/13 deliberate script breaks caught.
 
-`tests/check-coverage-branches_test.sh` – 28 tests for branch coverage: probe template with known blocks (if / else if /
+`tests/check-coverage-branches_test.sh` – 33 tests for branch coverage: probe template with known blocks (if / else if /
 else, with, range with an inner if, {{ fail }} on its own line and on the if line), suite set: and values: files,
 skipped tests, dead and value helpers, text glued by {{- -}}, exceptions (line shift, stale, gate), JUnit; the
 self-check catching changed output, unexpected / missing failures, unknown helm errors and parser format drift; the

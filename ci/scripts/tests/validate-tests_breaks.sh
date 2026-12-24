@@ -75,6 +75,8 @@ brk "chart missing in the PR not caught" "[format][neg] chart not in the PR" $V 
 # ---- chart crashes in the branch measurement (lib/branch-raw.awk, lib/coverage-branches.sh)
 brk "chart crash not understood by the parser (every such draft: ERROR)" "chart crash" lib/branch-raw.awk \
     'if ($0 ~ /^\t\tError: [^ ]+\/templates\/' 'if (0 && $0 ~ /^\t\tError: [^ ]+\/templates\/'
+brk "one-line crash not understood by the parser" "one-line crash" lib/branch-raw.awk \
+    'if ($0 ~ /^\t\tError: template: ' 'if (0 && $0 ~ /^\t\tError: template: '
 brk "expected crash not counted as a failure" "chart crash" lib/coverage-branches.sh \
     '{if ($1=="E" || $1=="K") e[$2]=1; next}' '{if ($1=="E") e[$2]=1; next}'
 # ---- check 7 duplicates

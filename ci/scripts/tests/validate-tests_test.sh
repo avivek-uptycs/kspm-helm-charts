@@ -462,6 +462,22 @@ k_crash() {
   rc 0 "all good tests"
 }
 t "[blocks] accepted test that expects a chart crash (nil pointer) -> measured, no ERROR" "$REPRO '[blocks]'" k_crash
+# Situation: the same with a crash helm-unittest prints on one line (len of null, PR #62 groups: null). Expect: PASS too.
+k_crash_line() {
+  printf '  sub: {x: 1}\n' > "$T/sub"; sed -i "/^  port: 8080/r $T/sub" "$A/charts/app/values.yaml"
+  sed -i 's/^  port: .*/&\n  deep: {{ len .Values.feat.sub | quote }}/' "$A/charts/app/templates/cm.yaml"
+  vt "$(suite n "$GOOD_EXTRA" "$GOOD_MODE" "$GOOD_NOEXTRA" "$GOOD_PORT" '  - it: "sub null -> len fails [spec edge 1]"
+    set: {feat.enabled: true, feat.sub: null}
+    asserts:
+      - failedTemplate: {errorPattern: "error calling len"}' '  - it: "deep rendered [spec edge 1]"
+    set: {feat.enabled: true}
+    asserts:
+      - equal: {path: data.deep, value: "1"}')"
+  want '.errors' '[]' "a crash a test expects is no tool error"
+  want '[.tests[] | select(.it | startswith("sub null")) | .status]' '["accepted"]' "the crash test proves today's behaviour"
+  rc 0 "all good tests"
+}
+t "[blocks] accepted test that expects a one-line crash (len of null) -> measured, no ERROR" "$REPRO '[blocks]'" k_crash_line
 t "[blocks][neg] side of a changed block no accepted test takes -> NOT COVERED, exit 3" "$REPRO '[blocks]'" k_gap
 k_onlyside() {  # a changed COMMENT inside the unchanged unrelated block: nothing to break, but its side must be taken
   sed -i 's|^  u: "1"$|  u: "1"\n{{- /* reviewed */}}|' "$A/charts/app/templates/cm.yaml"

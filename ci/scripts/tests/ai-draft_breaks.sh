@@ -221,6 +221,11 @@ dbrk "unset with a profile not told"             'when the profile you load sets
 dbrk "real list items: other fields allowed"     'every item keeps the same fields, filled in with the same type' 'items may have any fields'
 dbrk "one list element may be set by index"      'Set the whole list, never one element' 'Set the list or one element'
 dbrk "collateral templates shown as to be tested" 'select(.collateral == null) | {template, lines, profile: $p}' '{template, lines, profile: $p}'
+dbrk "only the first profile's error shown"      '(if .template == "RENDER-FAILED" then .lines else 0 end)' '0'
+dbrk "failure tested in any template"            '**Test a failure where it happens**' '**Test a failure anywhere**'
+dbrk "baseline-same when main fails elsewhere"   'when main fails in another template, leave the tag out' 'always use it'
+dbrk "one test per case (duplicates)"            '**One test may cover several cases**' '**One test per case**'
+dbrk "two spec tags in one name allowed"         'Never two `[spec …]` tags in one name' 'Several tags are fine'
 dbrk "null of the parent allowed"                '**`null` means the key itself**' '**`null` of the parent is fine**'
 dbrk "no checklist -> the command crashes"       " 2>/dev/null || echo '{\"status\": \"absent\"}' > \$W/cases.json" ''
 
