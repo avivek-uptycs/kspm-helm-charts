@@ -263,7 +263,7 @@ run_list() {
     2)   overall="YELLOW – the drafts can be reviewed, but something is missing (next step on each line)" ;;
     *)   overall="GREEN – every checked draft is ready for QA review (or not needed)" ;;
   esac
-  [ "$(wc -l < "$OUT/approval.txt" 2>/dev/null || echo 0)" != "$#" ] || : > "$OUT/all-ask-approval"
+  [ ! -f "$OUT/approval.txt" ] || [ "$(wc -l < "$OUT/approval.txt")" != "$#" ] || : > "$OUT/all-ask-approval"
   local last text
   last="AI DRAFT CHECK: $overall – $# draft(s): $(printf '%s\n' "${lines[@]}" | awk '{print $1}' | sort | uniq -c | awk '{printf "%s%s %s", (NR>1?", ":""), $1, $2}')"
   echo "$last" | tee -a "$OUT/summary.txt"

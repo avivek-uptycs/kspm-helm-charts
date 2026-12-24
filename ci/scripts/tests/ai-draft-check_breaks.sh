@@ -106,6 +106,8 @@ brk "review link for any fork URL"           "[link]"   'FORK_WEB=""; [[ "$FORK_
 brk "review link keeps .git"                 "[link]"   'FORK_WEB="https://github.com/${BASH_REMATCH[1]%.git}"' 'FORK_WEB="https://github.com/${BASH_REMATCH[1]}"'
 brk "no Slack message"                        "[slack]"           "  jq -n --arg t \"\${text:0:3000}\" '{text: \$t}' > \"\$OUT/slack.json\"" "  true"
 
+brk "log shows an error when no draft asks for approval" "[approval]" '[ ! -f "$OUT/approval.txt" ] || [' '['
+
 # ---- the job (ci/jenkins/ai-draft-check.Jenkinsfile), checked by the static [jenkinsfile] test
 JF=ci/jenkins/ai-draft-check.Jenkinsfile
 jbrk() {  # jbrk <what> <exact old text> <new text>

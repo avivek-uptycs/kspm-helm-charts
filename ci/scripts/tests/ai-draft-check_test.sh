@@ -358,6 +358,7 @@ t_ask() {
   draft 5; run check 5; [ "$(cat "$A/approval.txt")" = "5 $DSHA READY" ] && [ -e "$A/all-ask-approval" ] || fail_if "READY must ask for approval"
   E+=(VAL_RC=3); run check 5; [ "$(cat "$A/approval.txt")" = "5 $DSHA GAPS" ] || fail_if "GAPS must ask for approval"
   E+=(VAL_RC=1); run check 5; [ ! -e "$A/approval.txt" ] && [ ! -e "$A/all-ask-approval" ] || fail_if "BROKEN must never ask for approval"
+  [[ "$OUT" != *"No such file"* ]] || fail_if "the log must not show 'No such file' when no draft asks for approval (looks like an error)"
   [ "$(cat "$A/verdicts.txt")" = "5 $DSHA BROKEN" ] || fail_if "verdicts.txt must name every checked draft of THIS run once (draft-learn.sh scores it)"
 }
 t "[approval] READY / GAPS ask for approval, BROKEN never does" "$RP '[approval]'" t_ask
