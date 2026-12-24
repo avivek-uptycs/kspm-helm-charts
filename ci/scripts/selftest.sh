@@ -23,7 +23,7 @@
 #
 # Output in $RESULTS_DIR/selftest/: <file>.log (full output), summary.txt (one line per file + repro), junit.xml
 # (one row per test / break, class selftest.<file>; a file that did not run completely gets a red row
-# "<file>: ran completely"), slack.json (the message; the job sends it only when the tier's result changes).
+# "<file>: ran completely"). The Slack message is made from summary.txt by selftest-message.sh (the job calls it).
 # Last line: "SELFTEST: GREEN – …" or "SELFTEST: RED – …".
 #
 # Shellcheck row (H1 gate): when SHELLCHECK_RC is set, the job has run shellcheck (SHELLCHECK_IMAGE, -S warning -f gcc)
@@ -37,7 +37,7 @@
 # Env: JOBS (1-8, default 3) · ONLY (part of a file name: run only matching files, any tier) · BASE_REF (git ref of
 # the last tested commit, quick tier) · TEST_TIMEOUT (s, default 1800) · BREAKS_TIMEOUT (s, default 5400) ·
 # SLOW (default "fresh-install cluster-scenarios pr-checks cluster-features upgrade-matrix") · SELFTEST_DIR (default ci/scripts/tests) ·
-# RESULTS_DIR (default ci-results) · TOOL_IMAGE (only for the repro lines) · BUILD_URL (in the Slack message).
+# RESULTS_DIR (default ci-results) · TOOL_IMAGE (only for the repro lines).
 # Run from the repo root. Needs bash, git, tar, setsid (all in the CI tool image).
 # =============================================================================
 set -uo pipefail
@@ -267,18 +267,7 @@ run() {
   if [ "${#red[@]}" = 0 ]; then last="SELFTEST: GREEN – $nfiles file(s), $total tests/breaks$scnote, tier $tier"
   else last="SELFTEST: RED – ${#red[@]} of $((nfiles + ${#PLAN_RED[@]} + scrow)) file(s): $(printf '%s; ' "${red[@]}" | sed 's/; $//')"; fi
   echo "$last" | tee -a "$OUT/summary.txt"
-  write_slack "$tier" "$last"
   [ "${#red[@]}" = 0 ]
-}
-
-# write_slack <tier> <last line>: the message for the job's sendSlack(). Always written; the job decides whether it
-# is sent (only when the result of this tier changes). A problem here never changes the verdict.
-write_slack() {
-  local text="Helm-selftest ($1): ${2#SELFTEST: }" reds
-  reds=$(grep -E '^(RED|         Repro)' "$OUT/summary.txt" | head -20)
-  [ -z "$reds" ] || text+=$'\n```\n'"$reds"$'\n```'
-  [ -z "${BUILD_URL:-}" ] || text+=$'\n'"$BUILD_URL"
-  jq -n --arg t "${text:0:3000}" '{text: $t}' > "$OUT/slack.json" 2>/dev/null || echo "WARNING: could not write $OUT/slack.json (no Slack message) – verdict unchanged"
 }
 
 syntax() {

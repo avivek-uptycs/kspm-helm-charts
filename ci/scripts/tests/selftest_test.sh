@@ -268,18 +268,8 @@ t "[edge] results of an earlier run are removed first" "$RP earlier" t_stale
 t_results_dir() { good a_test.sh; commit; E=(RESULTS_DIR=out2); st run quick; want_rc 0; [ -f "$R/out2/selftest/summary.txt" ] || fail_if "RESULTS_DIR not used"; }
 t "[edge] RESULTS_DIR is used for every result file" "$RP RESULTS_DIR" t_results_dir
 
-t_slack() {
-  good a_test.sh; suite b_test.sh "echo 'FAIL  [b] broken'; echo 'x tests: 0 passed, 1 failed, 1 total'"; commit
-  E=(BUILD_URL=http://jenkins/job/Helm-selftest/7/); st run quick; want_rc 1
-  local j; j=$(jq -r .text "$R/ci-results/selftest/slack.json" 2>/dev/null) || fail_if "slack.json missing or not JSON"
-  grep -qF 'Helm-selftest (quick): RED – 1 of 2 file(s): b_test.sh' <<<"$j" || fail_if "Slack text must start with the verdict, got: $j"
-  grep -qE '^RED +b_test.sh' <<<"$j" || fail_if "Slack text must list the red file"; grep -qF 'Repro: docker run' <<<"$j" || fail_if "Slack text must carry the repro"
-  grep -qF 'http://jenkins/job/Helm-selftest/7/' <<<"$j" || fail_if "Slack text must link the build"
-  rm "$R/ci/scripts/tests/b_test.sh"; commit; E=(); st run full; want_rc 0
-  j=$(jq -r .text "$R/ci-results/selftest/slack.json" 2>/dev/null)
-  [ "$j" = "Helm-selftest (full): GREEN – 1 file(s), 2 tests/breaks, tier full" ] || fail_if "green Slack text wrong: $j"
-}
-t "[slack] slack.json: verdict, red files with repro, build link (GREEN: one line); written every run, sent by the job only on change" "$RP slack" t_slack
+t_no_slack() { good a_test.sh; commit; st run quick; want_rc 0; [ ! -e "$R/ci-results/selftest/slack.json" ] || fail_if "selftest.sh must not write a message (selftest-message.sh does)"; }
+t "[slack] selftest.sh itself writes no Slack message" "$RP slack" t_no_slack
 
 # ================================================================ usage / could not run
 t_usage() {
@@ -319,9 +309,9 @@ t_sc_find() {
   want_scred "2 finding\(s\) in 1 file\(s\): ci/scripts/helper.sh:3:5: warning"
   want_ran a_test.sh; want_sum '^GREEN +a_test.sh'
   want_text "RED – 1 of 2 file(s): shellcheck (2 finding(s)"
-  want_ju 'SC2046'; grep -q 'shellcheck' "$R/ci-results/selftest/slack.json" 2>/dev/null || fail_if "the Slack message must name the shellcheck row"
+  want_ju 'SC2046'; grep -qE '^RED +shellcheck ' "$R/ci-results/selftest/summary.txt" || fail_if "the summary must name the shellcheck row"
 }
-t "[shellcheck] exit 1 with 2 warnings -> RED row with count, files, first findings, digest-pinned repro; tests still run; JUnit + Slack name it" "$RP '[shellcheck] exit 1 with'" t_sc_find
+t "[shellcheck] exit 1 with 2 warnings -> RED row with count, files, first findings, digest-pinned repro; tests still run; JUnit + summary name it" "$RP '[shellcheck] exit 1 with'" t_sc_find
 
 t_sc_rc0out() { good a_test.sh; commit; scjob 0 "$W1"$'\n'; st run quick; want_scred "exit 0 but it printed output.*not trusted"; }
 t "[shellcheck] exit 0 but output printed -> RED 'not trusted' (never GREEN on a code alone)" "$RP 'exit 0 but output'" t_sc_rc0out
@@ -406,7 +396,7 @@ t_jenkinsfile() {
   [ "$(grep -n 'int scRc' <<<"$main" | cut -d: -f1)" -gt "$(grep -n "git clean -ffdxq" <<<"$main" | cut -d: -f1)" ] 2>/dev/null || fail_if "shellcheck must run after git clean (else its files are wiped)"
   [ "$(grep -n 'int scRc' <<<"$main" | cut -d: -f1)" -lt "$(grep -n 'selftest.sh syntax && ci/scripts/selftest.sh run' <<<"$main" | cut -d: -f1)" ] 2>/dev/null || fail_if "shellcheck must run before selftest.sh (which judges it)"
   grep -qF "archiveArtifacts artifacts: 'ci-results/selftest/**, ci-results/shellcheck/**'" "$J" || fail_if "shellcheck output must be archived"
-  grep -qF -- ' -e ONLY -e JOBS -e BASE_REF -e TOOL_IMAGE -e BUILD_URL -e SHELLCHECK_RC' <<<"$main" || fail_if "values must reach docker by NAME, never pasted into the command"
+  grep -qF -- ' -e ONLY -e JOBS -e BASE_REF -e TOOL_IMAGE -e SHELLCHECK_RC' <<<"$main" || fail_if "values must reach docker by NAME, never pasted into the command"
   grep -qF 'withEnv(["TIER=${tier}", "ONLY=${only}", "JOBS=${jobs}", "BASE_REF=${base}", "TOOL_IMAGE=${image}", "SHELLCHECK_RC=${scRc}"])' "$J" || fail_if "validated values must be put in the environment"
   grep -qF "ci/scripts/selftest.sh syntax && ci/scripts/selftest.sh run" "$J" || fail_if "must run the syntax check, then the tier"
   grep -qF "sh 'git clean -ffdxq -e .cache/'" <<<"$main" || fail_if "clean workspace, but keep the schema cache .cache/"
@@ -421,13 +411,18 @@ t_jenkinsfile() {
   grep -q withCredentials "$J" && fail_if "no credential may reach a shell of this job"
   grep -qE "sendSlack|slackSend" <<<"$main" && fail_if "Slack only in post, never while the tests run"
   grep -qF "sendSlack('ci-results/selftest/slack.json')" "$J" || fail_if "the message must be sent"
-  grep -qF "if (changed && params.SLACK_NOTIFY != false && fileExists('ci-results/selftest/slack.json'))" "$J" || fail_if "Slack only when the result changed"
+  grep -qF "if (params.SLACK_NOTIFY != false && (key == '[full]' || changed || !finished)) {" "$J" || fail_if "Slack: every full run, a quick run only on change, always when it did not finish"
+  grep -qF "readFile('ci-results/selftest/summary.txt').contains('SELFTEST: ')" "$J" || fail_if "finished = the verdict line is there"
+  grep -qF -- '-e BUILD_URL -e JOB_RESULT -e WAS_RED -e ONLY -e TIER ' "$J" || fail_if "the values must reach selftest-message.sh by NAME"
+  grep -qF '"JOB_RESULT=${currentBuild.currentResult}"' "$J" || fail_if "the message must know Jenkins' own result"
+  [ "$(grep -oE "rm -rf ci-results/selftest'|git clean -ffdxq|ci/scripts/selftest-message.sh'|writeFile file: 'ci-results|^          sendSlack\('ci" "$J" | sed 's/^ *//' | paste -sd'|')" = "rm -rf ci-results/selftest'|git clean -ffdxq|ci/scripts/selftest-message.sh'|writeFile file: 'ci-results|sendSlack('ci" ] \
+    || fail_if "order: old results removed first, message made (or the fallback text), then sent once"
   grep -qF "boolean changed = (prev == null) ? nowRed : ((prev.result != 'SUCCESS') != nowRed)" "$J" || fail_if "changed = red/green differs from the last build of the same tier (first build: only when red)"
   grep -qF "junit testResults: 'ci-results/selftest/junit.xml'" "$J" || fail_if "JUnit rows must be published"
   grep -qF "archiveArtifacts artifacts: 'ci-results/selftest/**" "$J" || fail_if "results must be archived"
   grep -qiE 'git push|--force' "$J" && fail_if "the selftest job must never push"
 }
-t "[jenkinsfile] Helm-selftest: push poll + nightly cron, auto tier, validated params by name, no kubeconfig / extra mounts, shellcheck gate (digest, no network, read-only, by name), 0/1/other -> green/red/error, Slack only on change, JUnit + archive" \
+t "[jenkinsfile] Helm-selftest: push poll + nightly cron, auto tier, validated params by name, no kubeconfig / extra mounts, shellcheck gate (digest, no network, read-only, by name), 0/1/other -> green/red/error, Slack every full run / on change / not finished, JUnit + archive" \
   "grep -n 'pollSCM\|cron\|rc ==\|credentialsId\|-e \|network' ci/jenkins/selftest.Jenkinsfile" t_jenkinsfile
 
 echo

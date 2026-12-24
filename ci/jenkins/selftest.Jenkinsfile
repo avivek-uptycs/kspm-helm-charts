@@ -12,7 +12,8 @@
 // Shellcheck gate (both tiers, ~10 s): every tracked ci/*.sh, -S warning, image pinned by digest, no network, workspace
 // read-only, no credentials. Its result is the "shellcheck" row of selftest.sh (fail closed there) – the self-tests still
 // run after a shellcheck failure, so one build shows both.
-// Slack (bot Jenkins-AI, credential slack-integration-token) only when the result of a tier changes (green -> red or red -> green).
+// Slack (bot Jenkins-AI, credential slack-integration-token), plain words (ci/scripts/selftest-message.sh): after every full
+// run, after a quick run only when its result changed, and always when a run did not finish.
 //
 // Jenkins setup (once): New Item -> Pipeline, name Helm-selftest, same folder as Helm-automation; Pipeline script from
 // SCM: repo https://github.com/avivek-uptycs/kspm-helm-charts.git, branch helm-automation, Script Path
@@ -28,7 +29,7 @@ pipeline {
     string(name: 'JOBS', defaultValue: '3', description: 'Files run at the same time (1-8). 3 leaves 2 of the agent\'s 5 CPUs free')
     string(name: 'TOOL_IMAGE', defaultValue: 'bparekhuptycs/kspm:helm-ci-tools-1.1', description: 'CI tool image')
     booleanParam(name: 'SLACK_NOTIFY', defaultValue: true,
-           description: 'Tell Slack when a tier turns red or green again (bot Jenkins-AI, credential slack-integration-token). No credential = skipped; never changes the result')
+           description: 'Tell Slack the result: every full run, a quick run only when its result changed, always when a run did not finish (bot Jenkins-AI, credential slack-integration-token). No credential = skipped; never changes the result')
   }
 
   triggers {
@@ -53,6 +54,7 @@ H 3 * * *''')
     stage('Self-tests') {
       steps {
         script {
+          sh 'rm -rf ci-results/selftest'   // never report an older run's result when this one stops early
           // params are empty on the very first build of a new job: fall back to the defaults
           String tier = (params.TIER ?: 'auto').trim()
           if (tier == 'auto') {
@@ -85,7 +87,7 @@ H 3 * * *''')
           // no kubeconfig, no credentials: the self-tests use fakes only (network only for kubeconform's schema download)
           withEnv(["TIER=${tier}", "ONLY=${only}", "JOBS=${jobs}", "BASE_REF=${base}", "TOOL_IMAGE=${image}", "SHELLCHECK_RC=${scRc}"]) {
             rc = sh(returnStatus: true, script: 'docker run --rm --init -u "$(id -u):$(id -g)" -e HOME=/tmp' +
-                    ' -e KUBECONFIG=/nonexistent -e ONLY -e JOBS -e BASE_REF -e TOOL_IMAGE -e BUILD_URL -e SHELLCHECK_RC -e SHELLCHECK_IMAGE' +
+                    ' -e KUBECONFIG=/nonexistent -e ONLY -e JOBS -e BASE_REF -e TOOL_IMAGE -e SHELLCHECK_RC -e SHELLCHECK_IMAGE' +
                     ' -v "$WORKSPACE":/workspace -w /workspace "$TOOL_IMAGE" sh -c \'ci/scripts/selftest.sh syntax && ci/scripts/selftest.sh run "$0"\' "$TIER"')
           }
           if (rc == 0) { currentBuild.result = 'SUCCESS' }
@@ -108,7 +110,7 @@ H 3 * * *''')
         } else {
           currentBuild.description = (currentBuild.description ?: '').replace(' running', '') + ' – no self-test summary (a script does not parse, or it could not run): see the log'
         }
-        // Slack only when this tier's result changed: compare with the last finished build of the SAME tier
+        // Slack: did this tier's result change? Compare with the last finished build of the SAME tier
         // (a green push build after a red night does not mean the breaks are fixed).
         boolean nowRed = currentBuild.currentResult != 'SUCCESS'
         def prev = currentBuild.previousBuild
@@ -117,7 +119,17 @@ H 3 * * *''')
           prev = prev.previousBuild; steps++
         }
         boolean changed = (prev == null) ? nowRed : ((prev.result != 'SUCCESS') != nowRed)
-        if (changed && params.SLACK_NOTIFY != false && fileExists('ci-results/selftest/slack.json')) {
+        boolean finished = fileExists('ci-results/selftest/summary.txt') && readFile('ci-results/selftest/summary.txt').contains('SELFTEST: ')
+        if (params.SLACK_NOTIFY != false && (key == '[full]' || changed || !finished)) {
+          try {
+            withEnv(["JOB_RESULT=${currentBuild.currentResult}", "WAS_RED=${changed && !nowRed ? 'yes' : 'no'}", "ONLY=${(params.ONLY ?: '').trim()}",
+                     "TIER=${key.startsWith('[full') ? 'full' : key.startsWith('[quick') ? 'quick' : ''}", "MSG_IMAGE=${params.TOOL_IMAGE ?: 'bparekhuptycs/kspm:helm-ci-tools-1.1'}"]) {
+              sh 'docker run --rm --network=none -u "$(id -u):$(id -g)" -e BUILD_URL -e JOB_RESULT -e WAS_RED -e ONLY -e TIER -v "$WORKSPACE":/workspace -w /workspace "$MSG_IMAGE" ci/scripts/selftest-message.sh'
+            }
+          } catch (e) {
+            echo "Slack: the message could not be made (${e})"
+            writeFile file: 'ci-results/selftest/slack.json', text: "{\"text\": \":red_circle: *Helm-selftest: the result message could not be made*\\nThe build ended ${currentBuild.currentResult}. Please open it: ${env.BUILD_URL}\"}"
+          }
           sendSlack('ci-results/selftest/slack.json')
         }
       }

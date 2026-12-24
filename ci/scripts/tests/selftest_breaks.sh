@@ -62,8 +62,6 @@ brk "exit code ignored"                      "exit code 3"        'if [ "$rc" !=
 brk "lying summary trusted"                  "not match"          'if [ "$lines" != "$N" ]; then' 'if false; then'
 brk "breaks judged like tests"               "MISSED"             "pos=caught; neg=missed; okre='^CAUGHT  '" "pos=passed; neg=failed; okre='^CAUGHT  '"
 brk "RED run exits 0"                        "FAIL line"          $'  [ "${#red[@]}" = 0 ]\n}' $'  true\n}'
-brk "no Slack message written"               "[slack]"            '  write_slack "$tier" "$last"' ''
-brk "Slack text without the red files"       "[slack]"            '  [ -z "$reds" ] || text+=' '  false && text+='
 brk "failure details missing in JUnit"       "FAIL line"          '{ gsub(/\\/, "\\\\"); gsub(/\t/, " "); d = d $0 "\\n"; next }' '{ next }'
 brk "no repro in the summary"                "FAIL line"          "         Repro: %s\\n' \"\$f\" \"\$N\" \"\$secs\" \"\$WHY\" \"\$(repro \"\$f\")\"" "\\n' \"\$f\" \"\$N\" \"\$secs\" \"\$WHY\""
 # ---- shellcheck row (H1 gate)
@@ -142,7 +140,12 @@ jbrk "credential while tests run"      "          int rc" "          withCredent
           int rc"
 jbrk "another credential"              "tokenCredentialId: 'slack-integration-token'" "tokenCredentialId: 'qa-cluster-kubeconfig'"
 jbrk "message never sent"              "          sendSlack('ci-results/selftest/slack.json')" "          echo 'x'"
-jbrk "Slack on every run"              "if (changed && params.SLACK_NOTIFY" "if (params.SLACK_NOTIFY"
+jbrk "Slack on every push"             "|| changed || !finished" "|| true"
+jbrk "silent when it did not finish"   "|| changed || !finished" "|| changed"
+jbrk "night run silent when green"     "(key == '[full]' || changed" "(changed"
+jbrk "older result reported"           "          sh 'rm -rf ci-results/selftest'" "          echo 'x'"
+jbrk "silent when no message is made"  "            writeFile file: 'ci" "            echo 'x' // 'ci"
+jbrk "Jenkins' result not passed"      "-e JOB_RESULT -e WAS_RED" "-e WAS_RED"
 jbrk "change compared wrongly"         "((prev.result != 'SUCCESS') != nowRed)" "nowRed"
 jbrk "no JUnit"                        "      junit testResults: 'ci-results/selftest/junit.xml', allowEmptyResults: true" ""
 jbrk "results not archived"            "      archiveArtifacts artifacts: 'ci-results/selftest/**, ci-results/shellcheck/**', allowEmptyArchive: true" ""
