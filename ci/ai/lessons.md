@@ -8,3 +8,8 @@ at most 200 characters. When a lesson does not help (the mistake comes back), ma
 
 ## Lessons
 
+- PR #66: Also test a setting given as text (in quotes), for example `uptycsProtectDisabled`
+- PR #66: Also test a setting left at the chart default, for example `uptycsProtectDisabled`
+- PR #62: Before the push, go through the checklist case by case: each needs a test or a reason to leave it out
+- PR #62: Cases with the same values and templates belong into one test that names all their case IDs, not into several
+- PR #62: Use `[baseline-same]` only when main renders the same with the same values, profile and template; else leave it out
