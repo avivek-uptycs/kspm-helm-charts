@@ -1,20 +1,20 @@
 #!/usr/bin/env bash
 # =============================================================================
-# Proves the nightly tests can FAIL: breaks ci/scripts/nightly.sh on purpose, one break at a time (in a copy – the
+# Proves the regression tests can FAIL: breaks ci/scripts/regression.sh on purpose, one break at a time (in a copy – the
 # real script is never touched), and runs the tests that must notice it. Every break must be CAUGHT.
 #
 # Run (from the repo root, ~5 min):
-#   docker run --rm -u $(id -u):$(id -g) -v $PWD:/workspace -w /workspace <tool image 1.1> ci/scripts/tests/nightly_breaks.sh
+#   docker run --rm -u $(id -u):$(id -g) -v $PWD:/workspace -w /workspace <tool image 1.1> ci/scripts/tests/regression_breaks.sh
 # =============================================================================
 set -uo pipefail
-SCRIPT=ci/scripts/nightly.sh; TESTS=ci/scripts/tests/nightly_test.sh; VAR=RUN_SCRIPT
+SCRIPT=ci/scripts/regression.sh; TESTS=ci/scripts/tests/regression_test.sh; VAR=RUN_SCRIPT
 [ -f "$SCRIPT" ] || { echo "ERROR: run from the repo root" >&2; exit 2; }
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 CAUGHT=0; MISSED=0; MISSED_LIST=()
 
 # brk <what it breaks, in words> <tests to run (name part)> <exact old text> <new text>
 # The old text must occur exactly once in the script (plain text, no regex).
-# jbrk: the same for ci/jenkins/nightly.Jenkinsfile (RUN_JENKINSFILE), with the Jenkinsfile test as the filter.
+# jbrk: the same for ci/jenkins/regression.Jenkinsfile (RUN_JENKINSFILE), with the Jenkinsfile test as the filter.
 brk() {
   # shellcheck disable=SC2155  # basename cannot fail
   local what=$1 filter=$2 copy="$TMP/$(basename "$SCRIPT")"
@@ -35,10 +35,10 @@ brk() {
   else echo "CAUGHT  $what   by: $(grep '^FAIL' "$TMP/out" | head -2 | sed 's/^FAIL  //' | cut -c1-90 | paste -sd '|' -)"; CAUGHT=$((CAUGHT + 1)); fi
 }
 
-jbrk() { local SCRIPT=ci/jenkins/nightly.Jenkinsfile VAR=RUN_JENKINSFILE; brk "$1" "[jenkinsfile]" "$2" "$3"; }
+jbrk() { local SCRIPT=ci/jenkins/regression.Jenkinsfile VAR=RUN_JENKINSFILE; brk "$1" "[jenkinsfile]" "$2" "$3"; }
 
 # ---- the timer
-jbrk "timer: no nightly run" "  triggers { cron('''TZ=Asia/Kolkata
+jbrk "timer: no regression run" "  triggers { cron('''TZ=Asia/Kolkata
 H 2 * * *''') }" "  // no timer"
 jbrk "timer: on the server's clock" "cron('''TZ=Asia/Kolkata
 H 2 * * *''')" "cron('H 2 * * *')"
@@ -46,12 +46,12 @@ jbrk "timer: another time zone" "TZ=Asia/Kolkata" "TZ=UTC"
 jbrk "timer: another hour" "H 2 * * *''')" "H 9 * * *''')"
 jbrk "timer: a second one" "H 2 * * *''') }" "H 2 * * *''')
     cron('H * * * *') }"
-# ---- H4: the Upgrade matrix stage in ci/jenkins/nightly.Jenkinsfile
+# ---- H4: the Upgrade matrix stage in ci/jenkins/regression.Jenkinsfile
 jbrk "H4: matrix off by default" "booleanParam(name: 'UPGRADE_MATRIX', defaultValue: true," "booleanParam(name: 'UPGRADE_MATRIX', defaultValue: false,"
-jbrk "H4: upgrades to the workspace charts, not tonight's main" '"UM_CHARTS_DIR=.nightly-um/charts"' '"UM_CHARTS_DIR=charts"'
+jbrk "H4: upgrades to the workspace charts, not tonight's main" '"UM_CHARTS_DIR=.regression-um/charts"' '"UM_CHARTS_DIR=charts"'
 jbrk "H4: exit 3 not yellow" "else if (rc == 3) { unstable('Upgrade matrix" "else if (rc == 99) { unstable('Upgrade matrix"
 jbrk "H4: exit 1 not red" "else if (rc == 1) { currentBuild.result = 'FAILURE'; echo 'Upgrade matrix" "else if (rc == 99) { currentBuild.result = 'FAILURE'; echo 'Upgrade matrix"
-jbrk "last night's results kept" "sh 'rm -rf ci-results/nightly'" "echo 'x'"
+jbrk "last night's results kept" "sh 'rm -rf ci-results/regression'" "echo 'x'"
 jbrk "upgrade test not reached = passed" "(env.UM_STATE ?: 'none')" "(env.UM_STATE ?: 'passed')"
 jbrk "upgrade crash told as passed" "rc == 3 ? 'yellow' : 'error'" "rc == 3 ? 'yellow' : 'passed'"
 jbrk "cut-off upgrade test not known" "env.UM_STATE = 'started'" ""
@@ -115,10 +115,10 @@ brk "charts overlaid, not replaced (deleted files stay)" "deleted is gone" \
     "    find \"\$WT/charts/\$c\" -mindepth 1 -maxdepth 1 ! -name tests ! -name .helmignore -exec rm -rf {} + || return 1" "    true"
 brk "our tests deleted with main's chart code" "all checks green" \
     '! -name tests ! -name .helmignore -exec rm -rf' '! -name .helmignore -exec rm -rf'
-brk "refs/nightly/probe not set (catalog checks the wrong main)" "every check gets" \
-    $'    g update-ref refs/nightly/probe "$sha"\n' $'\n'
+brk "refs/regression/probe not set (catalog checks the wrong main)" "every check gets" \
+    $'    g update-ref refs/regression/probe "$sha"\n' $'\n'
 brk "coverage gate off" "every check gets" \
-    'MAIN_REF=refs/nightly/probe COVERAGE_GATE=1 MUTATION=off' 'MAIN_REF=refs/nightly/probe COVERAGE_GATE=0 MUTATION=off'
+    'MAIN_REF=refs/regression/probe COVERAGE_GATE=1 MUTATION=off' 'MAIN_REF=refs/regression/probe COVERAGE_GATE=0 MUTATION=off'
 brk "mutation not switched off" "every check gets" \
     'COVERAGE_GATE=1 MUTATION=off' 'COVERAGE_GATE=1'
 brk "checks run in the workspace (helm-automation's charts tested, not main's)" "every check gets" \
@@ -128,8 +128,8 @@ brk "chart missing on main silently skipped" "deletes chart b" \
 # ---- leftovers
 brk "worktree not removed" "worktree removed" \
     '  g worktree remove --force "$WT" > /dev/null 2>&1; rm -rf "$WT"; g worktree prune > /dev/null 2>&1' '  :'
-brk "refs/nightly/probe not deleted" "refs/nightly/probe deleted" \
-    '  g update-ref -d refs/nightly/probe > /dev/null 2>&1' '  :'
+brk "refs/regression/probe not deleted" "refs/regression/probe deleted" \
+    '  g update-ref -d refs/regression/probe > /dev/null 2>&1' '  :'
 brk "old results not cleared" "a red night then a green night" \
     'rm -rf "$OUT"; mkdir -p "$OUT/runs"' 'mkdir -p "$OUT/runs"'
 # ---- report
@@ -146,5 +146,5 @@ brk "no common history not noticed" "no common history" \
     'B=$(g merge-base HEAD "$T") || die2' 'B=$(g merge-base HEAD "$T" || echo "$T") || die2'
 
 echo
-echo "nightly breaks: $CAUGHT caught, $MISSED missed, $((CAUGHT + MISSED)) total"
+echo "regression breaks: $CAUGHT caught, $MISSED missed, $((CAUGHT + MISSED)) total"
 if [ "$MISSED" -gt 0 ]; then printf '  missed: %s\n' "${MISSED_LIST[@]}"; exit 1; fi

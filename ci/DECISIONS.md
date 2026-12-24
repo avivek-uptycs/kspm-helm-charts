@@ -1012,7 +1012,7 @@ Built in `fresh-install.sh` (`ng_run`): per Kubernetes version ONE more cluster,
 
 ## Phase F – nightly run + which PR broke it (PROPOSED 2026-12-19, awaiting review)
 Built while the user was away, uncommitted, for review before anything is committed or run in Jenkins
-(`ci/scripts/nightly.sh`, `ci/jenkins/nightly.Jenkinsfile`, `ci/JENKINS_SETUP.md` section 12). Choices to confirm:
+(`ci/scripts/regression.sh`, `ci/jenkins/regression.Jenkinsfile`, `ci/JENKINS_SETUP.md` section 12). Choices to confirm:
 - **What is tested at night:** the LATEST uptycslabs main's chart code with our committed suite (helm-automation) –
   not helm-automation's own copy of the charts. That is what tells us a merged PR broke something before anyone asks.
 - **Range to search:** main's first-parent merges since `merge-base(helm-automation, main)` = the last main our suite
@@ -1210,8 +1210,8 @@ Open: job not yet created in Jenkins; first full nightly run not yet seen.
   run) could break – renamed object, immutable field, removed key – with every check green.
 - **Decided (user, 2026-12-21):** the newest release of each of the **3 newest minor lines** per chart (`UM_LINES`,
   1–5), from the published Helm repo `uptycslabs.github.io/kspm-helm-charts` (packages = GitHub release assets, sha256
-  from the index checked every run, cached). Pre-releases not used. Runs **every night** on tonight's main (Helm-nightly,
-  `git archive refs/nightly/main charts` -> `UM_CHARTS_DIR`) and by hand with the Helm-automation checkbox
+  from the index checked every run, cached). Pre-releases not used. Runs **every night** on tonight's main (Helm-regression,
+  `git archive refs/regression/main charts` -> `UM_CHARTS_DIR`) and by hand with the Helm-automation checkbox
   `UPGRADE_MATRIX` (**default off**: ~15–25 min).
 - **How:** one new kind cluster per line (both charts share it), Helm 4, Kubernetes 1.30: install released -> healthy ->
   `helm upgrade --reset-then-reuse-values` -> version / healthy / nothing left / CRD diff -> rollback to revision 1 ->
@@ -1331,7 +1331,10 @@ Open: job not yet created in Jenkins; first full nightly run not yet seen.
   the PR / the test is already in the suite and adds only what is missing. It never overwrites a person's commits on
   `auto-tests/pr-<N>` (before, every publish forced the branch). Automatic saving stays off (`PUBLISH_MERGES`) until the
   first real merge's practice run was looked at.
-- **Night jobs in India time (2026-12-24):** Helm-nightly ~02:00 IST, Helm-selftest full tier ~03:00 IST (TZ=Asia/Kolkata;
+- **Helm-nightly is now called Helm-regression (2026-12-24, user decision):** it reruns the whole suite on the latest main, by
+  hand too, not only at night. Renamed everywhere: job, `ci/scripts/regression.sh` (+ `-message.sh`, tests),
+  `ci/jenkins/regression.Jenkinsfile` (= the job's Script Path), `ci-results/regression/`, `refs/regression/`.
+- **Night jobs in India time (2026-12-24):** Helm-regression ~02:00 IST, Helm-selftest full tier ~03:00 IST (TZ=Asia/Kolkata;
   before, the Jenkins server's clock decided). Both take up to ~4 h, so they end before Helm-PR-watch at 09:00 IST.
 
 ## QA enrollment checks (2026-12-22, real kind run 2026-12-23)
@@ -1383,7 +1386,7 @@ Open: job not yet created in Jenkins; first full nightly run not yet seen.
   `failures`. `ci/scripts/upgrade-matrix.sh` now installs the released versions with a customer's own settings and checks
   that they are still used after the upgrade and the rollback (`UM_CUSTOMER=0` = off).
 - **Jenkins:** Helm-automation, tick `CLUSTER_FEATURES` (default off, same origin and image gates as Fresh install). OPEN
-  is listed in the report, never red. Not in Helm-nightly yet.
+  is listed in the report, never red. Not in Helm-regression yet.
 - **Real runs (laptop, Kubernetes 1.30, Helm 4):** features 39 PASS, 0 FAIL, 4 OPEN; upgrade from 3 released versions of
   each chart 62 PASS.
 - **OPEN = the chart or image does this today, intent not known – ask the owners before calling it a bug.** Shown as a

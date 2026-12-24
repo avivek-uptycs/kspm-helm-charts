@@ -1,23 +1,23 @@
 #!/usr/bin/env bash
 # =============================================================================
-# nightly-message.sh – the ONE Slack message of a Helm-nightly run, for the whole group: plain words, only facts that are
+# regression-message.sh – the ONE Slack message of a Helm-regression run, for the whole group: plain words, only facts that are
 # in the recorded results. Sent after every run (all good / needs a look / problem / did not finish), so a morning without
 # a message means: the job did not run, or Slack was not reachable.
 #
 # "All good" is written only when everything agrees: every check PASS, the upgrade report without a failure or a gap (or
 # the upgrade test switched off), and Jenkins' own result SUCCESS. Anything missing or contradicting -> a red message.
 #
-# Usage (repo root, CI tool image, needs jq):  ci/scripts/nightly-message.sh
-# Reads:  OUT/result.json (nightly.sh) · OUT/upgrade-matrix/upgrade-matrix.txt (upgrade-matrix.sh)
+# Usage (repo root, CI tool image, needs jq):  ci/scripts/regression-message.sh
+# Reads:  OUT/result.json (regression.sh) · OUT/upgrade-matrix/upgrade-matrix.txt (upgrade-matrix.sh)
 # Env:    JOB_RESULT  Jenkins' result: SUCCESS | UNSTABLE | FAILURE | ABORTED
 #         UM_STATE    how the upgrade test ended: passed | yellow | red (exit 0 / 3 / 1) · error (exit 2) · started (cut
 #                     off in the middle) · none (never started) · off (UPGRADE_MATRIX unticked)
 #         MAIN_REPO   (optional) https://github.com/<owner>/<repo>.git: PR numbers become links · BUILD_URL (optional)
-#         OUT         (ci-results/nightly)
+#         OUT         (ci-results/regression)
 # Writes: OUT/slack.json ({"text": …}), at most 6 lines per part. Exit: 0 written · 2 could not write
 # =============================================================================
 set -uo pipefail
-OUT=${OUT:-ci-results/nightly}; MSG="$OUT/slack.json"; J="$OUT/result.json"; U="$OUT/upgrade-matrix/upgrade-matrix.txt"
+OUT=${OUT:-ci-results/regression}; MSG="$OUT/slack.json"; J="$OUT/result.json"; U="$OUT/upgrade-matrix/upgrade-matrix.txt"
 JOB=${JOB_RESULT:-unknown}; UM=${UM_STATE:-none}
 G=":large_green_circle:"; Y=":large_yellow_circle:"; R=":red_circle:"
 mkdir -p "$OUT" && rm -f "$MSG" || { echo "ERROR: cannot write in $OUT" >&2; exit 2; }
@@ -106,9 +106,9 @@ case "$JOB:$SEV" in
 esac
 done_all=""; [ -n "$CHECKS_OK" ] && [[ "$UM" =~ ^(passed|yellow|red|off)$ ]] && done_all=1
 case "$SEV" in
-  0) head="$G *Helm-nightly: all good*" ;;
-  1) head="$Y *Helm-nightly: something needs a look*" ;;
-  *) head="$R *Helm-nightly: problem found*"; [ -n "$done_all" ] || head="$R *Helm-nightly: the run did not finish*" ;;
+  0) head="$G *Helm-regression: all good*" ;;
+  1) head="$Y *Helm-regression: something needs a look*" ;;
+  *) head="$R *Helm-regression: problem found*"; [ -n "$done_all" ] || head="$R *Helm-regression: the run did not finish*" ;;
 esac
 text="$head"
 [ -z "$MAIN" ] || text+=$'\n'"Tested: latest company main ($MAIN) with our test suite"

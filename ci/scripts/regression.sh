@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =============================================================================
-# nightly.sh – Phase F (test plan F, "nightly + which commit broke it"): every night, test the LATEST uptycslabs main
+# regression.sh – Phase F (test plan F, "regression + which commit broke it"): every night, test the LATEST uptycslabs main
 # with OUR suite (the committed helm-automation: tests, snapshots, profiles, catalog), and for every check that is red
 # say WHY – and, when a PR on main caused it, WHICH PR.
 #
@@ -8,7 +8,7 @@
 #      (= the last main our suite was brought up to date with: by piece 9 or by hand).
 #   2. Runs the checks (CHECKS, default: lint unit snapshots schemas catalog coverage – the same ci/scripts/pr-checks.sh
 #      stages as every build, coverage gate on, mutation off) on main's charts at T, in a git worktree of HEAD
-#      (.cache/nightly/wt: main's chart code, OUR charts/<chart>/tests/ and .helmignore – like use-chart-branch.sh).
+#      (.cache/regression/wt: main's chart code, OUR charts/<chart>/tests/ and .helmignore – like use-chart-branch.sh).
 #      The workspace itself is never changed.
 #   3. Every red check is classified (each answer is checked, never assumed):
 #        INFRA      the check could not run at all (exit code not 0/1: tool error, timeout, missing chart) – tonight AND
@@ -29,15 +29,15 @@
 #      If main was broken, fixed and broken again between B and T, bisect names ONE green->red step (still a real one).
 #
 # Usage (repo root = a checkout of helm-automation, inside the CI tool image; needs git, tar, jq):
-#   git fetch https://github.com/uptycslabs/kspm-helm-charts.git +refs/heads/main:refs/nightly/main
-#   ci/scripts/nightly.sh run
-# Env: MAIN_REF    (refs/nightly/main) tonight's main, already fetched – this script never fetches
+#   git fetch https://github.com/uptycslabs/kspm-helm-charts.git +refs/heads/main:refs/regression/main
+#   ci/scripts/regression.sh run
+# Env: MAIN_REF    (refs/regression/main) tonight's main, already fetched – this script never fetches
 #      CHECKS      ("lint unit snapshots schemas catalog coverage") any of: lint unit snapshots schemas catalog coverage
 #      MAX_PROBES  (10) most bisect runs per red check (1-99; 10 covers ~1000 merged PRs since B)
-#      OUT         (ci-results/nightly) results: summary.txt, result.txt (GREEN|YELLOW|RED), result.json, runs/<sha>-<check>-<n>.log
-#                  (the Slack message is made from them at the end of the job: nightly-message.sh)
+#      OUT         (ci-results/regression) results: summary.txt, result.txt (GREEN|YELLOW|RED), result.json, runs/<sha>-<check>-<n>.log
+#                  (the Slack message is made from them at the end of the job: regression-message.sh)
 #      CHECK_CMD   tests only: replaces "ci/scripts/pr-checks.sh" (gets the stage name; runs in the worktree)
-# Each check run gets: RESULTS_DIR (its own folder), MAIN_REF=refs/nightly/probe (= the main commit under test, for the
+# Each check run gets: RESULTS_DIR (its own folder), MAIN_REF=refs/regression/probe (= the main commit under test, for the
 #   catalog check), COVERAGE_GATE=1, MUTATION=off, SCHEMA_CACHE=<repo>/.cache/kubeconform.
 # Exit codes: 0 = GREEN (every check passed) · 3 = YELLOW (only FLAKY / BEHIND) · 1 = RED (INFRA / SUITE / BROKEN /
 #             INCOMPLETE) · 2 = usage error / main not found / no common history (nothing tested).
@@ -49,15 +49,15 @@ die2() { echo "ERROR: $*" >&2; exit 2; }
 g() { git -c safe.directory='*' "$@"; }
 ALLOWED=" lint unit snapshots schemas catalog coverage "
 
-[ "${1:-}" = run ] && [ $# = 1 ] || die2 "usage: ci/scripts/nightly.sh run   (see the header for the environment)"
+[ "${1:-}" = run ] && [ $# = 1 ] || die2 "usage: ci/scripts/regression.sh run   (see the header for the environment)"
 [ -f ci/scripts/pr-checks.sh ] && g rev-parse --git-dir > /dev/null 2>&1 || die2 "run from the repo root (a git checkout of helm-automation)"
 ROOT=$(pwd)
-MAIN_REF=${MAIN_REF:-refs/nightly/main}
+MAIN_REF=${MAIN_REF:-refs/regression/main}
 CHECKS=${CHECKS:-lint unit snapshots schemas catalog coverage}
 MAX_PROBES=${MAX_PROBES:-10}
-OUT=${OUT:-ci-results/nightly}; case "$OUT" in /*) ;; *) OUT="$ROOT/$OUT" ;; esac
+OUT=${OUT:-ci-results/regression}; case "$OUT" in /*) ;; *) OUT="$ROOT/$OUT" ;; esac
 CHECK_CMD=${CHECK_CMD:-ci/scripts/pr-checks.sh}
-WT="$ROOT/.cache/nightly/wt"
+WT="$ROOT/.cache/regression/wt"
 
 [[ "$MAX_PROBES" =~ ^[1-9][0-9]?$ ]] || die2 "MAX_PROBES must be 1-99, got '$MAX_PROBES'"
 read -ra CHECK_LIST <<<"$CHECKS"
@@ -74,7 +74,7 @@ mapfile -t CHARTS < <(g ls-tree --name-only "$SUITE" charts/ | sed 's#^charts/##
 rm -rf "$OUT"; mkdir -p "$OUT/runs" || die2 "cannot write $OUT"
 cleanup() {
   g worktree remove --force "$WT" > /dev/null 2>&1; rm -rf "$WT"; g worktree prune > /dev/null 2>&1
-  g update-ref -d refs/nightly/probe > /dev/null 2>&1
+  g update-ref -d refs/regression/probe > /dev/null 2>&1
   return 0
 }
 trap cleanup EXIT
@@ -113,8 +113,8 @@ run_check() {
   if ! set_charts "$sha" > "$log.log" 2>&1; then
     echo "main's charts at $(short "$sha") could not be put in place (chart missing?)" >> "$log.log"; rc=2
   else
-    g update-ref refs/nightly/probe "$sha"
-    ( cd "$WT" && env RESULTS_DIR="$log" MAIN_REF=refs/nightly/probe COVERAGE_GATE=1 MUTATION=off \
+    g update-ref refs/regression/probe "$sha"
+    ( cd "$WT" && env RESULTS_DIR="$log" MAIN_REF=refs/regression/probe COVERAGE_GATE=1 MUTATION=off \
         SCHEMA_CACHE="$ROOT/.cache/kubeconform" $CHECK_CMD "$c" ) >> "$log.log" 2>&1
     rc=$?
   fi
@@ -124,7 +124,7 @@ run_check() {
   return 0
 }
 
-echo "== nightly: main $(short "$T") ($(subject "$T")) · helm-automation $(short "$SUITE") · suite up to date with main $(short "$B")" >&2
+echo "== regression: main $(short "$T") ($(subject "$T")) · helm-automation $(short "$SUITE") · suite up to date with main $(short "$B")" >&2
 [ "$B" = "$T" ] && echo "   main has nothing newer than what helm-automation merged" >&2 \
   || echo "   $(g rev-list --first-parent --count "$B..$T") merge(s) on main since then" >&2
 
@@ -191,7 +191,7 @@ for c in "${CHECK_LIST[@]}"; do
 done
 
 {
-  echo "Helm nightly: $RESULT"
+  echo "Helm regression: $RESULT"
   echo "main $(short "$T") ($(subject "$T")) · helm-automation $(short "$SUITE") · suite up to date with main $(short "$B")"
   for c in "${CHECK_LIST[@]}"; do
     printf '%-10s %-10s %s\n' "$c" "${STATUS[$c]}" "${DETAIL[$c]:-}"

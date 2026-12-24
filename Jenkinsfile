@@ -31,7 +31,7 @@
 // UPGRADE_MATRIX      -> H4 (default off): Upgrade matrix stage – ci/scripts/upgrade-matrix.sh on THIS agent: the newest
 //                        release of each of the 3 newest minor lines (published Helm repo, sha256 checked) installed on
 //                        a new throwaway kind cluster, upgraded to this build's charts, checked, rolled back. ~15-25 min.
-//                        Same gates as Fresh install (C1 origin, C1b images). Also runs every night in Helm-nightly.
+//                        Same gates as Fresh install (C1 origin, C1b images). Also runs every night in Helm-regression.
 // CLUSTER_FEATURES    -> (default off): Cluster features stage – ci/scripts/cluster-features.sh on THIS agent: customer options on
 //                        three throwaway kind clusters, one at a time (own namespace, webhook certificate, new CA / enroll
 //                        secret, own CA secret, scheduling, probes, recovery, Protect sidecar, wrong CA). ~30-45 min.
@@ -73,7 +73,7 @@ pipeline {
     booleanParam(name: 'FRESH_INSTALL_TESTS', defaultValue: false,
            description: 'E2/E4: Fresh install stage – both charts on brand-new throwaway kind clusters on this agent (Helm 4 and 3), plus kubequery with Protect + admission webhooks, plus k8sosquery node groups + update strategy on a 3-node cluster; never the QA cluster. ~18 min for one Kubernetes version.')
     booleanParam(name: 'UPGRADE_MATRIX', defaultValue: false,
-           description: 'H4: Upgrade matrix stage – the newest release of each of the 3 newest minor lines (published Helm repo) installed on a throwaway kind cluster on this agent, upgraded to this build\'s charts, checked, rolled back; never the QA cluster. ~15-25 min. Runs every night in Helm-nightly anyway.')
+           description: 'H4: Upgrade matrix stage – the newest release of each of the 3 newest minor lines (published Helm repo) installed on a throwaway kind cluster on this agent, upgraded to this build\'s charts, checked, rolled back; never the QA cluster. ~15-25 min. Runs every night in Helm-regression anyway.')
     booleanParam(name: 'CLUSTER_FEATURES', defaultValue: false,
            description: 'Cluster features stage – customer options on three throwaway kind clusters on this agent, one at a time: own namespace, webhook certificate, new CA / enroll secret, own CA secret, scheduling, probes, labels, recovery after a pod or node restart, Protect sidecar, wrong CA; never the QA cluster. ~30-45 min.')
     choice(name: 'FRESH_K8S', choices: ['1.30', '1.29 1.30 1.33'],

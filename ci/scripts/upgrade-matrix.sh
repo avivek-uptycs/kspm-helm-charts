@@ -37,12 +37,12 @@
 #
 # Runs on the agent itself (Docker for kind), NOT inside the tool image; helm/kubectl/yq come from the tool image.
 # Usage (from the repo root):  ci/scripts/upgrade-matrix.sh
-# Environment: UM_CHARTS_DIR (charts: the charts to upgrade TO – relative, under the repo; Helm-nightly passes tonight's
+# Environment: UM_CHARTS_DIR (charts: the charts to upgrade TO – relative, under the repo; Helm-regression passes tonight's
 #   main) · UM_REPO_URL (https://uptycslabs.github.io/kspm-helm-charts) · UM_LINES (3, 1-5) · UM_CHARTS
 #   ("k8sosquery kubequery") · UM_CUSTOMER (1) · UM_K8S (1.30) · UM_WAIT (300 s for --wait and for health) · UM_SETTLE (20 s) ·
 #   UM_POLL (10 s) · UM_CACHE (.cache/upgrade-matrix) · UM_WORK (.upgrade-matrix, deleted at the end) · KIND_KEEP=1 ·
 #   TOOL_IMAGE (helm-ci-tools-1.1) · DOCKER_RUN_ARGS · RUN_ID · RESULTS_DIR (ci-results): junit-upgrade-matrix.xml +
-#   upgrade-matrix.txt · UM_SLACK=1: also slack.json ({text}) when not green (Helm-nightly sends it) · BUILD_URL
+#   upgrade-matrix.txt · UM_SLACK=1: also slack.json ({text}) when not green (Helm-regression sends it) · BUILD_URL
 # Exit codes: 0 every check passed (warnings / known bugs shown, not counted) · 1 a check failed ·
 #             2 usage, or preflight failed (no cluster made) · 3 nothing failed but something could not be checked
 # =============================================================================
@@ -338,7 +338,7 @@ done
   echo "-- $FAILS failed, $INCOMPLETE could not be checked, $WARNS warning(s) / known bug(s)"
 } | tee "$RESULTS_DIR/upgrade-matrix.txt"
 junit_close
-# UM_SLACK=1 (Helm-nightly): a Slack message when the result is not green – the first FAIL / INCOMPLETE lines
+# UM_SLACK=1 (Helm-regression): a Slack message when the result is not green – the first FAIL / INCOMPLETE lines
 rm -f "$RESULTS_DIR/slack.json"
 if [ "${UM_SLACK:-0}" = 1 ] && [ $((FAILS + INCOMPLETE)) -gt 0 ]; then
   verdict=$([ "$FAILS" -gt 0 ] && echo "RED – $FAILS check(s) failed" || echo "YELLOW – $INCOMPLETE check(s) could not be run")

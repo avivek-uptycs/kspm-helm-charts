@@ -326,7 +326,7 @@ c_bad() {
 t "[cache] a cached package that no longer matches its digest is downloaded again (never installed as is)" "$R '[cache]'" c_bad
 
 # ============================================================= UM_CHARTS_DIR ===
-# Helm-nightly upgrades to tonight's main, unpacked into a folder of the workspace (the workspace charts stay untouched).
+# Helm-regression upgrades to tonight's main, unpacked into a folder of the workspace (the workspace charts stay untouched).
 d_dir() {
   mkdir -p "$T/ws/.night"; mk "$T/ws/.night" k8sosquery 1.7.0; mk "$T/ws/.night" kubequery 1.4.0
   run UM_LINES=1 UM_CHARTS_DIR=.night; rc 0 "ok"
@@ -343,7 +343,7 @@ d_bad() {
 t "[UM_CHARTS_DIR] '..', absolute path or a missing folder -> exit 2, no cluster" "$R UM_CHARTS_DIR" d_bad
 
 # ================================================================ UM_SLACK ===
-# Helm-nightly sends $RESULTS_DIR/slack.json ({text}) – only when not green, naming what failed.
+# Helm-regression sends $RESULTS_DIR/slack.json ({text}) – only when not green, naming what failed.
 s_red() {
   echo "immutable field" > "$STUB/upgrade-fail"; run UM_LINES=1 UM_SLACK=1 BUILD_URL=https://jenkins/job/n/7/; rc 1 "red"
   local tx; tx=$(jq -r .text "$T/res/slack.json" 2>/dev/null)

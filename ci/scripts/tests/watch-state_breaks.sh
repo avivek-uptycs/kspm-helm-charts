@@ -14,7 +14,7 @@ CAUGHT=0; MISSED=0; MISSED_LIST=()
 
 # brk <what it breaks, in words> <tests to run (name part)> <exact old text> <new text>
 # The old text must occur exactly once in the script (plain text, no regex).
-# jbrk: the same for ci/jenkins/nightly.Jenkinsfile (RUN_JENKINSFILE), with the Jenkinsfile test as the filter.
+# jbrk: the same for ci/jenkins/regression.Jenkinsfile (RUN_JENKINSFILE), with the Jenkinsfile test as the filter.
 brk() {
   # shellcheck disable=SC2155  # basename cannot fail
   local what=$1 filter=$2 copy="$TMP/$(basename "$SCRIPT")"

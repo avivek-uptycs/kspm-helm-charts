@@ -4,7 +4,7 @@
 // Every push to helm-automation (Jenkins polls the fork every 5 min – GitHub cannot reach this Jenkins): tier QUICK =
 // bash -n on every script + every ci/scripts/tests/*_test.sh except the slow ones (Fresh install, cluster-scenarios,
 // pr-checks), which still run when something they use changed since the last green build. ~20-25 min.
-// Every night (~03:00 IST, after Helm-nightly): tier FULL = every *_test.sh AND every *_breaks.sh (planted bugs). ~3-4 h.
+// Every night (~03:00 IST, after Helm-regression): tier FULL = every *_test.sh AND every *_breaks.sh (planted bugs). ~3-4 h.
 // Result: SUCCESS = every test passed and every break was caught · FAILURE = anything else (summary in the build title,
 // one row per test / break on the Test Result page, repro command per red file). No retry: a flaky test stays red.
 // Safe: runs only this branch's own code, in the tool image, with no credentials and no kubeconfig. Network stays on:
@@ -33,7 +33,7 @@ pipeline {
 
   triggers {
     pollSCM('H/5 * * * *')   // every push to helm-automation (the fork cannot call this Jenkins)
-    // the nightly full tier, 03:00-03:59 IST, after Helm-nightly (~02:00 IST)
+    // the nightly full tier, 03:00-03:59 IST, after Helm-regression (~02:00 IST)
     cron('''TZ=Asia/Kolkata
 H 3 * * *''')
   }

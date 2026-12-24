@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # =============================================================================
-# Proves the nightly-message tests can FAIL: breaks ci/scripts/nightly-message.sh on purpose, one break at a time (in a copy – the
+# Proves the regression-message tests can FAIL: breaks ci/scripts/regression-message.sh on purpose, one break at a time (in a copy – the
 # real script is never touched), and runs the tests that must notice it. Every break must be CAUGHT.
 #
 # Run (from the repo root, seconds):
-#   docker run --rm -u $(id -u):$(id -g) -v $PWD:/workspace -w /workspace <tool image 1.1> ci/scripts/tests/nightly-message_breaks.sh
+#   docker run --rm -u $(id -u):$(id -g) -v $PWD:/workspace -w /workspace <tool image 1.1> ci/scripts/tests/regression-message_breaks.sh
 # =============================================================================
 set -uo pipefail
-SCRIPT=ci/scripts/nightly-message.sh; TESTS=ci/scripts/tests/nightly-message_test.sh; VAR=RUN_SCRIPT
+SCRIPT=ci/scripts/regression-message.sh; TESTS=ci/scripts/tests/regression-message_test.sh; VAR=RUN_SCRIPT
 [ -f "$SCRIPT" ] || { echo "ERROR: run from the repo root" >&2; exit 2; }
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 CAUGHT=0; MISSED=0; MISSED_LIST=()
@@ -62,5 +62,5 @@ brk "links to any site" "[safe]" '^(https://github\.com/' '^(https://[a-z.]+/'
 brk "write error ignored" "[old]" 'echo "ERROR: cannot write in $OUT" >&2; exit 2;' 'exit 0;'
 
 echo
-echo "nightly-message breaks: $CAUGHT caught, $MISSED missed, $((CAUGHT + MISSED)) total"
+echo "regression-message breaks: $CAUGHT caught, $MISSED missed, $((CAUGHT + MISSED)) total"
 if [ "$MISSED" -gt 0 ]; then printf '  missed: %s\n' "${MISSED_LIST[@]}"; exit 1; fi

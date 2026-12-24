@@ -377,7 +377,7 @@ t_jenkinsfile() {
   main=$(awk '/^  post \{/{exit} !/^ *\/\//{print}' "$J")   # the run part, comments removed (a comment proves nothing)
   grep -qF "pollSCM('H/5 * * * *')" "$J"   || fail_if "every push must start it (pollSCM every 5 min – the fork cannot call Jenkins)"
   grep -A1 -xF "    cron('''TZ=Asia/Kolkata" "$J" | grep -xF "H 3 * * *''')" > /dev/null \
-    || fail_if "the full tier must run every night at ~03:00 IST, after Helm-nightly: TZ=Asia/Kolkata + H 3 * * * (without TZ it is the Jenkins server's clock)"
+    || fail_if "the full tier must run every night at ~03:00 IST, after Helm-regression: TZ=Asia/Kolkata + H 3 * * * (without TZ it is the Jenkins server's clock)"
   [ "$(grep -vE '^ *//' "$J" | grep -c 'cron(')" = 1 ] || fail_if "exactly one nightly timer"
   grep -qF "disableConcurrentBuilds()" "$J" || fail_if "one run at a time"
   grep -qF "currentBuild.getBuildCauses('hudson.triggers.TimerTrigger\$TimerTriggerCause') ? 'full' : 'quick'" "$J" || fail_if "TIER auto: full when the timer started it, else quick"

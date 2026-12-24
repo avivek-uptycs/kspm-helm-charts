@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # =============================================================================
-# Tests of ci/scripts/nightly-message.sh: the one Slack message of a Helm-nightly run is read by the whole group, so it
+# Tests of ci/scripts/regression-message.sh: the one Slack message of a Helm-regression run is read by the whole group, so it
 # must be true, complete and in plain words – and never "all good" when anything is red, missing or contradicting.
 #
 # Run (repo root, seconds): docker run --rm -u $(id -u):$(id -g) -v $PWD:/workspace -w /workspace <tool image 1.1> \
-#   ci/scripts/tests/nightly-message_test.sh [part of a test name]
+#   ci/scripts/tests/regression-message_test.sh [part of a test name]
 # =============================================================================
 set -uo pipefail
-SCRIPT=${RUN_SCRIPT:-ci/scripts/nightly-message.sh}; SCRIPT=$(realpath "$SCRIPT"); FILTER=${1:-}
+SCRIPT=${RUN_SCRIPT:-ci/scripts/regression-message.sh}; SCRIPT=$(realpath "$SCRIPT"); FILTER=${1:-}
 TMPROOT=$(mktemp -d); trap 'rm -rf "$TMPROOT"' EXIT
 PASS=0; FAILN=0; FAILED=(); SHA=bb0a745fe2185f92c15e77fba69c8c17cb2f3df8; WEB=https://github.com/uptycslabs/kspm-helm-charts
 fail_if() { ERR+="  - $1"$'\n'; }
@@ -31,11 +31,11 @@ t() {
   local name=$1 fn=$2; [ -z "$FILTER" ] || [[ "$name" == *"$FILTER"* ]] || return 0
   ERR=""; OUT=""; MT=""; unset REPO; D=$(mktemp -d "$TMPROOT/XXXXXX"); "$fn"
   if [ -z "$ERR" ]; then PASS=$((PASS + 1)); echo "PASS  $name"
-  else FAILN=$((FAILN + 1)); FAILED+=("$name"); echo "FAIL  $name"; printf '%s' "$ERR"; echo "  Repro: ci/scripts/tests/nightly-message_test.sh '$name'"; echo "  Message:"; sed 's/^/    | /' <<<"$MT"; tail -3 <<<"$OUT"; fi
+  else FAILN=$((FAILN + 1)); FAILED+=("$name"); echo "FAIL  $name"; printf '%s' "$ERR"; echo "  Repro: ci/scripts/tests/regression-message_test.sh '$name'"; echo "  Message:"; sed 's/^/    | /' <<<"$MT"; tail -3 <<<"$OUT"; fi
 }
 
 a_good() { checks; report 0 0 0; msg SUCCESS passed; local want
-  want=":large_green_circle: *Helm-nightly: all good*
+  want=":large_green_circle: *Helm-regression: all good*
 Tested: latest company main (<$WEB/commit/$SHA|bb0a745>) with our test suite
 
 *Checks: 6 of 6 passed* (lint, unit, snapshots, schemas, catalog, coverage)
@@ -52,7 +52,7 @@ t "[good] by hand with two checks and no upgrade test: says exactly what ran" a_
 a_warn() { checks; report 0 0 2; msg SUCCESS passed; has "all good"; has "2 known issue(s) / warning(s) noted (not failures)"; }
 t "[good] known issues in the upgrade test are mentioned" a_warn
 
-a_broken() { checks "unit=BROKEN|PR #66"; report 0 0 0; msg FAILURE passed; has ":red_circle: *Helm-nightly: problem found*"; has "5 of 6 passed* (lint, snapshots, schemas, catalog, coverage)"
+a_broken() { checks "unit=BROKEN|PR #66"; report 0 0 0; msg FAILURE passed; has ":red_circle: *Helm-regression: problem found*"; has "5 of 6 passed* (lint, snapshots, schemas, catalog, coverage)"
   has "• :red_circle: *unit* (our test cases): fails since <$WEB/pull/66|PR #66>; before it, this check passed"; has "Next: the developer of <$WEB/pull/66|PR #66> and QA"; hasnt "all good"; hasnt "*lint*"; hasnt "does not match"; }
 t "[red] a check broken by a PR: names the PR with a link, who acts, counts right" a_broken
 a_cannot() { checks "coverage=BROKEN|PR #7|x (red = the check cannot run at all, e.g. a chart no longer renders)"; report 0 0 0; msg FAILURE passed; has "cannot run since"; hasnt "fails since"; }
@@ -60,7 +60,7 @@ t "[red] a PR made a check unable to run: says cannot run, not fails" a_cannot
 a_ours() { checks "unit=SUITE" "schemas=INFRA" "lint=INCOMPLETE"; report 0 0 0; msg FAILURE passed; has "3 of 6 passed"; has "*unit* (our test cases): fails because of our own suite, not because of a new PR"
   has "*schemas* (YAML is valid for Kubernetes): could not be completed (tool or setup problem), so its result is unknown"; has "*lint* (chart is written correctly): fails, but the PR that caused it was not found"; hasnt "PR #"; }
 t "[red] our suite / tool problem / culprit not found: no PR is blamed" a_ours
-a_behind() { checks "snapshots=BEHIND|PR #64" "unit=FLAKY"; report 0 0 0; msg UNSTABLE passed; has ":large_yellow_circle: *Helm-nightly: something needs a look*"
+a_behind() { checks "snapshots=BEHIND|PR #64" "unit=FLAKY"; report 0 0 0; msg UNSTABLE passed; has ":large_yellow_circle: *Helm-regression: something needs a look*"
   has "different since <$WEB/pull/64|PR #64>, which is not in our test suite yet"; has "run Helm-add-to-suite with PR_NUMBER = 64 and PUBLISH ticked"; has "failed once, passed when repeated on the same code"; hasnt ":red_circle:"; }
 t "[yellow] suite behind a PR and a flaky test: yellow, tells QA what to run" a_behind
 a_nopr() { checks "catalog=BEHIND|commit abc1234 (no PR number)"; report 0 0 0; msg UNSTABLE passed; has "different since commit abc1234 (no PR number)"; hasnt "PR_NUMBER"; hasnt "pull/"; }
@@ -77,7 +77,7 @@ a_many() { local n l=(); for n in 1 2 3 4 5 6 7 8; do l+=("FAIL        upgrade.k
   has "0 of 6 passed*"; has "… and 2 more in the build"; [ "$(grep -c "pods not healthy" <<<"$MT")" = 6 ] || fail_if "exactly 6 upgrade lines expected"; [ "${#MT}" -le 3500 ] || fail_if "too long for one Slack message: ${#MT}"; }
 t "[red] everything red: at most 6 upgrade lines, the rest is counted, fits in one message" a_many
 
-a_crash() { msg FAILURE none; has ":red_circle: *Helm-nightly: the run did not finish*"; has "*Checks: no result* – it could not run to the end"; has "Upgrade test: not started"; hasnt "Tested:"; hasnt "passed"
+a_crash() { msg FAILURE none; has ":red_circle: *Helm-regression: the run did not finish*"; has "*Checks: no result* – it could not run to the end"; has "Upgrade test: not started"; hasnt "Tested:"; hasnt "passed"
   checks; msg FAILURE error; has "did not finish"; has "6 of 6 passed"; has "*Upgrade test: no result* – it could not run to the end"
   report 0 0 0; msg ABORTED started; has "did not finish"; has "the run was stopped (by a person or the time limit)"; hasnt "Upgrade test: passed"; }
 t "[stop] checks or upgrade test did not finish / were stopped: says so, never silent" a_crash
@@ -96,5 +96,5 @@ a_old() { checks; report 0 0 0; msg SUCCESS passed; mkdir "$D/keep"; checks "uni
   if [ "$(id -u)" != 0 ]; then chmod 555 "$D"; OUT=$(env OUT="$D" JOB_RESULT=SUCCESS UM_STATE=passed "$SCRIPT" 2>&1); [ $? = 2 ] || fail_if "not writable: exit 2 expected"; chmod 755 "$D"; fi; }
 t "[old] an older message is replaced; a folder that cannot be written = exit 2" a_old
 
-echo; echo "nightly-message tests: $PASS passed, $FAILN failed, $((PASS + FAILN)) total"
+echo; echo "regression-message tests: $PASS passed, $FAILN failed, $((PASS + FAILN)) total"
 if [ "$FAILN" -gt 0 ]; then printf '  failed: %s\n' "${FAILED[@]}"; exit 1; fi

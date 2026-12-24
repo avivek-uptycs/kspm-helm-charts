@@ -560,12 +560,12 @@ only in the Publish stage, inside `add-to-suite.sh publish`, which runs only git
 stages before it render main's charts with no credentials. The bot never writes to uptycslabs (refused by the
 script, whatever FORK_SLUG says) and never force-pushes helm-automation.
 
-## 12. Nightly run + which PR broke it (Helm-nightly, Phase F)
-Every night (~02:00 IST) the job **Helm-nightly** tests the **latest uptycslabs `main`** with **our suite** (its checkout
+## 12. Regression run + which PR broke it (Helm-regression, Phase F)
+Every night (~02:00 IST) the job **Helm-regression** tests the **latest uptycslabs `main`** with **our suite** (its checkout
 of `helm-automation`: tests, snapshots, profiles, catalog) – the same checks as every build: lint, unit, snapshots,
-schemas, catalog, coverage (gate on; mutation is not a nightly check). It does not wait for a PR: it finds what changed
+schemas, catalog, coverage (gate on; mutation is not part of it). It does not wait for a PR: it finds what changed
 on main since the main our suite was last brought up to date with (`merge-base` of helm-automation and main).
-For every red check it says **why**, and checks each answer instead of assuming it (`ci/scripts/nightly.sh`):
+For every red check it says **why**, and checks each answer instead of assuming it (`ci/scripts/regression.sh`):
 
 | Status | Meaning | Who acts |
 |---|---|---|
@@ -579,29 +579,29 @@ For every red check it says **why**, and checks each answer instead of assuming 
 Build colour: green = all checks pass · yellow = only FLAKY / BEHIND · red = anything else. Slack (credential
 `slack-integration-token`) one message after every run, by timer or by hand:
 green = all good, yellow = needs a look, red = problem found or the run did not finish; per problem: what, since which PR,
-who does what next (`ci/scripts/nightly-message.sh`, only from the recorded results). **No message in the morning = the
-job did not run, or Slack was not reachable** (look at the build list). Archived: `ci-results/nightly/`
+who does what next (`ci/scripts/regression-message.sh`, only from the recorded results). **No message in the morning = the
+job did not run, or Slack was not reachable** (look at the build list). Archived: `ci-results/regression/`
 (`summary.txt`, `result.json`, one log per check run under `runs/`).
 
 Create it once:
-1. In the folder that holds Helm-automation: **New Item** -> name `Helm-nightly` -> **Pipeline** -> OK (no "Copy from").
+1. In the folder that holds Helm-automation: **New Item** -> name `Helm-regression` -> **Pipeline** -> OK (no "Copy from").
 2. Pipeline -> Definition **Pipeline script from SCM** -> **SCM: Git**, repo
    `https://github.com/avivek-uptycs/kspm-helm-charts.git`, branch `*/helm-automation`,
-   **Script Path `ci/jenkins/nightly.Jenkinsfile`** -> Save.
-3. **Build Now** once. Like every new job, this first build runs with the defaults – a real nightly (read-only: it
+   **Script Path `ci/jenkins/regression.Jenkinsfile`** -> Save.
+3. **Build Now** once. Like every new job, this first build runs with the defaults – a real run (read-only: it
    fetches main without credentials, pushes nothing, uses no cluster). From then on it runs every night by itself.
 
 **Upgrade matrix (H4, section 15)** – after the checks, the stage **Upgrade matrix** upgrades the newest release of each
-of the 3 newest minor lines to **tonight's main** (`git archive` of the fetched main into `.nightly-um/`, removed after;
+of the 3 newest minor lines to **tonight's main** (`git archive` of the fetched main into `.regression-um/`, removed after;
 the workspace's own charts are not touched) on throwaway kind clusters on this agent – so this agent needs **Docker**,
 like the one that runs Fresh install. On by default (`UPGRADE_MATRIX`, untick to skip). Red = an upgrade from a
 released version breaks, yellow = something could not be checked; the build title gets ` – upgrade matrix RED/YELLOW`,
 and the Slack message of the run lists what failed. No bisect for it (~15–25 min per run). Archived:
-`ci-results/nightly/upgrade-matrix/` (`upgrade-matrix.txt`, `junit-upgrade-matrix.xml`).
+`ci-results/regression/upgrade-matrix/` (`upgrade-matrix.txt`, `junit-upgrade-matrix.xml`).
 
 Time: one pass of all checks on the agent (~the chart stages of a Helm-automation build), plus for each red check: one
 repeat, one run on the suite's main, and at most log2(merges since then) bisect runs (MAX_PROBES caps it, default 10).
-Rules: one nightly at a time; it never changes the workspace's files (a git worktree in `.cache/nightly/wt`, removed at
+Rules: one run at a time; it never changes the workspace's files (a git worktree in `.cache/regression/wt`, removed at
 the end); bisect names ONE green -> red step – if main was broken, fixed and broken again, a later night names the next.
 
 ## 13. Framework self-tests (Helm-selftest, review item H1)
@@ -612,7 +612,7 @@ change to a CI script that breaks another one is seen at the next push, not week
 | When | Tier | What runs | Time |
 |---|---|---|---|
 | every push to `helm-automation` (Jenkins polls the fork every 5 min) | **quick** | `bash -n` on every script + every `*_test.sh`, except the 3 slow ones (fresh-install, cluster-scenarios, pr-checks) – those still run when something they use changed since the last green build | ~25 min |
-| every night ~03:00 IST (after Helm-nightly) | **full** | every `*_test.sh` AND every `*_breaks.sh` | ~3-4 h (estimate, first nightly will tell) |
+| every night ~03:00 IST (after Helm-regression) | **full** | every `*_test.sh` AND every `*_breaks.sh` | ~3-4 h (estimate, first nightly will tell) |
 | both tiers, before the tests | **shellcheck gate** | `koalaman/shellcheck:v0.10.0` (pinned by digest) `-S warning` on every tracked `ci/*.sh` – no network, workspace read-only, no credentials; result = one row `shellcheck` in the verdict | ~10 s |
 
 Safe: it runs only this branch's own code, in the tool image, with **no credentials and no kubeconfig**
@@ -737,7 +737,7 @@ released version → healthy. Images are checked against `ci/cluster/image-allow
 **Where it runs.**
 - **Helm-automation**: tick `UPGRADE_MATRIX` (default off); stage **Upgrade matrix** after Fresh install. Fork /
   unproven code is refused (C1, `origin-gate.sh upgrade-matrix`) – the report says INCOMPLETE with the reason.
-- **Helm-nightly**: every night on tonight's main (section 12), on by default.
+- **Helm-regression**: every night on tonight's main (section 12), on by default.
 
 Nothing to set up beyond Docker on the agent (kind is downloaded like for Fresh install). Time ~15–25 min (3 clusters);
 limit 120 min. **Abort** is safe: the `finally` step removes this build's `helm-um-b<build>-` / `helm-um-n<build>-`

@@ -1,21 +1,21 @@
 // =============================================================================
-// Helm-nightly – Phase F (test plan F: nightly run + which commit broke it). ci/scripts/nightly.sh does the work.
+// Helm-regression – Phase F (test plan F: regression run + which commit broke it). ci/scripts/regression.sh does the work.
 //
 // Every night: tests the LATEST uptycslabs main (MAIN_REPO / MAIN_BRANCH) with our suite (this job's checkout of
 // helm-automation) – lint unit snapshots schemas catalog coverage, the same checks as every build – and for every red
 // check says why: INFRA (could not run) · FLAKY (green when repeated) · SUITE (red on the main our suite already has:
 // our problem) · BROKEN by PR #N (bisect over main's merges) · BEHIND (snapshots / catalog: PR #N not added to the suite
-// yet) · INCOMPLETE (culprit not found). See the header of ci/scripts/nightly.sh.
+// yet) · INCOMPLETE (culprit not found). See the header of ci/scripts/regression.sh.
 // Result: SUCCESS = GREEN · UNSTABLE = YELLOW (only FLAKY / BEHIND) · FAILURE = RED. Slack (bot
 // Jenkins-AI, credential slack-integration-token) after every run: one message in plain words
-// (ci/scripts/nightly-message.sh), also when the run could not finish. Read-only: fetches main without credentials, pushes nothing.
+// (ci/scripts/regression-message.sh), also when the run could not finish. Read-only: fetches main without credentials, pushes nothing.
 // H4 (UPGRADE_MATRIX, on): then tonight's main is the TARGET of ci/scripts/upgrade-matrix.sh – the newest release of
 // each of the 3 newest minor lines upgraded to it on throwaway kind clusters on this agent (never the QA cluster).
 // Red when an upgrade check fails, yellow when something could not be checked; no bisect (each run ~15-25 min).
 //
-// Jenkins setup (once): New Item -> Pipeline, name Helm-nightly, same folder as Helm-automation; Pipeline script from
+// Jenkins setup (once): New Item -> Pipeline, name Helm-regression, same folder as Helm-automation; Pipeline script from
 // SCM: repo https://github.com/avivek-uptycs/kspm-helm-charts.git, branch helm-automation, Script Path
-// ci/jenkins/nightly.Jenkinsfile. The first Build Now runs a real nightly (read-only). See ci/JENKINS_SETUP.md section 12.
+// ci/jenkins/regression.Jenkinsfile. The first Build Now runs a real regression (read-only). See ci/JENKINS_SETUP.md section 12.
 // =============================================================================
 pipeline {
   agent any
@@ -25,7 +25,7 @@ pipeline {
            description: 'Where tonight\'s main is read from (read-only, no credentials)')
     string(name: 'MAIN_BRANCH', defaultValue: 'main', description: 'Branch of MAIN_REPO to test (read-only)')
     string(name: 'CHECKS', defaultValue: 'lint unit snapshots schemas catalog coverage',
-           description: 'Checks to run, any of: lint unit snapshots schemas catalog coverage (mutation is not a nightly check: hours on this agent)')
+           description: 'Checks to run, any of: lint unit snapshots schemas catalog coverage (mutation is not a regression check: hours on this agent)')
     string(name: 'MAX_PROBES', defaultValue: '10',
            description: 'Most bisect runs per red check (1-99). 10 covers ~1000 merged PRs since the suite\'s main')
     string(name: 'K8S_VERSIONS', defaultValue: '1.29.0 1.33.0', description: 'Kubernetes versions for the schemas check')
@@ -48,10 +48,10 @@ H 2 * * *''') }
   }
 
   stages {
-    stage('Nightly') {
+    stage('Regression') {
       steps {
         script {
-          sh 'rm -rf ci-results/nightly'     // never report last night's result when this run stops early
+          sh 'rm -rf ci-results/regression'     // never report last night's result when this run stops early
           // params are empty on the very first build of a new job: fall back to the defaults
           String repo = (params.MAIN_REPO ?: 'https://github.com/uptycslabs/kspm-helm-charts.git').trim()
           String branch = (params.MAIN_BRANCH ?: 'main').trim()
@@ -65,23 +65,23 @@ H 2 * * *''') }
           }
           if (!(probes ==~ /[1-9][0-9]?/)) { error("MAX_PROBES must be 1-99, got '${probes}'") }
           if (!(k8s ==~ /[0-9]+\.[0-9]+\.[0-9]+( [0-9]+\.[0-9]+\.[0-9]+)*/)) { error("bad K8S_VERSIONS '${k8s}'") }
-          sh "git -c safe.directory='*' fetch --quiet --no-tags ${repo} +refs/heads/${branch}:refs/nightly/main"
+          sh "git -c safe.directory='*' fetch --quiet --no-tags ${repo} +refs/heads/${branch}:refs/regression/main"
           String image = params.TOOL_IMAGE ?: 'bparekhuptycs/kspm:helm-ci-tools-1.1'
           int rc
           // values go in through the environment: -e NAME takes the value from withEnv, never pasted into the command
           withEnv(["CHECKS=${checks}", "MAX_PROBES=${probes}", "K8S_VERSIONS=${k8s}"]) {
             rc = sh(returnStatus: true, script: "docker run --rm ${params.DOCKER_RUN_ARGS ?: ''} -u \"\$(id -u):\$(id -g)\" -e HOME=/tmp" +
-                    " -e CHECKS -e MAX_PROBES -e K8S_VERSIONS -e MAIN_REF=refs/nightly/main" +
-                    " -v \"\$WORKSPACE\":/workspace -w /workspace ${image} ci/scripts/nightly.sh run")
+                    " -e CHECKS -e MAX_PROBES -e K8S_VERSIONS -e MAIN_REF=refs/regression/main" +
+                    " -v \"\$WORKSPACE\":/workspace -w /workspace ${image} ci/scripts/regression.sh run")
           }
           if (rc == 0) { currentBuild.result = 'SUCCESS' }
           else if (rc == 3) { currentBuild.result = 'UNSTABLE' }
           else if (rc == 1) { currentBuild.result = 'FAILURE' }
-          else { error("nightly.sh could not run (exit ${rc}) – nothing tested, see the log above") }
+          else { error("regression.sh could not run (exit ${rc}) – nothing tested, see the log above") }
         }
       }
     }
-    // H4: tonight's main (refs/nightly/main, fetched above) unpacked into .nightly-um/ – the workspace's own charts stay
+    // H4: tonight's main (refs/regression/main, fetched above) unpacked into .regression-um/ – the workspace's own charts stay
     // untouched – and used as the target of the upgrade matrix. On the agent itself (Docker for kind, like Fresh install).
     stage('Upgrade matrix') {
       when { expression { return params.UPGRADE_MATRIX != false } }   // first build of a new job: params empty = on
@@ -90,10 +90,10 @@ H 2 * * *''') }
           String image = params.TOOL_IMAGE ?: 'bparekhuptycs/kspm:helm-ci-tools-1.1'
           int rc = 2
           env.UM_STATE = 'started'
-          withEnv(["RUN_ID=n${env.BUILD_NUMBER}", "UM_PREFIX=helm-um-n${env.BUILD_NUMBER}-", "UM_CHARTS_DIR=.nightly-um/charts",
-                   "RESULTS_DIR=ci-results/nightly/upgrade-matrix", "TOOL_IMAGE=${image}", "DOCKER_RUN_ARGS=${params.DOCKER_RUN_ARGS ?: ''}"]) {
+          withEnv(["RUN_ID=n${env.BUILD_NUMBER}", "UM_PREFIX=helm-um-n${env.BUILD_NUMBER}-", "UM_CHARTS_DIR=.regression-um/charts",
+                   "RESULTS_DIR=ci-results/regression/upgrade-matrix", "TOOL_IMAGE=${image}", "DOCKER_RUN_ARGS=${params.DOCKER_RUN_ARGS ?: ''}"]) {
             try {
-              sh 'rm -rf .nightly-um && mkdir -p .nightly-um && git -c safe.directory=\'*\' archive refs/nightly/main charts | tar -x -C .nightly-um'
+              sh 'rm -rf .regression-um && mkdir -p .regression-um && git -c safe.directory=\'*\' archive refs/regression/main charts | tar -x -C .regression-um'
               timeout(time: 120, unit: 'MINUTES') { rc = sh(returnStatus: true, script: 'ci/scripts/upgrade-matrix.sh') }
             } finally {
               timeout(time: 5, unit: 'MINUTES') {
@@ -103,16 +103,16 @@ H 2 * * *''') }
                     echo "Upgrade matrix: removing this build's kind clusters (left by an abort or timeout)"
                     docker rm -f -v $left >/dev/null || true
                   fi
-                  rm -rf .nightly-um
+                  rm -rf .regression-um
                 '''
               }
             }
           }
           env.UM_STATE = rc == 0 ? 'passed' : rc == 1 ? 'red' : rc == 3 ? 'yellow' : 'error'
-          // the note is added to the build title in post (post writes the title from the nightly summary)
+          // the note is added to the build title in post (post writes the title from the regression summary)
           env.UM_NOTE = rc == 0 ? '' : " – upgrade matrix ${rc == 1 ? 'RED' : rc == 3 ? 'YELLOW' : 'did not run'}"
           if (rc == 0) { echo 'Upgrade matrix: every released line upgrades to tonight\'s main' }
-          else if (rc == 3) { unstable('Upgrade matrix: something could not be checked (see ci-results/nightly/upgrade-matrix/upgrade-matrix.txt)') }
+          else if (rc == 3) { unstable('Upgrade matrix: something could not be checked (see ci-results/regression/upgrade-matrix/upgrade-matrix.txt)') }
           else if (rc == 1) { currentBuild.result = 'FAILURE'; echo 'Upgrade matrix: an upgrade from a released version to tonight\'s main FAILED' }
           else { error("upgrade-matrix.sh could not run (exit ${rc}) – nothing checked, see the log above") }
         }
@@ -123,8 +123,8 @@ H 2 * * *''') }
   post {
     always {
       script {
-        if (fileExists('ci-results/nightly/summary.txt')) {
-          String[] lines = readFile('ci-results/nightly/summary.txt').split('\n')
+        if (fileExists('ci-results/regression/summary.txt')) {
+          String[] lines = readFile('ci-results/regression/summary.txt').split('\n')
           String red = ''
           for (String l in lines) {             // plain loop: no sandbox approvals needed
             if (l ==~ /[a-z]+ +(INFRA|FLAKY|SUITE|BROKEN|BEHIND|INCOMPLETE) .*/) {
@@ -132,25 +132,25 @@ H 2 * * *''') }
               red += (red ? ' | ' : '') + (s.length() > 80 ? s.substring(0, 80) : s)
             }
           }
-          currentBuild.description = (lines.length > 0 ? lines[0].replace('Helm nightly: ', '') : '') + (red ? " – ${red}" : '')
+          currentBuild.description = (lines.length > 0 ? lines[0].replace('Helm regression: ', '') : '') + (red ? " – ${red}" : '')
         }
         if (env.UM_NOTE) { currentBuild.description = (currentBuild.description ?: '') + env.UM_NOTE }
         // one message for the whole run, from the recorded results. If it cannot be made, say that – never stay silent
         if (params.SLACK_NOTIFY != false) {
-          String msg = 'ci-results/nightly/slack.json'
+          String msg = 'ci-results/regression/slack.json'
           try {
             withEnv(["JOB_RESULT=${currentBuild.currentResult}", "UM_STATE=${params.UPGRADE_MATRIX == false ? 'off' : (env.UM_STATE ?: 'none')}",
                      "MAIN_REPO=${params.MAIN_REPO ?: 'https://github.com/uptycslabs/kspm-helm-charts.git'}", "MSG_IMAGE=${params.TOOL_IMAGE ?: 'bparekhuptycs/kspm:helm-ci-tools-1.1'}"]) {
-              sh 'docker run --rm --network=none -u "$(id -u):$(id -g)" -e BUILD_URL -e JOB_RESULT -e UM_STATE -e MAIN_REPO -v "$WORKSPACE":/workspace -w /workspace "$MSG_IMAGE" ci/scripts/nightly-message.sh'
+              sh 'docker run --rm --network=none -u "$(id -u):$(id -g)" -e BUILD_URL -e JOB_RESULT -e UM_STATE -e MAIN_REPO -v "$WORKSPACE":/workspace -w /workspace "$MSG_IMAGE" ci/scripts/regression-message.sh'
             }
           } catch (e) {
             echo "Slack: the message could not be made (${e})"
-            writeFile file: msg, text: "{\"text\": \":red_circle: *Helm-nightly: the result message could not be made*\\nThe build ended ${currentBuild.currentResult}. Please open it: ${env.BUILD_URL}\"}"
+            writeFile file: msg, text: "{\"text\": \":red_circle: *Helm-regression: the result message could not be made*\\nThe build ended ${currentBuild.currentResult}. Please open it: ${env.BUILD_URL}\"}"
           }
           sendSlack(msg)
         }
       }
-      archiveArtifacts artifacts: 'ci-results/nightly/**', allowEmptyArchive: true
+      archiveArtifacts artifacts: 'ci-results/regression/**', allowEmptyArchive: true
     }
   }
 }

@@ -58,8 +58,8 @@ Autopilot, EKS with IRSA, AKS, OpenShift, with/without Uptycs Protect, with node
    the released versions on kind (`ci/scripts/upgrade-matrix.sh`), and in-place
    upgrade + rollback on the shared QA cluster under a lock (`ci/scripts/cluster-run.sh`, `cluster-upgrade.sh`).
 5. **Automation around PRs**: a watcher starts a build for every new PR commit (`Helm-PR-watch`), merged PRs get their
-   tests moved into the suite by a bot (`Helm-add-to-suite`), a nightly run tests the latest main and names the PR
-   that broke it (`Helm-nightly`).
+   tests moved into the suite by a bot (`Helm-add-to-suite`), a regression run every night tests the latest main and names the PR
+   that broke it (`Helm-regression`).
 6. **One honest result per build** (`ci/scripts/pr-report.sh`) – never a false PASS – and Slack messages.
 
 ### 1.3 Design principles (from `ci/DECISIONS.md` and the plan)
@@ -94,7 +94,7 @@ Jenkins folder kspm-qa-automation – every job checks out helm-automation from 
      ├─ new PR commit ──► Helm-automation  CHART_BRANCH=pr/N  ──► report + Slack
      └─ merged PR    ──► Helm-add-to-suite (Stage A: dry run)
                           └─ Stage B (pending): fork PR / auto-merge
-  Helm-nightly   (cron ~02:00 IST)
+  Helm-regression   (cron ~02:00 IST)
      └─ latest main + our suite, bisect ──► GREEN / YELLOW / RED + Slack
   Helm-automation (manual or from the watcher)
      └─ offline checks ──► optional kind / QA-cluster stages ──► report
@@ -113,7 +113,7 @@ Planned (not live): a scheduled Claude cloud agent drafts spec + tests
 | `Jenkinsfile` | Main pipeline **Helm-automation**: all stages, parameters, report, Slack |
 | `ci/jenkins/pr-watch.Jenkinsfile` | Job **Helm-PR-watch**: cron `H/10 * * * *`, starts PR builds and merged-PR runs |
 | `ci/jenkins/add-to-suite.Jenkinsfile` | Job **Helm-add-to-suite**: merged PR → tests into the suite (prepare/check/publish) |
-| `ci/jenkins/nightly.Jenkinsfile` | Job **Helm-nightly**: cron `H 2 * * *` IST, latest main + bisect |
+| `ci/jenkins/regression.Jenkinsfile` | Job **Helm-regression**: cron `H 2 * * *` IST, latest main + bisect |
 | `ci/tool-image/Dockerfile`, `versions.sh` | The CI tool image `bparekhuptycs/kspm:helm-ci-tools-1.1` (all tool versions pinned) |
 | `ci/scripts/pr-checks.sh` | The offline check stages: `spec generate lint unit snapshots schemas catalog coverage mutation` |
 | `ci/scripts/use-chart-branch.sh` | Puts a branch / PR's chart code into the workspace (merged with latest main, in memory) |
@@ -135,7 +135,7 @@ Planned (not live): a scheduled Claude cloud agent drafts spec + tests
 | `ci/cluster/access.yaml`, `make-kubeconfig.sh`, `image-allowlist.yaml` | QA cluster account; images allowed on a real cluster (scenarios, Fresh install, QA upgrade – `ci/scripts/image-gate.sh`) |
 | `ci/scripts/pr-watch.sh`, `merge-watch.sh`, `watch-state.sh` | Watchers (which PR commits / merges need a run); their memory kept in `$JENKINS_HOME/helm-watch-state/` (H2) |
 | `ci/scripts/add-to-suite.sh` | Piece 9: prepare / check / publish the bot branch |
-| `ci/scripts/nightly.sh` | Phase F: nightly run + first-parent bisect |
+| `ci/scripts/regression.sh` | Phase F: regression run + first-parent bisect |
 | `ci/scripts/benchmark.sh`, `ci/benchmark/` | Piece 3: answer key of 53 old PRs + 13 known bugs, scores analyzer/generator |
 | `ci/scripts/ai-draft-plan.sh`, `ai-draft-guard.sh`, `ci/ai/` | Piece 7 via cloud agent (built, not live) |
 | `ci/scripts/lib/junit.sh` | JUnit XML writer used by every check (Jenkins "Test Result" page) |
@@ -199,7 +199,7 @@ sendSlack() (Jenkins' Slack plugin, bot Jenkins-AI) ─► Slack
 | Piece 8 / 8b | Report + Slack; Validate & Cluster scenarios stages | ✅ | Jenkins #61 |
 | Piece 9 | Add to suite | 🟡 Stage A live (dry runs only); Stage B (publish) pending | E2E on fork branches 2026-12-19: PR #1 auto-merged, PR #2 left for QA |
 | Piece 10 | Go-live check (1–2 weeks on live PRs) | ⏳ | Needs piece 7 |
-| Phase F | Nightly + bisect | ✅ live | Helm-nightly first build GREEN (6/6 on main bb0a745) |
+| Phase F | Regression + bisect | ✅ live | Helm-regression first build GREEN (6/6 on main bb0a745) |
 | GitHub Actions retirement | DECISIONS #2 says retire the old workflows | ❌ not done | `.github/workflows/` still present |
 | Self-tests in CI | Run `ci/scripts/tests/*` automatically | ❌ not connected | Run by hand only (see 5.3) |
 
@@ -284,17 +284,17 @@ Automerge only if every added test carries `# REVIEWED <date> <who>` (no `REVIEW
 already exists in the catalog, and all checks are green. Proven end-to-end on throwaway fork branches (fork PR #1
 merged by the bot; PR #2 `[needs QA]` left open).
 
-### 4.4 Pipeline 4 – Helm-nightly (`ci/jenkins/nightly.Jenkinsfile`, `ci/scripts/nightly.sh`)
+### 4.4 Pipeline 4 – Helm-regression (`ci/jenkins/regression.Jenkinsfile`, `ci/scripts/regression.sh`)
 **Trigger:** every night ~02:00 IST (`TZ=Asia/Kolkata`, `H 2 * * *`), `disableConcurrentBuilds`, timeout 4 h.
 
-1. Fetch uptycslabs `main` into `refs/nightly/main` (T). B = `merge-base(HEAD, T)` (the main our suite knows).
-2. Worktree `.cache/nightly/wt`: main's chart code at T + our tests; run `CHECKS` (lint unit snapshots schemas
+1. Fetch uptycslabs `main` into `refs/regression/main` (T). B = `merge-base(HEAD, T)` (the main our suite knows).
+2. Worktree `.cache/regression/wt`: main's chart code at T + our tests; run `CHECKS` (lint unit snapshots schemas
    catalog coverage; coverage gate on; mutation off).
 3. Each red check → INFRA / FLAKY / SUITE / BROKEN / BEHIND / INCOMPLETE (section 9).
 4. BROKEN/BEHIND → first-parent binary search B..T, at most `MAX_PROBES` (10) runs; the culprit must be seen red and
    its parent green; PR number from the merge subject.
-5. Output `ci-results/nightly/{summary.txt,result.txt,result.json,slack.json}`; exit 0 GREEN (SUCCESS), 3 YELLOW
-   (UNSTABLE), 1 RED (FAILURE). Slack: one plain message after every run (`nightly-message.sh`), also when it could not finish.
+5. Output `ci-results/regression/{summary.txt,result.txt,result.json,slack.json}`; exit 0 GREEN (SUCCESS), 3 YELLOW
+   (UNSTABLE), 1 RED (FAILURE). Slack: one plain message after every run (`regression-message.sh`), also when it could not finish.
 
 ### 4.5 Pipeline 5 (pending) – AI draft tests via scheduled Claude cloud agent (`ci/ai/`)
 Not live. Designed flow: hourly on workdays → `ai-draft-plan.sh` (no AI; ≤1 PR per run; one draft per PR ever) → agent
@@ -317,7 +317,7 @@ QA (or, when live, the AI draft agent) writes ci/specs/pr-N.yaml + ci/generated/
 PR merged into uptycslabs main
   ├─ Helm-PR-watch → Helm-add-to-suite (dry run today): tests moved into charts/<c>/tests, catalog updated
   │    Stage B (pending): publish → fork PR / auto-merge into helm-automation
-  └─ Helm-nightly: latest main + suite; if red, names the PR (bisect)
+  └─ Helm-regression: latest main + suite; if red, names the PR (bisect)
 ```
 
 ---
@@ -406,7 +406,7 @@ docker run --rm -u $(id -u):$(id -g) -e HOME=/tmp -v $PWD:/workspace -w /workspa
 - **Lock:** one run on the QA cluster; stale after 300 s without renew; BROKEN (rollback failed) blocks every run until a
   human runs `cluster-lock.sh clear`.
 - **Automerge** (piece 9): all added tests reviewed + existing feature + all green; anything else → `needs-qa`.
-- **Nightly classification:** section 9.
+- **Regression classification:** section 9.
 - **AI draft plan:** ≤ `MAX_DRAFTS` (1); skip if QA has a spec / generated dir; skip if branch `claude/ai-tests-pr-N`
   exists; skip PRs without chart changes.
 
@@ -427,7 +427,7 @@ fork, branch `helm-automation` (setup: `ci/JENKINS_SETUP.md`):
 | Helm-automation | `Jenkinsfile` | manual / Helm-PR-watch | `qa-cluster-kubeconfig` (Cluster stage), `slack-integration-token` (post only, inside `slackSend`) |
 | Helm-PR-watch | `ci/jenkins/pr-watch.Jenkinsfile` | cron H/10 | none |
 | Helm-add-to-suite | `ci/jenkins/add-to-suite.Jenkinsfile` | Helm-PR-watch / manual (only `PR_NUMBER` needed) | `helm-bot-github-token` (publish only), `slack-integration-token` (post only) |
-| Helm-nightly | `ci/jenkins/nightly.Jenkinsfile` | cron H 2 IST | `slack-integration-token` (post only, inside `slackSend`) |
+| Helm-regression | `ci/jenkins/regression.Jenkinsfile` | cron H 2 IST | `slack-integration-token` (post only, inside `slackSend`) |
 
 Jenkins facts that matter: declarative parameters are re-read from the Jenkinsfile on every run; cron runs use
 defaults; the first "Build Now" of a new job runs with the defaults (live).
@@ -439,7 +439,7 @@ defaults; the first "Build Now" of a new job runs with the defaults (live).
 
 ### 7.3 PR runs vs post-merge runs
 - **PR (pre-merge):** Helm-PR-watch → Helm-automation `CHART_BRANCH=pr/N` – the PR merged with latest main, in memory.
-- **Post-merge:** Helm-PR-watch → Helm-add-to-suite (Stage A dry run) and Helm-nightly (latest main every night).
+- **Post-merge:** Helm-PR-watch → Helm-add-to-suite (Stage A dry run) and Helm-regression (latest main every night).
 
 ---
 
@@ -489,7 +489,7 @@ secrets, fake CA, public images), deleted at the end (and swept after 6 h if a b
 | Validator check 8 | existing tests deleted / skipped / loosened = WEAKENED (fail) |
 | Snapshots | output change on a branch = yellow "review", on helm-automation = red |
 | QA cluster baseline | cluster unhealthy BEFORE the test → release not touched (not blamed on the chart) |
-| Nightly | **INFRA** (cannot run, also on B) · **FLAKY** (red, green on rerun) · **SUITE** (also red on B: our suite's fault) · **BROKEN** (green on B, red on T → bisect names the PR) · **BEHIND** (snapshots/catalog: expected until add-to-suite) · **INCOMPLETE** (culprit not found) |
+| Regression | **INFRA** (cannot run, also on B) · **FLAKY** (red, green on rerun) · **SUITE** (also red on B: our suite's fault) · **BROKEN** (green on B, red on T → bisect names the PR) · **BEHIND** (snapshots/catalog: expected until add-to-suite) · **INCOMPLETE** (culprit not found) |
 | Benchmark | 13 known bugs: generated tests must fail with only that bug and pass when fixed |
 
 ---
@@ -525,7 +525,7 @@ that file. PR builds: first step `use-chart-branch.sh` named in the header. It o
 `pr-report.sh`'s. Exit 0 written · 3 some result unreadable / none found (row "could NOT be read", warning; yellow) ·
 2 not written (yellow). The HTML has no JavaScript (Jenkins serves artifacts with a strict CSP) and escapes every name.
 
-Slack: PR/branch builds always; helm-automation builds only on FAIL; nightly after every run.
+Slack: PR/branch builds always; helm-automation builds only on FAIL; Helm-regression after every run.
 Every pipeline posts with `sendSlack()` = Jenkins' Slack plugin to #helm-automation-results; the bot
 Jenkins-AI must be a member of that channel. The token stays inside the plugin; a Slack problem never changes the build result.
 
@@ -545,7 +545,7 @@ enough disk for kind node images. Agent is cgroup v1 (affects node-group swap ch
 | Credential | Type | Used by | Scope |
 |---|---|---|---|
 | `qa-cluster-kubeconfig` | secret file | Cluster stage | QA cluster, ServiceAccount `helm-automation` (cluster-admin) |
-| `slack-integration-token` | company Slack bot token (Jenkins-AI) | `slackSend` in Helm-automation, Helm-add-to-suite, Helm-AI-draft-check, Helm-PR-watch, Helm-nightly, Helm-selftest | posts to #helm-automation-results |
+| `slack-integration-token` | company Slack bot token (Jenkins-AI) | `slackSend` in Helm-automation, Helm-add-to-suite, Helm-AI-draft-check, Helm-PR-watch, Helm-regression, Helm-selftest | posts to #helm-automation-results |
 | `helm-bot-github-token` | secret text | add-to-suite publish; Helm-PR-watch: AI queue push + Watch PRs / Watch merges GitHub reads (5000/h instead of 60/h; expired -> yellow, reads without login) | fine-grained token, only the fork (Contents + Pull requests rw) |
 
 Network: GitHub (uptycslabs public, no login for reads), Docker Hub, kubeconform schema download (cached in
@@ -636,9 +636,9 @@ docker run ... -e KUBECONFIG=/kc -v $HOME/helm-automation-qa.kubeconfig:/kc:ro .
 # 9. Fresh install on a laptop (host, needs docker), keep clusters to inspect
 FRESH_K8S=1.30 FRESH_KEEP=1 ci/scripts/fresh-install.sh ; kind get clusters ; kind delete clusters --all
 
-# 10. Watchers / nightly without side effects
+# 10. Watchers / regression without side effects
 PULLS_JSON=sample.json ci/scripts/pr-watch.sh plan
-git fetch https://github.com/uptycslabs/kspm-helm-charts.git +refs/heads/main:refs/nightly/main && $T ci/scripts/nightly.sh run
+git fetch https://github.com/uptycslabs/kspm-helm-charts.git +refs/heads/main:refs/regression/main && $T ci/scripts/regression.sh run
 
 # 11. Add-to-suite dry run
 $T ci/scripts/add-to-suite.sh prepare <N> <merge sha> && $T ci/scripts/add-to-suite.sh check <N> && DRY_RUN=1 ci/scripts/add-to-suite.sh publish <N>
@@ -649,7 +649,7 @@ $T ci/scripts/tests/pr-checks_test.sh ; $T ci/scripts/tests/pr-report_breaks.sh
 
 Where to look in Jenkins: the build title (`RESULT: …`), the red stage's last lines (`STAGE x: FAILED` + Repro), the
 "Test Result" page (JUnit classes `unit.*`, `coverage.*`, `cluster.*`, `fresh.*`), Build Artifacts `ci-results/`
-(`report.txt`, `*.log`, `cluster/`, `validate/`, `generated/`, `nightly/`).
+(`report.txt`, `*.log`, `cluster/`, `validate/`, `generated/`, `regression/`).
 
 ---
 
@@ -677,7 +677,7 @@ Where to look in Jenkins: the build title (`RESULT: …`), the red stage's last 
 6. **Move the tool image** to an organisation Docker Hub / registry (today a personal repo).
 
 **Medium**
-7. Weekly `MUTATION=full` in Helm-nightly (or split per chart) to keep the full mutation score fresh.
+7. Weekly `MUTATION=full` in Helm-regression (or split per chart) to keep the full mutation score fresh.
 8. QA-cluster **upgrade with a real PR branch** (CHART_BRANCH + UPGRADE_TESTS) once a PR is ready.
 9. A **cgroup v2 agent** (e.g. node Ui-automation, 8 CPU) for the skipped node-group checks.
 10. Authenticated GitHub API (read-only token) in watchers to avoid rate limits; pagination past 100 PRs.
@@ -686,7 +686,7 @@ Where to look in Jenkins: the build title (`RESULT: …`), the red stage's last 
 
 **Larger**
 13. Real-platform runs: OpenShift (bug #9), EKS (IRSA), AKS, GKE Autopilot – install tests on real clusters.
-14. Dashboards: trend of nightly results, coverage %, mutation score, benchmark scores over time.
+14. Dashboards: trend of regression results, coverage %, mutation score, benchmark scores over time.
 15. Make the QA-cluster tests safer to run more often: a dedicated QA cluster (or vcluster) for upgrades.
 16. Multi-maintainer readiness: walk-through of this guide with QA, rotation of credentials, ownership of jobs.
 
@@ -702,4 +702,4 @@ Where to look in Jenkins: the build title (`RESULT: …`), the red stage's last 
 - **Known bug** – a skipped test with a bug id; red when the bug is fixed.
 - **Lock** – Kubernetes Lease so only one run uses the QA cluster.
 - **Stage A / B** – add-to-suite dry run only / publishing for real.
-- **B / T (nightly)** – the main our suite knows / tonight's main.
+- **B / T (regression)** – the main our suite knows / tonight's main.

@@ -1,22 +1,22 @@
 #!/usr/bin/env bash
 # =============================================================================
-# Tests for ci/scripts/nightly.sh (Phase F – nightly run of the latest main with our suite + which PR broke it)
+# Tests for ci/scripts/regression.sh (Phase F – regression run of the latest main with our suite + which PR broke it)
 #
 # Never touches GitHub: a small local fake "uptycslabs" repo (bare git repo) whose main gets "Merge pull request #N"
 # merges; the workspace is a clone with a helm-automation branch (our suite = charts/<chart>/tests/) on top of main.
 # The checks are a fake pr-checks.sh (CHECK_CMD): a stage FAILS when main's chart template has the line BREAK-<stage>,
 # cannot run (exit 2) with INFRA-<stage>, fails once then passes with FLAKY-<stage>, and fails whenever OUR suite file
-# has SUITE-BAD-<stage>. It logs the environment it got, so the tests see what nightly.sh passes to the real checks.
+# has SUITE-BAD-<stage>. It logs the environment it got, so the tests see what regression.sh passes to the real checks.
 #
 # Run (repo root, ~1 min):
-#   docker run --rm -u $(id -u):$(id -g) -e HOME=/tmp -v $PWD:/workspace -w /workspace <tool image 1.1> ci/scripts/tests/nightly_test.sh
-# One test: add a part of its name, e.g.  ... nightly_test.sh "flaky"
+#   docker run --rm -u $(id -u):$(id -g) -e HOME=/tmp -v $PWD:/workspace -w /workspace <tool image 1.1> ci/scripts/tests/regression_test.sh
+# One test: add a part of its name, e.g.  ... regression_test.sh "flaky"
 # =============================================================================
 set -uo pipefail
 REPO=$(pwd)
-[ -f "$REPO/ci/scripts/nightly.sh" ] || { echo "ERROR: run from the repo root" >&2; exit 2; }
+[ -f "$REPO/ci/scripts/regression.sh" ] || { echo "ERROR: run from the repo root" >&2; exit 2; }
 FILTER=${1:-}
-SCRIPT=${RUN_SCRIPT:-$REPO/ci/scripts/nightly.sh}   # RUN_SCRIPT: a broken copy (nightly_breaks.sh)
+SCRIPT=${RUN_SCRIPT:-$REPO/ci/scripts/regression.sh}   # RUN_SCRIPT: a broken copy (regression_breaks.sh)
 PASS=0; FAILN=0; FAILED=()
 TMPROOT=$(mktemp -d); trap 'rm -rf "$TMPROOT"' EXIT
 export HOME="$TMPROOT/home"; mkdir -p "$HOME"
@@ -27,11 +27,11 @@ git config --global advice.detachedHead false
 FAKE="$TMPROOT/fake-checks.sh"
 cat > "$FAKE" <<'EOF'
 #!/usr/bin/env bash
-# fake pr-checks.sh <stage> (runs in nightly.sh's worktree)
+# fake pr-checks.sh <stage> (runs in regression.sh's worktree)
 st=$1 tpl=charts/a/templates/t.yaml
-echo "stage=$st probe=$(git rev-parse refs/nightly/probe 2>/dev/null) gate=${COVERAGE_GATE:-} mutation=${MUTATION:-} cache=${SCHEMA_CACHE:-} pwd=$PWD results=${RESULTS_DIR:-} suite=$(cat charts/a/tests/x_test.yaml 2>/dev/null | head -1)" >> "$FAKE_LOG"
+echo "stage=$st probe=$(git rev-parse refs/regression/probe 2>/dev/null) gate=${COVERAGE_GATE:-} mutation=${MUTATION:-} cache=${SCHEMA_CACHE:-} pwd=$PWD results=${RESULTS_DIR:-} suite=$(cat charts/a/tests/x_test.yaml 2>/dev/null | head -1)" >> "$FAKE_LOG"
 [ -f charts/a/tests/x_test.yaml ] || { echo "our suite file is missing"; exit 1; }
-[ -e charts/a/templates/old.yaml ] && ! git cat-file -e refs/nightly/probe:charts/a/templates/old.yaml 2>/dev/null \
+[ -e charts/a/templates/old.yaml ] && ! git cat-file -e refs/regression/probe:charts/a/templates/old.yaml 2>/dev/null \
   && { echo "STALE file left from an older main"; exit 1; }
 grep -q "SUITE-BAD-$st" charts/a/tests/x_test.yaml && { echo "suite broken"; exit 1; }
 grep -q "SUITE-INFRA-$st" charts/a/tests/x_test.yaml && { echo "our tool crashed"; exit 2; }
@@ -85,13 +85,13 @@ apply() {
 # merge main into helm-automation (the suite is brought up to date with main as it is now)
 sync_suite() { ( cd "$WS" && git fetch -q origin main && git merge -q --no-edit origin/main ) >/dev/null 2>&1 || fail_if "test setup: sync suite"; }
 suite_edit() { ( cd "$WS" && echo "$1" >> charts/a/tests/x_test.yaml && git commit -qam "suite change" ) || fail_if "test setup: suite edit"; }
-fetch_main() { git -C "$WS" fetch -q "file://$UP" +refs/heads/main:refs/nightly/main || fail_if "test setup: fetch main"; }
+fetch_main() { git -C "$WS" fetch -q "file://$UP" +refs/heads/main:refs/regression/main || fail_if "test setup: fetch main"; }
 
 run() {
   [ -n "${NOFETCH:-}" ] || fetch_main
   OUT=$(cd "$WS" && env CHECK_CMD="$FAKE" FAKE_LOG="$FAKE_LOG" FAKE_DIR="$FAKE_DIR" ${CHECKS:+CHECKS="$CHECKS"} \
         ${MAXP:+MAX_PROBES=$MAXP} ${BURL:+BUILD_URL=$BURL} "$SCRIPT" "$@" 2>&1); RC=$?
-  RD="$WS/ci-results/nightly"
+  RD="$WS/ci-results/regression"
 }
 jget()         { jq -r "$1" "$RD/result.json" 2>/dev/null; }
 status_of()    { jget ".checks[] | select(.check == \"$1\") | .status"; }
@@ -127,7 +127,7 @@ t_green() {
   for c in lint unit snapshots schemas catalog coverage; do want_status $c PASS; want_runs $c 1; done
   want_text "3 merge(s) on main since then"
 }
-t "all checks green on tonight's main -> GREEN, exit 0, every check run once" "3 harmless merges; nightly.sh run" t_green
+t "all checks green on tonight's main -> GREEN, exit 0, every check run once" "3 harmless merges; regression.sh run" t_green
 
 t_broken_middle() {
   merge 1 noop; merge 2 +BREAK-unit; merge 3 noop; merge 4 noop; run run
@@ -277,16 +277,16 @@ t "bisect walks main's first-parent history: names merge #2, never a commit insi
 t_env() {
   merge 1 +BREAK-unit; merge 2 noop; CHECKS=$ONLY_UNIT; run run
   local l; l=$(grep "^stage=unit " "$FAKE_LOG" | head -1)
-  [[ "$l" == *"probe=${M[1]} "* ]] || fail_if "first run must probe tonight's main ${M[1]:0:7} via refs/nightly/probe: $l"
+  [[ "$l" == *"probe=${M[1]} "* ]] || fail_if "first run must probe tonight's main ${M[1]:0:7} via refs/regression/probe: $l"
   [[ "$l" == *"gate=1 "* ]]        || fail_if "COVERAGE_GATE=1 not passed: $l"
   [[ "$l" == *"mutation=off "* ]]  || fail_if "MUTATION=off not passed: $l"
   [[ "$l" == *"cache=$WS/.cache/kubeconform "* ]] || fail_if "SCHEMA_CACHE not the workspace cache: $l"
-  [[ "$l" == *"pwd=$WS/.cache/nightly/wt "* ]]    || fail_if "checks must run in the worktree, not the workspace: $l"
+  [[ "$l" == *"pwd=$WS/.cache/regression/wt "* ]]    || fail_if "checks must run in the worktree, not the workspace: $l"
   [[ "$l" == *"suite=suite v1"* ]] || fail_if "our suite file must be in place: $l"
-  [[ "$l" == *"results=$WS/ci-results/nightly/runs/"* ]] || fail_if "each run needs its own RESULTS_DIR under runs/: $l"
+  [[ "$l" == *"results=$WS/ci-results/regression/runs/"* ]] || fail_if "each run needs its own RESULTS_DIR under runs/: $l"
   grep -q "^stage=unit probe=$BASE " "$FAKE_LOG" || fail_if "the base run must probe the suite's main $BASE"
 }
-t "every check gets: refs/nightly/probe = the commit under test, gate on, mutation off, shared schema cache, worktree, our tests" "BREAK-unit; read the fake's log" t_env
+t "every check gets: refs/regression/probe = the commit under test, gate on, mutation off, shared schema cache, worktree, our tests" "BREAK-unit; read the fake's log" t_env
 
 t_stale_files() {
   merge 1 rm:charts/a/templates/old.yaml; merge 2 noop; CHECKS=$ONLY_UNIT; run run
@@ -305,18 +305,18 @@ t_clean() {
   local st wl; st=$(git -C "$WS" status --porcelain); wl=$(git -C "$WS" worktree list | wc -l)
   [ -z "$st" ] || fail_if "the workspace must be unchanged, git status: $st"
   [ "$wl" = 1 ] || fail_if "the worktree must be removed at the end ($wl worktrees)"
-  ! git -C "$WS" rev-parse -q --verify refs/nightly/probe >/dev/null || fail_if "refs/nightly/probe must be deleted"
+  ! git -C "$WS" rev-parse -q --verify refs/regression/probe >/dev/null || fail_if "refs/regression/probe must be deleted"
   [ "$(git -C "$WS" rev-parse HEAD)" = "$(git -C "$WS" rev-parse helm-automation)" ] || fail_if "HEAD moved"
 }
-t "afterwards: workspace unchanged, worktree removed, refs/nightly/probe deleted, HEAD not moved" "nightly.sh run; git status; git worktree list" t_clean
+t "afterwards: workspace unchanged, worktree removed, refs/regression/probe deleted, HEAD not moved" "regression.sh run; git status; git worktree list" t_clean
 
 t_stale_worktree() {
-  merge 1 noop; mkdir -p "$WS/.cache/nightly"; git -C "$WS" worktree add -q --detach "$WS/.cache/nightly/wt" HEAD
-  echo junk > "$WS/.cache/nightly/wt/charts/a/templates/old.yaml.junk"; CHECKS=$ONLY_UNIT; run run
+  merge 1 noop; mkdir -p "$WS/.cache/regression"; git -C "$WS" worktree add -q --detach "$WS/.cache/regression/wt" HEAD
+  echo junk > "$WS/.cache/regression/wt/charts/a/templates/old.yaml.junk"; CHECKS=$ONLY_UNIT; run run
   want_rc 0; want_status unit PASS
-  [ ! -e "$WS/.cache/nightly/wt" ] || fail_if "worktree left behind"
+  [ ! -e "$WS/.cache/regression/wt" ] || fail_if "worktree left behind"
 }
-t "a worktree left by a crashed earlier run is replaced, not reused" "leftover .cache/nightly/wt" t_stale_worktree
+t "a worktree left by a crashed earlier run is replaced, not reused" "leftover .cache/regression/wt" t_stale_worktree
 
 t_twice() {
   merge 1 noop; merge 2 +BREAK-unit; CHECKS=$ONLY_UNIT; run run; local a; a=$(jget .checks[0].culprit)
@@ -324,7 +324,7 @@ t_twice() {
   # shellcheck disable=SC2010  # our own log names (no spaces)
   [ "$(ls "$RD/runs" | grep -c '\.log$')" = "$(runs_of unit)" ] || fail_if "old run logs must be cleared (OUT rewritten each night)"
 }
-t "running twice gives the same answer, results folder rewritten (no stale logs)" "nightly.sh run; nightly.sh run" t_twice
+t "running twice gives the same answer, results folder rewritten (no stale logs)" "regression.sh run; regression.sh run" t_twice
 
 # ------------------------------------------------------------------ report files
 t_result_json() {
@@ -336,7 +336,7 @@ t_result_json() {
   [ "$(jget '.checks | length')" = 2 ] || fail_if "one entry per check"
   [ "$(jget .runs)" = "$(wc -l < "$FAKE_LOG" | tr -d ' ')" ] || fail_if "result.json .runs must count every check run"
 }
-t "result.json (schema 1): result, main, base, suite, runs, one entry per check with status / culprit / who / last_green / probes" "cat ci-results/nightly/result.json" t_result_json
+t "result.json (schema 1): result, main, base, suite, runs, one entry per check with status / culprit / who / last_green / probes" "cat ci-results/regression/result.json" t_result_json
 
 t_title_quotes() {
   merge 1 noop; push_direct +BREAK-unit 'fix "quotes" & `ticks` $(x) (#9)'; CHECKS=$ONLY_UNIT; run run
@@ -358,17 +358,17 @@ t_usage() {
   MAXP=100;            run run; want_rc 2
   [ ! -s "$FAKE_LOG" ] || fail_if "no check may run on a usage error"
 }
-t "usage errors (no / extra / unknown command, unknown check, MAX_PROBES 0 / abc / 100) -> exit 2, nothing run" "nightly.sh; CHECKS=mutation ...; MAX_PROBES=0 ..." t_usage
+t "usage errors (no / extra / unknown command, unknown check, MAX_PROBES 0 / abc / 100) -> exit 2, nothing run" "regression.sh; CHECKS=mutation ...; MAX_PROBES=0 ..." t_usage
 
 t_no_main() {
   merge 1 noop; NOFETCH=1; run run
   want_rc 2; want_text "fetch it first"; [ ! -s "$FAKE_LOG" ] || fail_if "nothing may run without main"
 }
-t "main not fetched -> exit 2 'fetch it first', nothing run" "nightly.sh run without refs/nightly/main" t_no_main
+t "main not fetched -> exit 2 'fetch it first', nothing run" "regression.sh run without refs/regression/main" t_no_main
 
 t_no_history() {
   local other="$TMPROOT/other-$RANDOM"; git init -q "$other"; ( cd "$other" && echo x > f && git add f && git commit -qm unrelated ) >/dev/null
-  git -C "$WS" fetch -q "$other" +HEAD:refs/nightly/main; NOFETCH=1; run run
+  git -C "$WS" fetch -q "$other" +HEAD:refs/regression/main; NOFETCH=1; run run
   want_rc 2; want_text "no common history"; rm -rf "$other"
 }
 t "main with no common history (wrong repo) -> exit 2, nothing run" "MAIN_REF = an unrelated repo" t_no_history
@@ -385,17 +385,17 @@ t_old_results() {
 t "a red night then a green night -> old slack.json and old run logs gone (results folder rewritten)" "night 1 red, night 2 CHECKS=lint" t_old_results
 
 # ------------------------------------------------------------------ Jenkins job (static)
-# Situation: someone edits ci/jenkins/nightly.Jenkinsfile.
+# Situation: someone edits ci/jenkins/regression.Jenkinsfile.
 t_jenkinsfile() {
-  local J="${RUN_JENKINSFILE:-$REPO/ci/jenkins/nightly.Jenkinsfile}"   # RUN_JENKINSFILE: a broken copy (nightly_breaks.sh)
-  [ -f "$J" ] || { fail_if "ci/jenkins/nightly.Jenkinsfile missing"; return; }
+  local J="${RUN_JENKINSFILE:-$REPO/ci/jenkins/regression.Jenkinsfile}"   # RUN_JENKINSFILE: a broken copy (regression_breaks.sh)
+  [ -f "$J" ] || { fail_if "ci/jenkins/regression.Jenkinsfile missing"; return; }
   grep -A1 -F "triggers { cron('''TZ=Asia/Kolkata" "$J" | grep -xF "H 2 * * *''') }" > /dev/null \
     || fail_if "must run once a night at ~02:00 IST: TZ=Asia/Kolkata + H 2 * * * (without TZ it is the Jenkins server's clock)"
   [ "$(grep -vE '^ *//' "$J" | grep -c 'cron(')" = 1 ] || fail_if "exactly one timer"
-  grep -qF "disableConcurrentBuilds()" "$J"       || fail_if "one nightly at a time"
-  grep -qF "+refs/heads/\${branch}:refs/nightly/main" "$J" || fail_if "main must be fetched into refs/nightly/main"
-  grep -qF -- "-e MAIN_REF=refs/nightly/main" "$J" || fail_if "nightly.sh must get MAIN_REF=refs/nightly/main"
-  grep -qF 'ci/scripts/nightly.sh run' "$J"        || fail_if "must run ci/scripts/nightly.sh run"
+  grep -qF "disableConcurrentBuilds()" "$J"       || fail_if "one regression at a time"
+  grep -qF "+refs/heads/\${branch}:refs/regression/main" "$J" || fail_if "main must be fetched into refs/regression/main"
+  grep -qF -- "-e MAIN_REF=refs/regression/main" "$J" || fail_if "regression.sh must get MAIN_REF=refs/regression/main"
+  grep -qF 'ci/scripts/regression.sh run' "$J"        || fail_if "must run ci/scripts/regression.sh run"
   grep -qF "if (!(checks ==~ /(lint|unit|snapshots|schemas|catalog|coverage)( (lint|unit|snapshots|schemas|catalog|coverage))*/))" "$J" || fail_if "CHECKS must be validated word by word"
   grep -qF "if (!(probes ==~ /[1-9][0-9]?/))" "$J"  || fail_if "MAX_PROBES must be validated (1-99)"
   grep -qF "if (!(branch ==~ /[A-Za-z0-9][A-Za-z0-9._\/-]*/))" "$J" || fail_if "MAIN_BRANCH must be validated"
@@ -405,22 +405,22 @@ t_jenkinsfile() {
   grep -qF "if (rc == 0) { currentBuild.result = 'SUCCESS' }" "$J"   || fail_if "exit 0 -> SUCCESS"
   grep -qF "else if (rc == 3) { currentBuild.result = 'UNSTABLE' }" "$J" || fail_if "exit 3 -> UNSTABLE"
   grep -qF "else if (rc == 1) { currentBuild.result = 'FAILURE' }" "$J"  || fail_if "exit 1 -> FAILURE"
-  grep -qF 'else { error("nightly.sh could not run' "$J"             || fail_if "any other exit -> error (never green)"
+  grep -qF 'else { error("regression.sh could not run' "$J"             || fail_if "any other exit -> error (never green)"
   local creds; creds=$(grep -oE "[a-zA-Z]*[cC]redential(s)?Id: *[^,)]+" "$J" | sort -u)
   [ "$creds" = "tokenCredentialId: 'slack-integration-token'" ] || fail_if "the only credential allowed is slack-integration-token (inside slackSend), found: $creds"
   grep -q withCredentials "$J" && fail_if "no credential may reach a shell of this job"
   awk '/^  post \{/{p=1} !p' "$J" | grep -E "sendSlack|slackSend" > /dev/null && fail_if "Slack only in post, never while main's charts run"
-  grep -qF "archiveArtifacts artifacts: 'ci-results/nightly/**'" "$J" || fail_if "results must be archived"
-  grep -qiE 'git push|--force' "$J" && fail_if "the nightly job must never push"
+  grep -qF "archiveArtifacts artifacts: 'ci-results/regression/**'" "$J" || fail_if "results must be archived"
+  grep -qiE 'git push|--force' "$J" && fail_if "the regression job must never push"
   # H4: upgrade matrix after the checks, tonight's main as the target, on the agent, never touching the workspace charts
-  grep -qF "booleanParam(name: 'UPGRADE_MATRIX', defaultValue: true," "$J" || fail_if "UPGRADE_MATRIX must be on by default (the nightly cron uses the defaults)"
+  grep -qF "booleanParam(name: 'UPGRADE_MATRIX', defaultValue: true," "$J" || fail_if "UPGRADE_MATRIX must be on by default (the regression cron uses the defaults)"
   local um; um=$(sed -n "/stage('Upgrade matrix')/,/^  post/p" "$J")
   [ -n "$um" ] || fail_if "no stage 'Upgrade matrix'"
-  [ "$(grep -oE "stage\('(Nightly|Upgrade matrix)'\)" "$J" | paste -sd' ')" = "stage('Nightly') stage('Upgrade matrix')" ] || fail_if "Upgrade matrix must come after Nightly (main is fetched there)"
+  [ "$(grep -oE "stage\('(Regression|Upgrade matrix)'\)" "$J" | paste -sd' ')" = "stage('Regression') stage('Upgrade matrix')" ] || fail_if "Upgrade matrix must come after Regression (main is fetched there)"
   grep -qF "when { expression { return params.UPGRADE_MATRIX != false } }" <<<"$um" || fail_if "the stage must run unless UPGRADE_MATRIX is unticked (empty params on a new job = on)"
-  grep -qF "archive refs/nightly/main charts | tar -x -C .nightly-um" <<<"$um" || fail_if "tonight's main charts must be unpacked into .nightly-um (workspace charts untouched)"
-  grep -qF '"UM_CHARTS_DIR=.nightly-um/charts"' <<<"$um" || fail_if "the matrix must upgrade TO tonight's main (UM_CHARTS_DIR=.nightly-um/charts)"
-  grep -qF '"RESULTS_DIR=ci-results/nightly/upgrade-matrix"' <<<"$um" || fail_if "results under ci-results/nightly/upgrade-matrix (archived)"
+  grep -qF "archive refs/regression/main charts | tar -x -C .regression-um" <<<"$um" || fail_if "tonight's main charts must be unpacked into .regression-um (workspace charts untouched)"
+  grep -qF '"UM_CHARTS_DIR=.regression-um/charts"' <<<"$um" || fail_if "the matrix must upgrade TO tonight's main (UM_CHARTS_DIR=.regression-um/charts)"
+  grep -qF '"RESULTS_DIR=ci-results/regression/upgrade-matrix"' <<<"$um" || fail_if "results under ci-results/regression/upgrade-matrix (archived)"
   grep -qF "rc = sh(returnStatus: true, script: 'ci/scripts/upgrade-matrix.sh')" <<<"$um" || fail_if "upgrade-matrix.sh must run on the agent itself (Docker for kind), not in docker run"
   grep -qF "else if (rc == 3) { unstable(" <<<"$um" || fail_if "exit 3 -> UNSTABLE"
   grep -qF "else if (rc == 1) { currentBuild.result = 'FAILURE'" <<<"$um" || fail_if "exit 1 -> FAILURE"
@@ -431,15 +431,15 @@ t_jenkinsfile() {
   grep -qF "env.UM_STATE = 'started'" <<<"$um" || fail_if "an upgrade test cut off in the middle must be known as started"
   grep -qF "\"UM_STATE=\${params.UPGRADE_MATRIX == false ? 'off' : (env.UM_STATE ?: 'none')}\"" "$J" || fail_if "stage not reached = none, never passed"
   grep -qF '"JOB_RESULT=${currentBuild.currentResult}"' "$J" || fail_if "the message must know Jenkins' own result"
-  grep -qF -- '-e BUILD_URL -e JOB_RESULT -e UM_STATE -e MAIN_REPO ' "$J" || fail_if "the values must reach nightly-message.sh"
-  [ "$(grep -oE "rm -rf ci-results/nightly'|fetch --quiet --no-tags|ci/scripts/nightly-message.sh'|writeFile file: msg|^          sendSlack\(msg\)" "$J" | sed 's/^ *//' | paste -sd'|')" = "rm -rf ci-results/nightly'|fetch --quiet --no-tags|ci/scripts/nightly-message.sh'|writeFile file: msg|sendSlack(msg)" ] \
+  grep -qF -- '-e BUILD_URL -e JOB_RESULT -e UM_STATE -e MAIN_REPO ' "$J" || fail_if "the values must reach regression-message.sh"
+  [ "$(grep -oE "rm -rf ci-results/regression'|fetch --quiet --no-tags|ci/scripts/regression-message.sh'|writeFile file: msg|^          sendSlack\(msg\)" "$J" | sed 's/^ *//' | paste -sd'|')" = "rm -rf ci-results/regression'|fetch --quiet --no-tags|ci/scripts/regression-message.sh'|writeFile file: msg|sendSlack(msg)" ] \
     || fail_if "order: old results removed, main fetched, message made (or the fallback text), message sent once"
   grep -qF "if (env.UM_NOTE) { currentBuild.description = (currentBuild.description ?: '') + env.UM_NOTE }" "$J" || fail_if "post must keep the upgrade matrix note in the build title"
   grep -q withCredentials <<<"$um" && fail_if "no credential in the Upgrade matrix stage"
 }
-t "[jenkinsfile] Helm-nightly: nightly cron, one at a time, validated params passed by name, exit 0/3/1 -> green/yellow/red, Slack credential only in post, archived, never pushes; H4 upgrade matrix after it on tonight's main" \
-  "grep -n 'cron\|rc ==\|credentialsId\|-e ' ci/jenkins/nightly.Jenkinsfile" t_jenkinsfile
+t "[jenkinsfile] Helm-regression: regression cron, one at a time, validated params passed by name, exit 0/3/1 -> green/yellow/red, Slack credential only in post, archived, never pushes; H4 upgrade matrix after it on tonight's main" \
+  "grep -n 'cron\|rc ==\|credentialsId\|-e ' ci/jenkins/regression.Jenkinsfile" t_jenkinsfile
 
 echo
-echo "nightly tests: $PASS passed, $FAILN failed, $((PASS + FAILN)) total"
+echo "regression tests: $PASS passed, $FAILN failed, $((PASS + FAILN)) total"
 if [ "$FAILN" -gt 0 ]; then printf '  failed: %s\n' "${FAILED[@]}"; exit 1; fi
