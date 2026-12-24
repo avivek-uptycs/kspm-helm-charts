@@ -54,11 +54,12 @@ brk "older draft used instead of the newest" "[suggest] same mistake" 'sort_by(.
 brk "score of another PR used" "[suggest] same mistake" 'select(.pr == $n)] | sort_by' 'select(true)] | sort_by'
 brk "wrong on main not taught" "[suggest] every mistake" 'on($r["3"];' 'on(0;'
 brk "same lesson twice for two reasons" "[suggest] same mistake" 'group_by(.[0]) | map(' 'map([.]) | map('
-brk "settings QA had to add not taught" "[suggest] every correction" 'on(new($k) | length;' 'on(0;'
+brk "settings QA had to add not taught" "[suggest] every correction" 'on(tests($k);' 'on(0;'
 brk "deleted tests not taught" "[suggest] every correction" 'on([$t[] | select(.status == "DELETED")] | length;' 'on(0;'
 brk "known lesson suggested again" "[suggest] lesson in the list" '[ "$(same "$o")" = "$k" ] && old=$o' 'true'
 brk "lesson that did not help not noticed" "[suggest] lesson in the list" 'elif [[ "$old" == "- PR #$n: "* ]]' 'elif true'
 brk "full list not said" "[suggest] lesson in the list" '[ $((have + new)) -le $MAX ] ||' 'true ||'
+brk "settings counted as tests" "[suggest] every correction" 'def tests($k): [$t[] | select(.status == "ADDED" and any(.news[]?; .kind == $k))] | length;' 'def tests($k): new($k) | length;'
 
 wait; cat "$TMP"/*/result
 C=$(cat "$TMP"/*/result | grep -c '^CAUGHT'); echo

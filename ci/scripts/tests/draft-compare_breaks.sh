@@ -60,7 +60,8 @@ brk "switched off test counted as kept" "[changed] one thing" 'and .[0].skip == 
 brk "environment change not named" "[changed] one thing" 'if ($x | env) != ($y | env)' 'if false'
 brk "added tests not reported" "[added] deleted" '(.a[] | select(.partner == null)' '(.a[] | select(false)'
 brk "settings the draft had already called new" "[added] deleted" 'select(all($dv[]; (has($k) | not) or .[$k] != $v[$k]))' 'select(true)'
-brk "setting left at the default not noticed" "[added] deleted" 'select(all($dv[]; has($k)) and ($v | has($k) | not))' 'select(false)'
+brk "setting left at the default not noticed" "[added] deleted" 'select(all($dv[]; has($k)) and ([' 'select(false and (['
+brk "base settings of a profile called left at the default" "[added] deleted" 'and ([$dv[][$k]] | unique | length) > 1' ''
 
 wait; cat "$TMP"/*/result
 C=$(cat "$TMP"/*/result | grep -c '^CAUGHT'); echo

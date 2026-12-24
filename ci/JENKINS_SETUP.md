@@ -741,7 +741,8 @@ For information only: nothing here changes a result, the build's colour, the app
 **What to do with the suggestions:** copy only the `- PR #<N>: ...` lines that help **every** future PR (without the word
 `SUGGEST`) to the end of `ci/ai/lessons.md`, commit, push to `helm-automation`. Claude reads the list from there, so a
 lesson counts only after the push. At most 20 lessons, each names its PR, none twice: `ci/scripts/lessons.sh check`
-(Helm-selftest checks it on every push). `KNOWN ... happened again` = the lesson did not help: make it a check in code.
+(Helm-selftest checks it on every push). `KNOWN ... seen again`: if that
+draft was written after the lesson was added, the lesson does not help: make it a check in code.
 
 | Message | Means |
 |---|---|

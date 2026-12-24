@@ -124,6 +124,7 @@ test_compare() {
 {"status": "ADDED", "news": [{"key": "p", "kind": "empty list"}]}|with an empty list
 {"status": "ADDED", "news": []}|Also test combinations
 X
+  compare 5 '[{"status": "ADDED", "news": [{"key": "p", "kind": "text"}, {"key": "q", "kind": "text"}]}]'; run suggest 5; want_out "why: 1 added test(s)" "tests are counted, not settings"
   compare 5 '[{"status": "CHANGED", "differs": ["skip"]}]'; run suggest 5; want_out "NOTHING TO LEARN" "switched off by QA: no lesson for the draft"
 }
 t "[suggest] every correction by QA -> its own lesson" "$RS" test_compare
@@ -141,8 +142,8 @@ t "[suggest] same mistake seen twice -> one line; only the newest draft of the P
 # Expect: KNOWN, not suggested again; "make it a check in code" only when it came back; the full list is said.
 test_known() {
   score 5 1 '.cases.partly = 1'; lessons "- PR #5: test every template a case names, not only the first one."; run suggest 5
-  count SUGGEST 0 "known"; count KNOWN 1 "known"; not_out "happened again" "same PR"
-  lessons "- PR #4: Test every template a case names, not only the first one"; run suggest 5; want_out "it happened again in PR #5" "other PR"; want_out "check in code" "what to do"
+  count SUGGEST 0 "known"; count KNOWN 1 "known"; not_out "seen again" "same PR"
+  lessons "- PR #4: Test every template a case names, not only the first one"; run suggest 5; want_out "seen again in PR #5" "other PR"; want_out "written after this lesson" "an older draft could not know it"; want_out "check in code" "what to do"
   local i a=(); for i in $(seq 1 20); do a+=("- PR #$i: lesson number $i"); done; lessons "${a[@]}"; run suggest 5; count SUGGEST 1 "still shown"; want_out "delete old lessons first" "list full"
   grep -q 'every template' "$LESSONS" && fail_if "the script must never write the list"
 }

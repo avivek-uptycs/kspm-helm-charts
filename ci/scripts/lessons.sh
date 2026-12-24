@@ -11,7 +11,7 @@
 #      LESSONS (default ci/ai/lessons.md)
 #
 # suggest prints per lesson:  SUGGEST "- PR #<N>: ..." (ready to copy)  or  KNOWN (the list has it already; when another PR
-#   taught it, it did not help: "make it a check in code").
+#   taught it: "seen again"; a draft written after the lesson was added proves that it does not help).
 #   The sentences are fixed and written here. From the PR only the NAME of a setting is used, and only when it looks like one
 #   (letters, digits, . _ -): text of a PR must never become an instruction for the agent.
 # Exit: 0 done / list in order · 1 check: list not in order · 2 usage, nothing known about PR N, unreadable input.
@@ -62,6 +62,7 @@ suggest() {
     .[0] as $s | (.[1].tests // []) as $t | ($s.tests.rejected_by_check // {}) as $r
     | def diff($p): [$t[] | select(.status == "CHANGED" and (.differs | index([$p]) != null))];
       def new($k): [$t[] | select(.status == "ADDED") | .news[]? | select(.kind == $k) | .key];
+      def tests($k): [$t[] | select(.status == "ADDED" and any(.news[]?; .kind == $k))] | length;
     [ on($r["1"]; "Follow the test format: only templates that exist, exactly one `[spec <kind> <n>]` tag per test, no skipped test"; "test(s) rejected: format"),
       on($r["2"]; value; "test(s) rejected: wrong on the PR code"),
       on($r["3"]; "Use `[baseline-same]` only when main renders the same with the same values, profile and template; else leave it out"; "test(s) rejected: wrong on main"),
@@ -80,7 +81,7 @@ suggest() {
       on([$t[] | select(.status == "DELETED")] | length; "Write no test that only repeats another one or checks what the PR does not change"; "test(s) deleted by QA"),
       ( {default: "left at the chart default", text: "given as text (in quotes)", empty: "given as empty text", "null": "set to null", boolean: "set to true and to false",
          number: "given as a number", list: "with a filled list", map: "with a filled map", "empty list": "with an empty list", "empty map": "with an empty map"}
-        | to_entries[] | .key as $k | on(new($k) | length; "Also test a setting \(.value)" + (new($k) | eg); "added test(s) with it, the draft had none")),
+        | to_entries[] | .key as $k | on(tests($k); "Also test a setting \(.value)" + (new($k) | eg); "added test(s) with it, the draft had none")),
       on([$t[] | select(.status == "ADDED" and (.news // []) == [])] | length; "Also test combinations of settings and other templates, not only one setting at a time"; "added test(s) with settings the draft knew") ]
     | group_by(.[0]) | map([.[0][0], (map(.[1]) | join("; "))]) | .[] | @tsv') || die "cannot read the numbers of PR #$n"
   if [ -z "$out" ]; then echo "NOTHING TO LEARN  PR #$n: no mistakes known"; return 0; fi
@@ -90,7 +91,7 @@ suggest() {
     while IFS= read -r o; do [ "$(same "$o")" = "$k" ] && old=$o; done < <(list)
     if [ -z "$old" ]; then new=$((new + 1)); echo "SUGGEST  - PR #$n: $l"
     elif [[ "$old" == "- PR #$n: "* ]]; then echo "KNOWN    $old"
-    else echo "KNOWN    $old"; echo "         it happened again in PR #$n: this lesson does not help, make it a check in code"; fi
+    else echo "KNOWN    $old"; echo "         seen again in PR #$n. If that draft was written after this lesson was added, the lesson does not help: make it a check in code"; fi
     echo "         why: $why"
   done <<<"$out"
   echo; echo "$new new lesson(s) suggested; $LESSONS has $have of $MAX. Copy only the lines that help EVERY future PR, then commit."

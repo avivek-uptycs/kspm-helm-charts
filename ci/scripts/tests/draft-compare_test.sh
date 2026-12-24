@@ -132,6 +132,10 @@ test_added() {
   want_out "draft 2 test(s): kept 1 (renamed 0), changed 0, deleted 1 – QA added 2, approved 3" "last line"
   rm "$T/a/ci/generated/pr-5/web_test.yaml"; appr "$T1" "$T2" '{it: new, set: {p: true, z: 1}, asserts: [{exists: {path: q}}]}'
   run; want '[.tests[] | select(.status == "ADDED") | .news]' '[[{"key":"z","kind":"number"}]]' "p: true was in the draft already: only z is new"
+  # base settings (a profile the added test does not load) are the same in every draft test: not "left at the default"
+  draft '{it: one, set: {p: true, base: 1}, asserts: [{exists: {path: x}}]}' '{it: two, set: {p: false, base: 1}, asserts: [{exists: {path: x}}]}'
+  appr '{it: new, set: {z: 1}, asserts: [{exists: {path: q}}]}'
+  run; want '[.tests[] | select(.status == "ADDED") | .news]' '[[{"key":"z","kind":"number"},{"key":"p","kind":"default"}]]' "only p was tried with several values: base is no news"
 }
 t "[added] deleted and new tests, another chart -> DELETED / ADDED with settings + templates" "$R" test_added
 

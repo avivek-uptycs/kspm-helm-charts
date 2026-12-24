@@ -10,8 +10,8 @@
 #            most equal checks first). Says what differs: settings (which keys) · templates · environment (release, capabilities,
 #            chart, document …) · expected value · checks added · checks removed · skip
 #   DELETED  no approved partner      ADDED  an approved test without a draft partner: the draft missed it
-#            (news = the settings whose value no draft test of the chart had, and those every draft test set but this one
-#            leaves at the chart default, each with the kind of value)
+#            (news = the settings whose value no draft test of the chart had, and those the draft tried with several
+#            values but this one leaves at the chart default, each with the kind of value)
 #
 # Usage: ci/scripts/draft-compare.sh <N> <draft dir> <approved dir>
 #   draft dir      holds ci/generated/pr-<N>/<chart>_test.yaml of the draft (git archive <draft commit> ci/generated/pr-<N>)
@@ -83,7 +83,7 @@ jq -n --argjson n "$N" --arg id "$ID" --slurpfile ds "$T/d.json" --slurpfile as 
     else {string: "text", array: "list", object: "map"}[type] // type end;
   def news($y; $d): [$d[] | select(.chart == $y.chart) | .inputs.values] as $dv | $y.inputs.values as $v
     | [($v | keys[]) as $k | select(all($dv[]; (has($k) | not) or .[$k] != $v[$k])) | {key: $k, kind: ($v[$k] | kind)}]
-      + [($dv[0] // {} | keys[]) as $k | select(all($dv[]; has($k)) and ($v | has($k) | not)) | {key: $k, kind: "default"}];
+      + [($dv[0] // {} | keys[]) as $k | select(all($dv[]; has($k)) and ([$dv[][$k]] | unique | length) > 1 and ($v | has($k) | not)) | {key: $k, kind: "default"}];
   # match($rule): pairs what is still free; of several partners the one with the most equal checks
   def pair($how; cond): reduce range(0; .d | length) as $i (.;
     if .d[$i].partner != null then . else . as $s | .d[$i] as $x
