@@ -85,6 +85,18 @@ t() {
 }
 R="ci/scripts/check-cases.sh <cases.json> <report.json> <spec|-> app:<suite>   (fixture: see the test)"
 
+REALC() {  # cases.json of a list key with real items (as find-cases.sh writes it): one, several, without sel
+  jq -n -c '{tool: "find-cases.sh", schema: 1, unstable: [], keys: [{chart: "app", key: "a.b",
+    real_items: {source: "values.yaml", fields: ["name", "res", "sel"], left_out: []}, cases: (
+    {"list-real": [{name: "big", sel: {t: "x"}, res: {cpu: 1}}], "list-real-several": [{name: "small"}, {name: "big", sel: {t: "x"}, res: {cpu: 1}}],
+     "list-without-sel": [{name: "big", res: {cpu: 1}}]} | to_entries | map({id: "app.a.b:\(.key)", chart: "app", key: "a.b", status: "observed",
+     inputs: [{label: "[\(.key)]", slug: .key, value: (.value | tojson)}], pr_changes_output: true, questions: [], notes: [], repro: "helm x",
+     changed_by_pr: [{profile: "default", templates: [{template: "app/templates/g.yaml", lines: ["+x"], truncated: 0}]}]}))}]}' > "$T/cases.json"
+}
+ONE() {  # ONE <list value (YAML flow)> -> statuses of the 3 real-item cases for one accepted test setting a.b to it
+  suite s <<<$'templates: [templates/g.yaml]\ntests:\n  - it: t1\n    set: {a.b: '"$1"'}'; report s:t1:accepted; run s
+}
+
 # ================================================================= USAGE ===
 
 # Situation: too few arguments, a file that is no cases.json / report.json, a missing suite, an argument without
@@ -376,6 +388,40 @@ test_real_pr66() {
 }
 t "[pr66-real] real PR #66 + our reviewed tests -> 4 covered, \"\"/null + 2 text cases MISSING" \
   "FIND on PR 66, report built from the 12 accepted tests, ci/scripts/check-cases.sh cases.json report.json ci/specs/pr-66.yaml kubequery:ci/generated/pr-66/kubequery_test.yaml" test_real_pr66
+
+# =========================================================== REAL LIST ITEMS ===
+RS='[.cases[] | select(.status == "covered") | .id | sub(".*:"; "")]'
+
+# Situation: a list key with real-item cases; tests set other names / numbers. Expect: a test covers the case whose
+# item has the same fields filled in (made-up texts may differ), only that case, and the report says "by shape".
+test_shape() {
+  REALC; ONE '[{name: other, sel: {k: v}, res: {mem: 2}}]'; want "$RS" '["list-real"]' "same fields, other values"
+  want '[.cases[].covered_by[].match]' '["by shape (list-real)"]' "says how it matched"
+  ONE '[{name: other, res: {mem: 2}}]'; want "$RS" '["list-without-sel"]' "sel left out"
+  ONE '[{name: a}, {name: b, sel: {k: v}, res: {m: 1}}, {name: c}]'; want "$RS" '["list-real-several"]' "2+ items, same two kinds of item"
+  ONE '[{name: big, sel: {t: x}, res: {cpu: 1}}]'; want '[.cases[].covered_by[].match]' '["exact"]' "the very value is exact"
+  ONE '[{name: o, sel: {k: v}, res: {m: 1}, extra: 1}]'; want "$RS" '["list-real"]' "a field no real item has does not matter"
+}
+t "[items] test covers the case with the same item fields (other texts are fine), says 'by shape'" "$R (a.b: list of {name, sel, res})" test_shape
+
+# Situation: lists that look similar but are not the case. Expect: no case covered – a made-up text item, a missing
+# second field, sel empty / null (renders like neither), sel as a list instead of a map, two full groups, [].
+test_shape_neg() {
+  REALC; local v; for v in '["item-1"]' '["item-1", "item-2"]' '[{name: x}]' '[{name: x, sel: {}, res: {c: 1}}]' '[{name: x, sel: null, res: {c: 1}}]' \
+      '[{name: x, sel: [{t: x}], res: {c: 1}}]' '[{name: x, sel: {a: b}, res: {c: 1}}, {name: y, sel: {a: b}, res: {c: 1}}]' '[]' 'null'; do
+    ONE "$v"; want "$RS" '[]' "a.b: $v is none of the cases"; want_rc 3 "missing"; done
+  grep -q 'items have the same fields' <<<"$OUT" || fail_if "the report must say what a real-item test needs"
+}
+t "[items][neg] text item, missing / empty / null field, other type, other item mix -> MISSING" "$R (a.b: see the list in the test)" test_shape_neg
+
+# Situation: a test sets one element by index (a.b[0].name). Expect: it does NOT count as "a.b not set", nor for any
+# other case – what the whole list then is depends on the values below it.
+test_index_set() {
+  cases "$(case_json unset observed g.yaml true a.b)"
+  suite s <<<$'templates: [templates/g.yaml]\ntests:\n  - it: t1\n    set: {"a.b[0].name": x}'; report s:t1:accepted; run s
+  want "$(st a.b:unset)" '["missing"]' "a.b[0].name sets a.b"
+}
+t "[items][neg] a.b[0].name set by index -> not counted as a.b unset" "$R (set: a.b[0].name)" test_index_set
 
 # ---------------------------------------------------------------- summary ---
 echo

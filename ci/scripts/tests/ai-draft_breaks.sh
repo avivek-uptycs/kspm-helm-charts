@@ -218,6 +218,8 @@ if mine; then   # the README example: a real key again
 fi
 dbrk "crash messages: no file name not told"     'the test tool shows no file name or line there' 'name the file too'
 dbrk "unset with a profile not told"             'when the profile you load sets it, use `null` if the case' 'always'
+dbrk "real list items: other fields allowed"     'every item keeps the same fields, filled in with the same type' 'items may have any fields'
+dbrk "one list element may be set by index"      'Set the whole list, never one element' 'Set the list or one element'
 dbrk "null of the parent allowed"                '**`null` means the key itself**' '**`null` of the parent is fine**'
 dbrk "no checklist -> the command crashes"       " 2>/dev/null || echo '{\"status\": \"absent\"}' > \$W/cases.json" ''
 

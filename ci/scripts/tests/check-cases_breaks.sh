@@ -56,7 +56,20 @@ brk "map value not rebuilt from flat labels.x entries" "[values] map" \
 brk "text \"false\" counted as plain text (would mix kinds)" "[values][neg] text" \
     'elif . == "false" then "text-false"' 'elif . == "false" then "false"'
 brk "only exact values match (made-up inputs never matched by kind)" "[values] real values" \
-    '($ins | map(select(.slug == $kd)) | first)' '($ins | map(select(.slug == $kd and .value == $v)) | first)'
+    'map(select(.slug == $kd or (' 'map(select((.slug == $kd and .value == $v) or ('
+# ---- real list items
+brk "real-item cases matched only by the very value" "[items] test covers" \
+    'and (.value as $o | $v | sameshape($fields; $o))' 'and false'
+brk "any list counts for a real-item case" "[items][neg] text item" \
+    'and shape($f) == ($o | shape($f))' 'and true'
+brk "one item counts for several" "[items][neg] text item" \
+    'and (length == 1) == ($o | length == 1)' 'and true'
+brk "empty / null field counts as filled in" "[items][neg] text item" \
+    'if . == null or . == "" or . == {} or . == [] then "empty"' 'if false then "empty"'
+brk "field type ignored (a list for a map)" "[items][neg] text item" \
+    '[$x, ($i[$x] | fieldkind)]' '[$x, ($i[$x] | fieldkind | if . == "empty" then . else "filled" end)]'
+brk "element set by index counted as unset" "[items][neg] a.b[0]" \
+    'elif any(keys[]; startswith($k + "[")) then {"__by_index__": true}' ''
 # ---- templates and case status
 brk "templates ignored (one template covers the whole case)" "[cover] test renders 1" \
     '(.templates | length) == 0 or $n == "*"' 'true or $n == "*"'

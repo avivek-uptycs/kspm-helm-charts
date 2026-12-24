@@ -280,6 +280,8 @@ t_instr_cases() {
 the test tool shows no file name or line there
 when the profile you load sets it, use `null` if the case
 **`null` means the key itself**
+every item keeps the same fields, filled in with the same type
+Set the whole list, never one element
 `[spec negative 1] [baseline-same] <case id> <what happens>`
 **No test for lines that change no behaviour**: comments, blank lines and the chart version
 `CHECKLIST: none` → work from 2b and 2c alone, and write that line under `notes:`. Never make up a case ID

@@ -208,6 +208,88 @@ test_type_each() {
 }
 t "[types] list / map / number / text / true-false -> each its own input list" "FIND_ONLY_PROFILES=default FIND_KEYS='app:items app:labels app:replicas app:name app:protectDisabled' ..." test_type_each
 
+# ============================================================ REAL LIST ITEMS ===
+groups_chart() {  # chart app reads a list of groups (name, sel, res); default [], profile default has 2 real groups
+  chart "$B" before; chart "$A" after; repo "$RP"; local d
+  for d in "$B" "$A"; do echo 'groups: []' >> "$d/charts/app/values.yaml"; done
+  printf '{{- range .Values.groups }}\n---\nkind: G\nname: {{ .name }}\nres: {{ toJson .res }}\n{{- end }}\n' > "$B/charts/app/templates/groups.yaml"
+  printf '{{- range .Values.groups }}\n---\nkind: G\nname: {{ .name }}\nres: {{ toJson .res }}\nsel: {{ if .sel }}{{ toJson .sel }}{{ else }}any{{ end }}\n{{- end }}\n' > "$A/charts/app/templates/groups.yaml"
+  cat >> "$RP/ci/values-profiles/app/default.yaml" <<'EOF'
+groups:
+- name: small
+- name: big
+  nodeSel: "it's"
+  sel: {type: big}
+  res: {cpu: 1}
+EOF
+}
+GR="FIND_ONLY_PROFILES=default FIND_KEYS=app:groups ... (chart default [], profile default.yaml has 2 real groups)"
+
+# Situation: the chart default is an empty list, a profile has two real groups. Expect: no made-up "item-1"; instead
+# the real item with the MOST fields, the whole real list, and the item without each field; source and fields named;
+# IDs lower case (check-spec.sh allows only that in untested_cases). A real group is what customers write.
+test_real_items() {
+  groups_chart; fnd FIND_ONLY_PROFILES=default FIND_KEYS=app:groups
+  [ "$RC" = 0 ] || fail_if "must exit 0, got $RC: $(head -3 "$T/err")"
+  want '[.keys[0].cases[].inputs[].slug] | sort' '["list-empty","list-real","list-real-several","list-without-name","list-without-node-sel","list-without-res","list-without-sel","null","unset"]' "real inputs instead of made-up ones"
+  want '[.keys[0].cases[].inputs[] | select(.slug == "list-real") | .value | fromjson]' '[[{"name":"big","nodeSel":"it'"'"'s","sel":{"type":"big"},"res":{"cpu":1}}]]' "the item with the most fields, unchanged"
+  want '[.keys[0].cases[].inputs[] | select(.slug == "list-real-several") | .value | fromjson | map(.name)]' '[["small","big"]]' "the whole real list"
+  want '[.keys[0].cases[].inputs[] | select(.slug == "list-without-sel") | .value | fromjson | .[0] | keys]' '[["name","nodeSel","res"]]' "only that field left out"
+  want '.keys[0].real_items' '{"source":"profile app/default.yaml","fields":["name","nodeSel","res","sel"],"left_out":[]}' "source and fields named"
+  want '[.keys[0].cases[] | .id | select(test("^[a-z0-9-]+\\.[A-Za-z0-9_.-]+:[a-z0-9-]+$") | not)]' '[]' "IDs check-spec.sh accepts"
+  want "[$(case_of '[real item without sel]') | .status, ([.changed_by_pr[].templates[].lines[]] | index(\"+sel: any\") != null)]" '["observed",true]' "the PR's else branch is found"
+}
+t "[items] real item from a profile: one, several, without each field; no made-up item" "$GR" test_real_items
+
+# Situation: the chart's own default already has a real item, and a profile another one. Expect: the default wins.
+test_items_default_first() {
+  groups_chart; local d; for d in "$B" "$A"; do sed -i 's/^groups: .*/groups: [{name: dflt, res: {}}]/' "$d/charts/app/values.yaml"; done
+  fnd FIND_ONLY_PROFILES=default FIND_KEYS=app:groups
+  want '.keys[0].real_items' '{"source":"values.yaml","fields":["name","res"],"left_out":[]}' "the chart's default first"
+  want '[.keys[0].cases[].inputs[].slug | select(. == "list-real-several")]' '[]' "one real item only: no list of several is invented"
+}
+t "[items] chart default has a real item -> used before the profiles; one item: no 'several'" "$GR, default [{name: dflt, res: {}}]" test_items_default_first
+
+# Situation: no real item anywhere (empty default, no profile); and a list of plain texts. Expect: both keep the
+# made-up items; only the first says so in a note (for plain texts "item-1" has the right shape).
+test_items_none() {
+  groups_chart; yq -i 'del(.groups)' "$RP/ci/values-profiles/app/default.yaml"
+  fnd FIND_ONLY_PROFILES=default "FIND_KEYS=app:groups app:items"
+  want '[.keys[] | .real_items]' '[null,null]' "no real item"
+  want '[.keys[] | [.cases[] | select(any(.inputs[]; .slug == "list-one")) | .notes[] | test("made-up")]]' '[[true],[]]' "said for groups, not for plain texts"
+}
+t "[items][neg] no real item anywhere -> made-up items kept + note; plain text list: no note" "$GR, groups removed from the profile" test_items_none
+
+# Situation: more fields than allowed (per key; per run over two keys). Expect: the first fields only, every other one
+# listed in left_out AND in a note of the real item's case – a limit must never look like full coverage.
+test_items_cap() {
+  groups_chart; fnd FIND_ONLY_PROFILES=default FIND_KEYS=app:groups FIND_ITEM_FIELDS=1
+  want '.keys[0].real_items.left_out' '["nodeSel","sel","res"]' "left out fields listed"
+  want "[$(case_of '[real item]') | .notes[] | test(\"not tried.*nodeSel, sel, res\")]" '[true]' "and in the note the agent reads"
+  fnd FIND_ONLY_PROFILES=default "FIND_KEYS=app:groups app:groups" FIND_ITEM_FIELDS_TOTAL=5
+  want '[.keys[].real_items.left_out]' '[[],["nodeSel","sel","res"]]' "the limit per run counts over all keys"
+  fnd FIND_KEYS=app:groups FIND_ITEM_FIELDS=x; [ "$RC" = 2 ] || fail_if "a wrong limit must exit 2, got $RC"
+}
+t "[items] field limits (per key, per run) -> left-out fields listed + note; wrong limit exit 2" "$GR FIND_ITEM_FIELDS=1 / FIND_ITEM_FIELDS_TOTAL=5" test_items_cap
+
+# Situation: the key has no default at all, only a profile sets it (a list). Expect: type list with the real items,
+# not true/false and text inputs.
+test_items_no_default() {
+  groups_chart; local d; for d in "$B" "$A"; do yq -i 'del(.groups)' "$d/charts/app/values.yaml"; done
+  fnd FIND_ONLY_PROFILES=default FIND_KEYS=app:groups
+  want '.keys[0].types' '["list"]' "the profile shows it is a list"; want '.keys[0].real_items.source' '"profile app/default.yaml"' "real items used"
+}
+t "[items] no default, a profile sets a list -> type list" "$GR, groups removed from values.yaml" test_items_no_default
+
+# Situation: the repro of a real-item case; a value holds a single quote. Expect: the command runs and renders it.
+test_items_repro() {
+  groups_chart; fnd FIND_ONLY_PROFILES=default FIND_KEYS=app:groups
+  local d=$T/co r out; mkdir -p "$d"; cp -R "$A/charts" "$d/"; cp -R "$RP/ci" "$d/"
+  r=$(jq -r "$(case_of '[real item without sel]') | .repro" <<<"$OUT"); out=$(cd "$d" && bash -c "$r" 2>&1)
+  grep -q '^sel: any' <<<"$out" && grep -q '^name: big' <<<"$out" || fail_if "repro must render group big without sel: $r -> $(tail -2 <<<"$out")"
+}
+t "[items][repro] repro of a real-item case runs, also with a quote in the value" "$GR, then run .repro" test_items_repro
+
 # ========================================================= THE PR 66 CASES ===
 
 # Situation: the key left at the chart's placeholder. Expect: its own case (rendered differently from every other
@@ -355,6 +437,36 @@ test_unstable() {
   want '[.unstable[] | .side] | unique' '["after"]' "only the PR side is unstable"
 }
 t "[stable] random output in a template -> exit 3, template listed under unstable" "... + '  r: {{ randAlphaNum 8 }}' in configmap.yaml" test_unstable
+
+# ============================================================ BIG / PARALLEL ===
+
+# Situation: the PR's changed lines are very long (30 lines x 6000 characters, more than one command argument may
+# hold). Expect: exit 0 and every case with its lines – PR #62 gave an EMPTY list with exit 0 here (2026-12-24).
+test_big() {
+  chart "$B" before; chart "$A" after; repo "$RP"
+  printf 'kind: Big\nd:\n{{- range $i := until 40 }}\n- "{{ $i }}{{ $.Values.protectDisabled }}{{ repeat 6000 "x" }}"\n{{- end }}\n' > "$A/charts/app/templates/big.yaml"
+  fnd FIND_ONLY_PROFILES=default FIND_KEYS=app:protectDisabled; [ "$RC" = 0 ] || fail_if "must exit 0, got $RC: $(head -c 300 "$T/err")"
+  want '.summary.cases' '7' "all cases there"
+  want "[$(case_of true) | .changed_by_pr[].templates[] | select(.template | test(\"big\")) | (.lines | length), .truncated]" '[30,13]' "30 lines kept, the rest counted"
+}
+t "[big] changed lines over 128 KB -> complete list (not empty with exit 0)" "$R + a template with 40 lines of 6000 characters" test_big
+
+# Situation: the last step (writing cases.json) fails. Expect: exit 2, never 0 – an empty list must not look like "done".
+test_write_fails() {
+  chart "$B" before; chart "$A" after; repo "$RP"; mkdir -p "$T/bin"; local real; real=$(command -v jq)
+  printf '#!/bin/sh\ncase "$*" in *not_covered_yet*) exit 5;; esac\nexec %s "$@"\n' "$real" > "$T/bin/jq"; chmod +x "$T/bin/jq"
+  fnd "PATH=$T/bin:$PATH" FIND_ONLY_PROFILES=default FIND_KEYS=app:protectDisabled; [ "$RC" = 2 ] || fail_if "must exit 2, got $RC"
+}
+t "[big][neg] cases.json cannot be written -> exit 2, not an empty list with exit 0" "a jq that fails on the last step" test_write_fails
+
+# Situation: 1 render at a time vs 8. Expect: exactly the same cases.json; a wrong number exits 2.
+test_jobs() {
+  chart "$B" before; chart "$A" after; repo "$RP"; local one
+  fnd FIND_JOBS=1 FIND_KEYS=app:protectDisabled; one=$OUT; fnd FIND_JOBS=8 FIND_KEYS=app:protectDisabled
+  [ -n "$one" ] && [ "$one" = "$OUT" ] || fail_if "FIND_JOBS=8 must give the same output as FIND_JOBS=1"
+  fnd FIND_JOBS=0 FIND_KEYS=app:protectDisabled; [ "$RC" = 2 ] || fail_if "FIND_JOBS=0 must exit 2, got $RC"
+}
+t "[jobs] 8 renders at the same time -> same result as one by one; FIND_JOBS=0 -> exit 2" "FIND_JOBS=1 / 8 / 0 ..." test_jobs
 
 # ================================================================= REPRO ===
 

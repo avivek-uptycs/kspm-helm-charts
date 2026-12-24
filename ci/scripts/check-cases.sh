@@ -14,7 +14,10 @@
 #     anywhere = unset (the chart default). Values match EXACTLY, or by KIND when the case's input is made up:
 #     any other non-empty text = text, text with a space or colon = text-special, a positive number = one, a negative
 #     number = minus-one, a list of 2+ = list-two, a non-empty map = map-one. true/false, "true"/"false", "", null,
-#     0, "1", [], {} and unset always match exactly. A key whose PARENT is null (a: null for a.b) matches nothing, also
+#     0, "1", [], {} and unset always match exactly. A list key with real items (FIND: list-real, list-real-several,
+#     list-without-<field>) matches by SHAPE: 1 item / 2+ items as in the case, and the items fill in the same fields with
+#     the same type (a field no real item has is ignored; empty or null is neither filled in nor left out).
+#     An element set by index (a.b[0].x) matches nothing. A key whose PARENT is null (a: null for a.b) matches nothing, also
 #     when a.b is set too: the chart usually stops at the parent, so the case itself was not exercised. Every match says which (exact / by kind).
 # A template the case changes that no such test renders = PARTLY covered; none = MISSING.
 # untested_cases (spec): a case listed there with a reason is SKIPPED – except a QUESTION case (FIND: text vs real
@@ -74,16 +77,21 @@ done
 jq -n --slurpfile cj "$CJ" --slurpfile rj "$RJ" --slurpfile ms "$T/m.json" --argjson skips "$SKIPS" \
   --argjson errs "$(printf '%s\n' "${ERRORS[@]+"${ERRORS[@]}"}" | jq -R -s -c 'split("\n") | map(select(. != ""))')" '
 def kind:   # the input name a test value counts as (FIND slugs); "unset" when absent
-  if . == {"__unset__": true} then "unset" elif . == {"__null_parent__": true} then "null-parent"
+  if . == {"__unset__": true} then "unset" elif . == {"__null_parent__": true} then "null-parent" elif . == {"__by_index__": true} then "by-index"
   elif . == null then "null" elif type == "boolean" then tostring
   elif type == "string" then (if . == "" then "empty" elif . == "true" then "text-true" elif . == "false" then "text-false"
                               elif . == "1" then "text-one" elif test("[[:space:]:]") then "text-special" else "text" end)
   elif type == "number" then (if . == 0 then "zero" elif . < 0 then "minus-one" else "one" end)
   elif type == "array" then (if length == 0 then "list-empty" elif length == 1 then "list-one" else "list-two" end)
   elif type == "object" then (if length == 0 then "map-empty" else "map-one" end) else "other" end;
+def fieldkind: if . == null or . == "" or . == {} or . == [] then "empty" elif type == "boolean" then tostring else type end;
+def shape($f):   # which of the known fields each item fills in, and with what type (order and repeats do not matter)
+  [.[] | . as $i | if type == "object" then [$f[] | . as $x | select($i | has($x)) | [$x, ($i[$x] | fieldkind)]] else "no fields" end] | unique;
+def sameshape($f; $o): type == "array" and length > 0 and (length == 1) == ($o | length == 1) and shape($f) == ($o | shape($f));
 def valueof($k):   # the key in a flat values map: exact, or a map built from "k.x" entries; under a null parent: no case
   . as $v
   | if ([($k | split(".")) as $p | range(1; $p | length) | $p[:.] | join(".") | . as $pp | select(($v | has($pp)) and $v[$pp] == null)] | length) > 0 then {"__null_parent__": true}
+    elif any(keys[]; startswith($k + "[")) then {"__by_index__": true}
     elif has($k) then $v[$k]
     elif ([keys[] | select(startswith($k + "."))] | length) > 0
       then reduce ([to_entries[] | select(.key | startswith($k + "."))][]) as $e ({}; setpath($e.key[($k | length) + 1:] | split("."); $e.value))
@@ -92,15 +100,16 @@ def tplname: sub("^[^/]+/templates/"; "");
 ($rj[0].tests | map(select(.status == "accepted") | {file, it})) as $acc
 | [$ms[0][] | select(.skip | not) | . as $m | select(any($acc[]; .file == $m.file and .it == $m.it))] as $tests
 | ($skips | map({(.case): .reason}) | add // {}) as $skipmap
-| [$cj[0].keys[] | .chart as $c | .key as $k | .cases[]
+| [$cj[0].keys[] | .chart as $c | .key as $k | .real_items.fields as $fields | .cases[]
    | . as $case
    | ([.inputs[] | {slug, value: (if .slug == "unset" then {"__unset__": true} else (.value | try fromjson catch .) end)}]) as $ins
    | ([.changed_by_pr[].templates[].template | select(. != "CHART-ABSENT") | if . == "RENDER-FAILED" then "*" else tplname end] | unique) as $need
    | ([$tests[] | select(.chart == $c) | . as $t | ($t.inputs.values | valueof($k)) as $v | ($v | kind) as $kd
-       | ($ins | map(select(.slug == $kd)) | first) as $hit | select($hit != null)
+       | ($ins | map(select(.slug == $kd or ($fields != null and (.slug | test("^list-(real|without-)"))
+                              and (.value as $o | $v | sameshape($fields; $o))))) | first) as $hit | select($hit != null)
        | {test: $t.it, file: $t.file, templates: $t.inputs.templates,
           value: (if $v == {"__unset__": true} then "(not set – chart default)" else $v end),
-          match: (if $v == $hit.value or $kd == "unset" then "exact" else "by kind (\($kd))" end)}]) as $by
+          match: (if $v == $hit.value or $kd == "unset" then "exact" elif $hit.slug != $kd then "by shape (\($hit.slug))" else "by kind (\($kd))" end)}]) as $by
    | ([$need[] as $n | select(any($by[]; (.templates | length) == 0 or $n == "*" or (.templates | index($n)))) | $n]) as $have
    | (.status == "question") as $q
    | {id, chart: $c, key: $k, inputs: [.inputs[].label], slugs: [.inputs[].slug], question: $q, find_status: .status,
@@ -131,7 +140,7 @@ jq -r '
   (.cases[] | select(.required) |
      "\(.status | ascii_upcase | .[0:12] | . + (" " * (12 - length)))  \(.id)\(if .question then "  (question)" else "" end)  inputs: \(.inputs | join(" , "))",
      (.covered_by[] | "      <- \(.test)  [\(.file)] value \(.value | tojson) \(.match)"),
-     (if .templates_missing != [] and (.status != "skipped") then "      needs: an accepted test setting \(.key) to \(.inputs | join(" or "))\(if any(.slugs[]; IN("text", "text-special", "one", "minus-one", "list-one", "list-two", "map-one")) then " (or another value of the same kind)" else "" end) on \(.templates_missing | join(", "))\n      Repro: \(.repro)" else empty end),
+     (if .templates_missing != [] and (.status != "skipped") then "      needs: an accepted test setting \(.key) to \(.inputs | join(" or "))\(if any(.slugs[]; IN("text", "text-special", "one", "minus-one", "list-one", "list-two", "map-one")) then " (or another value of the same kind)" elif any(.slugs[]; test("^list-(real|without-)")) then " (value: see the Repro; other texts are fine when the items have the same fields)" else "" end) on \(.templates_missing | join(", "))\n      Repro: \(.repro)" else empty end),
      (if .status == "skipped" then "      skipped: \(.skip_reason)" else empty end),
      (if .status == "skip-refused" then "      skip refused: a question case must be locked by a test until the developer answers (reason given: \(.skip_reason))" else empty end)),
   (.unknown_skips[] | "UNKNOWN SKIP  \(.) – not a case of cases.json (stale or typo)"),

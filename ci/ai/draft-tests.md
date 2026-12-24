@@ -94,6 +94,10 @@ write the difference under `notes:` for QA. If `body_truncated` is true, add a n
   exact ID and a reason QA can judge. "Hard to test" is no reason.
 - **A case with `question: true` can never be left out.** Test what the chart renders today, and copy its question to
   `notes:` for the developer. Do not decide which answer is right.
+- **List cases with a real item** (`[real item]`, `[real items]`, `[real item without <field>]`): start from the given value.
+  You may change names and numbers, but every item keeps the same fields, filled in with the same type – Jenkins compares
+  exactly that. Set the whole list, never one element (`key[0].name`). A note about fields that were not tried or made-up
+  items: read the template for those yourself.
 - **`null` means the key itself**: for the case `a.b:null` set `a.b: null`. A test that sets the parent `a: null` does not
   count for it.
 - **The checklist is not everything.** Changed lines of the diff that no case reaches (for example a new object
