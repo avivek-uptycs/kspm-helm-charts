@@ -1334,6 +1334,8 @@ Open: job not yet created in Jenkins; first full nightly run not yet seen.
 - **Helm-nightly is now called Helm-regression (2026-12-24, user decision):** it reruns the whole suite on the latest main, by
   hand too, not only at night. Renamed everywhere: job, `ci/scripts/regression.sh` (+ `-message.sh`, tests),
   `ci/jenkins/regression.Jenkinsfile` (= the job's Script Path), `ci-results/regression/`, `refs/regression/`.
+- **Helm-selftest Slack (2026-12-24, user decision):** plain words for the group; every full run (a missing morning message =
+  it did not run), a quick run only when its result changes, always when a run did not finish.
 - **Night jobs in India time (2026-12-24):** Helm-regression ~02:00 IST, Helm-selftest full tier ~03:00 IST (TZ=Asia/Kolkata;
   before, the Jenkins server's clock decided). Both take up to ~4 h, so they end before Helm-PR-watch at 09:00 IST.
 
@@ -1402,3 +1404,32 @@ Open: job not yet created in Jenkins; first full nightly run not yet seen.
 - Limits: about 3 kind nodes fit into the default 128 inotify instances, so clusters run one at a time. A cgroup v1 host
   (the Jenkins agent) skips the 4 checks that replace an osquery pod. The API server's own call to the webhook is not
   tested: without real enrollment kubequery does not serve it.
+
+## AI drafts: every case tested, and learning from QA (2026-12-24)
+- **Why:** the first real draft (PR #66) looked fine but covered 2 of the 7 cases the PR changes; QA found missing ones by
+  hand (the setting as the text "false", the setting left at the chart default). An AI that only reads code guesses which
+  cases exist, and its own word that all are tested is no proof.
+- **Checklist (steps 1 and 3):** `find-cases.sh` renders the chart before and after the PR with every kind of input and
+  lists what changes. Helm-PR-watch puts the list next to the PR in `ai-queue`; the agent works through it.
+- **Proof (steps 2 and 4):** Helm-AI-draft-check makes the list **again itself** (never the agent's copy), wants a test
+  the validator accepted, or a reason, for every case, and repeats every test (flaky check).
+- **Learning (step 5):** `draft-score.sh` (numbers per draft), `draft-compare.sh` (what QA kept, changed, deleted, added),
+  `lessons.sh` (suggested lessons), `draft-learn.sh` (runs them in Jenkins, JENKINS_SETUP 14b).
+
+| Decision | Why |
+|---|---|
+| Scripts only suggest lessons; a person commits them | a wrong lesson would spoil every later draft |
+| Lessons are our own fixed sentences; from the PR only the name of a setting | text of a PR must never become an instruction for the agent |
+| At most 20 lessons; a mistake that comes back becomes a check in code | a long list is not followed, a check always is |
+| A score never changes a result or a colour | it measures the AI, not the PR |
+| "Not checked" is null, never 0; ERROR / CONFLICT / SUPERSEDED get no score | a missing number must not look like a bad or a perfect draft |
+| Tests are compared by what they do, not by name | a renamed test is not a lesson |
+| Compared only when every file is `# REVIEWED` and no `REVIEW BEFORE COMMITTING` is left (as `approved-tests.sh`) | else the draft is compared with itself and looks perfect |
+| Scores in Jenkins' memory folder, not in Git | no push right for this job; the history is lost if that folder is lost |
+
+- **Measured (rehearsals on a laptop with a fresh agent, before the lessons existed):** PR #66: 2 of 7 -> 7 of 7 cases, READY.
+  PR #62: 9 of 15 -> 14 of 15, BROKEN for 1 wrong test of 31. Two PRs only, so a person's review stays necessary.
+- **Proven in the real Jenkins:** checklists in `ai-queue` (24 Dec, PR #63 and #66); Helm-AI-draft-check #14 (Learn, nothing to
+  do) and #15 (PR #63 CONFLICT -> no score). **Not yet:** saving a score, comparison and lessons after an approval, and
+  whether the lessons help – with the next PR that changes a chart.
+- **Limits:** two settings changed together, and kinds of list items only the PR introduces, are not on the checklist.

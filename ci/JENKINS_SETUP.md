@@ -403,7 +403,8 @@ or refused) 60 an hour **per IP address, shared with everything else behind that
 The Claude cloud agent cannot read uptycslabs through the GitHub API (its session gets 403), so the stage
 **AI queue** (parameter `AI_QUEUE`, on by default) writes one `queue/pr-<N>.json` per open PR into main (title,
 description, head commit, ...) to the branch **`ai-queue` of our fork**, from the PR list Watch PRs just read
-(`.cache/pr-watch/pulls.json` – no second API call). `ci/scripts/ai-queue-export.sh sync` commits only when something
+(`.cache/pr-watch/pulls.json` – no second API call). Next to it `queue/pr-<N>.cases.json`: the **checklist**, every case the
+PR changes (`find-cases.sh` renders the chart before and after the PR); the agent must test each one. `ci/scripts/ai-queue-export.sh sync` commits only when something
 changed and pushes only `refs/heads/ai-queue`, never with force. The first live run creates the branch (no shared
 history with the charts).
 
@@ -637,7 +638,7 @@ CPUs free) · `TOOL_IMAGE` · `SLACK_NOTIFY`.
 | Red, title `… shellcheck (1 finding(s) in 1 file(s): ci/scripts/x.sh:12:1: warning: … [SC2034])` | a script has a shellcheck **warning** (or error). Info / style notes (e.g. SC2086 unquoted `$x`) do not count. Fix it, or add a `# shellcheck disable=SCxxxx` with the reason on the line above |
 | Red, `shellcheck … not trusted` / `could not run (exit N)` | the gate did not give a clean proof: image not pulled (exit 125), bad options (3), output while exit 0, the list of checked scripts differs from the repo's tracked `ci/*.sh` – never counted as green |
 | Red, title `… no self-test summary` | a script does not parse (`bash -n`) or selftest.sh could not run – see the log |
-| Slack (credential `slack-integration-token`) | only when a tier's result **changes** (green -> red, red -> green); quick and full are compared separately |
+| Slack (credential `slack-integration-token`) | plain words (`ci/scripts/selftest-message.sh`): after **every full run**; after a quick run only when its result **changes** (green -> red, red -> green; quick and full are compared separately); **always** when a run did not finish |
 
 ### 13a. If it is red
 1. Open `ci-results/selftest/summary.txt` (archived): one line per file, and for a red file its **Repro** command.
@@ -659,8 +660,12 @@ The cloud agent writes spec + tests **by hand** (no tool runs in the cloud) and 
 `claude/ai-tests-pr-<N>` of our fork (no pull request). **Helm-AI-draft-check** proves whether
 that draft is usable before QA spends time on it (`ci/scripts/ai-draft-check.sh`, `ci/jenkins/ai-draft-check.Jenkinsfile`):
 our own guard again (the agent's own run is not proof) → only the draft's YAML files on a copy of the current
-helm-automation → the PR's charts (`pr/<N>`) → Spec check → Validator (main vs PR). No credentials, no cluster; the
+helm-automation → the PR's charts (`pr/<N>`) → Spec check → Validator (main vs PR) → **case check** → **flaky check**. No credentials, no cluster; the
 draft branch's own scripts never run.
+- **Case check:** Jenkins makes its own list of every case the PR changes (`find-cases.sh`) and looks for a working test,
+  or a reason in the spec (`untested_cases`), for each one (`check-cases.sh`). If the list cannot be made, the draft is
+  never READY (`cases NOT CHECKED` on the line).
+- **Flaky check:** every draft test must give the same answer in 3 runs and together with the whole suite.
 
 **When it runs:** started by Helm-PR-watch **right after it started the cloud agent** (`WAIT_FOR_DRAFT`): the run looks
 for the draft every 2 minutes, at most 2 hours, and checks it as soon as the agent pushed it (waiting holds no Jenkins
@@ -677,19 +682,19 @@ Create it once:
 
 | Result | Colour | Means | Who acts, next step |
 |---|---|---|---|
-| READY | GREEN | the draft works: spec accepted, validator PASS | **QA** opens the line's `review:` link (GitHub compare page), then approves with the commands in the Slack message (14a) |
+| READY | GREEN | the draft works: spec accepted, validator PASS, every case tested, no flaky test | **QA** opens the line's `review:` link (GitHub compare page), then approves with the commands in the Slack message (14a) |
 | SUPERSEDED | GREEN | QA already committed files for this PR | nobody; the draft branch can be deleted |
 | (nothing to check) | GREEN | no new AI drafts | nobody |
-| GAPS | YELLOW | the draft works but some spec lines have no test | **QA** adds the missing tests while reviewing |
+| GAPS | YELLOW | the draft works but something has no test: a spec line, a changed part of the chart or a case (named on the line), or the cases could not be checked | **QA** adds the missing tests while reviewing |
 | CONFLICT | YELLOW | the PR conflicts with main | the **developer** updates the PR; then `DRAFT_PR=<N>` again |
-| BROKEN | RED | the draft's spec or a test is wrong (spec rejected / validator rejects a test) | **QA** fixes it on the draft branch, or deletes the branch to get a new draft |
+| BROKEN | RED | the draft's spec or a test is wrong (spec rejected / validator rejects a test / a test is flaky or always red / a question case left out / an unknown case ID) | **QA** fixes it on the draft branch, or deletes the branch to get a new draft |
 | REJECTED | RED | the draft broke the safety rules (changed other files, marked itself reviewed, not built on helm-automation) | **do not use it**; delete branch `claude/ai-tests-pr-<N>` (a new draft is made) |
 | ERROR | RED | could not check (fetch, tool or network problem) – nothing proven | re-run with `DRAFT_PR=<N>`; the 18:00 check also retries |
 
 A `WARNING: PR #5 moved on since the draft …` on a line means the developer pushed after the draft was written: the
 draft may miss the newest change. Slack (credential `slack-integration-token`) gets the
 result of every checked draft (READY / GAPS: as the approval message, 14a), never an empty run. Archived: `ci-results/ai-draft-check/` (`summary.txt`, per PR `guard.log`, `chart-branch.log`,
-`spec.log`, `validate.log`, `validate/`).
+`spec.log`, `validate.log`, `validate/`, `cases/`, `flaky/`; the scores: 14b).
 
 ### 14a. Approval of the AI tests (no pull request in our fork)
 ```
@@ -718,6 +723,36 @@ node runs as usual but is not remembered (a log line says so).
 **First time after this change:** run **Helm-AI-draft-check once by hand** (Build Now) before the next watcher run:
 Jenkins learns the new parameter `WAIT_FOR_DRAFT` only from a run, and drops it until then. The credential
 `slack-integration-token` must exist and the bot Jenkins-AI must be a member of #helm-automation-results, or no approval message is sent (the build title then says `NOT sent to Slack`).
+
+### 14b. Score and lessons (the drafts should get better)
+```
+draft checked ─► score saved ─► a person approves ─► stage "Learn": draft compared with the approved tests
+                                                             └─► suggested lessons ─► YOU choose ─► ci/ai/lessons.md ─► read by the next draft
+```
+For information only: nothing here changes a result, the build's colour, the approval or the start of the tests.
+
+| Where | What you find |
+|---|---|
+| Build title | `cases 14 of 15` after a check · `PR #66 compared with QA: 2 lesson(s) suggested` after an approval |
+| Artifact `ai-draft-check/scores.txt` | all scored drafts: cases covered, breaks caught, tests accepted / rejected (and why) / duplicate / flaky |
+| Artifact `draft-learn/pr-<N>/compare-report.txt` | every test: KEPT, CHANGED (what), DELETED, ADDED by QA (what the draft missed) |
+| Artifact `draft-learn/pr-<N>/lessons.txt` | suggested lessons, ready to copy |
+
+**What to do with the suggestions:** copy only the `- PR #<N>: ...` lines that help **every** future PR (without the word
+`SUGGEST`) to the end of `ci/ai/lessons.md`, commit, push to `helm-automation`. Claude reads the list from there, so a
+lesson counts only after the push. At most 20 lessons, each names its PR, none twice: `ci/scripts/lessons.sh check`
+(Helm-selftest checks it on every push). `KNOWN ... happened again` = the lesson did not help: make it a check in code.
+
+| Message | Means |
+|---|---|
+| `no scores yet: nothing to learn` | no draft got a score so far |
+| `NO SCORE PR #N: CONFLICT ...` (also ERROR, SUPERSEDED) | the result says nothing about the draft, so it is not counted |
+| `NOT APPROVED YET PR #N` | nobody approved, or a file still says `REVIEW BEFORE COMMITTING`; looked at again by every run (weekdays ~18:00 IST) |
+| `already compared` | done before; done again only when the approved tests are edited |
+| title `score NOT saved` / `comparison with QA NOT made` / `score / lessons: could not run` | see the log; the comparison is tried again by the next run, a score by checking the draft again (`DRAFT_PR=<N>`) |
+
+Memory (same folder as above, `$JENKINS_HOME/helm-watch-state`): `ai-draft-scores.jsonl`, `ai-drafts/` (a copy of each
+scored draft's tests: its branch may be deleted), `ai-learned.txt`. Nothing to set up; deleting them only loses the history.
 
 ## 15. Upgrade matrix from released versions (review item H4)
 E3 (section 9) only upgrades what the QA cluster happens to run. Customers run **released** versions, and an upgrade
