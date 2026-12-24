@@ -468,7 +468,7 @@ runs found two bugs the fakes could not: `KIND` set inside `$( )` was lost, and 
 command argument (now files) – both now have a test and a break. Also found while testing: image extraction returned
 nothing (allow-list let everything through – now fails closed) and a relative allow-list path.
 
-## 17. Piece 8 report (2026-12-18) – `ci/scripts/pr-report.sh` + `ci/scripts/slack-send.sh`
+## 17. Piece 8 report (2026-12-18) – `ci/scripts/pr-report.sh`
 
 One result per build from the files in `ci-results/`: **PASS** (green) · **PASS WITH LIMITATIONS** (yellow, every
 limitation named) · **INCOMPLETE** (yellow, no verdict) · **FAIL** (red). FAIL > INCOMPLETE > PASS WITH LIMITATIONS >
@@ -488,9 +488,9 @@ LIMITATIONS · 5 superseded · 2 report broken (yellow, never green). Decisions 
 - **Only worse:** the report counts the Jenkins result so far (FAILURE stays FAIL, unexplained UNSTABLE becomes
   INCOMPLETE) and the Jenkinsfile only ever lowers the result (`unstable`, `FAILURE`); Jenkins never lets a result
   improve anyway.
-- **Slack never changes the build:** `slack-send.sh` always exits 0; no credential (`helm-slack-webhook`, Secret
-  text), HTTP error, timeout = a log line. The webhook reaches curl only on stdin (never on the command line, never
-  printed – also masked inside curl errors); only https:// URLs without quotes / newlines. Text written by others
+- **Slack never changes the build:** `sendSlack()` in the Jenkinsfile posts with Jenkins' Slack plugin (bot Jenkins-AI);
+  no credential, message refused, timeout = a log line. The token stays inside the plugin. (Until 2026-12-24 a webhook
+  and its own script were planned; the webhook was never created, the script is removed.) Text written by others
   (PR subject, test names) is escaped (`& < >`: no `@channel`, no hidden link) and cut at ~3000 characters.
 - Superseded builds (NOT_BUILT) get no report and no message.
 
@@ -526,7 +526,7 @@ LIMITATIONS · 5 superseded · 2 report broken (yellow, never green). Decisions 
 | a `cluster`-level row written, but no cluster scenario result | INCOMPLETE |
 
 Proof: `tests/pr-report_test.sh` (fake runs: every row of section 5, the four results, bad inputs, Jenkins
-results, Slack payload, slack-send.sh) and `tests/pr-report_breaks.sh`; real PR #66 run (section 17.1).
+results, Slack payload) and `tests/pr-report_breaks.sh`; real PR #66 run (section 17.1).
 
 ### 17.1 Real check – PR #66 @ 9249e0c (all chart stages as Jenkins runs them, in a copy of the repo)
 RESULT: **INCOMPLETE** (exit 3, yellow): spec missing + new behaviour not proven (validator not run, piece 8b);

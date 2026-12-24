@@ -1,22 +1,20 @@
 #!/usr/bin/env bash
 # =============================================================================
-# Tests for ci/scripts/pr-report.sh (piece 8) and ci/scripts/slack-send.sh with FAKE runs: each test writes a
+# Tests for ci/scripts/pr-report.sh (piece 8) with FAKE runs: each test writes a
 # made-up ci-results/ folder (stage logs, JUnit reports, validator / AI / scenario results) and checks the one
 # result, the exit code, the report lines and the Slack message.
 # Covers every row of plan section 5, the four results, "a real failure wins", "never a false PASS" (missing,
-# empty, unreadable or contradicting inputs), "the Jenkins result can only get worse", Slack rules + escaping,
-# and slack-send.sh (never prints the webhook, never fails the build).
+# empty, unreadable or contradicting inputs), "the Jenkins result can only get worse", Slack rules + escaping.
 #
 # Run (from the repo root, inside the CI tool image, ~1 min):
 #   docker run --rm -u $(id -u):$(id -g) -v $PWD:/workspace -w /workspace bparekhuptycs/kspm:helm-ci-tools-1.1 \
 #     ci/scripts/tests/pr-report_test.sh          # all;  add a part of a test name to run only those
-# RUN_SCRIPT / RUN_SEND = copies of pr-report.sh / slack-send.sh to test instead (pr-report_breaks.sh)
+# RUN_SCRIPT = a copy of pr-report.sh to test instead (pr-report_breaks.sh)
 # =============================================================================
 set -uo pipefail
 REPO=$(pwd)
 [ -f "$REPO/ci/scripts/pr-report.sh" ] || { echo "ERROR: run from the repo root" >&2; exit 2; }
 SCRIPT=$(cd "$(dirname "${RUN_SCRIPT:-ci/scripts/pr-report.sh}")" && pwd)/$(basename "${RUN_SCRIPT:-pr-report.sh}")
-SEND=$(cd "$(dirname "${RUN_SEND:-ci/scripts/slack-send.sh}")" && pwd)/$(basename "${RUN_SEND:-slack-send.sh}")
 FILTER=${1:-}
 PASS=0; FAILN=0; FAILED=()
 SHA=3f2a1bc9d8e7f6a5b4c3d2e1f0a9b8c7d6e5f4a3
@@ -392,39 +390,6 @@ s_branch() { good_pr; CB=my-branch; sed -i 's/  PR:      #61 (refs\/pull\/61\/he
 t "[slack] developer branch (not pr/N) build -> message written" s_branch
 s_icon() { good_pr; run; jq -r .text "$R/slack.json" | head -1 | grep -qF ':large_green_circle: *PASS*' || fail_if "first line: icon + result"; }
 t "[slack] first line = colour icon + result + title" s_icon
-
-# ========================================================== slack-send.sh ===
-fake_curl() {  # writes a curl stand-in: records stdin (config) + args, answers $1 (HTTP code) / exit $2
-  cat > "$T/curl" <<EOF
-#!/usr/bin/env bash
-cat > "$T/curl.stdin"; printf '%s\n' "\$@" > "$T/curl.args"
-[ "$2" = 0 ] || { echo "curl: (28) timeout https://hooks.slack.com/services/SECRET" >&2; exit $2; }
-printf '%s' "$1"
-EOF
-  chmod +x "$T/curl"; }
-send() { OUT=$(SLACK_WEBHOOK="$1" CURL="$T/curl" "$SEND" "$R/slack.json" 2>&1); RC=$?; REP=$OUT; }
-w=https://hooks.slack.com/services/SECRET
-x_ok() { echo '{"text":"hi"}' > "$R/slack.json"; fake_curl 200 0; send "$w"; rc 0 "never fails"; has "Slack: sent" "said"
-  grep -qF "$w" "$T/curl.stdin" || fail_if "webhook must reach curl on stdin"; ! grep -qF SECRET "$T/curl.args" || fail_if "webhook must NOT be on the command line"; hasnt SECRET "never printed"; }
-t "[send] HTTP 200 -> sent; webhook only on curl's stdin, never printed or on the command line" x_ok
-x_500() { echo '{"text":"hi"}' > "$R/slack.json"; fake_curl 500 0; send "$w"; rc 0 "never fails the build"; has "WARNING – not sent" "said"; hasnt SECRET "never printed"; }
-t "[send] HTTP 500 -> WARNING, exit 0" x_500
-x_to() { echo '{"text":"hi"}' > "$R/slack.json"; fake_curl "" 28; send "$w"; rc 0 "never fails"; has "curl exit 28" "said"; hasnt SECRET "URL in curl's error is masked"; }
-t "[send] curl timeout (error text contains the URL) -> WARNING, URL masked, exit 0" x_to
-x_nowh() { echo '{"text":"hi"}' > "$R/slack.json"; fake_curl 200 0; send ""; rc 0 ok; has "no webhook configured" "said"; [ ! -f "$T/curl.args" ] || fail_if "curl must not run"; }
-t "[send] no webhook -> skipped, curl not run, exit 0" x_nowh
-x_nofile() { fake_curl 200 0; send "$w"; rc 0 ok; has "no message due" "said"; [ ! -f "$T/curl.args" ] || fail_if "curl must not run"; }
-t "[send] no slack.json -> nothing sent, exit 0" x_nofile
-x_http() { echo '{"text":"hi"}' > "$R/slack.json"; fake_curl 200 0; send "http://hooks.slack.com/x"; rc 0 ok; has "not an https:// URL" "said"; [ ! -f "$T/curl.args" ] || fail_if "curl must not run"
-  send 'https://x"
-url = "https://evil'; has "characters a URL cannot have" "newline (config injection) refused"; [ ! -f "$T/curl.args" ] || fail_if "curl must not run"
-  send 'https://x" -o "/tmp/evil'; has "characters a URL cannot have" "quote alone refused"; [ ! -f "$T/curl.args" ] || fail_if "curl must not run (quote)"
-  send 'https://x\y'; has "characters a URL cannot have" "backslash alone refused"; [ ! -f "$T/curl.args" ] || fail_if "curl must not run (backslash)"; }
-t "[send] http:// or a webhook with quotes / newlines -> refused, curl not run, exit 0" x_http
-x_empty() { : > "$R/slack.json"; fake_curl 200 0; send "$w"; rc 0 ok; has "is empty" "said"; }
-t "[send] empty slack.json -> WARNING, exit 0" x_empty
-x_nocurl() { echo '{"text":"hi"}' > "$R/slack.json"; OUT=$(SLACK_WEBHOOK=$w CURL=/nonexistent/curl "$SEND" "$R/slack.json" 2>&1); RC=$?; REP=$OUT; rc 0 ok; has "not found" "said"; }
-t "[send] curl missing -> WARNING, exit 0" x_nocurl
 
 # ================================================================= usage ===
 u_args() { OUT=$("$SCRIPT" extra 2>&1); RC=$?; rc 2 usage; grep -q Usage <<<"$OUT" || fail_if "usage text"; }

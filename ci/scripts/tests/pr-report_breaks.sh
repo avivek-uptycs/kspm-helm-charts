@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =============================================================================
-# Proves the report tests can FAIL: breaks ci/scripts/pr-report.sh and ci/scripts/slack-send.sh on purpose, one
+# Proves the report tests can FAIL: breaks ci/scripts/pr-report.sh on purpose, one
 # rule at a time, in a COPY (the real files are never touched), and runs the tests that must notice it.
 # Every break must be CAUGHT.
 #
@@ -14,11 +14,11 @@ TESTS=ci/scripts/tests/pr-report_test.sh
 ONLY=${1:-}
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 CAUGHT=0; MISSED=0; MISSED_LIST=()
-# brk <what it breaks> <tests to run (name part)> <pr-report.sh|slack-send.sh> <exact old text> <new text>
+# brk <what it breaks> <tests to run (name part)> <pr-report.sh> <exact old text> <new text>
 brk() {
   local what=$1 filter=$2 file=$3 old=$4 new=$5 src rest n=0
   [ -n "$ONLY" ] && [[ "$what" != *"$ONLY"* ]] && return
-  rm -rf "$TMP/s"; mkdir -p "$TMP/s"; cp ci/scripts/pr-report.sh ci/scripts/slack-send.sh "$TMP/s/"
+  rm -rf "$TMP/s"; mkdir -p "$TMP/s"; cp ci/scripts/pr-report.sh "$TMP/s/"
   src=$(<"ci/scripts/$file"); rest=$src
   while [[ "$rest" == *"$old"* ]]; do n=$((n + 1)); rest=${rest#*"$old"}; done
   if [ "$n" != 1 ]; then
@@ -26,14 +26,14 @@ brk() {
   fi
   shopt -u patsub_replacement 2>/dev/null
   printf '%s\n' "${src/"$old"/"$new"}" > "$TMP/s/$file"
-  RUN_SCRIPT="$TMP/s/pr-report.sh" RUN_SEND="$TMP/s/slack-send.sh" timeout 900 "$TESTS" "$filter" > "$TMP/out" 2>&1; local rc=$?
+  RUN_SCRIPT="$TMP/s/pr-report.sh" timeout 900 "$TESTS" "$filter" > "$TMP/out" 2>&1; local rc=$?
   if ! grep -qE '^(PASS|FAIL)  ' "$TMP/out"; then
     echo "ERROR   no test matches '$filter': $what"; MISSED=$((MISSED + 1)); MISSED_LIST+=("$what (no test ran)"); return
   fi
   if [ "$rc" = 0 ]; then echo "MISSED  $what   (tests '$filter' all passed)"; MISSED=$((MISSED + 1)); MISSED_LIST+=("$what")
   else echo "CAUGHT  $what   ($(grep -m1 '^FAIL  ' "$TMP/out" | cut -c7-))"; CAUGHT=$((CAUGHT + 1)); fi
 }
-R=pr-report.sh; S=slack-send.sh
+R=pr-report.sh
 # --- result order
 brk "FAIL no longer beats INCOMPLETE" "[result]" $R 'if   [ "${#FAILS[@]}" -gt 0 ]; then R=FAIL; RC=1' 'if   [ "${#FAILS[@]}" -gt 0 ] && [ "${#INCS[@]}" = 0 ]; then R=FAIL; RC=1'
 brk "INCOMPLETE no longer beats limitations" "[result]" $R 'elif [ "${#INCS[@]}" -gt 0 ];  then R=INCOMPLETE; RC=3' 'elif [ "${#INCS[@]}" -gt 0 ] && [ "${#LIMS[@]}" = 0 ];  then R=INCOMPLETE; RC=3'
@@ -98,7 +98,6 @@ brk "Slack text not cut" "very long" $R 'if [ "${#body}" -gt 2800 ]; then' 'if f
 brk "helm-automation PASS sent to Slack" "every stage passed" $R '{ [ -n "$CB" ] || [ "$R" = FAIL ]; }' 'true'
 brk "helm-automation FAIL not sent" "helm-automation FAIL is sent" $R '{ [ -n "$CB" ] || [ "$R" = FAIL ]; }' '[ -n "$CB" ]'
 brk "SLACK_NOTIFY ignored" "SLACK_NOTIFY" $R 'if yes_ "${SLACK_NOTIFY:-true}" && {' 'if {'
-# --- slack-send.sh
 # C1 (origin-gate.sh refusals)
 brk "C1: refused fresh install ignored (generic 'no result' instead of the reason)" "[C1] fresh install" $R '  [ -f "$f" ] || return 1' '  return 1'
 brk "C1: refused fresh install + stray junit = PASS" "[C1] fresh install" $R 'refused fresh-install "fresh install" || opt_junit' 'refused fresh-install "fresh install"; opt_junit'
@@ -107,14 +106,6 @@ brk "C1: refusal is only a limitation (PWL), not INCOMPLETE" "[C1] fresh install
 brk "C1: refusal files read even when not asked" "not asked" $R 'if yes_ "${FRESH_INSTALL_TESTS:-}"; then refused fresh-install' 'refused fresh-install "x" || true; if yes_ "${FRESH_INSTALL_TESTS:-}"; then refused fresh-install'
 brk "C1: reason not cleaned / not cut" "control characters" $R 'why=$(head -c 400 "$f" | clean)' 'why=$(cat "$f")'
 
-brk "send: webhook on the command line" "HTTP 200" $S "-K - \\" "-K - \"\$W\" \\"
-brk "send: URL not masked in curl errors" "curl timeout" $S 'code=${code//"$W"/<webhook>}' ':'
-brk "send: failure fails the build" "HTTP 500" $S 'else say "WARNING – not sent' 'else say "WARNING – not sent"; exit 1; say "'
-brk "send: http:// accepted" "http:// or" $S '  *) say "WARNING – the webhook is not an https:// URL; nothing sent"; exit 0 ;;' '  *) ;;'
-brk "send: quotes / newlines accepted" "http:// or" $S 'case $W in *'"'"'"'"'"'*|' 'case $W in NEVER|'
-brk "send: backslash accepted" "http:// or" $S "*\$'\\n'*|*'\\'*)" "*\$'\\n'*|NEVER)"
-brk "send: no webhook = error" "no webhook" $S '[ -n "$W" ] || { say "no webhook configured (Jenkins credential helm-slack-webhook) – skipped"; exit 0; }' '[ -n "$W" ] || { say "no webhook configured"; exit 1; }'
-brk "send: curl missing = error" "curl missing" $S 'command -v "$CURL" >/dev/null 2>&1 || { say "WARNING – $CURL not found; nothing sent"; exit 0; }' ':'
 # --- H4 upgrade matrix (upgrade-matrix.txt lines, not JUnit)
 brk "[H4] upgrade matrix not read at all" "[H4]" $R 'if yes_ "${UPGRADE_MATRIX:-}"; then refused upgrade-matrix "upgrade matrix" || upgrade_matrix; fi' ':'
 brk "[H4] missing upgrade-matrix.txt read as passed" "no upgrade-matrix.txt" $R '[ -f "$f" ] || { inc "upgrade matrix: asked for' '[ -f "$f" ] || { return; inc "upgrade matrix: asked for'

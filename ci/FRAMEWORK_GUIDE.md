@@ -529,7 +529,6 @@ that file. PR builds: first step `use-chart-branch.sh` named in the header. It o
 Slack: PR/branch builds always; helm-automation builds only on FAIL; nightly only when not GREEN.
 Every pipeline posts with `sendSlack()` = Jenkins' Slack plugin to #helm-automation-results; the bot
 Jenkins-AI must be a member of that channel. The token stays inside the plugin; a Slack problem never changes the build result.
-`slack-send.sh` (the old webhook) is not used any more and will be removed.
 
 ---
 
