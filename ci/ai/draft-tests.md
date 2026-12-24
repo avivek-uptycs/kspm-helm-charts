@@ -62,8 +62,13 @@ jq --arg sha <sha> '
     | {case: .id, chart: $c, key: $k, question: (.status == "question"), set_one_of: [.inputs[] | {input: .label, value}],
        templates: ([.changed_by_pr[] | .profile as $p | .templates[] | {template, lines, profile: $p}] | group_by(.template)
                    | map({template: .[0].template, profiles: map(.profile), changed_lines: .[0].lines})),
-       questions: [.questions[].question], notes}) end' $W/cases.json    # data only
+       questions: [.questions[] | {question} + (with_entries(select(.key == "differs_in" or .key == "differs_from_unset"))
+         | map_values([.[] | .profile as $p | .templates[] | {t: ., p: $p}] | group_by(.t)
+                      | map({template: .[0].t, profiles: map(.p)})))], notes}) end' $W/cases.json    # data only
 ```
+Under a question, `differs_in` / `differs_from_unset` name the templates (and profiles) where the output differs: from the
+real value named in the question / from leaving the key unset. Look there first.
+
 **2b. The code.** Read `$W/pr.diff` and the changed templates and `values.yaml` in `$W/before` and `$W/after`.
 
 **2c. The description – only now**, when you know from 2a and 2b what the PR does:
@@ -81,13 +86,16 @@ write the difference under `notes:` for QA. If `body_truncated` is true, add a n
 - **Cover every template of the case.** A template listed only for some `profiles` renders only with that profile's
   values: load its file (`ci/values-profiles/profiles.yaml`) in the test. `RENDER-FAILED` = the chart refuses this input:
   test that with `failedTemplate`.
-- **Give every case its spec line** in `expected_behavior`, and put the case ID in the test's name after the spec tag.
+- **Give every case its spec line** in `expected_behavior`, and put the case ID in the test's name after the
+  tags: `[spec negative 1] [baseline-same] <case id> <what happens>` (without `[baseline-same]`: `[spec edge 1] <case id> …`).
 - **Leave a case out only with a reason**: list it under `untested_cases` in the spec (`ci/specs/README.md`), with its
   exact ID and a reason QA can judge. "Hard to test" is no reason.
 - **A case with `question: true` can never be left out.** Test what the chart renders today, and copy its question to
   `notes:` for the developer. Do not decide which answer is right.
 - **The checklist is not everything.** Changed lines of the diff that no case reaches (for example a new object
   without a values key) need tests as well.
+- **No test for lines that change no behaviour**: comments, blank lines and the chart version in `Chart.yaml`. Jenkins
+  does not ask for one.
 
 `CHECKLIST: none` → work from 2b and 2c alone, and write that line under `notes:`. Never make up a case ID, and leave
 `untested_cases` out of the spec.

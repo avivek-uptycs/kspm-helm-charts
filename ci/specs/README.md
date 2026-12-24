@@ -54,9 +54,9 @@ Which `expected_behavior` lists must have at least one line:
 that needs no test is listed here with its ID from `cases.json` and a reason QA can judge:
 
 ```yaml
-untested_cases:
-  - case: kubequery.uptycsProtectDisabled:text
-    reason: same branch as true, only the flag text differs
+untested_cases:                             # made-up example: write your own case ID and your own reason
+  - case: kubequery.madeUpExampleKey:text
+    reason: the template only checks whether the key is set, the case "true" already tests that branch
 ```
 
 A **question** case (text "false" vs false, or ""/null) can never be listed: its behaviour stays locked by a test

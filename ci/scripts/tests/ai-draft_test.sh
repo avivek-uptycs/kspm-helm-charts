@@ -262,9 +262,10 @@ t "[instructions] draft-tests.md: no docker/helm/gh pr/uptycslabs API; queue des
 # Situation: someone edits the checklist part (FIND's cases, AI-test accuracy step 3b).
 # Expect:    order checklist -> code -> description (a description read first makes the agent test the promise, not the
 #            code); every case tested or left out with a reason; question cases never left out; no checklist -> said so,
-#            no made-up case IDs.
+#            no made-up case IDs; where the case ID goes next to [baseline-same]; comments / chart version need no test;
+#            the untested_cases example in ci/specs/README.md is a made-up key (a real one gets copied by the agent).
 t_instr_cases() {
-  local D=${RUN_INSTRUCTIONS:-$REPO/ci/ai/draft-tests.md} a b c rule
+  local D=${RUN_INSTRUCTIONS:-$REPO/ci/ai/draft-tests.md} S=${RUN_SPEC_README:-$REPO/ci/specs/README.md} a b c rule ex
   a=$(grep -n 'queue/pr-<N>.cases.json >' "$D" | cut -d: -f1 | head -1); b=$(grep -n '^\*\*2b. The code' "$D" | cut -d: -f1 | head -1)
   c=$(grep -n 'queue/pr-<N>.json >' "$D" | cut -d: -f1 | head -1)
   [ -n "$a" ] && [ -n "$b" ] && [ -n "$c" ] && [ "$a" -lt "$b" ] && [ "$b" -lt "$c" ] || fail_if "order must be: checklist, code, description last (lines ${a:-none}, ${b:-none}, ${c:-none})"
@@ -276,8 +277,13 @@ t_instr_cases() {
 **Leave a case out only with a reason**: list it under `untested_cases`
 **A case with `question: true` can never be left out.**
 **The checklist is not everything.**
+`[spec negative 1] [baseline-same] <case id> <what happens>`
+**No test for lines that change no behaviour**: comments, blank lines and the chart version
 `CHECKLIST: none` → work from 2b and 2c alone, and write that line under `notes:`. Never make up a case ID
 L
+  ex=$(sed -nE 's/^  - case: [a-z0-9]+\.([A-Za-z0-9_.-]+):.*/\1/p' "$S")
+  [ -n "$ex" ] || fail_if "ci/specs/README.md: no untested_cases example with a case ID"
+  for a in $ex; do ! grep -qE "^ *${a##*.}:" "$REPO"/charts/*/values.yaml || fail_if "ci/specs/README.md: the untested_cases example uses the real key '$a' – the agent may copy it; use a made-up key"; done
 }
 t "[instructions] checklist: read first, description last; every case tested or a reason; question cases never left out" \
   "read Step 2 and 'The checklist rules' in ci/ai/draft-tests.md" t_instr_cases
@@ -304,13 +310,13 @@ t_instr_cases_run() {
        changed_by_pr: [{profile: "default", templates: [{template: "app/templates/cm.yaml", lines: ["+a"]}]},
                        {profile: "protect", templates: [{template: "app/templates/cm.yaml", lines: ["+a"]}, {template: "app/templates/hook.yaml", lines: ["+h"]}]}]},
       {id: "app.p:empty", status: "question", pr_changes_output: true, inputs: [{label: "\"\"", slug: "empty", value: "\"\""}, {label: "null", slug: "null", value: "null"}],
-       questions: [{question: "what should it render?"}], notes: [], changed_by_pr: [{profile: "default", templates: [{template: "RENDER-FAILED", lines: ["+e"]}]}]},
+       questions: [{kind: "empty-or-null", question: "what should it render?", differs_from_unset: [{profile: "default", templates: ["app/templates/cm.yaml"]}, {profile: "protect", templates: ["app/templates/cm.yaml"]}]}, {question: "same as false?", differs_in: [{profile: "default", templates: ["app/templates/hook.yaml"]}]}], notes: [], changed_by_pr: [{profile: "default", templates: [{template: "RENDER-FAILED", lines: ["+e"]}]}]},
       {id: "app.p:true", status: "unchanged-by-pr", pr_changes_output: false, inputs: [], questions: [], notes: [], changed_by_pr: []}]}]}}')
   cases_run "$good"
   [ "$(jq -s -c '.[0]' <<<"$out" 2>/dev/null)" = '"CHECKLIST: use it"' ] || fail_if "a good checklist must be used"
   [ "$(jq -s -c '[.[1:][] | [.case, .key, .question]]' <<<"$out" 2>/dev/null)" = '[["app.p:false","p",false],["app.p:empty","p",true]]' ] || fail_if "must list exactly the cases the PR changes, with the question flag"
   [ "$(jq -s -c '.[1].templates | map([.template, .profiles])' <<<"$out" 2>/dev/null)" = '[["app/templates/cm.yaml",["default","protect"]],["app/templates/hook.yaml",["protect"]]]' ] || fail_if "must show every template with the profiles it changes in"
-  [ "$(jq -s -c '.[2] | [.questions, [.set_one_of[].value]]' <<<"$out" 2>/dev/null)" = '[["what should it render?"],["\"\"","null"]]' ] || fail_if "must show the question and the exact values"
+  [ "$(jq -s -c '.[2] | [.questions, [.set_one_of[].value]]' <<<"$out" 2>/dev/null)" = '[[{"question":"what should it render?","differs_from_unset":[{"template":"app/templates/cm.yaml","profiles":["default","protect"]}]},{"question":"same as false?","differs_in":[{"template":"app/templates/hook.yaml","profiles":["default"]}]}],["\"\"","null"]]' ] || fail_if "must show each question, where the output differs, and the exact values"
   none() { [ "$(jq -s 'length' <<<"$out" 2>/dev/null)" = 1 ] && [[ "$out" == *"CHECKLIST: none"*"$1"* ]] || fail_if "$2 must print only 'CHECKLIST: none … $1', got: $(head -3 <<<"$out")"; }
   cases_run "$(jq '.head_sha = "ffff"' <<<"$good")"; none "another commit" "a checklist of an older commit"
   cases_run "$(jq '.status = "unstable" | .reason = "2 unstable renders"' <<<"$good")"; none "2 unstable renders" "an unstable checklist"

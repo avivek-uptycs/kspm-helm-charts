@@ -12,9 +12,13 @@ TESTS=ci/scripts/tests/ai-draft_test.sh
 [ -f "$TESTS" ] || { echo "ERROR: run from the repo root" >&2; exit 2; }
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 CAUGHT=0; MISSED=0; MISSED_LIST=()
+# PART / PARTS: run only every PARTS-th break, e.g. PARTS=4 PART=0..3 in four containers at the same time (default: all)
+PART=${PART:-0}; PARTS=${PARTS:-1}; K=0
+mine() { K=$((K + 1)); [ $((K % PARTS)) = "$PART" ]; }
 
 # brk plan|guard <what it breaks> <tests to run (name part)> <exact old text> <new text>
 brk() {
+  mine || return 0
   local which=$1 what=$2 filter=$3 old=$4 new=$5 script var
   case "$which" in plan) script=ci/scripts/ai-draft-plan.sh; var=RUN_PLAN ;; guard) script=ci/scripts/ai-draft-guard.sh; var=RUN_GUARD ;; esac
   # shellcheck disable=SC2155  # basename cannot fail
@@ -146,6 +150,7 @@ brk guard "files checked through a pipe (broken pipe = false alarm on big files)
 # ---- the agent's instructions (ci/ai/draft-tests.md), checked by the static [instructions] test
 DOC=ci/ai/draft-tests.md
 dbrk() {  # dbrk <what> <exact old text> <new text>
+  mine || return 0
   local what=$1 old=$2 new=$3 src rest n=0
   src=$(<"$DOC"); rest=$src
   while [[ "$rest" == *"$old"* ]]; do n=$((n + 1)); rest=${rest#*"$old"}; done
@@ -201,6 +206,16 @@ dbrk "unstable / failed checklist used"          'if .status != "ok" then' 'if .
 dbrk "cases the PR does not change listed"       '| select(.pr_changes_output)' ''
 dbrk "question flag lost"                        'question: (.status == "question")' 'question: false'
 dbrk "profiles of a template lost"               'profiles: map(.profile)' 'profiles: []'
+dbrk "differs_from_unset not shown (question points to nothing)" ' or .key == "differs_from_unset"' ''
+dbrk "differs_in not shown"                      '.key == "differs_in" or ' ''
+dbrk "place of the case ID next to [baseline-same] not told" '`[spec negative 1] [baseline-same] <case id> <what happens>`' 'anywhere'
+dbrk "tests for comments / chart version asked"  '**No test for lines that change no behaviour**' '**Test every changed line**'
+if mine; then   # the README example: a real key again
+  sed 's/kubequery\.madeUpExampleKey:text/kubequery.uptycsProtectDisabled:text/' ci/specs/README.md > "$TMP/specs-readme.md"
+  if cmp -s ci/specs/README.md "$TMP/specs-readme.md"; then echo "ERROR   break text not found: README example"; MISSED=$((MISSED + 1)); MISSED_LIST+=("README example (text not found)")
+  elif RUN_SPEC_README=$TMP/specs-readme.md "$TESTS" "[instructions]" > "$TMP/out" 2>&1; then echo "MISSED  README example uses a real key"; MISSED=$((MISSED + 1)); MISSED_LIST+=("README example uses a real key")
+  else echo "CAUGHT  README example uses a real key   by: $(grep '^  - ' "$TMP/out" | head -1 | cut -c5-84)"; CAUGHT=$((CAUGHT + 1)); fi
+fi
 dbrk "no checklist -> the command crashes"       " 2>/dev/null || echo '{\"status\": \"absent\"}' > \$W/cases.json" ''
 
 # ---- ONLY=<N> (the request names the PR: one stuck PR cannot block newer ones)
