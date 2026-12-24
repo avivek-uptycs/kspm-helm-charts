@@ -203,6 +203,33 @@ upgrade_matrix() {
   else STAGE_LINES+=("upgrade matrix: passed ($np checks, $nw warning(s) / known bug(s) – see upgrade-matrix.txt)"); fi
 }
 if yes_ "${UPGRADE_MATRIX:-}"; then refused upgrade-matrix "upgrade matrix" || upgrade_matrix; fi
+# ci/scripts/cluster-features.sh writes cluster-features.txt – "  <STATUS> <group> | <check>[: why]" and "-- <P> passed, <F>
+# failed, <O> open question(s), <S> skipped, <I> could not be checked". Read from there: INCOMPLETE is only "skipped" in JUnit.
+# OPEN (question for the chart owners) is shown, never counted against the build. Image refused: one INCOMPLETE line, no summary.
+cluster_features() {
+  local f=$RD/cluster-features.txt l st rest sum="" np=0 gf=0 no=0 ns=0 gi=0
+  [ -f "$f" ] || { inc "cluster features: asked for, but no result (cluster-features.txt) – did not run or did not finish"; STAGE_LINES+=("cluster features: no result"); return; }
+  if l=$(grep -m1 '^INCOMPLETE  images allowed: ' "$f"); then
+    inc "cluster features: nothing was installed – $(clean <<<"${l#INCOMPLETE  }" | head -c 400)"; STAGE_LINES+=("cluster features: REFUSED (image not allowed, C1b)"); return; fi
+  while IFS= read -r l; do
+    [[ "$l" != "-- "* ]] || sum=$l
+    [[ "$l" =~ ^\ \ (PASS|FAIL|OPEN|SKIP|INCOMPLETE)\ +([a-z]+\ \|\ .*)$ ]] || continue
+    st=${BASH_REMATCH[1]}; rest=${BASH_REMATCH[2]}
+    case $st in
+      PASS) np=$((np + 1)) ;;
+      OPEN) no=$((no + 1)) ;;
+      SKIP) ns=$((ns + 1)) ;;
+      FAIL) gf=$((gf + 1)); fail "cluster features: $rest" ;;
+      INCOMPLETE) gi=$((gi + 1)); inc "cluster features: $rest – not checked" ;;
+    esac
+  done < "$f"
+  if [ "$sum" != "-- $np passed, $gf failed, $no open question(s), $ns skipped, $gi could not be checked" ] || [ $((np + gf + gi)) = 0 ]; then
+    inc "cluster features: cluster-features.txt unreadable (its summary does not match its lines)"; STAGE_LINES+=("cluster features: unreadable result"); return; fi
+  if [ "$gf" -gt 0 ]; then STAGE_LINES+=("cluster features: $gf FAILED, $np passed")
+  elif [ "$gi" -gt 0 ]; then STAGE_LINES+=("cluster features: $gi not checked, $np passed")
+  else STAGE_LINES+=("cluster features: passed ($np checks, $ns skipped, $no open question(s) for the chart owners – see cluster-features.txt)"); fi
+}
+if yes_ "${CLUSTER_FEATURES:-}"; then refused cluster-features "cluster features" || cluster_features; fi
 
 # ------------------------------------------------------------ chart change? ---
 # A PR / branch build changes behaviour unless the spec stage proved "no chart file changed".
@@ -345,6 +372,7 @@ if yes_ "${SLACK_NOTIFY:-true}" && { [ -n "$CB" ] || [ "$R" = FAIL ]; }; then
   yes_ "${FRESH_INSTALL_TESTS:-}" && [ ! -f "$RD/fresh-install-refused.txt" ] && [ -f "$RD/junit-fresh-install.xml" ] && ran+=("fresh install")
   { yes_ "${CLUSTER_TESTS:-}" || yes_ "${UPGRADE_TESTS:-}"; } && compgen -G "$RD/junit-cluster-[!s]*.xml" >/dev/null && ran+=("QA cluster")
   yes_ "${UPGRADE_MATRIX:-}" && [ ! -f "$RD/upgrade-matrix-refused.txt" ] && [ -f "$RD/upgrade-matrix.txt" ] && ran+=("upgrade from older versions")
+  yes_ "${CLUSTER_FEATURES:-}" && [ ! -f "$RD/cluster-features-refused.txt" ] && grep -qs '^-- ' "$RD/cluster-features.txt" && ran+=("customer options")
   vsum=null; [ "${SECT[code]+x}" ] && vsum=$(jq -c '{r: .result, s: .summary}' "$VJ")
   jq -n --arg r "$R" --arg what "$WHAT" --arg subject "$SUBJECT" --arg commit "${COMMIT:0:7}" --arg url "${BUILD_URL:-}" --arg change "$CHANGE" \
     --argjson up "$(count "$UJ" pass)" --argjson uf "$(count "$UJ" fail)" --argjson v "$vsum" --argjson ran "$(arr "${ran[@]+"${ran[@]}"}")" \

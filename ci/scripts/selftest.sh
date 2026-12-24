@@ -36,7 +36,7 @@
 #
 # Env: JOBS (1-8, default 3) · ONLY (part of a file name: run only matching files, any tier) · BASE_REF (git ref of
 # the last tested commit, quick tier) · TEST_TIMEOUT (s, default 1800) · BREAKS_TIMEOUT (s, default 5400) ·
-# SLOW (default "fresh-install cluster-scenarios pr-checks") · SELFTEST_DIR (default ci/scripts/tests) ·
+# SLOW (default "fresh-install cluster-scenarios pr-checks cluster-features upgrade-matrix") · SELFTEST_DIR (default ci/scripts/tests) ·
 # RESULTS_DIR (default ci-results) · TOOL_IMAGE (only for the repro lines) · BUILD_URL (in the Slack message).
 # Run from the repo root. Needs bash, git, tar, setsid (all in the CI tool image).
 # =============================================================================
@@ -47,7 +47,7 @@ DIR=${SELFTEST_DIR:-ci/scripts/tests}
 RD=${RESULTS_DIR:-ci-results}
 OUT=$RD/selftest
 JOBS=${JOBS:-3}
-SLOW=${SLOW:-fresh-install cluster-scenarios pr-checks}
+SLOW=${SLOW:-fresh-install cluster-scenarios pr-checks cluster-features upgrade-matrix}
 TEST_TIMEOUT=${TEST_TIMEOUT:-1800}
 BREAKS_TIMEOUT=${BREAKS_TIMEOUT:-5400}
 IMAGE=${TOOL_IMAGE:-bparekhuptycs/kspm:helm-ci-tools-1.1}

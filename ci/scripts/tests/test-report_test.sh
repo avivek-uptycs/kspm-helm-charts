@@ -121,6 +121,7 @@ n_cluster() {
   junit junit-fresh-install.xml "$(tc fresh.k8s1-30-helm4 'install kubequery')" "$(tc fresh.k8s1-30-helm3 'uninstall')" \
     "$(tc fresh.k8s1-30-nodegroups 'node groups: never two osquery pods running on one node (every pod change watched)')" "$(tc fresh.setup 'run finished')"
   junit junit-upgrade-matrix.xml "$(tc upgrade.kubequery-1.2.9 'upgrade to this build (1.3.5)')" "$(tc upgrade.k8sosquery-1.5.0 'rollback to 1.5.0')"
+  junit junit-cluster-features.xml "$(tc features.options 'osquery: own pull secret used')" "$(tcs features.namespace 'both charts in one namespace' 'OPEN: refused. Intended?')"
   junit junit-cluster-check.xml "$(tc cluster.check 'api: the cluster API answers')"
   junit junit-cluster-upgrade.xml "$(tc cluster.upgrade 'default/kubequery back at the baseline after the rollback')"
   junit junit-cluster-lock.xml "$(tc cluster.lock 'preflight: tools and kubeconfig')"
@@ -130,6 +131,8 @@ n_cluster() {
   txt "-- Kubernetes 1.30 · node groups (3-node cluster, Helm 4)" "node-groups sub-group"
   txt "-- kubequery 1.2.9 → this build      Repro: KIND_KEEP=1 ci/scripts/upgrade-matrix.sh" "upgrade matrix sub-group"
   txt "-- k8sosquery 1.5.0 → this build" "second line"
+  txt "-- customer options (scheduling, probes, labels, flags, Protect sidecar)      Repro: CF_GROUPS=options KIND_KEEP=1 ci/scripts/cluster-features.sh" "cluster features sub-group + repro"
+  txt "OPEN: refused. Intended?" "an open question shows its text"; txt "== 13. CLUSTER FEATURES – Do the options customers use really work" "cluster features question"
   txt "-- health check (read-only)" "QA check"; txt "-- upgrade + always rollback" "QA upgrade"; txt "-- lock (one run at a time)" "QA lock"
   txt "ci/scripts/cluster-run.sh check upgrade" "QA upgrade repro includes the upgrade step"
   txt "== 11. FRESH INSTALL – Does the chart really install and work for a NEW customer" "fresh install question"
@@ -152,7 +155,7 @@ n_agents() {
   txt "KNOWN: FAIL – known QA problem QA-2" "KNOWN shown as skipped with its reason"
   txt "Repro: kubectl logs -n kubequery kq-1 | grep code" "a failed agent check keeps its own Repro"
   txt "-- upgrade + always rollback" "existing QA sub-group unchanged"
-  txt "== 13. QA CLUSTER" "agent checks are in the QA cluster group"
+  txt "== 14. QA CLUSTER" "agent checks are in the QA cluster group"
 }
 t "[normal] QA agent checks -> sub-groups 'agents <moment> · <question>' in the QA cluster group, KNOWN skipped with reason, own Repro on failure" n_agents
 # A failure: listed first with its reason, the detail and ITS OWN Repro line from the failure text.

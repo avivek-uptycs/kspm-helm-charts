@@ -39,6 +39,7 @@ kind: DaemonSet
 metadata:
   name: osq-agent
   namespace: osq-ns
+  annotations: {settings: {{ list .Values.commonLabels .Values.commonAnnotations .Values.configmap .Values.daemonset.podAnnotations .Values.daemonset.containers.resources | toJson | quote }}}
   labels: {release: {{ .Release.Name }}}
 spec:
   template:
@@ -62,6 +63,7 @@ kind: Deployment
 metadata:
   name: kq
   namespace: kq-ns
+  annotations: {settings: {{ list .Values.commonLabels .Values.commonAnnotations .Values.complianceTag (printf "is_agentless=%v" .Values.isAgentless) .Values.deployment.spec | toJson | quote }}}
   labels: {release: {{ .Release.Name }}}
 spec:
   replicas: 1
@@ -98,6 +100,7 @@ ncalls() { [ "$(calls "$1")" = "$2" ] || fail_if "calls '$1' must happen $2 time
 t() {
   local name=$1 repro=$2 fn=$3
   [ -n "$FILTER" ] && [[ "$name" != *"$FILTER"* ]] && return
+  TN=$((${TN:-0} + 1)); [ $((TN % ${PARTS:-1})) = "${PART:-0}" ] || return 0   # PARTS/PART: split the suite
   ERR=""; OUT=""; RC=""
   T=$(mktemp -d); mkdir -p "$T/ws/charts" "$T/repo"
   mk "$T/ws/charts" k8sosquery 1.6.0; mk "$T/ws/charts" kubequery 1.3.0
@@ -144,14 +147,15 @@ h_all() {
   for cv in k8sosquery-1.5.0 k8sosquery-1.4.0 k8sosquery-1.3.13 kubequery-1.2.0 kubequery-1.1.0; do
     line PASS "$cv" "install ${cv#*-}"; line PASS "$cv" "healthy before upgrade"; line PASS "$cv" "upgrade to this build"
     line PASS "$cv" "upgraded to"; line PASS "$cv" "healthy after upgrade"; line PASS "$cv" "nothing left from ${cv#*-}"
+    line PASS "$cv" "customer settings still used after upgrade"; line PASS "$cv" "customer settings still used after rollback"
     line PASS "$cv" "rollback to ${cv#*-}"; line PASS "$cv" "healthy after rollback"
   done
   line PASS kubequery-1.2.0 "CRDs up to date"; noline k8sosquery-1.5.0 "CRDs up to date"
   has "-- 0 failed, 0 could not be checked, 0 warning(s)" "summary"
-  [ -f "$T/res/junit-upgrade-matrix.xml" ] && grep -q 'tests="42"' "$T/res/junit-upgrade-matrix.xml" || fail_if "JUnit must have 42 cases (5 x 8 + 2 CRD), got: $(grep -o 'tests="[0-9]*"' "$T/res/junit-upgrade-matrix.xml" 2>/dev/null)"
+  [ -f "$T/res/junit-upgrade-matrix.xml" ] && grep -q 'tests="52"' "$T/res/junit-upgrade-matrix.xml" || fail_if "JUnit must have 52 cases (5 x 10 + 2 CRD), got: $(grep -o 'tests="[0-9]*"' "$T/res/junit-upgrade-matrix.xml" 2>/dev/null)"
   [ -f "$T/res/upgrade-matrix.txt" ] || fail_if "report file upgrade-matrix.txt missing"
 }
-t "[pass] every released line installs, upgrades to this build, is healthy, leaves nothing, rolls back -> exit 0, 42 JUnit cases" "$R '[pass]'" h_all
+t "[pass] every released line installs, upgrades to this build, is healthy, leaves nothing, rolls back -> exit 0, 52 JUnit cases" "$R '[pass]'" h_all
 h_calls() {
   run UM_LINES=1; rc 0 "ok"
   grep -q "^helm4 upgrade k8sosquery charts/k8sosquery -n default --reset-then-reuse-values --wait" "$STUB/calls.log" || fail_if "upgrade must use charts/<chart> with --reset-then-reuse-values (what a customer does)"
@@ -162,6 +166,27 @@ h_calls() {
 t "[pass] calls: install of the cached package, upgrade charts/<chart> --reset-then-reuse-values, rollback to revision 1" "$R '[pass]'" h_calls
 h_removed() { run; rc 0 "ok"; line PASS k8sosquery-1.3.13 "nothing left from 1.3.13"; }
 t "[pass] 1.3.13 has ConfigMap osq-old, this build not: helm removes it -> 'nothing left' PASS" "$R '[pass]'" h_removed
+
+# ========================================================= customer settings ===
+# A customer's values.yaml must still work after the upgrade: helm ignores a key the chart no longer knows.
+c_lost() {
+  sed -i 's/.Values.daemonset.podAnnotations/.Values.daemonset.annotationsForPods/' "$T/ws/charts/k8sosquery/templates/ds.yaml"
+  run UM_LINES=1; rc 1 "a lost setting is red"; line FAIL k8sosquery-1.5.0 "customer settings still used after upgrade"; has "any more: daemonset.podAnnotations (" "names exactly the lost setting"
+  line PASS k8sosquery-1.5.0 "customer settings still used after rollback"; line PASS kubequery-1.2.0 "customer settings still used after upgrade"
+}
+t "[customer] this build renamed a values key -> FAIL naming the customer's setting; the rollback has it again" "$R '[customer]'" c_lost
+c_old() {   # the released version does not know the key yet: not lost by the rollback
+  rm -f "$T/repo/kubequery-1.2.0.tgz"; rm -rf "$T/src"; mkdir -p "$T/src"; mk "$T/src" kubequery 1.2.0; sed -i 's/.Values.complianceTag/"none"/' "$T/src/kubequery/templates/dep.yaml"
+  helm package "$T/src/kubequery" -d "$T/repo" >/dev/null; index
+  run UM_LINES=1; rc 0 "the old version never had it"; line PASS kubequery-1.2.0 "customer settings still used after upgrade"; line PASS kubequery-1.2.0 "customer settings still used after rollback"
+}
+t "[customer] the released version does not know a setting yet -> not blamed on the rollback" "$R '[customer]'" c_old
+c_rb() { touch "$STUB/rollback-loses-settings"; run UM_LINES=1; rc 1 "red"; line FAIL k8sosquery-1.5.0 "customer settings still used after rollback"; line PASS k8sosquery-1.5.0 "customer settings still used after upgrade"; }
+t "[customer] a setting is gone after the rollback -> FAIL" "$R '[customer]'" c_rb
+c_unread() { touch "$STUB/live-unreadable"; run UM_LINES=1; rc 3 "could not be checked"; line INCOMPLETE k8sosquery-1.5.0 "customer settings still used after upgrade"; }
+t "[customer] live objects cannot be read -> INCOMPLETE, never PASS" "$R '[customer]'" c_unread
+c_off() { run UM_LINES=1 UM_CUSTOMER=0; rc 0 "ok"; noline k8sosquery-1.5.0 "customer settings"; ! grep -q "customer-k8sosquery.yaml" "$STUB/calls.log" || fail_if "no customer values may be used"; run UM_CUSTOMER=x; rc 2 "usage"; }
+t "[customer] UM_CUSTOMER=0 -> default values, no such check; bad value -> exit 2" "$R '[customer]'" c_off
 
 # =================================================================== failures ===
 f_upgrade() {

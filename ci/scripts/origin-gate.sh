@@ -2,14 +2,15 @@
 # =============================================================================
 # origin-gate.sh – may the code under test run on a REAL cluster? (review finding C1, 2026-12-19)
 #
-# Two Jenkins steps put the chart code of this build on a real cluster with real power:
+# These Jenkins steps put the chart code of this build on a real cluster with real power:
 #   fresh-install   ci/scripts/fresh-install.sh: installs the charts on kind clusters on the Jenkins agent (kind nodes
 #                   are privileged containers on the agent's Docker; the chart decides which images run there)
 #   upgrade         ci/scripts/cluster-upgrade.sh: helm upgrade of the shared QA cluster's releases, cluster-admin
 #   upgrade-matrix  ci/scripts/upgrade-matrix.sh (H4): released versions upgraded to this build on kind clusters on the
 #                   agent – same power as fresh-install
+#   cluster-features ci/scripts/cluster-features.sh: customer options on kind clusters on the agent – same power
 # Cluster scenarios already refuse code that is not proven to come from uptycslabs (pr-prove.sh / cluster-scenarios.sh,
-# "origin" line of ci-results/chart-under-test.txt). This gate applies the SAME rule to the two steps above:
+# "origin" line of ci-results/chart-under-test.txt). This gate applies the SAME rule to the steps above:
 #   CHART_BRANCH empty          -> ALLOWED: the charts of helm-automation itself (our own, reviewed branch)
 #   CHART_BRANCH set            -> ALLOWED only when ci-results/chart-under-test.txt (written by use-chart-branch.sh in
 #                                  THIS build – the Tool image stage removes ci-results/ first) names this same branch / PR
@@ -17,7 +18,7 @@
 #                                  origin line, file missing, file for another branch / PR, unreadable.
 # The read-only QA cluster check (cluster-check.sh) installs nothing, so it is never gated.
 #
-# Usage (repo root, on the agent: bash, sed):   ci/scripts/origin-gate.sh fresh-install|upgrade|upgrade-matrix
+# Usage (repo root, on the agent: bash, sed):   ci/scripts/origin-gate.sh fresh-install|upgrade|upgrade-matrix|cluster-features
 # Env: CHART_BRANCH, RESULTS_DIR (ci-results)
 # Output: one line "ALLOWED: …" or "REFUSED: …"; when refused also $RESULTS_DIR/<step>-refused.txt (the reason, one
 #         line) – ci/scripts/pr-report.sh shows it (INCOMPLETE: the asked-for test did not run).
@@ -27,7 +28,7 @@ set -uo pipefail
 RD=${RESULTS_DIR:-ci-results}
 CB=${CHART_BRANCH:-}
 
-[ $# -eq 1 ] && [[ "$1" =~ ^(fresh-install|upgrade|upgrade-matrix)$ ]] || { echo "Usage: $0 fresh-install|upgrade|upgrade-matrix" >&2; exit 2; }
+[ $# -eq 1 ] && [[ "$1" =~ ^(fresh-install|upgrade|upgrade-matrix|cluster-features)$ ]] || { echo "Usage: $0 fresh-install|upgrade|upgrade-matrix|cluster-features" >&2; exit 2; }
 STEP=$1
 refuse() {
   local why="$STEP refused: $1 – fork / unproven code never runs on a real cluster (only uptycslabs branches and PRs)"

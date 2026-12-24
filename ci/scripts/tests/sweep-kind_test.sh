@@ -134,6 +134,14 @@ test_um_lookalike() {
 }
 t "[which] helm-um look-alike names (helm-umx-1, helm-um) -> kept" "$R" test_um_lookalike
 
+# cluster-features.sh clusters (helm-cf-b<build>-<group>): same rules.
+test_cf() {
+  box a1 helm-cf-b40-options-control-plane helm-cf-b40-options $((7 * H)); box a2 helm-cf-b40-options-worker helm-cf-b40-options $((7 * H))
+  box b1 helm-cf-b41-failures-control-plane helm-cf-b41-failures $((1 * H)); box c1 helm-cfx-1-control-plane helm-cfx-1 $((9 * H))
+  srun; want_rc 0; want_left "b1 c1"; want_text "removed helm-cf-b40-options"
+}
+t "[normal] helm-cf cluster (cluster features) 7 h old -> removed with its worker; 1 h old and look-alike helm-cfx -> kept" "$R" test_cf
+
 # ===================================================================== AGE ===
 # Situation: ages right at the limit. Expect: exactly 6 h kept ("older than" 6 h), 6 h + 1 s removed.
 test_boundary() {

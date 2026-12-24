@@ -119,7 +119,8 @@ jq -s -c --slurpfile u "$TMP/units.json" --arg cb "${CHART_BRANCH:-}" --arg envb
                 scenarios: [10, "Cluster scenarios", "Does the PR'"'"'s promise hold on a real (temporary) cluster, PR vs main?"],
                 fresh: [11, "Fresh install", "Does the chart really install and work for a NEW customer (temporary kind clusters)?"],
                 upgrade: [12, "Upgrade matrix", "Can customers on RELEASED versions upgrade to this build and go back (temporary kind clusters)?"],
-                qa: [13, "QA cluster", "Is the shared QA cluster healthy, and does upgrade + always-rollback work there?"],
+                features: [13, "Cluster features", "Do the options customers use really work on a cluster (temporary kind clusters)?"],
+                qa: [14, "QA cluster", "Is the shared QA cluster healthy, and does upgrade + always-rollback work there?"],
                 other: [99, "Other results", "Results this report does not know yet – listed by their raw names"]}[$k];
   def T: "$T";
   def classify:
@@ -166,6 +167,10 @@ jq -s -c --slurpfile u "$TMP/units.json" --arg cb "${CHART_BRANCH:-}" --arg envb
         ($p[1:] | join(".")) as $k
         | {g: "upgrade", sub: (if $k == "setup" then "set-up" else ($k | capture("^(?<c>.*)-(?<v>[0-9][^-]*)$") // {c: $k, v: "?"} | "\(.c) \(.v) → this build") end),
            label: $r.name, repro: "KIND_KEEP=1 ci/scripts/upgrade-matrix.sh   (machine with Docker; UM_LINES=1 = newest release only)"}
+      elif $p[0] == "features" then
+        {g: "features", sub: ({namespace: "own namespace, webhook certificate, new CA / enroll secret", options: "customer options (scheduling, probes, labels, flags, Protect sidecar)",
+                               failures: "when things go wrong (restart, wrong CA, bad probe, tainted node)", setup: "set-up"}[$p[1]] // ($p[1] // "?")), label: $r.name,
+         repro: "\(if $p[1] == "setup" then "" else "CF_GROUPS=\($p[1] // "") " end)KIND_KEEP=1 ci/scripts/cluster-features.sh   (machine with Docker)"}
       elif $p[0] == "cluster" and $p[1] == "agents" then
         ({before: "now (before any upgrade)", "after-upgrade": "after the upgrade", "after-rollback": "after the rollback"}[$p[2]] // ($p[2] // "?")) as $when
         | ({config: "chart settings delivered", enrolled: "enrolled at Uptycs", feature: "features active"}[$p[3]] // ($p[3] // "?")) as $what

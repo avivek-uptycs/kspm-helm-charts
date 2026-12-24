@@ -1375,3 +1375,27 @@ Open: job not yet created in Jenkins; first full nightly run not yet seen.
   `docker save | ctr images import`, **not** `kind load docker-image`: that imports with `--all-platforms`, while Docker's
   containerd image store keeps only this machine's platform -> "content digest ... not found" (first real run). The node
   is asked afterwards whether each image is there. Lesson: the fake `kind load` always worked, so only a real run found it.
+
+## Cluster feature tests (2026-12-24)
+- **Why:** every cluster run installed with almost only default values. Unit tests prove the YAML of an option, not that
+  Kubernetes and the running agents do what it promises.
+- **Built:** `ci/scripts/cluster-features.sh` (own temporary kind clusters, never QA), groups `namespace`, `options`,
+  `failures`. `ci/scripts/upgrade-matrix.sh` now installs the released versions with a customer's own settings and checks
+  that they are still used after the upgrade and the rollback (`UM_CUSTOMER=0` = off).
+- **Jenkins:** Helm-automation, tick `CLUSTER_FEATURES` (default off, same origin and image gates as Fresh install). OPEN
+  is listed in the report, never red. Not in Helm-nightly yet.
+- **Real runs (laptop, Kubernetes 1.30, Helm 4):** features 39 PASS, 0 FAIL, 4 OPEN; upgrade from 3 released versions of
+  each chart 62 PASS.
+- **OPEN = the chart or image does this today, intent not known – ask the owners before calling it a bug.** Shown as a
+  skipped test, turns PASS by itself when it changes:
+
+| Question | What happens |
+|---|---|
+| Both charts in one namespace? | the second install is refused: both create a Secret named `nginx-secret` |
+| New CA / enroll secret with `helm upgrade`: osquery? | the node keeps the old files until someone restarts the pods (the image copies them at start, the chart has no checksum) |
+| ... kubequery? | the mounted files change after up to ~70 s, but the process is not restarted (its log still showed the old secret) |
+| Enroll secret in the log? | kubequery 5.2.6 writes it in plain text (`msg=enrolling ... request=`) – image, not chart |
+
+- Limits: about 3 kind nodes fit into the default 128 inotify instances, so clusters run one at a time. A cgroup v1 host
+  (the Jenkins agent) skips the 4 checks that replace an osquery pod. The API server's own call to the webhook is not
+  tested: without real enrollment kubequery does not serve it.

@@ -36,8 +36,9 @@ brk "refusal exits 0"                    "fork PR -> fresh-install"  'echo "REFU
 brk "no reason file"                     "fork PR -> fresh-install"  'mkdir -p "$RD" && printf' 'mkdir -p "$RD" && true printf'
 brk "reason file ignores RESULTS_DIR"    "RESULTS_DIR"               'RD=${RESULTS_DIR:-ci-results}' 'RD=ci-results'
 brk "unreadable summary allowed"         "unreadable"                'S=$(cat "$F" 2>/dev/null) || refuse "$F cannot be read"' 'S=$(cat "$F" 2>/dev/null) || exit 0'
-brk "unknown step accepted"              "usage"                     '^(fresh-install|upgrade|upgrade-matrix)$' '^[a-z-]+$'
-brk "upgrade-matrix not a known step"     "upgrade-matrix"            '^(fresh-install|upgrade|upgrade-matrix)$' '^(fresh-install|upgrade)$'
+brk "unknown step accepted"              "usage"                     '^(fresh-install|upgrade|upgrade-matrix|cluster-features)$' '^[a-z-]+$'
+brk "upgrade-matrix not a known step"     "upgrade-matrix"            '^(fresh-install|upgrade|upgrade-matrix|cluster-features)$' '^(fresh-install|upgrade|cluster-features)$'
+brk "cluster-features not a known step"   "[cluster-features]"        '^(fresh-install|upgrade|upgrade-matrix|cluster-features)$' '^(fresh-install|upgrade|upgrade-matrix)$'
 brk "two steps accepted"                 "usage"                     '[ $# -eq 1 ] && [[' '[ $# -ge 1 ] && [['
 echo
 echo "origin-gate breaks: $CAUGHT caught, $MISSED missed, $((CAUGHT + MISSED)) total"

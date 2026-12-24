@@ -118,6 +118,15 @@ t_um() {
 t "[upgrade-matrix] own charts + uptycslabs PR allowed, fork PR refused (reason file upgrade-matrix-refused.txt)" \
   "CHART_BRANCH=pr/70 (fork) ci/scripts/origin-gate.sh upgrade-matrix" t_um
 
+# ---------------------------------------------------------------- cluster-features (customer options, kind on the agent)
+t_cf() {
+  gate cluster-features; want_allowed cluster-features; want_text "no CHART_BRANCH"
+  CB=pr/61; summary pr 61 "$UP"; gate cluster-features; want_allowed cluster-features
+  CB=pr/70; summary pr 70 "$FORK"; gate cluster-features; want_refused cluster-features "not proven"
+}
+t "[cluster-features] own charts + uptycslabs PR allowed, fork PR refused (reason file cluster-features-refused.txt)" \
+  "CHART_BRANCH=pr/70 (fork) ci/scripts/origin-gate.sh cluster-features" t_cf
+
 # ---------------------------------------------------------------- usage
 t_usage() {
   gate; want_rc 2; gate cluster; want_rc 2; gate check; want_rc 2; gate fresh-install upgrade; want_rc 2; gate ""; want_rc 2

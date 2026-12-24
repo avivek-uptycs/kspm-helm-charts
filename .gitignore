@@ -4,3 +4,5 @@ ci-results/
 .cov-debug/
 .fresh-install/
 .cluster-scenarios/
+.cluster-features/
+.upgrade-matrix/

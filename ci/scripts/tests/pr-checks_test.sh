@@ -664,7 +664,7 @@ test_jenkinsfile_spec() {
   grep -qF "return (env.SPEC_FILE ?: '') != '' || (env.CHART_BRANCH ?: '') != ''" <<<"$(grep -A1 "stage('Spec')" Jenkinsfile)" \
     || fail_if "Spec stage must run when SPEC_FILE or CHART_BRANCH is set"
   local order; order=$(grep -o "stage('[A-Za-z ]*')" Jenkinsfile | tr '\n' ' ')
-  local want="stage('Tool image') stage('Chart branch') stage('Spec') stage('Generate') stage('Lint') stage('Unit tests') stage('Snapshots') stage('Schemas') stage('Catalog') stage('Coverage') stage('Mutation') stage('Validate') stage('Cluster scenarios') stage('Fresh install') stage('Upgrade matrix') stage('Cluster') "
+  local want="stage('Tool image') stage('Chart branch') stage('Spec') stage('Generate') stage('Lint') stage('Unit tests') stage('Snapshots') stage('Schemas') stage('Catalog') stage('Coverage') stage('Mutation') stage('Validate') stage('Cluster scenarios') stage('Fresh install') stage('Upgrade matrix') stage('Cluster features') stage('Cluster') "
   [ "$order" = "$want" ] || fail_if "stages must be exactly (each once, in this order): $want – got: $order"
 }
 t "[pr][jenkinsfile] Spec stage: with SPEC_FILE or CHART_BRANCH, after Chart branch, before Lint, red on reject, yellow INCOMPLETE without a spec" \
@@ -838,6 +838,30 @@ test_jenkinsfile_upgrade_matrix() {
 }
 t "[pr][jenkinsfile] Upgrade matrix stage (H4): off by default, origin-gated, script on the agent, 120 min, exit 3 yellow / else red, finally removes only this build's clusters, report told" \
   "grep -n 'UPGRADE_MATRIX\\|upgradeMatrix' Jenkinsfile" test_jenkinsfile_upgrade_matrix
+
+# Situation: tick CLUSTER_FEATURES to try the customer options on kind. Expect: the same rules as the Upgrade matrix stage.
+test_jenkinsfile_cluster_features() {
+  grep -q "booleanParam(name: 'CLUSTER_FEATURES', defaultValue: false," Jenkinsfile || fail_if "no CLUSTER_FEATURES boolean parameter with default false"
+  local st; st=$(sed -n "/stage('Cluster features')/,/^    }/p" Jenkinsfile)
+  grep -qF "when { expression { return params.CLUSTER_FEATURES == true } }" <<<"$st" || fail_if "the stage must run only when CLUSTER_FEATURES is ticked"
+  grep -qF "steps { script { if (originGate('cluster-features')) { clusterFeatures() } } }" <<<"$st" || fail_if "clusterFeatures() only when originGate('cluster-features') allows it"
+  [ "$(grep -v '^def clusterFeatures() {' Jenkinsfile | grep -c 'clusterFeatures()')" = 1 ] || fail_if "clusterFeatures() must be called in exactly one place (the gated one)"
+  local fn; fn=$(sed -n '/^def clusterFeatures/,/^}/p' Jenkinsfile)
+  grep -qF "timeout(time: 90, unit: 'MINUTES') { rc = sh(returnStatus: true, script: 'ci/scripts/cluster-features.sh') }" <<<"$fn" || fail_if "the script must run directly on the agent with a 90-min limit"
+  grep -qF '"RUN_ID=b${env.BUILD_NUMBER}"' <<<"$fn" || fail_if "RUN_ID must be b<build>"
+  grep -qF '"CF_LEFT=helm-cf-b${env.BUILD_NUMBER}-"' <<<"$fn" || fail_if "cleanup prefix must be helm-cf-b<build>- (with the dash)"
+  grep -qF "if (rc == 3) { unstable(" <<<"$fn" || fail_if "exit 3 -> UNSTABLE"
+  grep -qF 'else if (rc != 0) { error("ci/scripts/cluster-features.sh exited ${rc}") }' <<<"$fn" || fail_if "any other non-zero exit -> error (red)"
+  grep -qF "catchError(buildResult: 'FAILURE', stageResult: 'FAILURE')" <<<"$fn" || fail_if "red on failure and the build goes on"
+  grep -qF 'docker ps -aq --filter "name=^${CF_LEFT}"' <<<"$(sed -n '/} finally {/,$p' <<<"$fn")" || fail_if "finally must find this build's kind containers by name prefix"
+  grep -qF 'docker rm -f -v $left' <<<"$(sed -n '/} finally {/,$p' <<<"$fn")" || fail_if "finally must remove them WITH their volumes"
+  ! grep -qE "credentialsId|KUBECONFIG|docker run" <<<"$fn" || fail_if "no QA credential, kubeconfig or docker run"
+  grep -qF -- '-e CLUSTER_FEATURES=${params.CLUSTER_FEATURES}' Jenkinsfile || fail_if "the report must get CLUSTER_FEATURES"
+  local order; order=$(grep -oE "stage\('(Upgrade matrix|Cluster features|Cluster)'\)" Jenkinsfile | paste -sd' ')
+  [ "$order" = "stage('Upgrade matrix') stage('Cluster features') stage('Cluster')" ] || fail_if "order must be Upgrade matrix, Cluster features, Cluster – got: $order"
+}
+t "[pr][jenkinsfile] Cluster features stage: off by default, origin-gated, script on the agent, 90 min, exit 3 yellow / else red, finally removes only this build's clusters, report told" \
+  "grep -n 'CLUSTER_FEATURES\\|clusterFeatures' Jenkinsfile" test_jenkinsfile_cluster_features
 
 # Situation: E5 – the agent died in the middle of a Fresh install build, so its kind clusters were never deleted.
 # Expect:    EVERY build (not only Fresh install ones) runs ci/scripts/sweep-kind.sh in the first stage, on the agent

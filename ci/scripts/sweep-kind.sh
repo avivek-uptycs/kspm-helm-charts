@@ -12,7 +12,7 @@
 #   - the cluster name (label value) AND every container name start with the SAME prefix: "helm-e2-" (made by
 #     fresh-install.sh) or "helm-sc-" (made by cluster-scenarios.sh, piece 8b; stage limit 60 min, like Fresh install)
 #     or "helm-um-" (made by upgrade-matrix.sh, H4: Helm-automation helm-um-b<build>-, Helm-nightly helm-um-n<build>-;
-#     stage limit 120 min)
+#     stage limit 120 min) or "helm-cf-" (made by cluster-features.sh, helm-cf-b<build>-; stage limit 90 min)
 #   - EVERY node container of the cluster was created more than SWEEP_HOURS ago (default 6)
 # Why age and not "not my build": builds may run at the same time. A live cluster is at most ~65 min old (Fresh install
 # stage limit 60 min + 5 min finally) and a whole build stops after 5 h, so a cluster older than 6 h belongs to no
@@ -34,7 +34,7 @@
 # =============================================================================
 set -uo pipefail
 
-PREFIXES="helm-e2- helm-sc- helm-um-"
+PREFIXES="helm-e2- helm-sc- helm-um- helm-cf-"
 pfx() { local p; for p in $PREFIXES; do [[ "$1" == "$p"* ]] && { echo "$p"; return 0; }; done; return 1; }
 LABEL=io.x-k8s.kind.cluster
 DOCKER=${DOCKER:-docker}

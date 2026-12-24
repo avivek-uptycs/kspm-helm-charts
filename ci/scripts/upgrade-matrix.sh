@@ -21,6 +21,11 @@
 #                                  upgrade (and the rollback) then use --force-conflicts – as E3 does
 #   upgraded to <target>           latest revision deployed with charts/<chart>'s version
 #   healthy after upgrade          as above
+#   customer settings still used   the releases are installed with a customer's own settings (tags, labels, annotations,
+#                                  limits, pod annotation, cluster name, compliance tag, agentless – write_customer below):
+#                                  after the upgrade every one must be in the live objects, after the rollback every one
+#                                  that was there before. A renamed / dropped values key is silent in helm – seen only here.
+#                                  UM_CUSTOMER=0: default values only, no such check
 #   nothing left from <from>       every object the old release had and the new one does not (kind/namespace/name) is
 #                                  gone – except objects marked helm.sh/resource-policy: keep
 #   CRDs up to date                helm never updates crds/ on an upgrade: kubectl diff of charts/<chart>/crds/ vs the
@@ -34,7 +39,7 @@
 # Usage (from the repo root):  ci/scripts/upgrade-matrix.sh
 # Environment: UM_CHARTS_DIR (charts: the charts to upgrade TO – relative, under the repo; Helm-nightly passes tonight's
 #   main) · UM_REPO_URL (https://uptycslabs.github.io/kspm-helm-charts) · UM_LINES (3, 1-5) · UM_CHARTS
-#   ("k8sosquery kubequery") · UM_K8S (1.30) · UM_WAIT (300 s for --wait and for health) · UM_SETTLE (20 s) ·
+#   ("k8sosquery kubequery") · UM_CUSTOMER (1) · UM_K8S (1.30) · UM_WAIT (300 s for --wait and for health) · UM_SETTLE (20 s) ·
 #   UM_POLL (10 s) · UM_CACHE (.cache/upgrade-matrix) · UM_WORK (.upgrade-matrix, deleted at the end) · KIND_KEEP=1 ·
 #   TOOL_IMAGE (helm-ci-tools-1.1) · DOCKER_RUN_ARGS · RUN_ID · RESULTS_DIR (ci-results): junit-upgrade-matrix.xml +
 #   upgrade-matrix.txt · UM_SLACK=1: also slack.json ({text}) when not green (Helm-nightly sends it) · BUILD_URL
@@ -55,6 +60,7 @@ CD=${UM_CHARTS_DIR:-charts}; CD=${CD%/}
 [ -d "$CD" ] || { echo "ERROR: run from the repo root (no $CD/ here)" >&2; exit 2; }
 
 REPO_URL=${UM_REPO_URL:-https://uptycslabs.github.io/kspm-helm-charts}; REPO_URL=${REPO_URL%/}
+CUSTOMER=${UM_CUSTOMER:-1}; [[ "$CUSTOMER" =~ ^[01]$ ]] || { echo "ERROR: UM_CUSTOMER must be 0 or 1, got '$CUSTOMER'" >&2; exit 2; }
 LINES_N=${UM_LINES:-3}; CHARTS=${UM_CHARTS:-k8sosquery kubequery}; K8S=${UM_K8S:-1.30}
 WAIT=${UM_WAIT:-300}; SETTLE=${UM_SETTLE:-20}; POLL=${UM_POLL:-10}
 CACHE=${UM_CACHE:-$PWD/.cache/upgrade-matrix}; WORK=${UM_WORK:-$PWD/.upgrade-matrix}
@@ -145,10 +151,52 @@ fetch() {
     rm -f "$PKG.part"; FETCH_ERR="$u does not match the index's sha256 $d"; return 1; fi
   mv "$PKG.part" "$PKG"
 }
+# write_customer: a customer's own settings; every value is unusual, so finding it in a live object proves the setting works
+write_customer() {
+  cat > "$WORK/customer-k8sosquery.yaml" <<E
+commonLabels: {um-team: um-osq-team}
+commonAnnotations: {um/owner: um-osq-owner}
+configmap: {data: {tags: "um-env/um-prod"}}
+daemonset: {podAnnotations: {um/mesh: um-no-mesh}, containers: {resources: {limits: {cpu: 900m, memory: 477Mi}}}}
+E
+  cat > "$WORK/customer-kubequery.yaml" <<E
+commonLabels: {um-team: um-kq-team}
+commonAnnotations: {um/owner: um-kq-owner}
+complianceTag: um-compliance
+isAgentless: true
+deployment: {spec: {hostname: um-cluster, containers: {resources: {limits: {cpu: 900m, memory: 977Mi}}}}}
+E
+}
+declare -A MARKS=([k8sosquery]="commonLabels=um-osq-team commonAnnotations=um-osq-owner configmap.data.tags=um-env/um-prod daemonset.podAnnotations=um-no-mesh daemonset.containers.resources=477Mi"
+  [kubequery]="commonLabels=um-kq-team commonAnnotations=um-kq-owner complianceTag=um-compliance isAgentless=is_agentless=true deployment.spec.hostname=um-cluster deployment.spec.containers.resources=977Mi")
+# args_for <chart>: A = the values of every install: fake secrets / images, plus the customer's settings
+args_for() {
+  local x prev="" b=(); mapfile -t A < <(kind_fake_args "$1"); [ "$CUSTOMER" = 1 ] || return 0
+  for x in "${A[@]}"; do   # our own --set hostname would win over the customer's cluster name
+    if [[ "$x" == deployment.spec.hostname=* ]]; then prev=""; continue; fi
+    [ -z "$prev" ] || b+=("$prev"); prev=$x; done
+  [ -z "$prev" ] || b+=("$prev")
+  A=("${b[@]}" -f "$WORK/customer-$1.yaml")
+}
+# settings_seen <chart>: SEEN = the customer's settings found in the release's live workloads and ConfigMaps; 1 = not readable
+settings_seen() {
+  local ns m; SEEN=""; : > "$WORK/live.json"
+  for ns in $(workloads "$1" | cut -d' ' -f2 | sort -u); do
+    tool kubectl get daemonset,deployment,configmap -n "$ns" -o json >> "$WORK/live.json" 2>/dev/null || return 1; done
+  [ -s "$WORK/live.json" ] || return 1
+  for m in ${MARKS[$1]}; do ! grep -qF -- "${m#*=}" "$WORK/live.json" || SEEN+="${m%%=*} "; done
+}
+# settings_kept <class> <case> <chart> <settings that must be there>
+settings_kept() {
+  local s miss=""
+  settings_seen "$3" || { incomplete "$1" "$2" "the live objects of $3 cannot be read"; return; }
+  for s in $4; do [[ " $SEEN" == *" $s "* ]] || miss+="$s "; done
+  if [ -z "$miss" ]; then pass "$1" "$2"; else fail "$1" "$2" "the customer set these, but no live object has them any more: ${miss% } (renamed or dropped in the chart? helm says nothing about a key it does not know)"; fi
+}
 # images_ok <chart dir or package> <chart> <label>: 0 = every rendered image is allowed; IMG_ERR otherwise
 images_ok() {
   local a=() out
-  mapfile -t a < <(kind_fake_args "$2")
+  args_for "$2"; a=("${A[@]}")
   if ! tool helm4 template "$2" "$1" -n default "${a[@]}" > "$WORK/render.yaml" 2> "$WORK/render.err"; then
     IMG_ERR="the $3 chart does not render: $(tail -2 "$WORK/render.err" | tr '\n' ' ')"; return 1; fi
   out=$(tool "$DIR/image-gate.sh" check "$WORK/render.yaml" 2>&1) && return 0
@@ -200,7 +248,7 @@ objects() {
 }
 
 # --------------------------------------------------------------- 2. run ---
-CLN=0
+CLN=0; write_customer
 for i in $(seq 1 "$LINES_N"); do
   todo=""; for c in $CHARTS; do [ -n "${FROM[$c:$i]:-}" ] && todo+=" $c"; done
   [ -n "$todo" ] || continue
@@ -225,7 +273,7 @@ for i in $(seq 1 "$LINES_N"); do
   fi
   for c in $run; do
     ver=${FROM[$c:$i]%% *}; cls="upgrade.$c-$ver"; tgt=${TARGET[$c]}; force=()
-    mapfile -t a < <(kind_fake_args "$c")
+    args_for "$c"; a=("${A[@]}"); before=""
     say "-- $c $ver -> $tgt"
     # install the released version
     if ! out=$(tool helm4 install "$c" "${PK[$c]}" -n default --wait --timeout "${WAIT}s" "${a[@]}" 2>&1); then
@@ -233,6 +281,7 @@ for i in $(seq 1 "$LINES_N"); do
     pass "$cls" "install $ver"
     if ! healthy "$c"; then incomplete "$cls" "healthy before upgrade" "the released $c $ver is not healthy here (not this build's fault): $HEALTH"; continue; fi
     pass "$cls" "healthy before upgrade"
+    [ "$CUSTOMER" = 0 ] || { settings_seen "$c"; before=$SEEN; }
     tool helm4 get manifest "$c" -n default > "$WORK/old-$c.yaml" 2>/dev/null
     # upgrade to this build
     out=$(tool helm4 upgrade "$c" "$CD/$c" -n default --reset-then-reuse-values --wait --timeout "${WAIT}s" 2>&1); rc=$?
@@ -247,6 +296,8 @@ for i in $(seq 1 "$LINES_N"); do
       pass "$cls" "upgrade to this build ($tgt)"
       if deployed "$c" "$c" "$tgt"; then pass "$cls" "upgraded to $tgt"; else fail "$cls" "upgraded to $tgt" "want deployed $c-$tgt, helm shows: ${DEP:-no release}"; fi
       if healthy "$c"; then pass "$cls" "healthy after upgrade"; else fail "$cls" "healthy after upgrade" "$HEALTH"; fi
+      all=""; for m in ${MARKS[$c]}; do all+="${m%%=*} "; done
+      [ "$CUSTOMER" = 0 ] || settings_kept "$cls" "customer settings still used after upgrade" "$c" "$all"
       tool helm4 get manifest "$c" -n default > "$WORK/new-$c.yaml" 2>/dev/null
       left=""
       while read -r k ns n; do
@@ -273,6 +324,7 @@ for i in $(seq 1 "$LINES_N"); do
     else
       pass "$cls" "rollback to $ver"
       if healthy "$c"; then pass "$cls" "healthy after rollback"; else fail "$cls" "healthy after rollback" "$HEALTH"; fi
+      [ "$CUSTOMER" = 0 ] || settings_kept "$cls" "customer settings still used after rollback" "$c" "$before"
     fi
   done
   kind_delete "$CL"; CLUSTERS=("${CLUSTERS[@]/$CL}")

@@ -20,6 +20,7 @@ CAUGHT=0; MISSED=0; MISSED_LIST=()
 brk() {
   local what=$1 filter=$2 copy="$TMP/upgrade-matrix.sh"
   [ -n "$ONLY" ] && [[ "$what" != *"$ONLY"* ]] && return
+  BN=$((${BN:-0} + 1)); [ $((BN % ${PARTS:-1})) = "${PART:-0}" ] || return 0   # PARTS/PART: split the breaks
   local src old=$3 new=$4 rest n=0; src=$(<"$SCRIPT"); rest=$src
   while [[ "$rest" == *"$old"* ]]; do n=$((n + 1)); rest=${rest#*"$old"}; done
   if [ "$n" != 1 ]; then
@@ -27,7 +28,7 @@ brk() {
   fi
   shopt -u patsub_replacement 2>/dev/null   # bash 5.2: "&" in the new text must stay "&"
   printf '%s\n' "${src/"$old"/"$new"}" > "$copy"; chmod +x "$copy"
-  env "$VAR=$copy" timeout 600 "$TESTS" "$filter" > "$TMP/out" 2>&1; local rc=$?
+  env -u PARTS -u PART "$VAR=$copy" timeout 600 "$TESTS" "$filter" > "$TMP/out" 2>&1; local rc=$?
   [ "$rc" != 124 ] && [ "$rc" != 143 ] || { echo "CAUGHT  $what   by: tests did not finish within 600 s (script hangs)"; CAUGHT=$((CAUGHT + 1)); return; }
   if ! grep -qE '^(PASS|FAIL)  ' "$TMP/out"; then
     echo "ERROR   no test matches '$filter' – fix the filter: $what"; MISSED=$((MISSED + 1)); MISSED_LIST+=("$what (no test ran)"); return
@@ -85,6 +86,19 @@ brk "CRD difference hidden (counted as PASS)" "CRD differs" \
     '          1) warn "$cls" "CRDs up to date"' '          1) pass "$cls" "CRDs up to date"; : '
 brk "kubectl diff error counted as PASS" "kubectl diff does not run" \
     '          *) incomplete "$cls" "CRDs up to date" "kubectl diff did not run' '          *) pass "$cls" "CRDs up to date"; : "kubectl diff did not run'
+# ---- customer settings
+brk "a lost customer setting ignored" "renamed a values key" \
+    '|| miss+="$s "' '|| true'
+brk "customer settings never given to the install" "every released line installs" \
+    'A=("${b[@]}" -f "$WORK/customer-$1.yaml")' 'A=("${b[@]}")'
+brk "our own --set hostname wins over the customer's" "every released line installs" \
+    'then prev=""; continue; fi' 'then :; fi'
+brk "unreadable live objects = nothing lost" "live objects cannot be read" \
+    '{ incomplete "$1" "$2" "the live objects of $3 cannot be read"; return; }' '{ pass "$1" "$2"; return; }'
+brk "settings the old version never had demanded after the rollback" "does not know a setting yet" \
+    'after rollback" "$c" "$before"' 'after rollback" "$c" "$all"'
+brk "settings after the rollback not checked" "gone after the rollback" \
+    '      [ "$CUSTOMER" = 0 ] || settings_kept "$cls" "customer settings still used after rollback" "$c" "$before"' '      :'
 # ---- rollback
 brk "no rollback after a failed upgrade" "upgrade fails" \
     'fail "$cls" "upgrade to this build ($tgt)" "helm4 upgrade from the released $ver failed: $(tail -3 <<<"$out" | tr '"'"'\n'"'"' '"'"' '"'"')"' 'fail "$cls" "upgrade to this build ($tgt)" "helm4 upgrade from the released $ver failed: $(tail -3 <<<"$out" | tr '"'"'\n'"'"' '"'"' '"'"')"; continue'

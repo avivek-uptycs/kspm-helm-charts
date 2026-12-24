@@ -67,17 +67,21 @@ brk "time without fraction not understood" "without fractional" \
 brk "any kind cluster swept (prefix check gone)" "other people" \
     'p=$(pfx "${cl:-}") || continue' 'p=x'
 brk "prefix without the dash (helm-e2 matches helm-e2x…)" "look-alike" \
-    'PREFIXES="helm-e2- helm-sc- helm-um-"' 'PREFIXES="helm-e2 helm-sc- helm-um-"'
+    'PREFIXES="helm-e2- helm-sc- helm-um- helm-cf-"' 'PREFIXES="helm-e2 helm-sc- helm-um- helm-cf-"'
 brk "container name not checked" "not named helm-e2" \
     '[[ "$name" == "$p"* ]] || BAD[$cl]=1' 'true'
 brk "helm-sc- clusters not swept (piece 8b)" "helm-sc cluster" \
-    'PREFIXES="helm-e2- helm-sc- helm-um-"' 'PREFIXES="helm-e2- helm-um-"'
+    'PREFIXES="helm-e2- helm-sc- helm-um- helm-cf-"' 'PREFIXES="helm-e2- helm-um- helm-cf-"'
 brk "helm-sc- look-alike swept (prefix without the dash)" "helm-sc look-alike" \
-    'PREFIXES="helm-e2- helm-sc- helm-um-"' 'PREFIXES="helm-e2- helm-sc helm-um-"'
+    'PREFIXES="helm-e2- helm-sc- helm-um- helm-cf-"' 'PREFIXES="helm-e2- helm-sc helm-um- helm-cf-"'
 brk "helm-um- clusters not swept (H4)" "helm-um cluster" \
-    'PREFIXES="helm-e2- helm-sc- helm-um-"' 'PREFIXES="helm-e2- helm-sc-"'
+    'PREFIXES="helm-e2- helm-sc- helm-um- helm-cf-"' 'PREFIXES="helm-e2- helm-sc- helm-cf-"'
 brk "helm-um- look-alike swept (prefix without the dash)" "helm-um look-alike" \
-    'PREFIXES="helm-e2- helm-sc- helm-um-"' 'PREFIXES="helm-e2- helm-sc- helm-um"'
+    'PREFIXES="helm-e2- helm-sc- helm-um- helm-cf-"' 'PREFIXES="helm-e2- helm-sc- helm-um helm-cf-"'
+brk "helm-cf- clusters not swept" "helm-cf cluster" \
+    'PREFIXES="helm-e2- helm-sc- helm-um- helm-cf-"' 'PREFIXES="helm-e2- helm-sc- helm-um-"'
+brk "helm-cf- look-alike swept (prefix without the dash)" "helm-cf cluster" \
+    'PREFIXES="helm-e2- helm-sc- helm-um- helm-cf-"' 'PREFIXES="helm-e2- helm-sc- helm-um- helm-cf"'
 brk "mixed prefixes in one cluster accepted" "mixed prefixes" \
     'IDS[$cl]+="$id:$name "; PFX[$cl]=$p' 'IDS[$cl]+="$id:$name "; PFX[$cl]=$p; p=helm-'
 brk "containers without kind's label considered" "without kind's label" \

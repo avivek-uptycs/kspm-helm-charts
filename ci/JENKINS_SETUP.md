@@ -774,3 +774,18 @@ UM_LINES=1 KIND_KEEP=1 ci/scripts/upgrade-matrix.sh
 docker rm -f -v $(docker ps -aq --filter name=^helm-um-)    # afterwards: remove the kept clusters
 ```
 
+
+### Cluster features (customer options)
+
+Helm-automation, tick `CLUSTER_FEATURES` (default off): the stage **Cluster features** runs `ci/scripts/cluster-features.sh`
+on this agent, with three temporary kind clusters one after another (about 30-45 min). It never touches the QA cluster.
+
+| Word in `ci-results/cluster-features.txt` | Meaning | Build |
+|---|---|---|
+| PASS | the option works on a real cluster | green |
+| FAIL | the option does not do what it promises | red |
+| OPEN | the chart does something customers may not expect; question for the chart owners (DECISIONS "Cluster feature tests") | not changed |
+| SKIP | not possible on this machine (cgroup v1: osquery pods cannot be replaced) | not changed |
+| INCOMPLETE | could not be checked, or an image is not in the allow-list | yellow |
+
+By hand, on a machine with Docker: `CF_GROUPS=options ci/scripts/cluster-features.sh` (groups `namespace options failures`).

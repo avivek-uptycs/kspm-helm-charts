@@ -137,6 +137,17 @@ brk "[H4] WARNING counted as a failure" "CRD warning shown" $R 'WARNING) nw=$((n
 brk "[H4] summary not cross-checked with its lines" "summary not matching" $R 'if [ -z "${nf:-}" ] || [ "$nf" != "$gf" ] || [ "$ni" != "$gi" ] || [ $((np + gf + gi + nw)) = 0 ]; then' 'if [ -z "${nf:-}" ]; then'
 brk "[H4] refused upgrade matrix read as its (stray) result" "upgrade matrix REFUSED" $R 'refused upgrade-matrix "upgrade matrix" || upgrade_matrix' 'upgrade_matrix'
 
+# --- cluster features (cluster-features.txt lines, not JUnit)
+brk "[features] not read at all" "[features]" $R 'if yes_ "${CLUSTER_FEATURES:-}"; then refused cluster-features "cluster features" || cluster_features; fi' ':'
+brk "[features] missing result read as passed" "no cluster-features.txt" $R '[ -f "$f" ] || { inc "cluster features: asked for' '[ -f "$f" ] || { return; inc "cluster features: asked for'
+brk "[features] FAIL line ignored" "[features] a check FAILED" $R 'fail "cluster features: $rest" ;;' ';;'
+brk "[features] INCOMPLETE line ignored" "a group could not run" $R 'inc "cluster features: $rest – not checked" ;;' ';;'
+brk "[features] open question counted as a failure" "an open question and a skip" $R 'OPEN) no=$((no + 1)) ;;' 'OPEN) no=$((no + 1)); fail "open" ;;'
+brk "[features] summary not cross-checked with its lines" "[features] garbage" $R 'if [ "$sum" != "-- $np passed' 'if [ -z "$sum" ] && [ "$sum" != "-- $np passed'
+brk "[features] image refusal without its reason" "[features] image not allowed" $R "if l=\$(grep -m1 '^INCOMPLETE  images allowed: ' \"\$f\"); then" 'if false; then'
+brk "[features] refused code read as its (stray) result" "[features] image not allowed" $R 'refused cluster-features "cluster features" || cluster_features' 'cluster_features'
+brk "[features] refused run named in Slack" "[slack][features]" $R '[ ! -f "$RD/cluster-features-refused.txt" ] && ' ''
+
 echo
 echo "Report breaks: $CAUGHT caught, $MISSED missed, $((CAUGHT + MISSED)) total"
 [ "$MISSED" = 0 ] || { printf '  missed: %s\n' "${MISSED_LIST[@]}"; exit 1; }

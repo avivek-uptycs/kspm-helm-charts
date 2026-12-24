@@ -32,6 +32,10 @@
 //                        release of each of the 3 newest minor lines (published Helm repo, sha256 checked) installed on
 //                        a new throwaway kind cluster, upgraded to this build's charts, checked, rolled back. ~15-25 min.
 //                        Same gates as Fresh install (C1 origin, C1b images). Also runs every night in Helm-nightly.
+// CLUSTER_FEATURES    -> (default off): Cluster features stage – ci/scripts/cluster-features.sh on THIS agent: customer options on
+//                        three throwaway kind clusters, one at a time (own namespace, webhook certificate, new CA / enroll
+//                        secret, own CA secret, scheduling, probes, recovery, Protect sidecar, wrong CA). ~30-45 min.
+//                        Same gates as Fresh install (C1 origin, C1b images). OPEN = question for the chart owners, not red.
 // UPGRADE_TESTS       -> E3 (default off): in the Cluster stage, after the read-only check: upgrades the releases on the
 //                        QA cluster to the charts of this build (main, or CHART_BRANCH), checks them and ALWAYS rolls back
 //                        (ci/scripts/cluster-upgrade.sh, Helm 4). Skipped when an earlier stage is already red (a broken
@@ -70,6 +74,8 @@ pipeline {
            description: 'E2/E4: Fresh install stage – both charts on brand-new throwaway kind clusters on this agent (Helm 4 and 3), plus kubequery with Protect + admission webhooks, plus k8sosquery node groups + update strategy on a 3-node cluster; never the QA cluster. ~18 min for one Kubernetes version.')
     booleanParam(name: 'UPGRADE_MATRIX', defaultValue: false,
            description: 'H4: Upgrade matrix stage – the newest release of each of the 3 newest minor lines (published Helm repo) installed on a throwaway kind cluster on this agent, upgraded to this build\'s charts, checked, rolled back; never the QA cluster. ~15-25 min. Runs every night in Helm-nightly anyway.')
+    booleanParam(name: 'CLUSTER_FEATURES', defaultValue: false,
+           description: 'Cluster features stage – customer options on three throwaway kind clusters on this agent, one at a time: own namespace, webhook certificate, new CA / enroll secret, own CA secret, scheduling, probes, labels, recovery after a pod or node restart, Protect sidecar, wrong CA; never the QA cluster. ~30-45 min.')
     choice(name: 'FRESH_K8S', choices: ['1.30', '1.29 1.30 1.33'],
            description: 'E2: Kubernetes versions for the Fresh install stage: 1.30 = same as the QA cluster (~18 min); "1.29 1.30 1.33" = release check (~55 min)')
     booleanParam(name: 'CLUSTER_TESTS', defaultValue: false,
@@ -233,6 +239,12 @@ pipeline {
       when { expression { return params.UPGRADE_MATRIX == true } }
       steps { script { if (originGate('upgrade-matrix')) { upgradeMatrix() } } }
     }
+    // Customer options on throwaway kind clusters on this agent, only when asked (CLUSTER_FEATURES). Red when a check fails;
+    // yellow (INCOMPLETE) when something could not be checked or an image is refused. Same origin gate as Fresh install.
+    stage('Cluster features') {
+      when { expression { return params.CLUSTER_FEATURES == true } }
+      steps { script { if (originGate('cluster-features')) { clusterFeatures() } } }
+    }
     // E1: QA cluster, only when asked (CLUSTER_TESTS, or UPGRADE_TESTS which needs the check first). Last, so the render
     // checks above report first. Red when the preflight fails (old tool image, no credential), the cluster stays busy
     // 30 min, the lock is BROKEN, or a check fails. E3: UPGRADE_TESTS adds step upgrade – but only if nothing is red yet.
@@ -345,7 +357,7 @@ def buildReport() {
         docker run --rm \$DOCKER_RUN_ARGS -u "\$(id -u):\$(id -g)" -v "\$WORKSPACE":/workspace -w /workspace \\
           -e CHART_BRANCH -e SPEC_FILE -e BUILD_URL -e JENKINS_RESULT=${now} \\
           -e FRESH_INSTALL_TESTS=${params.FRESH_INSTALL_TESTS} -e CLUSTER_TESTS=${params.CLUSTER_TESTS} \\
-          -e UPGRADE_TESTS=${params.UPGRADE_TESTS} -e UPGRADE_MATRIX=${params.UPGRADE_MATRIX} -e SLACK_NOTIFY=${params.SLACK_NOTIFY != false} \\
+          -e UPGRADE_TESTS=${params.UPGRADE_TESTS} -e UPGRADE_MATRIX=${params.UPGRADE_MATRIX} -e CLUSTER_FEATURES=${params.CLUSTER_FEATURES} -e SLACK_NOTIFY=${params.SLACK_NOTIFY != false} \\
           "\$TOOL_IMAGE" ci/scripts/pr-report.sh
       """)
     }
@@ -575,6 +587,32 @@ def upgradeMatrix() {
             left=$(docker ps -aq --filter "name=^${UM_PREFIX}")
             if [ -n "$left" ]; then
               echo "Upgrade matrix: removing this build's kind clusters (left by an abort or timeout)"
+              docker rm -f -v $left >/dev/null || true
+            fi
+          '''
+        }
+      }
+    }
+  }
+}
+
+// Customer options: ci/scripts/cluster-features.sh on the agent itself (Docker for kind, see freshInstall). Exit 0 green ·
+// 1 red · 3 yellow (something could not be checked, or an image is not allowed) · anything else red. Cluster names start
+// with helm-cf-b<build>-: the finally block removes exactly this build's clusters WITH their volumes after an abort.
+def clusterFeatures() {
+  catchError(buildResult: 'FAILURE', stageResult: 'FAILURE') {
+    withEnv(["RUN_ID=b${env.BUILD_NUMBER}", "CF_LEFT=helm-cf-b${env.BUILD_NUMBER}-"]) {
+      try {
+        int rc = 0
+        timeout(time: 90, unit: 'MINUTES') { rc = sh(returnStatus: true, script: 'ci/scripts/cluster-features.sh') }
+        if (rc == 3) { unstable('Cluster features: INCOMPLETE – something could not be checked (see ci-results/cluster-features.txt)') }
+        else if (rc != 0) { error("ci/scripts/cluster-features.sh exited ${rc}") }
+      } finally {
+        timeout(time: 5, unit: 'MINUTES') {
+          sh '''
+            left=$(docker ps -aq --filter "name=^${CF_LEFT}")
+            if [ -n "$left" ]; then
+              echo "Cluster features: removing this build's kind clusters (left by an abort or timeout)"
               docker rm -f -v $left >/dev/null || true
             fi
           '''

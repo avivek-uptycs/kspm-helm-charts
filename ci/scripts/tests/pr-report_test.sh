@@ -69,7 +69,7 @@ val() { jq -c "$1" "$R/validate/report.json" > "$R/validate/r" && mv "$R/validat
 fail_if() { ERR+="  - $1"$'\n'; }
 run() {
   OUT=$(cd "$T" && RESULTS_DIR="$R" CHART_BRANCH="$CB" SPEC_FILE="$SF" JENKINS_RESULT="$JR" FRESH_INSTALL_TESTS="$FI" \
-        CLUSTER_TESTS="$CT" UPGRADE_TESTS="$UT" UPGRADE_MATRIX="$UM" SLACK_NOTIFY="$SN" BUILD_URL="https://jenkins/job/x/9/" "$SCRIPT" 2>&1); RC=$?
+        CLUSTER_TESTS="$CT" UPGRADE_TESTS="$UT" UPGRADE_MATRIX="$UM" CLUSTER_FEATURES="$CFE" SLACK_NOTIFY="$SN" BUILD_URL="https://jenkins/job/x/9/" "$SCRIPT" 2>&1); RC=$?
   REP=$(cat "$R/report.txt" 2>/dev/null)
 }
 rc() { [ "$RC" = "$1" ] || fail_if "exit code must be $1 ($2), got $RC"; }
@@ -85,7 +85,7 @@ noslack() { [ ! -f "$R/slack.json" ] || fail_if "no Slack message may be written
 t() {
   local name=$1 fn=$2
   [ -n "$FILTER" ] && [[ "$name" != *"$FILTER"* ]] && return
-  ERR=""; OUT=""; RC=""; REP=""; CB=""; SF=""; JR=""; FI=""; CT=""; UT=""; UM=""; SN=""
+  ERR=""; OUT=""; RC=""; REP=""; CB=""; SF=""; JR=""; FI=""; CT=""; UT=""; UM=""; CFE=""; SN=""
   T=$(mktemp -d); R=$T/ci-results; mkdir -p "$R"
   "$fn"
   if [ -z "$ERR" ]; then echo "PASS  $name"; PASS=$((PASS + 1)); rm -rf "$T"
@@ -305,6 +305,30 @@ t "[H4] upgrade-matrix.txt garbage / summary not matching its lines / no check a
 h4_refused() { good_main; UM=true; printf '%s\n' "upgrade-matrix refused: pr/70 is not proven to come from uptycslabs – fork / unproven code never runs on a real cluster" > "$R/upgrade-matrix-refused.txt"; umtxt 0 0 0 "$PL"; run
   result INCOMPLETE "refused (fork code)"; has "upgrade matrix: REFUSED" "stage line"; has "the asked-for test did not run" "says so"; }
 t "[H4][C1] upgrade matrix REFUSED (fork code) -> INCOMPLETE with the reason, a stray result file never makes it PASS" h4_refused
+# cluster-features.txt as ci/scripts/cluster-features.sh writes it (an INCOMPLETE or OPEN check is only a skipped JUnit case)
+cftxt() {  # cftxt <summary> <line>...
+  local s=$1; shift; { echo "== Customer options on real clusters (Kubernetes 1.30, Helm 4)"; [ $# = 0 ] || printf '%s\n' "$@"; echo "-- $s"; } > "$R/cluster-features.txt"; }
+CP="  PASS        namespace | kubequery: runs"
+cf_missing() { good_main; CFE=true; run; result INCOMPLETE "asked, no result"; has "cluster features: asked for, but no result" "said"; CFE=""; cftxt "0 passed, 1 failed, 0 open question(s), 0 skipped, 0 could not be checked" "  FAIL        options | x: y"; run; result PASS "not asked -> not looked at"; }
+t "[features] CLUSTER_FEATURES asked but no cluster-features.txt -> INCOMPLETE; not asked -> ignored" cf_missing
+cf_pass() { good_main; CFE=true; cftxt "1 passed, 0 failed, 1 open question(s), 1 skipped, 0 could not be checked" "$CP" "  OPEN        namespace | both charts: refused. Intended?" "  SKIP        options | pod replaced: cgroup v1"; run
+  result PASS "an open question or a skip is not a failure"; has "cluster features: passed (1 checks, 1 skipped, 1 open question(s) for the chart owners" "stage line shows them"; }
+t "[features] all passed, an open question and a skip shown -> PASS" cf_pass
+cf_fail() { good_main; CFE=true; cftxt "1 passed, 1 failed, 0 open question(s), 0 skipped, 0 could not be checked" "$CP" "  FAIL        options | osquery: pull secret used: not in the pod"; run
+  rc 1 FAIL; result FAIL "a check failed"; in_sec failures "cluster features: options | osquery: pull secret used: not in the pod"; has "cluster features: 1 FAILED, 1 passed" "stage line"; }
+t "[features] a check FAILED -> FAIL naming the check and the reason" cf_fail
+cf_inc() { good_main; CFE=true; cftxt "1 passed, 0 failed, 0 open question(s), 0 skipped, 1 could not be checked" "$CP" "  INCOMPLETE  failures | cluster made: no space"; run
+  rc 3 INCOMPLETE; in_sec incomplete "cluster features: failures | cluster made: no space – not checked"; }
+t "[features] a group could not run -> INCOMPLETE" cf_inc
+cf_junk() { good_main; CFE=true; echo garbage > "$R/cluster-features.txt"; run; result INCOMPLETE "no summary"; has "cluster-features.txt unreadable" "said"
+  cftxt "2 passed, 0 failed, 0 open question(s), 0 skipped, 0 could not be checked" "$CP"; run; result INCOMPLETE "summary says 2, one line (cut file)"
+  cftxt "0 passed, 0 failed, 0 open question(s), 0 skipped, 0 could not be checked"; run; result INCOMPLETE "no check at all is never PASS"; }
+t "[features] garbage / summary not matching its lines / no check at all -> INCOMPLETE (never PASS)" cf_junk
+cf_refused() { good_main; CFE=true; printf 'INCOMPLETE  images allowed: kubequery: evil/x:1 not in the list\n' > "$R/cluster-features.txt"; run
+  result INCOMPLETE "image refused"; has "nothing was installed – images allowed: kubequery: evil/x:1 not in the list" "the reason"
+  cftxt "1 passed, 0 failed, 0 open question(s), 0 skipped, 0 could not be checked" "$CP"; echo "cluster-features refused: pr/70 is not proven" > "$R/cluster-features-refused.txt"; run
+  result INCOMPLETE "fork code refused"; has "cluster features: REFUSED" "a stray result file never makes it PASS"; }
+t "[features] image not allowed, or fork code REFUSED -> INCOMPLETE with the reason" cf_refused
 # C1 (origin-gate.sh): a refused step never looks passed and never looks like "did not finish" – its reason is shown.
 REFUSAL="fresh-install refused: pr/70 is not proven to come from uptycslabs (the PR's branch is in someone/x) – fork / unproven code never runs on a real cluster (only uptycslabs branches and PRs)"
 c1_fresh() { good_main; FI=true; printf '%s\n' "$REFUSAL" > "$R/fresh-install-refused.txt"; run
@@ -414,6 +438,9 @@ s_cluster() { good_pr; FI=true; CT=true; UM=true; jx "$R/junit-fresh-install.xml
   printf '  PASS upgrade.kq-1 | x\n-- 0 failed, 0 could not be checked, 0 warning(s)\n' > "$R/upgrade-matrix.txt"; run
   shas "Cluster tests run: PR scenarios, fresh install, QA cluster, upgrade from older versions" "every cluster test that ran"; }
 t "[slack] cluster tests ran -> each one named" s_cluster
+s_feat() { good_pr; CFE=true; cftxt "1 passed, 0 failed, 0 open question(s), 0 skipped, 0 could not be checked" "$CP"; run; shas "customer options" "named"
+  echo "refused: fork" > "$R/cluster-features-refused.txt"; run; shasnt "customer options" "refused = did not run"; }
+t "[slack][features] customer options ran -> named; refused -> not named" s_feat
 s_nocluster() { good_pr; rm "$R/cluster-scenarios.txt"; ai '.rows |= .[:1]'; jx "$R/junit-fresh-install.xml" fresh "pass:a"; jx "$R/junit-cluster-check.xml" cluster "pass:a"; echo x > "$R/upgrade-matrix.txt"; run
   shas "Not tested on a cluster" "files of tests nobody asked for do not count"
   FI=true; UM=true; echo "refused: fork" > "$R/fresh-install-refused.txt"; echo "refused: fork" > "$R/upgrade-matrix-refused.txt"; run; shas "Not tested on a cluster" "refused tests did not run"; }

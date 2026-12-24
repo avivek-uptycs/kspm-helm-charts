@@ -17,6 +17,8 @@
 #   notready-from-rev-<N> pods not ready from revision N on   notready-chart-<chart>  that release's pods never ready
 #   flap                  pods ready on the 1st health read of a revision, not ready afterwards
 #   list-failed           helm4 list shows status failed      diff-error         kubectl diff exits 2
+#   live-unreadable       kubectl get daemonset,deployment,configmap fails
+#   rollback-loses-settings   the rolled back objects lack the customer's label
 #   upgrade-noop          upgrade "succeeds" but the release keeps the old chart and objects
 #   rollback-noop         rollback "succeeds" but the release stays on the current chart
 # =============================================================================
@@ -118,6 +120,7 @@ helm4)
       c=$(cur "$rel"); n=$((c + 1))
       src=$to; sw rollback-noop && src=$c   # rollback-noop: "succeeds" but stays on the current revision's chart
       cp "$D/rel/$rel/$src.json" "$D/rel/$rel/$n.json"; echo "deployed $(cut -d' ' -f2 "$D/rel/$rel/$src.meta")" > "$D/rel/$rel/$n.meta"
+      sw rollback-loses-settings && sed -i 's/um-osq-team//g' "$D/rel/$rel/$n.json"
       sed -i 's/^deployed /superseded /' "$D/rel/$rel/$c.meta"; echo "$n" > "$D/rel/$rel/cur"
       echo "Rollback was a success! Happy Helming!"; exit 0 ;;
     get)
@@ -136,6 +139,9 @@ kubectl)
       what=$1; shift; ns="" name="" out=""
       while [ $# -gt 0 ]; do case $1 in -n) ns=$2; shift ;; -o) out=$2; shift ;; --ignore-not-found|--no-headers) ;; *) name=$1 ;; esac; shift; done
       case $what in
+        daemonset,deployment,configmap)
+          sw live-unreadable && { echo "error: fake: timeout" >&2; exit 1; }
+          objs | jq -c --arg ns "$ns" '{items: [.[] | select((.kind | IN("DaemonSet", "Deployment", "ConfigMap")) and .metadata.namespace == $ns)]}'; exit 0 ;;
         nodes) echo "$CL-control-plane Ready control-plane 1m $(cat "$D/version")"; exit 0 ;;
         pods)
           reads="$D/reads"; touch "$reads"
