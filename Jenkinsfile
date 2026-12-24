@@ -73,13 +73,13 @@ pipeline {
     choice(name: 'FRESH_K8S', choices: ['1.30', '1.29 1.30 1.33'],
            description: 'E2: Kubernetes versions for the Fresh install stage: 1.30 = same as the QA cluster (~18 min); "1.29 1.30 1.33" = release check (~55 min)')
     booleanParam(name: 'CLUSTER_TESTS', defaultValue: false,
-           description: 'E1: Cluster stage on the QA cluster (read-only smoke check + baseline, under the cluster lock). Needs TOOL_IMAGE 1.1 or newer and the Jenkins credential qa-cluster-kubeconfig (Secret file). Waits up to 30 min if another run holds the cluster.')
+           description: 'E1: Cluster stage on the QA cluster (read-only smoke check + baseline, then the agent checks: enrolled at Uptycs, chart settings on the nodes, features active – all under the cluster lock). Needs TOOL_IMAGE 1.1 or newer and the Jenkins credential qa-cluster-kubeconfig (Secret file). Waits up to 30 min if another run holds the cluster.')
     booleanParam(name: 'CLUSTER_SCENARIOS', defaultValue: true,
            description: 'Piece 8b: for a PR / branch build, run its cluster scenarios (ci/cluster-cases/pr-<N>/) on throwaway kind clusters on this agent – only when its branch is proven to be in uptycslabs (forks never run on a cluster); one cluster at a time, all deleted at the end; never the QA cluster. Off = skipped (the report then says so)')
     booleanParam(name: 'SLACK_NOTIFY', defaultValue: true,
            description: 'Piece 8: send the build report to Slack (Jenkins credential helm-slack-webhook, Secret text) – PR / branch builds always, helm-automation builds only when they FAIL. No credential = skipped; a Slack problem never changes the build result')
     booleanParam(name: 'UPGRADE_TESTS', defaultValue: false,
-           description: 'E3: upgrade the releases on the QA cluster to this build\'s charts (main or CHART_BRANCH), check, ALWAYS roll back (Helm 4). Runs in the Cluster stage after the check (ticks CLUSTER_TESTS for you). Skipped if an earlier stage is red. ~5-10 min.')
+           description: 'E3: upgrade the releases on the QA cluster to this build\'s charts (main or CHART_BRANCH), check (incl. the agent checks before, after the upgrade and after the rollback), ALWAYS roll back (Helm 4). Runs in the Cluster stage after the check (ticks CLUSTER_TESTS for you). Skipped if an earlier stage is red. ~10-20 min.')
   }
 
   options {
@@ -240,18 +240,21 @@ pipeline {
       when { expression { return params.CLUSTER_TESTS == true || params.UPGRADE_TESTS == true } }
       steps {
         script {
-          String steps = 'check'
+          // agents: read-only – are the agents enrolled at Uptycs, did the chart's settings reach the nodes, are the
+          // switched-on features active (ci/scripts/cluster-agents.sh; known QA problems are KNOWN, not red)
+          String steps = 'check agents'
           if (params.UPGRADE_TESTS == true) {
             if (currentBuild.currentResult == 'FAILURE') {
               echo 'UPGRADE_TESTS: SKIPPED – an earlier stage is red, so this chart is not put on the shared QA cluster. Fix the red stage first; only the read-only check runs.'
             } else if (originGate('upgrade')) {
               // C1: the upgrade puts this build's chart code on the shared QA cluster (cluster-admin) – only own / uptycslabs code
-              steps = 'check upgrade'
+              steps = 'check upgrade'   // the upgrade runs the agent checks itself: before, after upgrade, after rollback
             }
           }
-          // lock wait (up to 30 min) + check; the upgrade adds up to ~25 min per release in the worst case (helm
-          // --timeout 5 min for upgrade and rollback, 5 min each to be healthy again)
-          clusterRun(steps, steps.contains('upgrade') ? 90 : 45)
+          // lock wait (up to 30 min) + check + agent checks (up to 5 min waiting for proof); the upgrade adds up to
+          // ~25 min per release in the worst case (helm --timeout 5 min for upgrade and rollback, 5 min each to be
+          // healthy again) plus up to 3 x 5 min of agent checks per release
+          clusterRun(steps, steps.contains('upgrade') ? 120 : 45)
           // C1b: a release whose render has an image not in the allow-list (and not already running) was NOT upgraded
           if (steps.contains('upgrade') && fileExists('ci-results/upgrade-refused.txt')) { imageRefused('upgrade') }
         }

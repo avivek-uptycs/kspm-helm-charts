@@ -33,6 +33,13 @@
 #   behaviour: osquery got the chart's CA, enroll secret, flags and tags on the node   node files = the chart's
 #                                Secret/ConfigMap content in the cluster; tags: osquery keeps "a/1,b/2" as the
 #                                lines "a=1" "b=2" (seen on real nodes, image 5.23.1.31) – compared in that form
+#   behaviour: tags added with helm upgrade reach the node     helm upgrade --reuse-values with other tags
+#   behaviour: tags removed with helm upgrade are removed from the node   helm upgrade --reuse-values with NO tags:
+#                                the node's tags file must follow the chart (Uptycs shows the asset with these tags).
+#                                Waits FRESH_TAGS_WAIT_SECONDS for the node; if it did not follow, restarts the osquery
+#                                pods by hand (kubectl rollout restart) and looks again, to name the cause: "the upgrade
+#                                does not restart osquery" (only a manual restart helps) or "the image does not change
+#                                the tags file" (not even then). Either is a failure: a customer's helm upgrade must do it.
 #   known bug #16                the run sets a proxy; osquery's .local_flags must hold it. Today the chart writes the
 #                                file osquery.local_proxy, the image reads osquery.proxy -> empty (KNOWN BUG, red when fixed)
 #   behaviour: osqueryd runs with every file it is given   the osqueryd process on the node and every --flagfile /
@@ -85,6 +92,12 @@
 #   FRESH_NG_WAIT_SECONDS (240) all 3 nodes Ready, and pods settle after each node-group step   FRESH_NG_HOLD_SECONDS (40) OnDelete hold
 #   FRESH_NG_CTL_AGE_SECONDS (20) / FRESH_NG_CTL_WAIT_SECONDS (150) control experiment after a failed relabel step (per variant)
 #   FRESH_NG_DIAG_SECONDS (30) limit for each failure-diagnostic call (events, crictl, ps, kubelet log, docker stats)
+#   FRESH_TAGS_WAIT_SECONDS (90) the node's tags file follows a helm upgrade of the tags (before and after a manual restart)
+#   FRESH_PRELOAD_IMAGES=1 (default 0) pull the test images on THIS machine and copy them into every kind cluster
+#                   node (docker save | ctr import, then checked per node), so the nodes never download them. For a machine whose containers
+#                   cannot look up names (e.g. a laptop with Cloudflare WARP: the node's DNS lookup of registry-1.docker.io
+#                   times out). Only after the image check (C1b) allowed the chart's images; adds the cases
+#                   "images pulled on this machine" (fresh.setup) and "images pre-loaded" (each cluster). Off: no change.
 #   FRESH_KEEP=1    keep the clusters for debugging (delete later: kind delete clusters --all … see the log)
 #   RESULTS_DIR     ci-results – report: $RESULTS_DIR/junit-fresh-install.xml
 #   kind: pinned v0.27.0, downloaded once to .cache/kind/ (KIND_CACHE_DIR) and checked by sha256 every run
@@ -126,7 +139,13 @@ TAGS_FAKE="helm-e2/fresh,team/qa"             # osquery tags the run sets (two: 
 PROXY_FAKE=helm-e2-proxy.invalid:3128         # proxy the run sets (must reach osquery – bug #16)
 UNVERSIONED=helm-e2-unversioned               # tag without a version for the same osquery image (bug #15)
 WAIT=${FRESH_WAIT_SECONDS:-240}; SETTLE=${FRESH_SETTLE_SECONDS:-60}; NS_WAIT=${FRESH_NS_WAIT_SECONDS:-120}
+TAGS_WAIT=${FRESH_TAGS_WAIT_SECONDS:-90}   # how long the node may take to follow a tags change (restart + start script)
 POLL=${FRESH_POLL_SECONDS:-10}
+PRELOAD=${FRESH_PRELOAD_IMAGES:-0}
+PRELOAD_IMAGES="$OSQ_IMAGE $KQ_IMAGE registry.k8s.io/pause:3.10"   # the charts' 2 images + the probe/control pods' image
+PRELOAD_PULLED=""                                                  # 1 once every image is on this machine
+P_PULL="images pulled on this machine (FRESH_PRELOAD_IMAGES=1)"
+P_LOAD="images pre-loaded into the cluster (FRESH_PRELOAD_IMAGES=1)"
 DOCKER=${DOCKER:-docker}
 RESULTS_DIR=${RESULTS_DIR:-ci-results}
 RUN_ID=${RUN_ID:-$([ -n "${BUILD_NUMBER:-}" ] && echo "b$BUILD_NUMBER" || echo "l$$")}
@@ -188,6 +207,7 @@ for v in $FRESH_K8S; do node_image "$v" >/dev/null || PRE+="  - FRESH_K8S: unkno
 for h in $FRESH_HELM; do case $h in 3|4) ;; *) PRE+="  - FRESH_HELM: unknown Helm version '$h' (known: 4 3)"$'\n' ;; esac; done
 [ -n "${FRESH_K8S// /}" ] || PRE+="  - FRESH_K8S is empty"$'\n'
 [ -n "${FRESH_HELM// /}" ] || PRE+="  - FRESH_HELM is empty"$'\n'
+case $PRELOAD in 0|1) ;; *) PRE+="  - FRESH_PRELOAD_IMAGES must be 0 or 1 (got '$PRELOAD')"$'\n' ;; esac
 for c in $CHARTS; do [ -f "charts/$c/Chart.yaml" ] || PRE+="  - charts/$c/Chart.yaml not found: run from the repo root"$'\n'; done
 "$DOCKER" info >/dev/null 2>&1 || PRE+="  - Docker is not reachable ('$DOCKER info' failed): kind needs Docker on this machine"$'\n'
 if [ -z "$PRE" ]; then
@@ -403,6 +423,9 @@ B3="behaviour: osqueryd runs with every file it is given"
 B4="behaviour: kubequery uses the chart's CA"
 B5="behaviour: kubequery may read everything, write only its own objects, delete nothing"
 B6="known bug #15: image tag without a version -> the CA reaches the node"
+B7="behaviour: tags added with helm upgrade reach the node"
+B8="behaviour: tags removed with helm upgrade are removed from the node"
+TAGS_ADDED="helm-e2/added"                     # the tags of the "added" upgrade (replace the install's TAGS_FAKE)
 node()       { "$DOCKER" exec "$N-control-plane" "$@"; }    # a command on the kind node (N: the current cluster)
 secret_val() { tool kubectl -n "$1" get secret "$2" -o "jsonpath={.data.${3//./\\.}}" 2>/dev/null | base64 -d 2>/dev/null; }
 cm_val()     { tool kubectl -n "$1" get configmap "$2" -o "jsonpath={.data.${3//./\\.}}" 2>/dev/null; }
@@ -497,6 +520,44 @@ $(osq_logs | tail -15)"
   fi
 }
 
+# ---- B7/B8: tags changed with helm upgrade (stale configuration: QA keeps tags the chart no longer sends, QA-2)
+node_tags() { node cat "$OSQ_DIR/etc/uptycs_tags" 2>/dev/null | sed 's/[[:space:]]*$//' | grep .; }   # "" = no tags
+osq_uids()  { tool kubectl -n "$1" get pods -l app.kubernetes.io/name=uptycs-osquery -o 'jsonpath={.items[*].metadata.uid}' 2>/dev/null; }
+# wait_node_tags <want>: until the node's tags file says <want> (lines key=value, "" = none) or TAGS_WAIT is over
+wait_node_tags() { local end=$((SECONDS + TAGS_WAIT)); until [ "$(node_tags)" = "$1" ]; do [ "$SECONDS" -ge "$end" ] && return 1; sleep "$POLL"; done; }
+# tags_upgrade <case> <tags ("" = remove them)>: helm upgrade --reuse-values with only the tags changed, then the node
+tags_upgrade() {
+  local name=$1 new=$2 ns want uid0 uid1 cmv out how
+  ns=$(ns_of k8sosquery); want=$(tr ',' '\n' <<<"$new" | sed 's#/#=#' | grep .)
+  uid0=$(osq_uids "$ns")
+  # shellcheck disable=SC2046
+  if ! out=$(chart_helm "$H" upgrade k8sosquery charts/k8sosquery -n default --reuse-values --set "configmap.data.tags=${new//,/\\,}" 2>&1); then
+    fail "$C" "$name" "$H upgrade with tags '${new:-none}' failed" "$(printf '%s' "$out" | tail -8)"; return 1; fi
+  cmv=$(cm_val "$ns" uptycs-config osquery.tags | tr -d '[:space:]')
+  if [ "$cmv" != "$new" ]; then
+    fail "$C" "$name" "after the upgrade the chart's ConfigMap holds tags '${cmv:-none}' (set: '${new:-none}') – the chart does not pass the change on"; return 1; fi
+  if wait_node_tags "$want"; then
+    uid1=$(osq_uids "$ns"); how="the upgrade restarted osquery"; [ "$uid1" = "$uid0" ] && how="osquery was not restarted"
+    pass "$C" "$name"; say "      $name: node tags '$(paste -sd' ' <<<"$want")' within ${TAGS_WAIT}s ($how)"; return 0
+  fi
+  local before; before=$(node_tags); uid1=$(osq_uids "$ns")
+  # did not follow: restart by hand once, to tell WHY (the upgrade not restarting osquery, or the image itself)
+  tool kubectl -n "$ns" rollout restart daemonset -l app.kubernetes.io/name=uptycs-osquery >/dev/null 2>&1
+  local end=$((SECONDS + WAIT)); until [ "$(osq_uids "$ns")" != "$uid1" ] && [ "$(running "$ns")" -ge 1 ]; do [ "$SECONDS" -ge "$end" ] && break; sleep "$POLL"; done
+  local restarted_by_upgrade=no; [ "$uid1" != "$uid0" ] && restarted_by_upgrade=yes
+  local det; det="node tags after the upgrade (${TAGS_WAIT}s): '$(paste -sd' ' <<<"$before")', want '$(paste -sd' ' <<<"$want")'
+osquery pods restarted by the upgrade: $restarted_by_upgrade (pod uids before: ${uid0:-none}, after: ${uid1:-none})
+Repro: FRESH_K8S=${v:-1.30} FRESH_HELM=${H#helm} FRESH_KEEP=1 ci/scripts/fresh-install.sh; then on the kind node: cat $OSQ_DIR/etc/uptycs_tags"
+  if wait_node_tags "$want"; then
+    fail "$C" "$name" "helm upgrade does not change the node's tags: osquery is not restarted when only the tags change (no checksum of the ConfigMap on the pods) – only a manual restart (kubectl rollout restart) brought the tags '${new:-none}'" "$det"
+  else
+    fail "$C" "$name" "the node keeps tags '$(paste -sd' ' <<<"$(node_tags)")' even after a restart – the image's start script does not $([ -z "$new" ] && echo "remove the tags file when the chart sends no tags" || echo "write the new tags") (QA cluster shows the same: QA-2)" "$det
+osquery start script after the restart:
+$(osq_logs | tail -10)"
+  fi
+  return 1
+}
+
 kubequery_behaviour() {   # B4-B5, while kubequery runs
   local ns flags path ca chart sa want q got wrong="" r a; ns=$(ns_of kubequery)
   flags=$(tool kubectl -n "$ns" exec deploy/kubequery -- cat /opt/uptycs/etc/kubequery.flags 2>&1)
@@ -549,6 +610,39 @@ bug15_check() {   # B6, after k8sosquery was uninstalled and its namespace is go
   tool "$H" uninstall k8sosquery -n default >/dev/null 2>&1; ns_gone "$ns" || say "WARNING: namespace $ns still there after $NS_WAIT s"
 }
 
+# FRESH_PRELOAD_IMAGES=1: the images come from this machine, not from the kind node's own download
+preload_pull() {   # once, after the image check allowed the chart's images
+  local i out bad=""
+  if [ -z "${IMG_CHECKED:-}" ]; then   # nothing reaches this machine unless the image check saw it first
+    skip $S "$P_PULL" "the images were not checked before the clusters (a chart did not render) – not pulled"; return; fi
+  for i in $PRELOAD_IMAGES; do
+    out=$("$DOCKER" pull -q "$i" 2>&1) || bad+="  - $i: $(tail -2 <<<"$out")"$'\n'
+  done
+  if [ -z "$bad" ]; then PRELOAD_PULLED=1; pass $S "$P_PULL"
+  else fail $S "$P_PULL" "could not pull on this machine – the clusters download the images themselves (may fail the same way)" "$bad
+Repro: docker pull <image>   (this machine's network / registry login, not the chart)"; fi
+}
+preload_into() {   # preload_into <case class> <cluster>: right after the cluster is Ready, before anything is installed
+  [ "$PRELOAD" = 1 ] || return 0
+  [ -n "$PRELOAD_PULLED" ] || { skip "$1" "$P_LOAD" "the images were not pulled on this machine (see '$P_PULL')"; return; }
+  # not "kind load docker-image": it imports with --all-platforms, but Docker's containerd image store keeps only this
+  # machine's platform of a multi-platform image -> "content digest ... not found" (seen on a laptop, 2026-12-23)
+  local n i nodes out bad=""
+  nodes=$("$KIND" get nodes --name "$2" 2>/dev/null)
+  [ -n "$nodes" ] || bad="  - kind lists no nodes for cluster $2"$'\n'
+  for n in $nodes; do
+    # shellcheck disable=SC2086
+    if ! out=$({ "$DOCKER" save $PRELOAD_IMAGES | "$DOCKER" exec -i "$n" ctr --namespace=k8s.io images import --digests --snapshotter=overlayfs -; } 2>&1); then
+      bad+="  - $n: import failed: $(tail -4 <<<"$out")"$'\n'; continue; fi
+    for i in $PRELOAD_IMAGES; do   # the import can end with 0 and still lack an image: ask the node
+      "$DOCKER" exec "$n" crictl inspecti -q "$i" >/dev/null 2>&1 || bad+="  - $n: $i is not on the node after the import"$'\n'
+    done
+  done
+  if [ -z "$bad" ]; then pass "$1" "$P_LOAD"
+  else fail "$1" "$P_LOAD" "could not copy the images into every node – the cluster downloads them itself (may fail the same way)" "$bad
+Repro: docker save $PRELOAD_IMAGES | docker exec -i <node> ctr --namespace=k8s.io images import --digests --snapshotter=overlayfs -"; fi
+}
+
 # ------------------------------------------------------------- one cluster ---
 run_combo() {   # run_combo <k8s minor> <helm major>
   local v=$1 h=$2 C N IMG H want got c ns ok out
@@ -569,8 +663,10 @@ run_combo() {   # run_combo <k8s minor> <helm major>
   fi
   if [ "$rc" != 0 ] || [ "$got" != "v$want" ]; then
     for c in $CHARTS; do skip "$C" "install $c" "no cluster"; done
+    [ "$PRELOAD" = 1 ] && skip "$C" "$P_LOAD" "no cluster"
     delete_cluster "$N"; CLUSTERS=(); return
   fi
+  preload_into "$C" "$N"
 
   # install
   local -A INSTALLED=() RUNOK=()
@@ -609,6 +705,16 @@ run_combo() {   # run_combo <k8s minor> <helm major>
   OSQ_DIR=""
   if [ -n "${RUNOK[k8sosquery]:-}" ]; then osquery_behaviour
   else for c in "$B1" "$B2" "$B3"; do skip "$C" "$c" "k8sosquery is not running"; done; fi
+  # B7/B8: tags changed with helm upgrade – added (replaced), then removed. Needs the tags of the install on the node,
+  # and an osquery pod that can be restarted: on a cgroup v1 host (kind node /sys/fs/cgroup = tmpfs, the Jenkins agent)
+  # kind cannot remove a pod osquery ran in, so the new pod never starts – skipped there with the reason. Anything else
+  # (cgroup2fs, no answer) = the full check: a doubt never hides a failure.
+  local cgfs; cgfs=$(timeout 30 "$DOCKER" exec "$N-control-plane" stat -fc %T /sys/fs/cgroup 2>/dev/null | tail -1)
+  if [ "$cgfs" = tmpfs ]; then
+    for c in "$B7" "$B8"; do skip "$C" "$c" "not checkable here: kind on a cgroup v1 host cannot remove a pod osquery ran in, so a restarted osquery never starts (Jenkins #46-#55) – checked on cgroup v2 hosts (FRESH_K8S=1.30 ci/scripts/fresh-install.sh on a laptop); on the QA cluster the agent checks report left-over tags"; done
+  elif [ -n "${RUNOK[k8sosquery]:-}" ] && [ -n "$OSQ_DIR" ] && [ "$(node_tags)" = "$(tr ',' '\n' <<<"$TAGS_FAKE" | sed 's#/#=#')" ]; then
+    tags_upgrade "$B7" "$TAGS_ADDED"; tags_upgrade "$B8" ""
+  else for c in "$B7" "$B8"; do skip "$C" "$c" "k8sosquery not running with the install's tags on the node (see the first behaviour check)"; done; fi
   if [ -n "${RUNOK[kubequery]:-}" ]; then kubequery_behaviour
   else for c in "$B4" "$B5"; do skip "$C" "$c" "kubequery is not running"; done; fi
 
@@ -988,8 +1094,10 @@ ng_run() {      # ng_run <k8s minor>
   fi
   if [ "$rc" != 0 ] || [ "$got" != "$NG_NODES" ]; then
     for i in "${NG_CASES[@]:1}"; do skip "$C" "$i" "no cluster"; done
+    [ "$PRELOAD" = 1 ] && skip "$C" "$P_LOAD" "no cluster"
     delete_cluster "$N"; CLUSTERS=(); return
   fi
+  preload_into "$C" "$N"
   # cgroup v1 host (kind node /sys/fs/cgroup is tmpfs): kind cannot remove a pod osquery ran in (see the header).
   # Anything else (cgroup2fs, no answer) = the full check: a doubt never hides a failure.
   local cgv1="" cgfs; cgfs=$(timeout "$NG_DIAG" "$DOCKER" exec "$N-control-plane" stat -fc %T /sys/fs/cgroup 2>/dev/null | tail -1)
@@ -1125,7 +1233,7 @@ img_preflight() {
   out=$(tool "$GATE" check "$m" 2>&1); rc=$?
   rm -f "$m" "$m.err" "$WORK/ng-images.yaml"
   case $rc in
-    0) pass $S "$IMG_CASE"; sed 's/^/      /' <<<"$out" ;;
+    0) pass $S "$IMG_CASE"; IMG_CHECKED=1; sed 's/^/      /' <<<"$out" ;;
     3) img_refuse "before any cluster" "$out" >/dev/null; sed 's/^/      /' <<<"$out"
        skip $S "$IMG_CASE" "REFUSED – no cluster made, nothing installed: $(sed -n 's/^image check REFUSED the fresh install (before any cluster): //p' "$REFUSED_FILE")"
        say "FRESH INSTALL: REFUSED – an image is not in ci/cluster/image-allowlist.yaml (adding one is a reviewed change)"; junit_close; exit 3 ;;
@@ -1135,6 +1243,7 @@ Repro: helm template k8sosquery charts/k8sosquery > m.yaml; ci/scripts/image-gat
   esac
 }
 img_preflight
+[ "$PRELOAD" = 1 ] && preload_pull
 
 say "fresh install: Kubernetes $FRESH_K8S x Helm $FRESH_HELM, clusters $PREFIX-*, kind $KIND_VERSION, tool image $TOOL_IMAGE"
 for v in $FRESH_K8S; do for h in $FRESH_HELM; do [ -s "$REFUSED_FILE" ] || run_combo "$v" "$h"; done; done

@@ -92,17 +92,17 @@ brk "rollback to the wrong revision" "[normal] healthy" \
 brk "rollback without --force-conflicts (fails on bug #12)" "[normal] healthy" \
     '--wait --timeout "${TIMEOUT}s" --force-conflicts \' '--wait --timeout "${TIMEOUT}s" \'
 brk "failed rollback is not exit 4 (lock would be released)" "rollback fails" \
-    $'Baseline: $BEFORE"\n    skip "$T back at the baseline after the rollback" "the rollback failed"\n    worst 4' \
-    $'Baseline: $BEFORE"\n    skip "$T back at the baseline after the rollback" "the rollback failed"\n    worst 1'
+    $'the rollback failed – a human must check the release first"\n    worst 4; STOP=$r; continue\n  fi\n  pass "$T_RB"' \
+    $'the rollback failed – a human must check the release first"\n    worst 1; STOP=$r; continue\n  fi\n  pass "$T_RB"'
 brk "next release touched after a failed rollback" "rollback fails" \
-    $'"the rollback failed"\n    worst 4; STOP=$r; continue' $'"the rollback failed"\n    worst 4; continue'
+    $'"the rollback failed – a human must check the release first"\n    worst 4; STOP=$r; continue' $'"the rollback failed – a human must check the release first"\n    worst 4; continue'
 brk "digest after rollback not compared" "another digest after the rollback" \
     '    if [ "$(images "$BEFORE" full)" != "$(images "$CJSON" full)" ]; then' '    if [ "$(images "$BEFORE" tag)" != "$(images "$CJSON" tag)" ]; then'
 brk "chart after rollback not compared" "shows another chart" \
     '    [ "$bch" = "$bchart" ] && [ "$bst" = deployed ]' '    [ "$bst" = deployed ]'
 brk "unhealthy after rollback is not exit 4" "pods not healthy after the rollback" \
-    $'Repro: helm4 history $name -n $ns; CHECK_RELEASES=$r ci/scripts/cluster-check.sh"\n    worst 4; STOP=$r; continue' \
-    $'Repro: helm4 history $name -n $ns; CHECK_RELEASES=$r ci/scripts/cluster-check.sh"\n    worst 1; continue'
+    $'not back at the baseline – a human must check the release first"\n    worst 4; STOP=$r; continue' \
+    $'not back at the baseline – a human must check the release first"\n    worst 1; continue'
 # ---- abort
 brk "TERM not handled (Jenkins Abort waits for helm --wait)" "[abort]" 'trap aborted TERM INT HUP' 'trap - TERM'
 brk "helm run in the foreground (abort waits up to 5 min)" "[abort]" \
@@ -114,6 +114,26 @@ brk "refusal not written to upgrade-refused.txt" "not-allowed image -> that rele
 brk "image check error -> upgraded anyway" "cannot run" '       worst 1; out=""; continue ;;' '       worst 1 ;;'
 brk "refused run says PASSED" "not-allowed image -> that release" 'if [ "$RC" = 0 ] && [ "${#REFUSED[@]}" -gt 0 ]; then' 'if false; then'
 brk "image check skipped entirely" "[images]" 'gout=$(run "$GATE" check' 'gout=$(true "$GATE" check'
+# ---- agent checks (cluster-agents.sh at before / after-upgrade / after-rollback)
+brk "agent check 'before' never runs" "[agents]" $'echo "      revision $B, chart $bchart -> target $target ($chart)"\n  agents "$r" before' 'echo "      revision $B, chart $bchart -> target $target ($chart)"'
+brk "agent check 'after-upgrade' never runs" "[agents]" '    agents "$r" after-upgrade "$UP_START"' '    true'
+brk "agent check 'after-rollback' never runs" "[agents]" 'pass "$T_BACK"; agents "$r" after-rollback "$RB_START"' 'pass "$T_BACK"'
+brk "agent check 'after-rollback' runs BEFORE the rollback" "normal run -> per release" \
+    '    agents "$r" after-upgrade "$UP_START"' '    agents "$r" after-upgrade "$UP_START"; agents "$r" after-rollback "$UP_START"'
+brk "an agent failure after the upgrade skips the rollback" "fails after the upgrade" \
+    '    agents "$r" after-upgrade "$UP_START"' '    agents "$r" after-upgrade "$UP_START"; [ "$RC" = 0 ] || continue'
+brk "an agent failure before the upgrade stops the upgrade" "fails before the upgrade" \
+    $'  agents "$r" before\n' $'  agents "$r" before; [ "$RC" = 0 ] || continue\n'
+brk "agent failure not counted (exit 0)" "fails after the upgrade" $'Repro: AGENT_RELEASES=$r ci/scripts/cluster-agents.sh $ph"\n       worst 1 ;;\n    *)' $'Repro: AGENT_RELEASES=$r ci/scripts/cluster-agents.sh $ph"\n       ;;\n    *)'
+brk "agent check that cannot run counted as a pass" "cannot run" '    0) pass "$T_AG"; echo "      $sum" ;;' '    0|2|3) pass "$T_AG"; echo "      $sum" ;;'
+brk "'before' results not passed on as baseline" "[agents]" '  [ -z "$AGENTS_BASE" ] || opt+=("AGENT_BASELINE=$AGENTS_BASE")' '  true'
+brk "no window start (AGENT_SINCE) for the later checks" "normal run -> per release" '  [ -z "$since" ] || opt+=(' '  true || opt+=('
+brk "agent checks not per release (all releases at once)" "normal run -> per release" '  run env AGENT_RELEASES="$r" "${opt[@]}"' '  run env "${opt[@]}"'
+brk "UPGRADE_AGENT_CHECKS=0 ignored" "UPGRADE_AGENT_CHECKS=0" '  if [ "$AGENT_CHECKS" = 0 ]; then skip' '  if false; then skip'
+brk "bad UPGRADE_AGENT_CHECKS accepted" "UPGRADE_AGENT_CHECKS=0" '|| { echo "ERROR: UPGRADE_AGENT_CHECKS must be 0 or 1" >&2; exit 2; }' '|| true'
+brk "abort during an agent check not named" "[abort]" '  PHASE="$r agent checks $ph"' '  :'
+brk "after-upgrade agent check not marked skipped when the upgrade failed" "helm upgrade fails" \
+    '    [ "$AGENT_CHECKS" = 0 ] || skip "$r: agents after-upgrade' '    true || skip "$r: agents after-upgrade'
 echo
 echo "Cluster-upgrade breaks: $CAUGHT caught, $MISSED missed, $((CAUGHT + MISSED)) total"
 [ "$MISSED" = 0 ] || { printf '  missed: %s\n' "${MISSED_LIST[@]}"; exit 1; }

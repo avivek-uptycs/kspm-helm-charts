@@ -309,6 +309,16 @@ expected_behavior:
 EOF2
 }
 
+# Every passing generate path must write junit-generate.xml with one passed case: pr-report.sh counts
+# "PASSED but no JUnit report" as not proven (Jenkins #73, PR 66: committed tests -> whole run INCOMPLETE).
+want_generate_junit() {  # want_generate_junit <text the passed case must carry>
+  local j=ci-results/junit-generate.xml
+  [ -s "$j" ] || { fail_if "$j missing (pr-report.sh would call the stage not proven -> INCOMPLETE)"; return; }
+  grep -q 'classname="generate.pr-' "$j" || fail_if "$j has no generate.pr-<N> test case"
+  ! grep -qE '<failure|<skipped' "$j" || fail_if "$j must hold a passed case, not a failure/skip"
+  grep -q "$1" "$j" || fail_if "$j case does not say '$1'"
+}
+
 # Situation: QA runs a new spec for the first time (nothing committed in ci/generated/pr-70/ yet).
 # Expect:    generate PASSED, draft in ci-results/generated/pr-70/ + NEEDS_REVIEW (Jenkins: yellow), ACTION text;
 #            nothing written into ci/generated/ (QA commits after review).
@@ -318,6 +328,7 @@ test_generate_draft() {
   [ -s ci-results/generated/pr-70/k8sosquery_test.yaml ] || fail_if "draft ci-results/generated/pr-70/k8sosquery_test.yaml missing"
   [ -e ci-results/generated/NEEDS_REVIEW ] || fail_if "NEEDS_REVIEW marker missing (Jenkins would not turn yellow)"
   [ ! -e ci/generated/pr-70 ] || fail_if "draft must not be written to ci/generated/ (QA commits it after review)"
+  want_generate_junit "draft tests written"
 }
 t "[pr][generate] new spec, nothing committed -> draft in ci-results/generated/pr-70 + NEEDS_REVIEW, ACTION text" \
   "SPEC_FILE=ci/specs/pr-70.yaml ci/scripts/pr-checks.sh generate" test_generate_draft
@@ -328,6 +339,7 @@ test_generate_nothing() {
   ENVV+=(SPEC_FILE=ci/specs/pr-60.yaml); run_check generate
   want_rc 0; want_text "NOTHING GENERATED"
   [ ! -e ci-results/generated/NEEDS_REVIEW ] || fail_if "NEEDS_REVIEW written although nothing was generated"
+  want_generate_junit "nothing generated"
 }
 t "[pr][generate] spec with only list-item keys (pr-60) -> NOTHING GENERATED, no NEEDS_REVIEW" \
   "SPEC_FILE=ci/specs/pr-60.yaml ci/scripts/pr-checks.sh generate" test_generate_nothing
@@ -340,6 +352,7 @@ test_generated_tests_in_unit() {
   run_check generate
   want_rc 0; want_text "Committed generated tests found: ci/generated/pr-70/"
   [ ! -e ci-results/generated/NEEDS_REVIEW ] || fail_if "NEEDS_REVIEW although the tests are committed"
+  want_generate_junit "reviewed tests committed"
   run_check unit
   want_rc 0; want_text "--- + generated tests of PR #70"; want_text "generated pr-70: Customer can set a priority class"
   want_text "Tests:       291 passed, 4 skipped, 295 total"
@@ -727,7 +740,7 @@ test_jenkinsfile_cluster() {
   grep -qF 'docker stop -t 90 "$CLUSTER_CONTAINER"' <<<"$fin6" || fail_if "finally block must stop the container (TERM, 90 s grace) – else an abort leaves the lock held"
   grep -qF "def clusterRun(String steps, int minutes = 45) {" Jenkinsfile || fail_if "clusterRun must default to a 45-min limit (30 min lock wait + check)"
   sed -n '/^def clusterRun/,/^}/p' Jenkinsfile | sed -n '/try {/,/} finally {/p' | grep -q "timeout(time: minutes, unit: 'MINUTES')" || fail_if "cluster step needs its time limit inside the try"
-  grep -qF "clusterRun(steps, steps.contains('upgrade') ? 90 : 45)" <<<"$cstage" || fail_if "Cluster stage: 45 min for the check, 90 min with the upgrade (30 lock + ~25 per release worst case)"
+  grep -qF "clusterRun(steps, steps.contains('upgrade') ? 120 : 45)" <<<"$cstage" || fail_if "Cluster stage: 45 min for check + agents, 120 min with the upgrade (30 lock + ~25 per release + 3 x 5 min agent checks per release, worst case)"
   sed -n '/^def clusterRun/,/^}/p' Jenkinsfile | grep -q "catchError(buildResult: 'FAILURE', stageResult: 'FAILURE')" \
     || fail_if "Cluster stage must be red (FAILURE) on failure and let the build finish (catchError)"
   grep -q "ci-results/cluster/\*\*" Jenkinsfile || fail_if "ci-results/cluster/** (baseline.json) not archived"
@@ -743,12 +756,14 @@ t "[pr][jenkinsfile] Cluster stage (E1): CLUSTER_TESTS off by default, credentia
 # Situation: E3 – QA ticks UPGRADE_TESTS to upgrade the QA cluster's releases to this build's charts and roll back.
 # Expect:    off by default; the Cluster stage runs for it (the read-only check must run first, so 'check upgrade' in
 #            that order); upgrade added ONLY when nothing is red yet (a chart that failed lint/unit/fresh install is not
-#            put on the shared cluster – the build says why); 90 min; every helm/kubectl call stays in the scripts.
+#            put on the shared cluster – the build says why); 120 min; every helm/kubectl call stays in the scripts.
+#            Without the upgrade the steps are 'check agents' (the upgrade runs the agent checks itself).
 test_jenkinsfile_upgrade() {
   grep -q "booleanParam(name: 'UPGRADE_TESTS', defaultValue: false," Jenkinsfile || fail_if "no UPGRADE_TESTS boolean parameter with default false"
   local cstage; cstage=$(sed -n "/stage('Cluster')/,/^    }/p" Jenkinsfile)
   grep -qF "params.UPGRADE_TESTS == true } }" <<<"$cstage" || fail_if "Cluster stage must also run when only UPGRADE_TESTS is ticked"
-  grep -qF "String steps = 'check'" <<<"$cstage" || fail_if "the read-only check must always be the first step"
+  grep -qF "String steps = 'check agents'" <<<"$cstage" || fail_if "without upgrade the steps must be 'check agents' (read-only check first, then the agent checks)"
+  grep -q 'check|agents|upgrade)' ci/scripts/cluster-run.sh || fail_if "cluster-run.sh does not know the step 'agents'"
   grep -qF "steps = 'check upgrade'" <<<"$cstage" || fail_if "with UPGRADE_TESTS the steps must be 'check upgrade' (check first)"
   # C1: the else branch is now "else if (originGate('upgrade'))" – upgrade only when nothing is red AND the gate allows it
   awk 'index($0, "currentBuild.currentResult == '"'"'FAILURE'"'"'") {f=1} f && index($0, "} else if (originGate('"'"'upgrade'"'"')) {") {e=1}
@@ -758,7 +773,7 @@ test_jenkinsfile_upgrade() {
   ! grep -qE "helm4? (upgrade|rollback)|kubectl " <<<"$cstage" || fail_if "no helm/kubectl in the Jenkinsfile – the scripts do it (tested, same on a laptop)"
   grep -q 'upgrade) ;;\|check|upgrade)' ci/scripts/cluster-run.sh || fail_if "cluster-run.sh does not know the step 'upgrade'"
 }
-t "[pr][jenkinsfile] Upgrade tests (E3): UPGRADE_TESTS off by default, runs the Cluster stage as 'check upgrade', skipped when a stage is already red, 90 min, no helm in the Jenkinsfile" \
+t "[pr][jenkinsfile] Upgrade tests (E3): UPGRADE_TESTS off by default, runs the Cluster stage as 'check upgrade', skipped when a stage is already red, 120 min, no helm in the Jenkinsfile; else 'check agents'" \
   "grep -n 'UPGRADE_TESTS\\|check upgrade' Jenkinsfile" test_jenkinsfile_upgrade
 
 # Situation: E2 – QA ticks FRESH_INSTALL_TESTS to install both charts on brand-new throwaway kind clusters on the agent.

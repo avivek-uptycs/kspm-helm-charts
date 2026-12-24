@@ -91,6 +91,12 @@ brk "steps still run after the lock was marked BROKEN" "[upgrade] upgrade ends w
     's/  if \[ "\$BROKEN" = 1 \]; then/  if false; then/'
 brk "marking BROKEN failed is reported as success" "exit 4 AND marking BROKEN fails" \
     's/    if \[ "\$brc" = 0 \]; then$/    if true; then/'
+# ---- step agents (read-only agent checks)
+brk "step 'agents' not run" "[agents]" 's/agents) run "\$AGENTS" before; src=\$? ;;/agents) src=0 ;;/'
+brk "step 'agents' runs without phase 'before'" "[agents]" 's/agents) run "\$AGENTS" before;/agents) run "\$AGENTS";/'
+brk "step 'agents' treated as changing the cluster (abort -> BROKEN)" "[agents]" 's/READ_ONLY_STEPS-" check agents "/READ_ONLY_STEPS-" check "/'
+brk "'agents' together with 'upgrade' accepted" "[usage]" 's/^  echo "ERROR: steps .agents. and .upgrade. together.*exit 2$/  true/'
+
 echo
 echo "Cluster-run breaks: $CAUGHT caught, $MISSED missed, $((CAUGHT + MISSED)) total"
 [ "$MISSED" = 0 ] || { printf '  missed: %s\n' "${MISSED_LIST[@]}"; exit 1; }

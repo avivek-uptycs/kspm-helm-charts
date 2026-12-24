@@ -9,6 +9,10 @@
 # The kubeconfig that "kind create" writes holds "cluster: <name>"; the tool stand-in reads it to find the cluster.
 #
 # Behaviour switches (files in $STUB, absent = normal):
+#   pull-fail            docker pull of the image named in it fails  save-fail  docker save fails
+#   load-fail            ctr import fails on the node named in it    load-partial  the import ends with 0 but the image
+#                        named in it is not on the node             no-nodes      kind get nodes lists nothing
+#                        (the import writes the images of a node to c/<cluster>/loaded-<node>)
 #   kind-create-rc       exit code of kind create (and no cluster)   node-version   node reports this version
 #   node-notready        node is NotReady                            docker-info-rc exit code of docker info
 #   tool-missing-<cmd>   helm4 | helm | kubectl does not run          no-ca          helm template makes no certificate
@@ -56,6 +60,12 @@
 #   osq-ca-empty       the osquery release's nginx-secret is empty (and so is the node's copy)
 #   proxy-not-in-cm    the chart puts no proxy in the ConfigMap at all (node proxy empty for ANOTHER reason than #16)
 #   proxy-both         the ConfigMap holds the proxy under BOTH names, osquery still has none (not the #16 signature)
+#   Tags changed with helm upgrade (--set configmap.data.tags=…): the ConfigMap follows; by default the upgrade restarts
+#   osquery (pod uid generation c/<cluster>/osq-gen + 1) and the start script writes the new tags (none = no file).
+#   "kubectl rollout restart daemonset" restarts it too. Switches:
+#   tags-no-restart    the upgrade does not restart osquery (only a manual rollout restart writes the tags)
+#   tags-stale         the start script never removes or rewrites an existing tags file
+#   tags-cm-stuck      the upgrade leaves the ConfigMap's tags as they were
 # Step 15 piece 2 – node groups. "kind create cluster --config" makes the nodes control-plane, worker, worker2 with the
 # config's labels (c/<cluster>/nodes/<node> = node-type). helm install/upgrade of k8sosquery with -f <values> (node
 # groups): a small scheduler places one pod per node (c/<cluster>/pods/<pod> = node|DaemonSet|uid|rev|phase|deleting|
@@ -124,6 +134,13 @@ osq_start() {   # what the osquery image's start script does on install (see ci/
   if [ -f "$D/proxy-other" ]; then echo "proxy_hostname=other.proxy:1" > "$E/.local_flags"
   elif [ -f "$D/bug16-fixed" ]; then echo "proxy_hostname=$proxy" > "$E/.local_flags"
   else echo "proxy_hostname=" > "$E/.local_flags"; fi
+}
+osq_restart() {   # osquery pod restarted: a new uid, and the start script writes the ConfigMap's tags to the node
+  local E=$C/nodefs/opt/uptycs/osquery/etc t
+  echo $(( $(cat "$C/osq-gen" 2>/dev/null || echo 0) + 1 )) > "$C/osq-gen"
+  t=$(cat "$C/obj/uptycs/uptycs-config.osquery.tags" 2>/dev/null | tr -d '[:space:]')
+  [ -f "$D/tags-stale" ] && [ -f "$E/uptycs_tags" ] && return 0
+  if [ -n "$t" ]; then tr ',' '\n' <<<"$t" | sed 's#/#=#' > "$E/uptycs_tags"; else rm -f "$E/uptycs_tags"; fi
 }
 GK=constrainttemplates.templates.gatekeeper.sh
 # ---- node groups (step 15 piece 2) ----
@@ -251,6 +268,10 @@ kind)
       fi
       printf 'cluster: %s\n' "$name" > "$kc"
       echo "Creating cluster \"$name\" ..." ;;
+    "get nodes")   # FRESH_PRELOAD_IMAGES=1: which nodes get the images
+      [ "$3" = --name ] || { echo "fake kind get nodes: expected --name" >&2; exit 9; }
+      if [ -f "$D/no-nodes" ] || [ ! -d "$D/c/$4" ]; then echo "No kind nodes found for cluster \"$4\"." >&2; exit 0; fi
+      if [ -d "$D/c/$4/nodes" ]; then for n in "$D/c/$4/nodes"/*; do echo "$4-${n##*/}"; done; else echo "$4-control-plane"; fi ;;
     "delete cluster")
       shift 2; [ "$1" = --name ] && rm -rf "${D:?}/c/$2"; echo "Deleting cluster \"$2\" ..." ;;
     *) echo "fake kind: unknown: $*" >&2; exit 9 ;;
@@ -263,6 +284,12 @@ docker)
   fi
   case $1 in
     info) exit "$(cat "$D/docker-info-rc" 2>/dev/null || echo 0)" ;;
+    pull) [ "${2:-}" = -q ] || { echo "fake docker pull: expected -q" >&2; exit 9; }
+          if [ -f "$D/pull-fail" ] && [ "$3" = "$(cat "$D/pull-fail")" ]; then
+            echo "Error response from daemon: Get \"https://registry-1.docker.io/v2/\": dial tcp: lookup registry-1.docker.io: i/o timeout" >&2; exit 1; fi
+          echo "docker.io/$3" ;;
+    save) [ -f "$D/save-fail" ] && { echo "Error response from daemon: fake save failure" >&2; exit 1; }
+          shift; printf '%s\n' "$@" ;;   # the "tar" = the image names
     rm) touch "$D/watch-stop" ;;
     stats) for n in "${@: -3}"; do echo "$n cpu=1.5% mem=300MiB / 7.6GiB"; done ;;
     run)   # the tool image (tool() without FRESH_TOOL_RUNNER): options, image, command -> the tool stand-in
@@ -278,6 +305,13 @@ docker)
       done
       KUBECONFIG=$kc exec "$0" tool "$@" ;;
     exec)
+      if [ "$2" = -i ]; then   # images from this machine into a node (stdin = docker save)
+        [ "${*:4}" = "ctr --namespace=k8s.io images import --digests --snapshotter=overlayfs -" ] || { echo "fake docker exec -i: unknown: $*" >&2; exit 9; }
+        imgs=$(cat); [ -f "$D/load-fail" ] && [ "$3" = "$(cat "$D/load-fail")" ] && { echo "ctr: fake import failure" >&2; exit 1; }
+        for d in "$D"/c/*/; do d=${d%/}; case $3 in "${d##*/}"-control-plane|"${d##*/}"-worker|"${d##*/}"-worker2)
+          grep -vxF -- "$(cat "$D/load-partial" 2>/dev/null || echo -)" <<<"$imgs" > "$d/loaded-$3" ;; esac; done
+        exit 0
+      fi
       case $2 in
         *-control-plane) C=$D/c/${2%-control-plane}; NF=nodefs ;;
         *-worker|*-worker2) C=$D/c/${2%-worker*}; NF=nodefs-${2##*-} ;;
@@ -300,7 +334,8 @@ docker)
         ls) ls -la "$C/$NF$3" 2>&1 ;;
         test) [ -s "$C/$NF$3" ] ;;
         rm) rm -rf "${C:?}/$NF$3" ;;
-        crictl) [ -f "$D/ng-diag-hang" ] && sleep 3
+        crictl) if [ "$2" = inspecti ]; then nd=${NF#nodefs}; nd=${nd#-}; grep -qsxF -- "$4" "$C/loaded-${C##*/}-${nd:-control-plane}"; exit; fi
+                [ -f "$D/ng-diag-hang" ] && sleep 3
                 if [ "$2" = pods ]; then
                   printf 'POD ID  CREATED  STATE  NAME  NAMESPACE  ATTEMPT\np1  5m  %s  uptycs-osquery-medium-x  uptycs  0\n' \
                     "$([ -f "$D/ng-sandbox-stuck" ] && echo Ready || echo NotReady)"; exit 0
@@ -422,6 +457,13 @@ tool)
         rel=$2
         [ -f "$C/rel/$rel" ] || { echo "Error: UPGRADE FAILED: \"$rel\" has no deployed releases"; exit 1; }
         [ -f "$D/upgrade-fail" ] && { echo "Error: UPGRADE FAILED: fake upgrade failure"; exit 1; }
+        if [ "$rel" = k8sosquery ] && [[ " $* " == *" configmap.data.tags="* ]]; then   # tags changed
+          tags=$(setval configmap.data.tags "$@"); tags=${tags//\\,/,}
+          if [ ! -f "$D/tags-cm-stuck" ]; then
+            if [ -n "$tags" ]; then obj uptycs uptycs-config osquery.tags "$tags"$'\n'; else rm -f "$C/obj/uptycs/uptycs-config.osquery.tags"; fi
+          fi
+          [ -f "$D/tags-no-restart" ] || osq_restart
+        fi
         if [ -f "$C/protect" ]; then
           if [ -f "$C/crd/$GK" ] && [ "$(cat "$C/crd/$GK")" = kubequery ]; then
             if [ -f "$D/bug14-other" ]; then rm -f "$C"/ct/*
@@ -494,6 +536,7 @@ tool)
           # shellcheck disable=SC2045  # the fake's own file names (no spaces); ls gives the order
           if [[ " $* " == *" -o name "* ]]; then for p in $(ls -r "$C/pods"); do echo "pod/$p"; done; exit 0; fi
         fi
+        if [[ " $* " == *"metadata.uid"* ]]; then [ -f "$C/rel/k8sosquery" ] && printf 'uid-%s' "$(cat "$C/osq-gen" 2>/dev/null || echo 0)"; exit 0; fi
         if [[ " $* " == *" -o jsonpath="* ]]; then [ -f "$D/restarts" ] && echo 3 || echo 0; exit 0; fi
         if [ "$ns" = uptycs ] && [ -f "$C/rel/k8sosquery" ] && [ -f "$D/unversioned-notrunning" ] && [[ "$(cat "$C/osq-image" 2>/dev/null)" == *":$UNV" ]]; then echo "uptycs-osquery-x   0/1   ImagePullBackOff   0   1m"; exit 0; fi
         if [ "$ns" = kube-system ]; then
@@ -535,6 +578,9 @@ tool)
       "get configmap")
         k=${5#jsonpath=\{.data.}; k=${k%\}}; k=${k//\\./.}
         [ -f "$C/obj/$ns/$3.$k" ] && cat "$C/obj/$ns/$3.$k"; exit 0 ;;
+      "rollout restart")
+        [ "${3:-}" = daemonset ] && [ "${4:-}" = -l ] && [ "${5:-}" = app.kubernetes.io/name=uptycs-osquery ] || { echo "fake: unexpected rollout: $*" >&2; exit 9; }
+        osq_restart; echo "daemonset.apps/uptycs-osquery restarted" ;;
       "get daemonset")
         if [[ "${3:-}" != -* ]] && [ -n "${3:-}" ]; then [ -f "$C/ds/$3" ]; exit; fi
         [ -f "$D/no-swdir" ] || printf /opt/uptycs/osquery ;;

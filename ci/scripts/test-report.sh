@@ -166,6 +166,11 @@ jq -s -c --slurpfile u "$TMP/units.json" --arg cb "${CHART_BRANCH:-}" --arg envb
         ($p[1:] | join(".")) as $k
         | {g: "upgrade", sub: (if $k == "setup" then "set-up" else ($k | capture("^(?<c>.*)-(?<v>[0-9][^-]*)$") // {c: $k, v: "?"} | "\(.c) \(.v) → this build") end),
            label: $r.name, repro: "KIND_KEEP=1 ci/scripts/upgrade-matrix.sh   (machine with Docker; UM_LINES=1 = newest release only)"}
+      elif $p[0] == "cluster" and $p[1] == "agents" then
+        ({before: "now (before any upgrade)", "after-upgrade": "after the upgrade", "after-rollback": "after the rollback"}[$p[2]] // ($p[2] // "?")) as $when
+        | ({config: "chart settings delivered", enrolled: "enrolled at Uptycs", feature: "features active"}[$p[3]] // ($p[3] // "?")) as $what
+        | {g: "qa", sub: "agents \($when) · \($what)", label: $r.name,
+           repro: "KUBECONFIG=<QA kubeconfig> ci/scripts/cluster-agents.sh \($p[2] // "before")   (read-only; AGENT_RELEASES=<ns>/<release> for one)"}
       elif $p[0] == "cluster" then
         {g: "qa", sub: ({lock: "lock (one run at a time)", check: "health check (read-only)", upgrade: "upgrade + always rollback"}[$p[1]] // ($p[1] // "?")),
          label: $r.name, repro: "LOCK_HOLDER=<you> KUBECONFIG=<QA kubeconfig> ci/scripts/cluster-run.sh check\(if $p[1] == "upgrade" then " upgrade" else "" end)   (JENKINS_SETUP section 7/9)"}

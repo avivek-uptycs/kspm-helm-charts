@@ -58,14 +58,21 @@ D=$STUB; echo "upgrade started" >> "$D/lock.log"
 [ -f "$D/upgrade-hang" ] && exec sleep 60
 echo "upgrade done" >> "$D/lock.log"; exit "$(cat "$D/upgrade-rc" 2>/dev/null || echo 0)"
 EOF
-  chmod +x "$W/lock" "$W/check" "$W/upgrade"
+  # Agents stand-in (read-only agent checks): logs its phase, can hang (agents-hang), exit code from agents-rc
+  cat > "$W/agents" <<'EOF'
+#!/usr/bin/env bash
+D=$STUB; echo "agents started $*" >> "$D/lock.log"
+[ -f "$D/agents-hang" ] && exec sleep 60
+echo "agents done" >> "$D/lock.log"; exit "$(cat "$D/agents-rc" 2>/dev/null || echo 0)"
+EOF
+  chmod +x "$W/lock" "$W/check" "$W/upgrade" "$W/agents"
 }
 
 # ---------------------------------------------------------------- helpers ---
 new_world() {
   W="$TMPROOT/w-$RANDOM$RANDOM"; mkdir -p "$W/res"
   write_stubs
-  export STUB=$W CLUSTER_LOCK="$W/lock" CLUSTER_CHECK="$W/check" CLUSTER_UPGRADE="$W/upgrade" RESULTS_DIR="$W/res" LOCK_HOLDER=run-A
+  export STUB=$W CLUSTER_LOCK="$W/lock" CLUSTER_CHECK="$W/check" CLUSTER_UPGRADE="$W/upgrade" CLUSTER_AGENTS="$W/agents" RESULTS_DIR="$W/res" LOCK_HOLDER=run-A
   # preflight: stand-in tool list (the stand-ins need no kubectl/helm4) and a kubeconfig file that exists
   export CLUSTER_TOOLS="bash jq" KUBECONFIG="$W/kubeconfig"; echo "apiVersion: v1" > "$KUBECONFIG"
   unset CLUSTER_READ_ONLY_STEPS LOCK_INFO KUBECTL HELM4 HELM3
@@ -220,6 +227,39 @@ test_abort_read_only() {
 t "[abort] Abort during the read-only check -> step stopped within 3 s, lock RELEASED (not broken), exit 1" \
   "press Abort during 'step check'" test_abort_read_only
 
+# ================================================================== AGENTS ===
+# Step "agents" = ci/scripts/cluster-agents.sh before (read-only) – for a run without upgrade.
+
+# Situation: check passes, agents pass. Expect: check, then agents with phase "before", one release; exit 0.
+test_agents_ok() {
+  crun check agents; want_rc 0
+  want_order "acquire|check started|check done|agents started before|agents done|release"
+  want_case "step agents" pass
+}
+t "[agents] 'check agents' -> check, then agent checks (phase before), lock released, exit 0" \
+  "LOCK_HOLDER=me ci/scripts/cluster-run.sh check agents" test_agents_ok
+
+# Situation: the agent checks fail (exit 1). Expect: step FAILS, lock released (read-only: never BROKEN), exit 1.
+test_agents_fail() {
+  echo 1 > "$W/agents-rc"; crun check agents; want_rc 1
+  want_case "step agents" fail; want_log release; want_no_log broken
+}
+t "[agents] agent checks fail -> step FAILS, lock released (not BROKEN), exit 1" "ci/scripts/cluster-agents.sh before" test_agents_fail
+
+# Situation: the agent checks end with exit 4 (not a code they use – read-only anyway). Expect: never BROKEN.
+test_agents_exit4() { echo 4 > "$W/agents-rc"; crun agents; want_no_log broken; want_log release; }
+t "[agents][edge] exit 4 from the read-only agent step -> no BROKEN, lock released" "-" test_agents_exit4
+
+# Situation: Abort while the agent checks wait (default read-only list). Expect: stopped at once, lock RELEASED.
+test_agents_abort() {
+  touch "$W/agents-hang"; crun_bg check agents; abort_when "agents started before"
+  [ "$RC" = 1 ] || fail_if "exit code: expected 1, got $RC"
+  [ "$TOOK" -le 3 ] || fail_if "abort took $TOOK s"
+  want_log release; want_no_log broken; want_case "step agents" fail; want_no_procs
+}
+t "[agents][abort] Abort during the agent checks -> stopped within 3 s, lock RELEASED (read-only, not BROKEN), exit 1" \
+  "press Abort during 'step agents'" test_agents_abort
+
 test_abort_changing() {
   touch "$W/check-hang"; CLUSTER_READ_ONLY_STEPS="" crun_bg check; abort_when "check started"
   [ "$RC" = 4 ] || fail_if "exit code: expected 4, got $RC"
@@ -315,6 +355,7 @@ t "[upgrade][abort] Jenkins Abort during the upgrade (default read-only list) ->
 test_usage() {
   crun; want_rc 2
   crun install; want_rc 2; want_text "unknown step 'install'"
+  crun check agents upgrade; want_rc 2; want_text "the upgrade step runs the agent checks itself"
   crun check nope; want_rc 2
   LOCK_HOLDER='' crun check; want_rc 2; want_text "LOCK_HOLDER is not set"
   [ -z "$(log)" ] || fail_if "a usage error must not touch the lock"

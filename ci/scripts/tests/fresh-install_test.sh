@@ -29,8 +29,8 @@ new_world() {
   for who in kind docker tool; do printf '#!/usr/bin/env bash\nexec "%s" %s "$@"\n' "$FAKE" "$who" > "$W/bin/$who"; chmod +x "$W/bin/$who"; done
   export STUB=$W KIND="$W/bin/kind" DOCKER="$W/bin/docker" FRESH_TOOL_RUNNER="$W/bin/tool"
   export RESULTS_DIR="$W/res" FRESH_WORK="$W/work" KIND_CACHE_DIR="$W/cache" RUN_ID=t1
-  export FRESH_WAIT_SECONDS=3 FRESH_SETTLE_SECONDS=0 FRESH_NS_WAIT_SECONDS=2 FRESH_POLL_SECONDS=0.1 FRESH_NG_WAIT_SECONDS=1 FRESH_NG_HOLD_SECONDS=0 FRESH_NG_CTL_AGE_SECONDS=0 FRESH_NG_CTL_WAIT_SECONDS=1
-  unset FRESH_K8S FRESH_HELM FRESH_KEEP FRESH_NODEGROUPS BUILD_NUMBER KIND_URL KIND_SHA256 FRESH_OSQUERY_IMAGE FRESH_KUBEQUERY_IMAGE
+  export FRESH_WAIT_SECONDS=3 FRESH_SETTLE_SECONDS=0 FRESH_NS_WAIT_SECONDS=2 FRESH_POLL_SECONDS=0.1 FRESH_NG_WAIT_SECONDS=1 FRESH_NG_HOLD_SECONDS=0 FRESH_NG_CTL_AGE_SECONDS=0 FRESH_NG_CTL_WAIT_SECONDS=1 FRESH_TAGS_WAIT_SECONDS=1
+  unset FRESH_K8S FRESH_HELM FRESH_KEEP FRESH_NODEGROUPS FRESH_PRELOAD_IMAGES BUILD_NUMBER KIND_URL KIND_SHA256 FRESH_OSQUERY_IMAGE FRESH_KUBEQUERY_IMAGE
 }
 frun()  { (cd "${RUN_DIR:-$REPO}" && "$RUN" "$@") > "$W/out" 2>&1; RC=$?; OUT=$(cat "$W/out"); }
 calls() { cat "$W/calls.log" 2>/dev/null; }
@@ -85,6 +85,8 @@ B3="behaviour: osqueryd runs with every file it is given"
 B4="behaviour: kubequery uses the chart's CA"
 B5="behaviour: kubequery may read everything, write only its own objects, delete nothing"
 B6="known bug #15: image tag without a version -> the CA reaches the node"
+B7="behaviour: tags added with helm upgrade reach the node"
+B8="behaviour: tags removed with helm upgrade are removed from the node"
 CN=fresh.k8s1-30-nodegroups
 G0="node groups: 3-node cluster created (node-type medium, xlarge)"
 G1="node groups: install k8sosquery with two node groups"
@@ -104,7 +106,7 @@ R="ci/scripts/fresh-install.sh"
 
 test_ok() {
   frun; want_rc 0
-  want_counts 58 0 10
+  want_counts 62 0 10
   for c in "${NGC[@]}"; do want_case "$CN" "$c" pass; done
   want_case $S "preflight: Docker, tool image, kind, charts" pass; want_case $S "fake certificate made" pass
   local C c
@@ -118,6 +120,7 @@ test_ok() {
     want_case "$C" "known bug #7 kubequery: install into an existing namespace" skip
     want_case "$C" "$B1" pass; want_case "$C" "$B2" skip; want_case "$C" "$B3" pass
     want_case "$C" "$B4" pass; want_case "$C" "$B5" pass; want_case "$C" "$B6" skip
+    want_case "$C" "$B7" pass; want_case "$C" "$B8" pass
   done
   want_msg $C4 "$B2" "KNOWN BUG #16"; want_msg $C4 "$B6" "KNOWN BUG #15"
   want_msg $C4 "known bug #7 k8sosquery: install into an existing namespace" "KNOWN BUG #7"
@@ -146,7 +149,7 @@ t "[normal] one cluster at a time (created, used, deleted, then the next); Helm 
 
 test_full() {
   FRESH_K8S="1.29 1.30 1.33" FRESH_HELM=4 frun; want_rc 0
-  want_counts 100 0 15
+  want_counts 106 0 15
   want_call "--name helm-e2-t1-129-h4 --image kindest/node:v1.29.14@sha256:8703bd94ee24e51b778d5556ae310c6c0fa67d761fae6379c8e0bb480e6fea29"
   want_call "--name helm-e2-t1-130-h4 --image kindest/node:v1.30.10@sha256:4de75d0e82481ea846c0ed1de86328d821c1e6a6a91ac37bf804e5313670e507"
   want_call "--name helm-e2-t1-133-h4 --image kindest/node:v1.33.0@sha256:02f73d6ae3f11ad5d543f16736a2cb2a63a300ad60e81dac22099b0b04784a4e"
@@ -656,7 +659,7 @@ test_ng_helm3() {
 t "[nodegroups] FRESH_HELM=3 -> the node-group cluster uses helm (no Helm 4 asked for)" "$NGR" test_ng_helm3
 
 test_ng_off() {
-  FRESH_NODEGROUPS=0 frun; want_rc 0; want_counts 58 0 20
+  FRESH_NODEGROUPS=0 frun; want_rc 0; want_counts 62 0 20
   for c in "${NGC[@]}"; do want_case $CN "$c" skip; want_msg $CN "$c" "turned off (FRESH_NODEGROUPS=0)"; done
   want_no_call "helm-e2-t1-130-ng"
 }
@@ -827,8 +830,9 @@ test_ng_diag_sandbox() {
   # the version line itself (the header names both values): the line under the header is the node's answer
   [ "$(awk '/^-- kind node cgroup version/ { getline; print; exit }' <<<"$msg")" = tmpfs ] \
     || fail_if "the line under the cgroup version header must be the node's answer 'tmpfs', got: $(awk '/^-- kind node cgroup version/ { getline; print; exit }' <<<"$msg")"
-  # 2 calls: the run's own cgroup check after the cluster is up + this diagnostic
-  [ "$(calls | grep -c "control-plane stat -fc %T /sys/fs/cgroup")" = 2 ] || fail_if "want 2 cgroup reads (run check + diagnostic), got $(calls | grep -c "control-plane stat -fc %T /sys/fs/cgroup")"
+  # 2 calls on the node-group cluster: the run's own cgroup check after the cluster is up + this diagnostic (the normal
+  # cluster reads it once more, for the tags upgrade checks)
+  [ "$(calls | grep -c "ng-control-plane stat -fc %T /sys/fs/cgroup")" = 2 ] || fail_if "want 2 cgroup reads on the node-group cluster (run check + diagnostic), got $(calls | grep -c "ng-control-plane stat -fc %T /sys/fs/cgroup")"
   # the cgroup search names exactly the stuck pod's uid, in both spellings (cgroupfs: dashes, systemd: underscores)
   uid=$(sed -n 's/^worker2|uptycs-osquery-large|\([^|]*\)|.*/\1/p' <<<"$msg" | head -1)
   [ -n "$uid" ] || fail_if "worker2's pod uid not found in the pod list"
@@ -1202,6 +1206,197 @@ test_img_gate_error() { printf 'allowed: [docker.io/uptycs]\n' > "$W/a.yaml"; IM
 t "[C1b][error] broken allow-list -> the check cannot run: exit 2, no cluster, red (not a refusal)" "-" test_img_gate_error
 test_img_stale() { echo "old refusal" > "$(RF)"; FRESH_HELM=4 FRESH_NODEGROUPS=0 frun; want_rc 0; [ ! -f "$(RF)" ] || fail_if "a refusal file from before must be removed (this run's verdict only)"; }
 t "[C1b][edge] fresh-install-refused.txt left from before -> removed, run passes" "-" test_img_stale
+
+# ==================================================================== TAGS ===
+# B7/B8: tags changed with helm upgrade (QA keeps tags the chart no longer sends: QA-2). The fake: by default the
+# upgrade restarts osquery and the start script follows the ConfigMap; switches tags-no-restart / tags-stale /
+# tags-cm-stuck build the failures.
+NT() { cat "$W/c/helm-e2-t1-130-h4/nodefs/opt/uptycs/osquery/etc/uptycs_tags" 2>/dev/null; }
+
+# Situation: a working chart + image. Expect: both PASS; the upgrades keep the release's values (--reuse-values) and
+# change only the tags (added = replaced by helm-e2/added, then removed = empty); no manual restart; the node ends with
+# NO tags file.
+test_tags_ok() {
+  FRESH_HELM=4 FRESH_NODEGROUPS=0 frun; want_rc 0
+  want_case $C4 "$B7" pass; want_case $C4 "$B8" pass
+  want_call "tool helm4 upgrade k8sosquery charts/k8sosquery -n default --reuse-values --set configmap.data.tags=helm-e2/added"
+  grep -qE '^tool helm4 upgrade k8sosquery charts/k8sosquery -n default --reuse-values --set configmap.data.tags=$' <<<"$(calls)" \
+    || fail_if "the 'removed' upgrade must set configmap.data.tags to empty (and nothing else)"
+  want_no_call "rollout restart"
+  want_text "behaviour: tags added with helm upgrade reach the node: node tags 'helm-e2=added' within 1s (the upgrade restarted osquery)"
+}
+t "[tags] working chart + image -> tags added and removed with helm upgrade --reuse-values reach the node, no manual restart, PASS" \
+  "FRESH_K8S=1.30 FRESH_HELM=4 FRESH_KEEP=1 $R; cat <osquery dir>/etc/uptycs_tags on the kind node" test_tags_ok
+
+# Situation: the upgrade does not restart osquery (no checksum of the ConfigMap on the pods – the chart today), the
+# image itself is fine. Expect: both FAIL "helm upgrade does not change the node's tags ... only a manual restart",
+# with "restarted by the upgrade: no"; the manual restart was done once per check.
+test_tags_no_restart() {
+  touch "$W/tags-no-restart"; FRESH_HELM=4 FRESH_NODEGROUPS=0 frun; want_rc 1
+  want_case $C4 "$B7" fail; want_case $C4 "$B8" fail
+  want_msg $C4 "$B8" "helm upgrade does not change the node's tags: osquery is not restarted when only the tags change"
+  want_msg $C4 "$B8" "osquery pods restarted by the upgrade: no"
+  [ "$(calls | grep -c '^tool kubectl -n uptycs rollout restart daemonset -l app.kubernetes.io/name=uptycs-osquery$')" = 2 ] \
+    || fail_if "one manual restart per check (2), to tell the cause"
+  [ -z "$(NT)" ] || fail_if "after the manual restart the fake node must have no tags (test setup)"
+}
+t "[tags] upgrade does not restart osquery, a manual restart helps -> both FAIL 'helm upgrade does not change the node's tags' (cause named)" \
+  "kubectl -n uptycs get pods -o jsonpath='{.items[*].metadata.uid}' before/after the upgrade" test_tags_no_restart
+
+# Situation: the image keeps an existing tags file (what QA shows: QA-2). Expect: both FAIL "even after a restart", the
+# removal names "remove the tags file when the chart sends no tags", the details show the left-over tags.
+test_tags_stale() {
+  touch "$W/tags-stale"; FRESH_HELM=4 FRESH_NODEGROUPS=0 frun; want_rc 1
+  want_case $C4 "$B7" fail; want_msg $C4 "$B7" "even after a restart – the image's start script does not write the new tags"
+  want_case $C4 "$B8" fail; want_msg $C4 "$B8" "the node keeps tags 'helm-e2=fresh team=qa' even after a restart – the image's start script does not remove the tags file when the chart sends no tags"
+  want_msg $C4 "$B8" "osquery pods restarted by the upgrade: yes"
+}
+t "[tags] image keeps the old tags file (QA-2) -> both FAIL 'even after a restart', the left-over tags named" "cat uptycs_tags on the node" test_tags_stale
+
+# Situation: the chart does not pass the change to its ConfigMap. Expect: FAIL naming the ConfigMap (the node is not
+# looked at: the chart is already wrong).
+test_tags_cm() {
+  touch "$W/tags-cm-stuck"; FRESH_HELM=4 FRESH_NODEGROUPS=0 frun; want_rc 1
+  want_case $C4 "$B8" fail; want_msg $C4 "$B8" "after the upgrade the chart's ConfigMap holds tags 'helm-e2/fresh,team/qa' (set: 'none')"
+  want_no_call "rollout restart"
+}
+t "[tags] ConfigMap keeps the old tags after the upgrade -> FAIL naming the ConfigMap, no restart tried" "kubectl -n uptycs get configmap uptycs-config -o yaml" test_tags_cm
+
+# Situation: the helm upgrade itself fails. Expect: both FAIL with helm's error.
+test_tags_upgrade_fails() {
+  touch "$W/upgrade-fail"; FRESH_HELM=4 FRESH_NODEGROUPS=0 frun; want_rc 1
+  want_case $C4 "$B7" fail; want_msg $C4 "$B7" "helm4 upgrade with tags 'helm-e2/added' failed"; want_msg $C4 "$B8" "helm4 upgrade with tags 'none' failed"
+}
+t "[tags] helm upgrade fails -> both FAIL with helm's error" "-" test_tags_upgrade_fails
+
+# Situation: the install's tags never reached the node (B1 fails). Expect: B7/B8 skipped (their start state is wrong).
+test_tags_after_b1() {
+  touch "$W/tags-lost"; FRESH_HELM=4 FRESH_NODEGROUPS=0 frun; want_rc 1
+  want_case $C4 "$B1" fail; want_case $C4 "$B7" skip; want_case $C4 "$B8" skip; want_no_call "configmap.data.tags=helm-e2/added"
+}
+t "[tags] install's tags not on the node (first behaviour check fails) -> tags upgrade checks skipped, not run" "-" test_tags_after_b1
+
+# Situation: cgroup v1 host (the Jenkins agent): kind cannot remove an osquery pod, a restart would hang. Expect: both
+# SKIPPED with the reason, no tags upgrade made; cgroup2fs or no answer = the full check.
+test_tags_cgroup_v1() {
+  echo tmpfs > "$W/ng-cgroup"; FRESH_HELM=4 FRESH_NODEGROUPS=0 frun; want_rc 0
+  want_case $C4 "$B7" skip; want_msg $C4 "$B7" "kind on a cgroup v1 host cannot remove a pod osquery ran in"; want_no_call "configmap.data.tags=helm-e2/added"
+  new_world; echo "" > "$W/ng-cgroup"; FRESH_HELM=4 FRESH_NODEGROUPS=0 frun; want_case $C4 "$B7" pass
+}
+t "[tags] cgroup v1 host -> both SKIPPED with the reason (no upgrade made); unknown cgroup -> full check" "stat -fc %T /sys/fs/cgroup on the kind node" test_tags_cgroup_v1
+
+# ---------------------------------------------------------- image pre-load ---
+PP="images pulled on this machine (FRESH_PRELOAD_IMAGES=1)"; PL="images pre-loaded into the cluster (FRESH_PRELOAD_IMAGES=1)"
+KQI=uptycs/uptycs-kubequery:5.2.6; PAUSE=registry.k8s.io/pause:3.10
+# line number of the first call matching an extended regex (0 = none)
+first_call() { calls | awk -v re="$1" '$0 ~ re { print NR; f = 1; exit } END { if (!f) print 0 }'; }
+
+# Situation: default run (FRESH_PRELOAD_IMAGES not set). Expect: nothing pulled or loaded, no pre-load case at all.
+test_preload_off() {
+  FRESH_HELM=4 FRESH_NODEGROUPS=0 frun; want_rc 0
+  want_no_call "docker pull"; want_no_call "docker save"; want_case $S "$PP" missing; want_case $C4 "$PL" missing
+}
+t "[preload] off by default -> no docker pull, no image copied, no new cases (report unchanged)" "-" test_preload_off
+
+# Situation: FRESH_PRELOAD_IMAGES=1, all 3 clusters. Expect: the 3 images pulled ONCE on this machine, AFTER the image
+# check and BEFORE the first cluster; each cluster gets them right after it is created, before anything is installed.
+test_preload_ok() {
+  FRESH_PRELOAD_IMAGES=1 frun; want_rc 0; want_counts 66 0 10
+  want_case $S "$PP" pass
+  local C; for C in $C4 $C3 $CN; do want_case "$C" "$PL" pass; done
+  local i; for i in "$OSQ" "$KQI" "$PAUSE"; do
+    [ "$(calls | grep -cxF "docker pull -q $i")" = 1 ] || fail_if "'$i' must be pulled exactly once, calls: $(calls | grep -c 'docker pull')"
+  done
+  local gate pull create; gate=$(first_call 'image-gate\.sh check '); pull=$(first_call '^docker pull '); create=$(first_call '^kind create ')
+  [ "$gate" -gt 0 ] && [ "$pull" -gt "$gate" ] && [ "$create" -gt "$pull" ] || fail_if "order must be image check ($gate) < pull ($pull) < first cluster ($create)"
+  local n; for n in helm-e2-t1-130-h4 helm-e2-t1-130-h3 helm-e2-t1-130-ng; do
+    local node nodes=control-plane; [ "$n" != helm-e2-t1-130-ng ] || nodes="control-plane worker worker2"
+    for node in $nodes; do want_call "docker exec -i $n-$node ctr --namespace=k8s.io images import"; want_call "docker exec $n-$node crictl inspecti -q $OSQ"; done
+    local cr ld; cr=$(first_call "^kind create cluster --name $n "); ld=$(first_call "^docker exec $n-control-plane crictl inspecti ")
+    [ "$ld" -gt "$cr" ] || fail_if "$n: load ($ld) must come after its create ($cr)"
+    # the next real install/upgrade after the create must come after the load
+    local inst; inst=$(calls | awk -v c="$cr" 'NR > c && /^tool helm4? (install|upgrade) / && !/--dry-run=server/ { print NR; exit }')
+    [ -z "$inst" ] || [ "$inst" -gt "$ld" ] || fail_if "$n: install ($inst) before the images were loaded ($ld)"
+  done
+  want_call "docker save $OSQ $KQI $PAUSE"; want_no_call "kind load"
+}
+t "[preload] FRESH_PRELOAD_IMAGES=1 -> 3 images pulled once after the image check, loaded into every cluster before any install, PASS" \
+  "FRESH_PRELOAD_IMAGES=1 ci/scripts/fresh-install.sh" test_preload_ok
+
+# Situation: this machine cannot pull the osquery image. Expect: the pull case FAILS naming the image and the error,
+# no cluster gets a load (each says why), the run goes on (the clusters may still download it), exit 1.
+test_preload_pull_fail() {
+  echo "$OSQ" > "$W/pull-fail"; FRESH_PRELOAD_IMAGES=1 FRESH_HELM=4 frun; want_rc 1
+  want_case $S "$PP" fail; want_msg $S "$PP" "$OSQ: Error response from daemon"; want_msg $S "$PP" "lookup registry-1.docker.io"
+  want_case $C4 "$PL" skip; want_msg $C4 "$PL" "the images were not pulled on this machine"; want_case $CN "$PL" skip
+  want_no_call "docker save"; want_case $C4 "install k8sosquery" pass; want_no_clusters
+}
+t "[preload][neg] docker pull fails -> pull case FAILS with image + error, loads skipped with the reason, the run goes on, exit 1" \
+  "docker pull $OSQ" test_preload_pull_fail
+
+# Situation: the images cannot be copied into a node (import fails, or docker save itself fails). Expect: that cluster's
+# case FAILS with node, error and a repro; the cluster's checks go on.
+test_preload_load_fail() {
+  local x
+  for x in load-fail save-fail; do
+    new_world; echo helm-e2-t1-130-h4-control-plane > "$W/$x"; FRESH_PRELOAD_IMAGES=1 FRESH_HELM=4 FRESH_NODEGROUPS=0 frun; want_rc 1
+    want_case $S "$PP" pass; want_case $C4 "$PL" fail; want_msg $C4 "$PL" "could not copy the images into every node"
+    want_msg $C4 "$PL" "helm-e2-t1-130-h4-control-plane: import failed: "; want_msg $C4 "$PL" "Repro: docker save $OSQ $KQI $PAUSE | docker exec -i <node> ctr "
+    want_msg $C4 "$PL" "$([ $x = load-fail ] && echo "fake import failure" || echo "fake save failure")"
+    want_case $C4 "install kubequery" pass; want_case $C4 "uninstall" pass; want_no_clusters
+  done
+}
+t "[preload][neg] import into the node (or docker save) fails -> that cluster's case FAILS with node, error + repro, its checks still run, exit 1" \
+  "docker save <images> | docker exec -i <node> ctr --namespace=k8s.io images import -" test_preload_load_fail
+
+# Situation: only ONE node of the 3-node cluster cannot take the images. Expect: that cluster's case FAILS naming that
+# node only; the other nodes still get the images; the normal cluster passes.
+test_preload_one_node() {
+  echo helm-e2-t1-130-ng-worker > "$W/load-fail"; FRESH_PRELOAD_IMAGES=1 FRESH_HELM=4 frun; want_rc 1
+  want_case $C4 "$PL" pass; want_case $CN "$PL" fail; want_msg $CN "$PL" "helm-e2-t1-130-ng-worker: import failed"
+  ! grep -qE 'ng-(control-plane|worker2): ' <<<"$(case_msg $CN "$PL")" || fail_if "nodes that got the images must not be named"
+  want_call "docker exec helm-e2-t1-130-ng-worker2 crictl inspecti -q $PAUSE"
+}
+t "[preload][neg] one of 3 nodes cannot take the images -> case FAILS naming only that node, the others are loaded" "-" test_preload_one_node
+
+# Situation: the import ends with 0 but an image is not on the node (seen: only part of a multi-platform image on this
+# machine). Expect: FAILS naming node + image – never a green "pre-loaded".
+test_preload_partial() {
+  echo "$KQI" > "$W/load-partial"; FRESH_PRELOAD_IMAGES=1 FRESH_HELM=4 FRESH_NODEGROUPS=0 frun; want_rc 1
+  want_case $C4 "$PL" fail; want_msg $C4 "$PL" "helm-e2-t1-130-h4-control-plane: $KQI is not on the node after the import"
+  ! grep -qF "$OSQ is not on the node" <<<"$(case_msg $C4 "$PL")" || fail_if "the osquery image is there, must not be named"
+}
+t "[preload][neg] import says OK but an image is missing on the node -> case FAILS naming node and image" \
+  "docker exec <node> crictl inspecti -q $KQI" test_preload_partial
+
+# Situation: kind lists no nodes. Expect: FAILS (nothing was copied), never green.
+test_preload_no_nodes() {
+  touch "$W/no-nodes"; FRESH_PRELOAD_IMAGES=1 FRESH_HELM=4 FRESH_NODEGROUPS=0 frun; want_rc 1
+  want_case $C4 "$PL" fail; want_msg $C4 "$PL" "kind lists no nodes for cluster helm-e2-t1-130-h4"; want_no_call "docker save"
+}
+t "[preload][edge] kind lists no nodes -> case FAILS, not green" "kind get nodes --name <cluster>" test_preload_no_nodes
+
+# Situation: the cluster cannot be created. Expect: its pre-load case skipped "no cluster", nothing loaded.
+test_preload_no_cluster() {
+  echo 1 > "$W/kind-create-rc"; FRESH_PRELOAD_IMAGES=1 FRESH_HELM=4 frun; want_rc 1
+  want_case $C4 "$PL" skip; want_msg $C4 "$PL" "no cluster"; want_case $CN "$PL" skip; want_no_call "docker save"
+}
+t "[preload][edge] cluster not created -> pre-load skipped 'no cluster' (normal and node-group cluster)" "-" test_preload_no_cluster
+
+# Situation: the image check refuses an image. Expect: NOTHING pulled (an unchecked image never reaches this machine).
+# A chart that does not render (no check before the clusters) -> not pulled either, said why; loads skipped.
+test_preload_unchecked() {
+  echo evil.io/x/miner:1 > "$W/render-image-k8sosquery"; FRESH_PRELOAD_IMAGES=1 frun; want_rc 3; want_no_call "docker pull"
+  new_world; touch "$W/render-fail"; FRESH_PRELOAD_IMAGES=1 FRESH_HELM=4 FRESH_NODEGROUPS=0 frun; want_rc 0
+  want_no_call "docker pull"; want_case $S "$PP" skip; want_msg $S "$PP" "were not checked before the clusters"; want_case $C4 "$PL" skip
+}
+t "[preload][neg] image check refused, or could not check before the clusters -> nothing pulled" "-" test_preload_unchecked
+
+# Situation: a wrong value. Expect: preflight fails, exit 2, no cluster.
+test_preload_bad() {
+  FRESH_PRELOAD_IMAGES=yes frun; want_rc 2; want_text "FRESH_PRELOAD_IMAGES must be 0 or 1 (got 'yes')"; want_no_call "kind create"
+}
+t "[preload][neg] FRESH_PRELOAD_IMAGES=yes -> preflight fails, exit 2, no cluster" "-" test_preload_bad
 
 # ================================================================= SUMMARY ===
 echo

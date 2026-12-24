@@ -1327,3 +1327,45 @@ Open: job not yet created in Jenkins; first full nightly run not yet seen.
 - **GitHub API** is asked only after an approval / per reminder (is the PR still open?), without login; no answer = not
   started, asked again.
 - **Not decided yet:** Helm-nightly / Helm-selftest run on the Jenkins server's clock (no TZ line).
+
+## QA enrollment checks (2026-12-22, real kind run 2026-12-23)
+- **Why:** a pod can be Running 1/1 while the agent sends nothing. Kind clusters use a fake Uptycs address, so only the
+  QA cluster (stack alphacentauri) can prove enrollment. Split agreed with the user: kind = fast and negative tests,
+  QA cluster = real enrollment and features.
+- **Built:** `ci/scripts/cluster-agents.sh`, read-only, three groups: settings delivered / enrolled and sending data /
+  features active. Statuses PASS, FAIL, BLOCKED, OFF, UNPROVEN, KNOWN, FIXED?.
+  - `CLUSTER_TESTS`: once, after the check. `UPGRADE_TESTS`: before, after the upgrade and after the rollback, inside the
+    same lock. A red agent check never stops the run and never prevents the rollback.
+  - `UPGRADE_AGENT_CHECKS=0` turns them off in `cluster-upgrade.sh`. Stage limit 45 min, with upgrade 120 min (was 90).
+- **Choices worth knowing:**
+  - "Enrolled" = Uptycs answered 200 on the agent's requests since the window start; a container started inside the window
+    must also show a NEW enrollment.
+  - Only flags the chart owns (`tls_hostname`, `enroll_secret_path`) are compared with the node: Uptycs rewrites the rest
+    of the flags file after enrollment.
+  - A switched-on feature whose dependency is missing (Gatekeeper on QA) is BLOCKED, never a pass.
+  - Old problems of the QA cluster are listed in `ci/cluster/known-qa-issues.yaml` and matched **per problem line**, so a
+    known problem cannot hide a new one on the same check. Secrets are never read; everything shown is masked.
+- **Real read-only QA run (2026-12-22):** exit 0, 11 PASS, 5 KNOWN. The upgrade path with agent checks has **not run on
+  the QA cluster yet**.
+- **Tags follow `helm upgrade`?** Two checks in `fresh-install.sh`, on kind only (tags on QA would change real assets).
+  Real run 2026-12-23 (laptop, Kubernetes 1.30, Helm 4): **both FAIL, two different causes:**
+
+| Customer does | What happens | Cause |
+|---|---|---|
+| changes `configmap.data.tags`, `helm upgrade` | the ConfigMap changes, the node keeps the old tags until someone restarts the pods | chart: no checksum of the ConfigMap on the pod template, so osquery is not restarted (known question under "Other observations") |
+| removes all tags, `helm upgrade` | the old tags stay **even after a restart** | image 5.23.1.31, `/usr/local/bin/entrypoint.sh` line 53: runs `osqueryd --osquery_tags` with an empty value; the old tags file is left as it was. Same effect as QA-2 on the QA cluster |
+
+  Behaviour confirmed, **intent open – ask the chart/osquery owners before calling them bugs** (checked 2026-12-23):
+  - Changed tags: a running pod is not restarted by a ConfigMap change – normal Kubernetes behaviour; neither values.yaml nor
+    PR #4 (CON-4559) says a restart is needed.
+  - Removed tags: the same in images 5.12.1.11, 5.22.1.14 and 5.23.1.31. `osqueryd --osquery_tags` replaces tags, but
+    refuses an empty value with its own message, and no documented way to clear them was found. Keeping them may be wanted:
+    tags are also set by hand on hosts with this flag, and losing those was reported as a problem on Windows (Slack
+    #osquery-dev-cs, 2025-09-10). A fix must not wipe hand-set tags.
+  Impact: the node's tags file keeps the old tags (not checked in the Uptycs UI). Until this is decided, both checks are red
+  on a cgroup v2 host. The current Jenkins agent (cgroup v1) skips them.
+- **`FRESH_PRELOAD_IMAGES=1`** (default 0) for a machine whose containers cannot look up names (laptop with Cloudflare
+  WARP): pulls the images on the host, after the image check, and copies them into every kind node.
+  `docker save | ctr images import`, **not** `kind load docker-image`: that imports with `--all-platforms`, while Docker's
+  containerd image store keeps only this machine's platform -> "content digest ... not found" (first real run). The node
+  is asked afterwards whether each image is there. Lesson: the fake `kind load` always worked, so only a real run found it.

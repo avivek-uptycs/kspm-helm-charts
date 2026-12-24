@@ -490,6 +490,40 @@ fi
 pass $S "images allowed at every install'
 brk "old refusal file kept" "left from before" 'rm -f "$REFUSED_FILE"   # this run' ':   # this run'
 brk "broken allow-list treated as allowed" "broken allow-list" 'out=$(tool "$GATE" check "$m" 2>&1); rc=$?' 'out=$(tool "$GATE" check "$m" 2>&1); rc=$?; [ "$rc" = 2 ] && rc=0'
+# ---- B7/B8: tags changed with helm upgrade (all descriptions start "tags upgrade:" – run them alone with that)
+brk "tags upgrade: never run" "[tags]" '    tags_upgrade "$B7" "$TAGS_ADDED"; tags_upgrade "$B8" ""' '    pass "$C" "$B7"; pass "$C" "$B8"'
+brk "tags upgrade: node never looked at (ConfigMap only)" "[tags]" 'until [ "$(node_tags)" = "$1" ]; do' 'until true; do'
+brk "tags upgrade: ConfigMap not checked" "ConfigMap keeps the old tags" '  if [ "$cmv" != "$new" ]; then' '  if false; then'
+brk "tags upgrade: values not reused (other settings reset)" "working chart" ' -n default --reuse-values --set "configmap.data.tags=' ' -n default --set "configmap.data.tags='
+brk "tags upgrade: removal sends no empty tags (old tags stay in the release)" "working chart" '    tags_upgrade "$B7" "$TAGS_ADDED"; tags_upgrade "$B8" ""' '    tags_upgrade "$B7" "$TAGS_ADDED"; tags_upgrade "$B8" "$TAGS_ADDED"'
+brk "tags upgrade: a manual restart counts as a pass" "does not restart osquery" '  if wait_node_tags "$want"; then
+    fail "$C" "$name" "helm upgrade does not change' '  if wait_node_tags "$want"; then pass "$C" "$name"; return 0
+    fail "$C" "$name" "helm upgrade does not change'
+brk "tags upgrade: no manual restart (cause not named)" "does not restart osquery" '  tool kubectl -n "$ns" rollout restart daemonset -l app.kubernetes.io/name=uptycs-osquery >/dev/null 2>&1' '  :'
+brk "tags upgrade: 'restarted by the upgrade' always no" "image keeps the old tags" '[ "$uid1" != "$uid0" ] && restarted_by_upgrade=yes' 'true'
+brk "tags upgrade: run on a cgroup v1 host (would hang / fail falsely on Jenkins)" "cgroup v1 host" '  if [ "$cgfs" = tmpfs ]; then' '  if false; then'
+brk "tags upgrade: skipped on every host (unknown cgroup = skip)" "cgroup v1 host" '  if [ "$cgfs" = tmpfs ]; then' '  if [ "$cgfs" != cgroup2fs ]; then'
+brk "tags upgrade: run although the install's tags never reached the node" "first behaviour check fails" \
+    '  elif [ -n "${RUNOK[k8sosquery]:-}" ] && [ -n "$OSQ_DIR" ] && [ "$(node_tags)" = ' '  elif [ -n "${RUNOK[k8sosquery]:-}" ] && [ -n "$OSQ_DIR" ] || [ "$(node_tags)" = '
+brk "tags upgrade: failed helm upgrade ignored" "helm upgrade fails" '    fail "$C" "$name" "$H upgrade with tags '"'"'${new:-none}'"'"' failed" "$(printf '"'"'%s'"'"' "$out" | tail -8)"; return 1; fi' '    :; fi'
+# ---- FRESH_PRELOAD_IMAGES (all descriptions start "preload:")
+brk "preload: on by default" "[preload] off" 'PRELOAD=${FRESH_PRELOAD_IMAGES:-0}' 'PRELOAD=${FRESH_PRELOAD_IMAGES:-1}'
+brk "preload: never pulled" "[preload] FRESH" '[ "$PRELOAD" = 1 ] && preload_pull' ':'
+brk "preload: pulled before the image check" "[preload]" $'img_preflight\n[ "$PRELOAD" = 1 ] && preload_pull' $'[ "$PRELOAD" = 1 ] && IMG_CHECKED=1 preload_pull\nimg_preflight'
+brk "preload: unchecked images pulled" "nothing pulled" '  if [ -z "${IMG_CHECKED:-}" ]; then   # nothing' '  if false; then   # nothing'
+brk "preload: pause image left out" "[preload] FRESH" 'PRELOAD_IMAGES="$OSQ_IMAGE $KQ_IMAGE registry.k8s.io/pause:3.10"' 'PRELOAD_IMAGES="$OSQ_IMAGE $KQ_IMAGE"'
+brk "preload: a failed pull counts as pulled" "docker pull fails" '  if [ -z "$bad" ]; then PRELOAD_PULLED=1; pass $S "$P_PULL"' '  if true; then PRELOAD_PULLED=1; pass $S "$P_PULL"'
+brk "preload: loaded although the pull failed" "docker pull fails" $'  [ -n "$PRELOAD_PULLED" ] || { skip "$1" "$P_LOAD" "the images were not pulled' $'  [ -n "$PRELOAD_PULLED" ] || true || { skip "$1" "$P_LOAD" "the images were not pulled'
+brk "preload: failed import counts as pass" "[preload][neg] import into" 'bad+="  - $n: import failed: $(tail -4 <<<"$out")"$'"'\\n'"'; continue; fi' 'continue; fi'
+brk "preload: failed docker save hidden" "[preload][neg] import into" '"$DOCKER" save $PRELOAD_IMAGES | "$DOCKER" exec' '{ "$DOCKER" save $PRELOAD_IMAGES || true; } | "$DOCKER" exec'
+brk "preload: images on the node not checked" "import says OK" '"$DOCKER" exec "$n" crictl inspecti -q "$i" >/dev/null 2>&1 ||' 'true ||'
+brk "preload: no nodes = green" "kind lists no nodes" '[ -n "$nodes" ] || bad=' 'true || bad='
+brk "preload: only the first node loaded" "[preload] FRESH" $'  for n in $nodes; do\n    # shellcheck' $'  for n in ${nodes%%[[:space:]]*}; do\n    # shellcheck'
+brk "preload: loaded into the wrong cluster" "[preload] FRESH" 'get nodes --name "$2"' 'get nodes --name "$PREFIX"'
+brk "preload: not loaded into the normal clusters" "[preload] FRESH" $'    delete_cluster "$N"; CLUSTERS=(); return\n  fi\n  preload_into "$C" "$N"\n\n  # install' $'    delete_cluster "$N"; CLUSTERS=(); return\n  fi\n\n  # install'
+brk "preload: not loaded into the node-group cluster" "[preload] FRESH" $'  preload_into "$C" "$N"\n  # cgroup v1 host' '  # cgroup v1 host'
+brk "preload: no case when the cluster is missing" "cluster not created" $'    for c in $CHARTS; do skip "$C" "install $c" "no cluster"; done\n    [ "$PRELOAD" = 1 ] && skip "$C" "$P_LOAD" "no cluster"' $'    for c in $CHARTS; do skip "$C" "install $c" "no cluster"; done'
+brk "preload: any value accepted" "FRESH_PRELOAD_IMAGES=yes" '0|1) ;; *) PRE+="  - FRESH_PRELOAD_IMAGES' '*) ;; 0|1) PRE+="  - FRESH_PRELOAD_IMAGES'
 echo
 echo "Fresh-install breaks: $CAUGHT caught, $MISSED missed, $((CAUGHT + MISSED)) total"
 [ "$MISSED" = 0 ] || { printf '  missed: %s\n' "${MISSED_LIST[@]}"; exit 1; }

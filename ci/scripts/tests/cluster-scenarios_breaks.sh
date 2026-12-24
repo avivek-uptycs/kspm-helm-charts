@@ -60,7 +60,7 @@ brk "scenario text reaches a shell (eval of the values)" "shell text" $R \
 brk "KIND set inside \$( ) (lost: cached kind never used)" "KIND not set" $R \
     'if [ "$SCEN_ORIGIN" = upstream ]; then kind_preflight; PRE=$KIND_PRE; else' 'if [ "$SCEN_ORIGIN" = upstream ]; then PRE=$(kind_preflight; printf "%s" "$KIND_PRE"); else'
 brk "cluster answers passed as arguments (too long on a real cluster)" "big pod list" $L \
-    '--slurpfile P "$w/pods"' '--argjson P "[$(cat "$w/pods")]"'
+    'jq -c -n --slurpfile s "$s" --slurpfile P "$w/pods"' 'jq -c -n --slurpfile s "$s" --argjson P "[$(cat "$w/pods")]"'
 # ---- verdicts
 brk "scenario passing on main counted as PROVED" "[verdict][neg] scenario that also passes" $R \
     'elif [ "$bs" != 1 ] && [ "${R[main]}" = pass ]; then' 'elif false; then'
@@ -90,7 +90,7 @@ brk "pods_running counts not-ready pods" "pods not ready" $L \
 brk "pods_running count = at least" "count is exact" $L \
     'then $r == $p.count and ($ps | length) == $p.count' 'then $r >= $p.count'
 brk "selector ignored (every pod matches)" "the selector picks only its pods" $L \
-    '| select(.metadata.labels as $l | all($want | to_entries[]; $l[.key] == .value))];' '];'
+    '| [$pods.items[] | select(.metadata.deletionTimestamp == null) | select(.metadata.labels as $l | all($want | to_entries[]; $l[.key] == .value))];' '| [$pods.items[] | select(.metadata.deletionTimestamp == null)];'
 brk "field_equals only checks that the field exists" "with another value" $L \
     '{ok: ($got == $p.value),' '{ok: ($got != null),'
 brk "unknown kind counted as absent" "does not know" $L \
@@ -126,7 +126,7 @@ brk "nodes not waited for (NotReady used)" "nodes never Ready" $K \
 brk "kind create failure ignored" "kind cannot make" $K \
     '[ "$rc" = 0 ] || { printf '"'"'kind create cluster failed' 'true || { printf '"'"'kind create cluster failed'
 brk "node labels not put in the kind config" "nodeSelector scenario" $L \
-    '(.layout[] | "- role: worker", lbl(.))' '(.layout[] | "- role: worker")'
+    '(.layout[] | "- role: worker", lbl(.), tnt(.))' '(.layout[] | "- role: worker", tnt(.))'
 brk "values not passed to helm" "nodeSelector scenario" $L \
     'if type == "object" then to_entries[] | "--set-json", "\(.key)=\(.value | tojson)" else empty end' 'empty'
 # ---- format
@@ -142,6 +142,122 @@ brk "install_fails with other checks accepted" "every format rule" $L \
     '(if $k == "install_fails" and ($s.expect | length) > 1 then "expect: install_fails must be the only check" else empty end)' 'empty'
 brk "invalid scenarios still run" "only invalid scenarios" $R \
     '  [ -z "$p" ] || result "$n" INVALID "$p"' '  true'
+# ---- step 1a: pod_logs, container_file, can_i (lib/scenario.sh reads + check + validate)
+brk "1a: pod list for reads passed as arguments (too long on a real cluster)" "big pod list" $L \
+    'done < <(jq -r --slurpfile P "$w/pods"' 'done < <(jq -r --argjson P "[$(cat "$w/pods")]"'
+brk "1a: reads ignore the selector (every pod is read)" "[check][1a]" $L \
+    '| [$P[0].items[] | select(.metadata.deletionTimestamp == null) | select(.metadata.labels as $l | all($want | to_entries[]; $l[.key] == .value))];' '| [$P[0].items[] | select(.metadata.deletionTimestamp == null)];'
+brk "1a: text always counted as found" "[check][1a]" $L \
+    '    has=false; [ -z "$e" ] && grep -qF -- "$t" "$w/read" && has=true' '    has=true'
+brk "1a: a pod that could not be read is judged anyway" "cannot be read" $L \
+    '{ok: ($rs != [] and $errs == [] and $good == ($rs | length)),' '{ok: ($rs != [] and $good == ($rs | length)),' \
+    '([$rs[] | select(.err | not) | select(.has == $want)] | length) as $good' '([$rs[] | select(.has == $want)] | length) as $good'
+brk "1a: no matching pod counts as pass" "no pod matches" $L \
+    '{ok: ($rs != [] and $errs == []' '{ok: ($errs == []'
+brk "1a: not_contains judged as contains" "not_contains, true on PR" $L \
+    '| ($p | has("contains")) as $want |' '| true as $want |'
+brk "1a: one pod with the text is enough" "every matching pod" $L \
+    '$good == ($rs | length)),' '$good > 0),'
+brk "1a: file read without a size limit" "big file" $L \
+    ' 2> "$w/read.err" | head -c "$READ_MAX" > "$w/read"' ' 2> "$w/read.err" > "$w/read"'
+brk "1a: stopping at the size limit counted as an error" "big file" $L \
+    '141) [ "$cut" = true ] || e=' '141) e='
+brk "1a: kubectl exec without a time limit" "never answers" $L \
+    'timeout "$READ_SECS" kubectl exec' 'kubectl exec'
+brk "1a: can_i answer ignored" "can_i want no, but" $L \
+    '{ok: ($a.allowed == ($p.want == "yes")),' '{ok: true,'
+brk "1a: API server refusal counted as ok" "refuses the question" $L \
+    'if $a.err then {ok: false, detail: "\($q): could not ask' 'if $a.err then {ok: true, detail: "\($q): could not ask'
+brk "1a: can_i namespace not asked" "PR gives a new right" $L \
+    '+ (if $p.namespace then {namespace: $p.namespace} else {} end))}}' '+ {})}}'
+brk "1a: can_i group not asked" "yes / no / group" $L \
+    'group: ($p.group // ""), resource:' 'group: "", resource:'
+brk "1a: ServiceAccount's namespace not part of the question" "yes / no / group" $L \
+    'user: "system:serviceaccount:\($p.serviceaccount | sub("/"; ":"))"' 'user: "system:serviceaccount:app-ns:\($p.serviceaccount | split("/")[1])"'
+brk "1a: new checks unknown to the format" "[format][1a]" $L \
+    '"pod_logs", "container_file", "can_i")) | not then' '"x")) | not then'
+brk "1a: relative / odd paths accepted" "every format rule" $L \
+    '(if (($p.path | str("^(/[A-Za-z0-9._-]+)+$")) | not) or' '(if false or'
+brk "1a: . and .. parts in a path accepted" "every format rule" $L \
+    ' or ($p.path | test("(^|/)\\.\\.?(/|$)")) then' ' then'
+brk "1a: paths under /dev /proc /sys accepted" "every format rule" $L \
+    'elif ($p.path | test("^/(dev|proc|sys)(/|$)")) then' 'elif false then'
+brk "1a: both or none of contains / not_contains accepted" "every format rule" $L \
+    '(if (($p | has("contains")) and ($p | has("not_contains"))) or' '(if false and'
+brk "1a: two-line text accepted" "[format][1a]" $L \
+    ' or ($t | test("[\n\r\t]")) then' ' then'
+brk "1a: any container name accepted" "every format rule" $L \
+    '(if ($p | has("container")) and (($p.container | str(' '(if false and (($p.container | str('
+brk "1a: any serviceaccount text accepted" "every format rule" $L \
+    '(if ($p.serviceaccount | str("^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?/[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$")) | not then' '(if false then'
+brk "1a: can_i may name another user" "every format rule" $L \
+    'can_i: ["serviceaccount", "verb", "group", "resource", "namespace", "want"]' 'can_i: ["serviceaccount", "verb", "group", "resource", "namespace", "want", "user"]'
+brk "1a: can_i want not checked" "every format rule" $L \
+    '(if ($p.want | IN("yes", "no")) | not then' '(if false then'
+brk "1a: verb not checked" "every format rule" $L \
+    '(if ($p.verb | str("^[a-z]+$")) | not then' '(if false then'
+brk "1a: resource not checked" "every format rule" $L \
+    '(if ($p.resource | str("^[a-z0-9-]+(/[a-z0-9-]+)?$")) | not then' '(if false then'
+# ---- 1b: taints
+brk "1b: taints unknown to the format" "[format][1b]" $L \
+    '"chart", "nodes", "taints", "values"' '"chart", "nodes", "values"'
+brk "1b: taints on control-plane accepted" "every format rule" $L \
+    'if ($nd | IN("worker", "worker2")) | not then' 'if ($nd | IN("control-plane", "worker", "worker2")) | not then'
+brk "1b: taints on a node the cluster does not have accepted" "every format rule" $L \
+    'elif ($lay | index($nd)) == null then' 'elif false then'
+brk "1b: more than 5 taints accepted" "every format rule" $L \
+    'or ($tl | length) > 5 then' 'or ($tl | length) > 99 then'
+brk "1b: unknown field in a taint accepted" "every format rule" $L \
+    '(($t | keys - ["key", "value", "effect"])[] | "\($w): unknown field \(.)"),' ''
+brk "1b: taint key not checked" "every format rule" $L \
+    'if ($t.key | str("^([a-z0-9.-]+/)?[A-Za-z0-9]([A-Za-z0-9._-]{0,61}[A-Za-z0-9])?$")) | not then "\($w): key' 'if false then "\($w): key'
+brk "1b: taint value not checked" "every format rule" $L \
+    'if ($t | has("value")) and (($t.value | str(' 'if false and (($t.value | str('
+brk "1b: taint effect not checked" "every format rule" $L \
+    'if ($t.effect | IN("NoSchedule", "PreferNoSchedule", "NoExecute")) | not then' 'if false then'
+brk "1b: the same taint twice accepted" "every format rule" $L \
+    '| select(length > 1) | "taints.' '| select(length > 99) | "taints.'
+brk "1b: taints never reach the kind config" "[1b]" $L \
+    '(.layout[] | "- role: worker", lbl(.), tnt(.))' '(.layout[] | "- role: worker", lbl(.))'
+brk "1b: every worker gets the first tainted worker's taints" "[1b]" $L \
+    '(.layout[] | "- role: worker", lbl(.), tnt(.))' '(.layout[] | "- role: worker", lbl(.), tnt($root.scenario.taints | keys[0]))'
+brk "1b: taint check never run after the cluster is made" "[1b]" $R \
+    'CLERR=$(tool "$DIR/lib/scenario.sh" taints "$1/scenario.json" "$CL" 2>&1) && return 0' 'return 0'
+brk "1b: taint check failure ignored by the runner" "[1b]" $R \
+    'CLERR=$(tool "$DIR/lib/scenario.sh" taints "$1/scenario.json" "$CL" 2>&1) && return 0' 'CLERR=$(tool "$DIR/lib/scenario.sh" taints "$1/scenario.json" "$CL" 2>&1); return 0'
+brk "1b: taint check ignores the value" "[1b]" $L \
+    'and (.value // "") == ($t.value // "") and .effect == $t.effect)' 'and .effect == $t.effect)'
+brk "1b: taint check ignores the effect" "[1b]" $L \
+    'and (.value // "") == ($t.value // "") and .effect == $t.effect)' 'and (.value // "") == ($t.value // ""))'
+brk "1b: taint check counts unreadable nodes as ok" "[1b]" $L \
+    '{ echo "kubectl get nodes: $(head -1 "$w/err")"; return 2; }' '{ return 0; }'
+brk "1b: taint check looks at the wrong node name" "[1b]" $L \
+    'select(.metadata.name == "\($cl)-\($nd)")' 'select(.metadata.name == "\($nd)")'
+
+# ---- fix 1: image download / fix 2: weak checks
+brk "fix1: download failures never recorded" "[pull]" $L \
+    'pull_failed: $pullfail,' 'pull_failed: [],'
+brk "fix1: the image name from the status (docker.io/...), not the chart's" "[pull]" $L \
+    '| $img[.name] // .image | strings]' '| .image | strings]'
+brk "fix1: ImagePullBackOff not seen as a download failure" "[pull]" $L \
+    'IN("ErrImagePull", "ImagePullBackOff")' 'IN("ErrImagePull")'
+brk "fix1: shared and own images swapped" "[pull]" $R \
+    '(($other | index($img)) != null) == ($m == "shared")' '(($other | index($img)) != null) != ($m == "shared")'
+brk "fix1: the other side's images ignored (every image counted as shared)" "[pull]" $R \
+    '($b[0].images // []) as $other' '($a[0].pull_failed // []) as $other'
+brk "fix1: image both sides use blamed on the PR" "[pull]" $R \
+    'elif [ "${R[pr]}" = fail ] && [ -n "$pf_shared" ]; then' 'elif false; then'
+brk "fix1: main failing on a download counted against main (false PROVED)" "[pull]" $R \
+    'elif [ "${R[main]}" = fail ] && [ -n "$pf_main" ]; then' 'elif false; then'
+brk "fix1: the PR's own broken image not named" "[pull]" $R \
+    'elif [ "${R[pr]}" != pass ] && [ -n "$pf_own" ]; then' 'elif false; then'
+brk "fix2: weak-check note never shown" "[weak]" $R \
+    '${weak:+ – note: $weak pass(es) on main too, so it proves nothing about this PR}' ''
+brk "fix2: checks that fail on main named as weak" "[weak]" $R \
+    'select(any($m[0].checks[]; .n == $c.n and .ok))' 'select(any($m[0].checks[]; .n == $c.n))'
+brk "fix2: note also on [baseline-same]" "[weak]" $R \
+    'elif [ "$bs" = 1 ]; then result "$n" PROVED "passes on the PR and on main ([baseline-same])" "$det"' 'elif false; then :'
+
 # ---- report / exit
 brk "PROVED reported as skipped in JUnit" "nodeSelector scenario" $R \
     '    PROVED) junit_pass scenarios "$nm" ;;' '    PROVED) junit_skip scenarios "$nm" x ;;'

@@ -12,7 +12,11 @@
 #   images <chart dir> <args file>   images of the rendered chart (normalised: uptycs/x -> docker.io/uptycs/x),
 #                               one per line; "RENDER ERROR <message>" when it does not render
 #   check <scenario.json> <cluster> <out.json>   one look at the live cluster: every expect + whether the workloads
-#                               settled; prints "PASS|FAIL <check>: <detail>" lines; exit 0 = settled and all pass
+#                               settled; prints "PASS|FAIL <check>: <detail>" lines; exit 0 = settled and all pass.
+#                               out.json also lists the images of the chart's pods and those that could not be
+#                               downloaded (ErrImagePull / ImagePullBackOff), for the runner's verdict
+#   taints <scenario.json> <cluster>   right after the cluster is made: every node carries the taints the scenario
+#                               asks for; exit 0 = yes, 1 = prints what is missing, 2 = nodes could not be read
 #   cleanup <release> <chart dir> <wait s>   uninstall, delete the chart's CRDs, wait until the release's namespaces
 #                               are gone, nothing of it left; exit 0 = clean, else prints what is left
 #
@@ -22,6 +26,9 @@
 #   chart: k8sosquery                a chart folder under charts/
 #   nodes: {worker: {disk: ssd}, worker2: {}}  optional: workers to add (worker, then worker2) and labels per node
 #                                   (control-plane may get labels too); default = control-plane only
+#   taints: {worker: [{key: dedicated, value: osquery, effect: NoSchedule}]}   optional: taints per worker (worker,
+#                                   worker2; 1-5 each, value optional, effect NoSchedule | PreferNoSchedule |
+#                                   NoExecute), set by kind when it makes the node; control-plane keeps kind's own
 #   values: {a.b: 1, c[0].d: x}     optional, as helm --set-json (path -> any JSON value)
 #   wait: 180                       optional seconds to wait for the expects (10-600, default 120)
 #   expect:                         at least one, each exactly one of:
@@ -32,6 +39,15 @@
 #     - field_equals: {kind: ..., name: ..., namespace: ..., path: spec.template.spec.containers[0].command,
 #                      value: <any JSON>}     path: a.b[0].c, a["x.y"] for keys with dots
 #     - install_fails: {message: "<text the helm error contains>"}   alone (nothing else to check then)
+#     - pod_logs:       {selector: ..., container: c (optional), contains: "<text>" | not_contains: "<text>"}
+#                       every matching pod's log (last 5000 lines, 1 MiB) has / has not the text; no pod = fail
+#     - container_file: {selector: ..., container: c (optional), path: /etc/x, contains: ... | not_contains: ...}
+#                       `cat <path>` in every matching pod (1 MiB, 30 s); a file that cannot be read = fail, also
+#                       for not_contains. path: absolute, no . / .. parts, not under /dev, /proc, /sys
+#     - can_i:          {serviceaccount: <ns>/<name>, verb: delete, group: apps (optional, core = leave out),
+#                        resource: pods | pods/exec, namespace: x (optional = all namespaces), want: yes | no}
+#                       the API server's own answer (SubjectAccessReview) for that ServiceAccount
+#   Texts are one line of 1-500 characters. The runner owns every command: a scenario only fills in these fields.
 # All checks are judged only once the workloads settled (every DaemonSet scheduled what it wants, every
 # Deployment created its pods) – else "no pod on worker" would pass before any pod exists.
 # =============================================================================
@@ -51,7 +67,7 @@ validate() {
       (if type == "object" then . else {} end) as $s
       | ([$s.nodes // {} | if type == "object" then keys[] else empty end | select(. != "control-plane")] | sort) as $lay
       | [ (if type != "object" then "not a YAML map (\($file))" else empty end),
-          ($s | keys - ["id", "it", "chart", "nodes", "values", "wait", "expect"] | .[] | "unknown field: \(.)"),
+          ($s | keys - ["id", "it", "chart", "nodes", "taints", "values", "wait", "expect"] | .[] | "unknown field: \(.)"),
           (if ($s.id | str("^[a-z0-9]([a-z0-9-]{0,28}[a-z0-9])?$")) | not then "id: [a-z0-9-], 1-30 characters" else empty end),
           (if ($s.id | type) == "string" and any($seen | split(" ")[]; . == $s.id) then "id \($s.id) is used twice" else empty end),
           (if ($s.it | type) != "string" or ($s.it | length) == 0 then "it: a description is needed" else empty end),
@@ -63,6 +79,20 @@ validate() {
                 (.value // {} | to_entries[] | select((.key | str("^([a-z0-9.-]+/)?[A-Za-z0-9]([A-Za-z0-9._-]{0,61}[A-Za-z0-9])?$") | not)
                   or ((.value | str("^([A-Za-z0-9]([A-Za-z0-9._-]{0,61}[A-Za-z0-9])?)?$")) | not)) | "label \(.key): \(.value) is not a valid label") end)),
           (if ($lay | index("worker2")) != null and ($lay | index("worker")) == null then "nodes: worker2 needs worker" else empty end),
+          (if $s.taints != null and ($s.taints | type) != "object" then "taints: a map of node -> list of taints" else empty end),
+          ($s.taints // {} | if type == "object" then to_entries[] else empty end | .key as $nd | .value as $tl
+           | if ($nd | IN("worker", "worker2")) | not then "taints: \($nd) – only worker, worker2 (control-plane keeps kind\u0027s own taint)"
+             elif ($lay | index($nd)) == null then "taints: \($nd) is not in this cluster (add it under nodes)"
+             elif ($tl | type) != "array" or ($tl | length) == 0 or ($tl | length) > 5 then "taints.\($nd): a list of 1-5 taints"
+             else ($tl | to_entries[] | .key as $j | .value as $t | "taints.\($nd)[\($j)]" as $w
+               | if ($t | type) != "object" then "\($w): {key, value (optional), effect}"
+                 else (($t | keys - ["key", "value", "effect"])[] | "\($w): unknown field \(.)"),
+                      (if ($t.key | str("^([a-z0-9.-]+/)?[A-Za-z0-9]([A-Za-z0-9._-]{0,61}[A-Za-z0-9])?$")) | not then "\($w): key is not a valid taint key" else empty end),
+                      (if ($t | has("value")) and (($t.value | str("^[A-Za-z0-9]([A-Za-z0-9._-]{0,61}[A-Za-z0-9])?$")) | not) then "\($w): value is not a valid taint value" else empty end),
+                      (if ($t.effect | IN("NoSchedule", "PreferNoSchedule", "NoExecute")) | not then "\($w): effect is NoSchedule, PreferNoSchedule or NoExecute" else empty end)
+                 end),
+               ([$tl[] | objects | "\(.key)|\(.effect)"] | group_by(.)[] | select(length > 1) | "taints.\($nd): \(.[0] | split("|") | .[0]) with effect \(.[0] | split("|") | .[1]) given twice")
+             end),
           (if $s.values != null and ($s.values | type) != "object" then "values: a map of path -> value" else empty end),
           ($s.values // {} | if type == "object" then keys[] else empty end | select(str("^[A-Za-z0-9_-]+(\\[[0-9]+\\])?(\\.[A-Za-z0-9_-]+(\\[[0-9]+\\])?)*$") | not) | "values: bad path \(.)"),
           (if $s.wait != null and (($s.wait | type) != "number" or $s.wait != ($s.wait | floor) or $s.wait < 10 or $s.wait > 600) then "wait: whole seconds, 10-600" else empty end),
@@ -70,14 +100,18 @@ validate() {
           ($s.expect | lst | to_entries[] | .key as $i | .value as $e
            | if ($e | type) != "object" or ($e | length) != 1 then "expect[\($i)]: exactly one check per item"
              else ($e | keys[0]) as $k | $e[$k] as $p
-             | if ($k | IN("pods_running", "pods_on", "not_on", "object_exists", "object_absent", "field_equals", "install_fails")) | not then "expect[\($i)]: unknown check \($k)"
+             | if ($k | IN("pods_running", "pods_on", "not_on", "object_exists", "object_absent", "field_equals", "install_fails",
+                          "pod_logs", "container_file", "can_i")) | not then "expect[\($i)]: unknown check \($k)"
                elif ($p | type) != "object" then "expect[\($i)] \($k): parameters must be a map"
                else
                  ({pods_running: ["selector", "count", "min"], pods_on: ["selector", "nodes"], not_on: ["selector", "nodes"],
                    object_exists: ["kind", "name", "namespace"], object_absent: ["kind", "name", "namespace"],
-                   field_equals: ["kind", "name", "namespace", "path", "value"], install_fails: ["message"]}[$k]) as $allowed
+                   field_equals: ["kind", "name", "namespace", "path", "value"], install_fails: ["message"],
+                   pod_logs: ["selector", "container", "contains", "not_contains"],
+                   container_file: ["selector", "container", "path", "contains", "not_contains"],
+                   can_i: ["serviceaccount", "verb", "group", "resource", "namespace", "want"]}[$k]) as $allowed
                  | ($p | keys - $allowed | .[] | "expect[\($i)] \($k): unknown parameter \(.)"),
-                   (if ($k | IN("pods_running", "pods_on", "not_on")) and (($p.selector | str("^[A-Za-z0-9./_-]+=[A-Za-z0-9._-]*(,[A-Za-z0-9./_-]+=[A-Za-z0-9._-]*)*$")) | not) then "expect[\($i)] \($k): selector key=value[,key=value]" else empty end),
+                   (if ($k | IN("pods_running", "pods_on", "not_on", "pod_logs", "container_file")) and (($p.selector | str("^[A-Za-z0-9./_-]+=[A-Za-z0-9._-]*(,[A-Za-z0-9./_-]+=[A-Za-z0-9._-]*)*$")) | not) then "expect[\($i)] \($k): selector key=value[,key=value]" else empty end),
                    (if $k == "pods_running" and ($p | has("count")) and ($p | has("min")) then "expect[\($i)] pods_running: count or min, not both" else empty end),
                    (if $k == "pods_running" and ($p | has("count")) and (($p.count | type) != "number" or $p.count < 0 or $p.count != ($p.count | floor)) then "expect[\($i)] pods_running: count is a whole number >= 0" else empty end),
                    (if $k == "pods_running" and ($p | has("min")) and (($p.min | type) != "number" or $p.min < 1 or $p.min != ($p.min | floor)) then "expect[\($i)] pods_running: min is a whole number >= 1" else empty end),
@@ -93,7 +127,25 @@ validate() {
                    (if $k == "field_equals" and ((($p.path | str("^[A-Za-z0-9_-]+(\\[[0-9]+\\]|\\[\"[^\"]+\"\\])*(\\.[A-Za-z0-9_-]+(\\[[0-9]+\\]|\\[\"[^\"]+\"\\])*)*$")) | not)) then "expect[\($i)] field_equals: path like a.b[0].c or a[\"x.y\"]" else empty end),
                    (if $k == "field_equals" and ($p | has("value") | not) then "expect[\($i)] field_equals: value is needed" else empty end),
                    (if $k == "install_fails" and (($p.message | type) != "string" or ($p.message | length) == 0) then "expect[\($i)] install_fails: message is needed" else empty end),
-                   (if $k == "install_fails" and ($s.expect | length) > 1 then "expect: install_fails must be the only check" else empty end)
+                   (if $k == "install_fails" and ($s.expect | length) > 1 then "expect: install_fails must be the only check" else empty end),
+                   (if ($k | IN("pod_logs", "container_file")) then
+                      (if ($p | has("container")) and (($p.container | str("^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")) | not) then "expect[\($i)] \($k): container is a container name" else empty end),
+                      (if (($p | has("contains")) and ($p | has("not_contains"))) or (($p | has("contains")) or ($p | has("not_contains")) | not) then "expect[\($i)] \($k): exactly one of contains / not_contains"
+                       else ($p.contains // $p.not_contains) as $t
+                         | if ($t | type) != "string" or ($t | length) == 0 or ($t | length) > 500 or ($t | test("[\n\r\t]")) then "expect[\($i)] \($k): the text is one line of 1-500 characters" else empty end end)
+                    else empty end),
+                   (if $k == "container_file" then
+                      (if (($p.path | str("^(/[A-Za-z0-9._-]+)+$")) | not) or ($p.path | test("(^|/)\\.\\.?(/|$)")) then "expect[\($i)] container_file: path is an absolute file path (letters, digits, . _ -; no . or .. parts)"
+                       elif ($p.path | test("^/(dev|proc|sys)(/|$)")) then "expect[\($i)] container_file: path under /dev, /proc or /sys is not allowed" else empty end)
+                    else empty end),
+                   (if $k == "can_i" then
+                      (if ($p.serviceaccount | str("^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?/[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$")) | not then "expect[\($i)] can_i: serviceaccount is <namespace>/<name>" else empty end),
+                      (if ($p.verb | str("^[a-z]+$")) | not then "expect[\($i)] can_i: verb like get, list, create, delete" else empty end),
+                      (if ($p.resource | str("^[a-z0-9-]+(/[a-z0-9-]+)?$")) | not then "expect[\($i)] can_i: resource like pods or pods/exec" else empty end),
+                      (if ($p | has("group")) and (($p.group | str("^([a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?)?$")) | not) then "expect[\($i)] can_i: group like apps (leave out for the core group)" else empty end),
+                      (if ($p | has("namespace")) and (($p.namespace | str("^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")) | not) then "expect[\($i)] can_i: namespace (leave out for all namespaces)" else empty end),
+                      (if ($p.want | IN("yes", "no")) | not then "expect[\($i)] can_i: want is yes or no" else empty end)
+                    else empty end)
                end end)
         ] as $problems
       | {scenario: $s, problems: $problems, layout: $lay}' <<<"$j" > "$d/v.json" || { echo "validator error" > "$d/problems"; continue; }
@@ -111,9 +163,12 @@ validate() {
     jq -r '. as $root
       | def lbl($n): ($root.scenario.nodes // {} | if type == "object" then .[$n] // {} else {} end) as $l
         | if ($l | type) == "object" and ($l | length) > 0 then "  labels:", ($l | to_entries[] | "    \(.key | tojson): \(.value | tostring | tojson)") else empty end;
+      def tnt($n): ($root.scenario.taints // {} | if type == "object" then .[$n] // [] else [] end) as $t
+        | if ($t | type) == "array" and ($t | length) > 0 then "  kubeadmConfigPatches:", "  - |", "    kind: JoinConfiguration", "    nodeRegistration:",
+            "      taints:", ($t[] | "      - \({key, value, effect} | with_entries(select(.value != null)) | tojson)") else empty end;
       "kind: Cluster", "apiVersion: kind.x-k8s.io/v1alpha4", "nodes:",
       "- role: control-plane", lbl("control-plane"),
-      (.layout[] | "- role: worker", lbl(.))' "$d/v.json" > "$d/layout"
+      (.layout[] | "- role: worker", lbl(.), tnt(.))' "$d/v.json" > "$d/layout"
     printf '%s\t%s\t%s\n' "$n" "$(cat "$d/id")" "$(cat "$d/problems")"
   done
 }
@@ -134,6 +189,66 @@ images() {  # images <chart dir> <args file>
         print i }' | sort -u
 }
 
+# reads <scenario.json> <work dir>: for pod_logs / container_file / can_i, ask the cluster and write <work>/reads:
+# {"<expect index>": [{pod, node, has, cut, err}] | {allowed, err}}. Every value reaches kubectl as ONE argument (never
+# a shell); the only commands are kubectl logs, kubectl exec <pod> -- cat <path>, and a SubjectAccessReview. Reads are
+# cut at 1 MiB and 30 s (a path like /dev/zero cannot fill the disk or hang the run). A read that fails is an error
+# (never "the text is not there"), so not_contains cannot pass on a pod that could not be read.
+READ_MAX=${SCEN_READ_MAX:-1048576}; READ_SECS=${SCEN_READ_SECS:-30}
+reads() {
+  local s=$1 w=$2 i k ns pod node c t rc cut has allowed e
+  echo '{}' > "$w/reads"
+  while IFS=$'\t' read -r i k ns pod node c; do
+    [ -n "$i" ] || continue
+    if [ -z "$pod" ]; then jq -c --arg i "$i" '.[$i] //= []' "$w/reads" > "$w/r.new" && mv "$w/r.new" "$w/reads"; continue; fi
+    t=$(jq -r --argjson i "$i" '.expect[$i] | to_entries[0].value | .contains // .not_contains' "$s")
+    local cargs=(); [ -z "$c" ] || cargs=(-c "$c")
+    if [ "$k" = pod_logs ]; then
+      timeout "$READ_SECS" kubectl logs -n "$ns" "$pod" "${cargs[@]}" --tail=5000 --limit-bytes="$READ_MAX" > "$w/read" 2> "$w/read.err"; rc=$?
+    else
+      local path; path=$(jq -r --argjson i "$i" '.expect[$i].container_file.path' "$s")
+      timeout "$READ_SECS" kubectl exec -n "$ns" "$pod" "${cargs[@]}" -- cat "$path" 2> "$w/read.err" | head -c "$READ_MAX" > "$w/read"
+      rc=${PIPESTATUS[0]}
+    fi
+    cut=false; e=""
+    [ "$(wc -c < "$w/read")" -eq "$READ_MAX" ] && cut=true   # exactly the limit = head stopped it there
+    case $rc in
+      0) ;;
+      141) [ "$cut" = true ] || e="read stopped: $(head -1 "$w/read.err")" ;;   # SIGPIPE: head stopped it at the limit
+      124|143) e="no answer within $READ_SECS s" ;;
+      *) e=$(grep -v '^[[:space:]]*$' "$w/read.err" | head -1); e=${e:-kubectl exit $rc} ;;
+    esac
+    has=false; [ -z "$e" ] && grep -qF -- "$t" "$w/read" && has=true
+    jq -c --arg i "$i" --arg pod "$pod" --arg node "$node" --argjson has "$has" --argjson cut "$cut" --arg e "$e" \
+      '.[$i] = ((.[$i] // []) + [{pod: $pod, node: $node, has: $has, cut: $cut} + (if $e == "" then {} else {err: ($e | .[0:200])} end)])' \
+      "$w/reads" > "$w/r.new" && mv "$w/r.new" "$w/reads"
+  done < <(jq -r --slurpfile P "$w/pods" '
+      def sel($q): ($q | split(",") | map(split("=") | {(.[0]): (.[1:] | join("="))}) | add) as $want
+        | [$P[0].items[] | select(.metadata.deletionTimestamp == null) | select(.metadata.labels as $l | all($want | to_entries[]; $l[.key] == .value))];
+      .expect | to_entries[] | .key as $i | (.value | to_entries[0]) as $c
+      | select($c.key | IN("pod_logs", "container_file"))
+      | sel($c.value.selector) as $ps
+      | if $ps == [] then [$i, $c.key, "", "", "", ""] | @tsv
+        else $ps[] | [$i, $c.key, .metadata.namespace, .metadata.name, (.spec.nodeName // "unscheduled"), ($c.value.container // "")] | @tsv end' "$s")
+  while IFS= read -r i; do
+    [ -n "$i" ] || continue
+    jq -c --argjson i "$i" '.expect[$i].can_i as $p
+      | {apiVersion: "authorization.k8s.io/v1", kind: "SubjectAccessReview",
+         spec: {user: "system:serviceaccount:\($p.serviceaccount | sub("/"; ":"))",
+                groups: ["system:serviceaccounts", "system:serviceaccounts:\($p.serviceaccount | split("/")[0])", "system:authenticated"],
+                resourceAttributes: ({verb: $p.verb, group: ($p.group // ""), resource: ($p.resource | split("/")[0])}
+                  + (if ($p.resource | contains("/")) then {subresource: ($p.resource | split("/")[1])} else {} end)
+                  + (if $p.namespace then {namespace: $p.namespace} else {} end))}}' "$s" > "$w/sar.json"
+    if allowed=$(timeout "$READ_SECS" kubectl create -f "$w/sar.json" -o json 2> "$w/read.err" | jq -c '.status.allowed // false' 2>/dev/null) && [ -n "$allowed" ]; then
+      jq -c --arg i "$i" --argjson a "$allowed" '.[$i] = {allowed: $a}' "$w/reads" > "$w/r.new"
+    else
+      e=$(grep -v '^[[:space:]]*$' "$w/read.err" | head -1)
+      jq -c --arg i "$i" --arg e "${e:-no answer}" '.[$i] = {err: ($e | .[0:200])}' "$w/reads" > "$w/r.new"
+    fi
+    mv "$w/r.new" "$w/reads"
+  done < <(jq -r '.expect | to_entries[] | select(.value | has("can_i")) | .key' "$s")
+}
+
 check() {  # check <scenario.json> <cluster> <out.json>
   # cluster answers go through FILES (--slurpfile): a real cluster's pod list is far too big for an argument
   local s=$1 cl=$2 out=$3 w i kind name ns o
@@ -151,8 +266,9 @@ check() {  # check <scenario.json> <cluster> <out.json>
   done < <(jq -r '.expect | to_entries[] | .key as $i | .value | to_entries[0]
                    | select(.key | IN("object_exists", "object_absent", "field_equals"))
                    | [$i, (.value.kind | ascii_downcase), .value.name, (.value.namespace // "")] | @tsv' "$s")
-  jq -c -n --slurpfile s "$s" --slurpfile P "$w/pods" --slurpfile W "$w/wl" --slurpfile O "$w/objs" --arg cl "$cl" '
-    $P[0] as $pods | $W[0] as $wl | $O[0] as $objs |
+  reads "$s" "$w"
+  jq -c -n --slurpfile s "$s" --slurpfile P "$w/pods" --slurpfile W "$w/wl" --slurpfile O "$w/objs" --slurpfile R "$w/reads" --arg cl "$cl" '
+    $P[0] as $pods | $W[0] as $wl | $O[0] as $objs | $R[0] as $reads |
     def short: sub("^" + $cl + "-"; "");
     def sel($q): ($q | split(",") | map(split("=") | {(.[0]): (.[1:] | join("="))}) | add) as $want
       | [$pods.items[] | select(.metadata.deletionTimestamp == null) | select(.metadata.labels as $l | all($want | to_entries[]; $l[.key] == .value))];
@@ -165,7 +281,12 @@ check() {  # check <scenario.json> <cluster> <out.json>
           | "DaemonSet \(.metadata.name): scheduled \(.status.currentNumberScheduled // 0) of \(.status.desiredNumberScheduled // "?")"
         else select(((.status.observedGeneration // 0) < .metadata.generation) or (.status.replicas // 0) < (.spec.replicas // 1))
           | "Deployment \(.metadata.name): \(.status.replicas // 0) of \(.spec.replicas // 1) pods made" end]) as $unsettled
-    | {settled: ($unsettled == []), unsettled: $unsettled,
+    | [$pods.items[] | select(.metadata.namespace | IN("kube-system", "local-path-storage") | not)] as $own
+    | ([$own[] | (.spec.initContainers // [])[], (.spec.containers // [])[] | .image | strings] | unique) as $images
+    | ([$own[] | ([(.spec.initContainers // [])[], (.spec.containers // [])[] | {(.name): .image}] | add // {}) as $img
+        | (.status.initContainerStatuses // [])[], (.status.containerStatuses // [])[]
+        | select(.state.waiting.reason? | IN("ErrImagePull", "ImagePullBackOff")) | $img[.name] // .image | strings] | unique) as $pullfail
+    | {settled: ($unsettled == []), unsettled: $unsettled, images: $images, pull_failed: $pullfail,
        checks: [$s[0].expect | to_entries[] | .key as $i | (.value | to_entries[0]) as $c | $c.value as $p
          | {n: $i, check: $c.key} + (
            if $c.key == "pods_running" then sel($p.selector) as $ps | ($ps | map(select(ready)) | length) as $r
@@ -176,6 +297,18 @@ check() {  # check <scenario.json> <cluster> <out.json>
            elif $c.key == "not_on" then sel($p.selector) as $ps | ([$ps[] | .spec.nodeName // empty | short] | unique) as $on
              | ([$on[] | select(. as $x | $p.nodes | index($x))]) as $bad
              | {ok: ($bad == []), detail: "\($p.selector): pods on [\($on | join(", "))], none allowed on [\($p.nodes | join(", "))]"}
+           elif $c.key | IN("pod_logs", "container_file") then ($reads[$i | tostring] // []) as $rs
+             | ($p | has("contains")) as $want | ($p.contains // $p.not_contains) as $t
+             | (if $c.key == "pod_logs" then "log" else $p.path end) as $what
+             | ([$rs[] | select(.err)]) as $errs | ([$rs[] | select(.err | not) | select(.has == $want)] | length) as $good
+             | {ok: ($rs != [] and $errs == [] and $good == ($rs | length)),
+                detail: (if $rs == [] then "\($p.selector): no pod to read \($what) from"
+                         elif $errs != [] then "\($p.selector) \($what): could not read in \($errs | map("\(.pod | short) (\(.err))") | join(", "))"
+                         else "\($p.selector) \($what) \(if $want then "contains" else "must not contain" end) \($t | tojson): ok in \($good) of \($rs | length) pod(s) – \($rs | map("\(.pod | short)@\(.node | short): \(if .has then "has it" else "does not have it" end)\(if .cut then " (first 1 MiB read)" else "" end)") | join(", "))" end)}
+           elif $c.key == "can_i" then ($reads[$i | tostring] // {err: "not asked"}) as $a
+             | "\($p.serviceaccount) may \($p.verb) \(if ($p.group // "") == "" then "" else $p.group + "/" end)\($p.resource) in \($p.namespace // "all namespaces")" as $q
+             | if $a.err then {ok: false, detail: "\($q): could not ask the API server (\($a.err))"}
+               else {ok: ($a.allowed == ($p.want == "yes")), detail: "\($q): \(if $a.allowed then "yes" else "no" end), want \($p.want)"} end
            else ($objs[$i | tostring]) as $o
              | if $o.error then {ok: false, detail: "\($p.kind) \($p.name): kubectl: \($o.error)"}
                elif $c.key == "object_exists" then {ok: (($o.items | length) > 0), detail: "\($p.kind) \($p.name)\(if $p.namespace then " in " + $p.namespace else "" end): \(if ($o.items | length) > 0 then "there" else "not there" end)"}
@@ -206,7 +339,21 @@ cleanup() {  # cleanup <release> <chart dir> <wait>
   [ -z "$left" ] || { echo "$left"; return 1; }
 }
 
+taints() {  # taints <scenario.json> <cluster>: every node of the scenario carries the taints it asks for
+  local s=$1 cl=$2 w
+  w=$(mktemp -d); trap 'rm -rf "$w"' RETURN
+  kubectl get nodes -o json > "$w/nodes" 2> "$w/err" || { echo "kubectl get nodes: $(head -1 "$w/err")"; return 2; }
+  jq -r --slurpfile N "$w/nodes" --arg cl "$cl" '
+    .taints // {} | to_entries[] | .key as $nd
+    | ([$N[0].items[] | select(.metadata.name == "\($cl)-\($nd)") | .spec.taints // []] | first) as $has
+    | .value[] | . as $t
+    | select($has == null or (any($has[]; .key == $t.key and (.value // "") == ($t.value // "") and .effect == $t.effect) | not))
+    | "\($nd): taint \($t.key)\(if $t.value then "=" + $t.value else "" end):\($t.effect) missing (node has: \(if $has == null then "no such node" else ($has | map("\(.key)\(if .value then "=" + .value else "" end):\(.effect)") | join(", ") | if . == "" then "none" else . end) end))"' "$s" > "$w/miss" || { echo "taint check error"; return 2; }
+  [ -s "$w/miss" ] || return 0
+  cat "$w/miss"; return 1
+}
+
 case $cmd in
-  validate|images|check|cleanup) "$cmd" "$@" ;;
-  *) echo "usage: scenario.sh validate|images|check|cleanup ..." >&2; exit 2 ;;
+  validate|images|check|cleanup|taints) "$cmd" "$@" ;;
+  *) echo "usage: scenario.sh validate|images|check|cleanup|taints ..." >&2; exit 2 ;;
 esac

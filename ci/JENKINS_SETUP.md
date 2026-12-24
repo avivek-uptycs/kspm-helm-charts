@@ -152,6 +152,12 @@ red ("cluster stayed busy", names who holds it). A run that dies without releasi
 after 5 min (`LOCK_LEASE_SECONDS`) the next run takes it over. **Abort** in Jenkins is safe: the job stops the container,
 which releases the lock (or, during a step that changes the cluster, marks it BROKEN – see below).
 
+**Agent checks** (step `agents`, read-only, Test Result page `cluster.agents.<phase>.<group>`): after the check the stage
+asks whether the agents really work: `config` = the chart's settings reached the nodes, `enrolled` = Uptycs accepts their
+data, `feature` = switched-on features are active. It waits up to 5 min for proof. *Skipped* cases say why: `KNOWN` (an old
+problem of the QA cluster, listed in `ci/cluster/known-qa-issues.yaml`), `OFF` (feature switched off), `UNPROVEN` (not seen
+within the wait – not a failure). By hand, no lock needed: `KUBECONFIG=<file> ci/scripts/cluster-agents.sh before`.
+
 ### 7c. If the Cluster stage is red
 | Message | Meaning | What to do |
 |---|---|---|
@@ -162,6 +168,9 @@ which releases the lock (or, during a step that changes the cluster, marks it BR
 | `the cluster stayed busy` | another run held the lock 30 min | wait, re-run; the message names the holder (build URL) |
 | `the cluster lock is BROKEN` | an earlier run was stopped half-way through a step that changes the cluster | a human checks the cluster (`helm4 history k8sosquery -n default`, `helm4 history kubequery -n default`, `kubectl get pods -A`), repairs it, then clears the lock (below) |
 | `the cluster lock was LOST during the run` | the heartbeat could not renew for 5 min (network) – another run may have used the cluster too | results of this run are not trustworthy; re-run |
+| a `cluster.agents.*` case red | an agent does not get its settings, is not enrolled, or a feature does not work – and it is not a known QA problem | the case names the node, the problem and a Repro command. Not caused by the chart (QA cluster itself)? Add ONE exact entry per problem line to `ci/cluster/known-qa-issues.yaml` |
+| `cluster.agents.*` red with **BLOCKED** | a feature is switched on but something it needs is not installed | install it or switch the feature off – a decision for the QA team |
+| a `cluster.agents.*` case says **FIXED?** | failed before, passes now | confirm, then delete its entry in `known-qa-issues.yaml` |
 | a `cluster.check` case red | the cluster is not in a good starting state (release failed, pods not ready, …) | the case text says what and gives a Repro command |
 
 Look at or clear the lock by hand (laptop, with the kubeconfig; tool image 1.1):
@@ -207,6 +216,10 @@ The 5-CPU controller runs one cluster at a time; avoid two such builds at the sa
 **Abort** is safe: the script deletes its cluster, and the job's `finally` step removes any kind container of this build
 that is left over.
 
+**On a laptop with Cloudflare WARP** (kind nodes cannot download images, pods stay `ImagePullBackOff` with "lookup
+registry-1.docker.io ... i/o timeout"): `FRESH_PRELOAD_IMAGES=1 FRESH_HELM=4 FRESH_NODEGROUPS=0 ci/scripts/fresh-install.sh`
+pulls the images on the laptop and copies them into every kind node (about 12 minutes). Off in Jenkins.
+
 ### 8c. If the Fresh install stage is red
 | Case / message | Meaning | What to do |
 |---|---|---|
@@ -225,6 +238,8 @@ that is left over.
 | `protect: uninstall ...` red ("leftover webhook") | webhooks stay after uninstall and keep intercepting objects | chart problem |
 | `protect: customer's own Gatekeeper CRD ...` red | the chart took over or deleted a Gatekeeper CRD it did not create | chart problem – a customer would lose their Gatekeeper |
 | `behaviour: osquery got the chart's CA, ...` red | a file the chart delivers (CA, enroll secret, flags, tags) does not reach osquery's folder on the node, or differs – the pod can still be Running | chart/image mismatch – the case shows the node folder and the image's start-script log |
+| `behaviour: tags added ...` / `tags removed with helm upgrade ...` red | the node keeps its old tags after `helm upgrade` – both happen today (2026-12-23, `ci/DECISIONS.md` "QA enrollment checks"); the case names the cause: osquery not restarted (chart) or the tags file not removed (image) | not caused by the PR under test unless it changes tags or the start script. *Skipped* on a cgroup v1 host (the current Jenkins agent) |
+| `images pre-loaded into the cluster` red | only with `FRESH_PRELOAD_IMAGES=1`: an image could not be copied into a node | the case names node and image; expect `pods Running` to be red too |
 | `behaviour: osqueryd runs with every file it is given` red | no osqueryd on the node, a file it is started with is missing, or the container restarted | read the case text |
 | `behaviour: kubequery uses the chart's CA` red | kubequery trusts another CA than the chart's nginx-secret | chart/image mismatch |
 | `behaviour: kubequery may read everything, ...` red | kubequery's rights differ from the catalog (`kubequery.rbac`) – the case lists each right | a wider right (delete, create pods, secrets write) = security problem, do not merge; a narrower one = check with the chart owners, then update `RBAC_WANT` in `fresh-install.sh` |
@@ -263,14 +278,16 @@ team uses). Values and enrollment secrets stay on the cluster (`--reset-then-reu
 
 Per release (Test Result page, `cluster.upgrade`): baseline healthy · target chart renders with the release's values ·
 (kubequery) **known bug #12** · (kubequery) CRDs in `crds/` match the cluster · upgrade · healthy after the upgrade ·
-rollback · back at the baseline (same revision chart, same containers, images **and** digests). Evidence per phase in
+rollback · back at the baseline (same revision chart, same containers, images **and** digests). The agent checks of 7b run
+before, after the upgrade and after the rollback: a problem that appears only after the upgrade is red, one that was there
+before is `KNOWN`. They never stop the run or the rollback (`UPGRADE_AGENT_CHECKS=0` = off). Evidence per phase in
 Build Artifacts: `ci-results/cluster/upgrade-<release>-<before|after-upgrade|after-rollback>.json` and `.log`.
 
 ### 9a. Setup
 Nothing new: the E1 setup (credential `qa-cluster-kubeconfig`, tool image 1.1) is enough.
 
 ### 9b. Run it
-Build with Parameters: tick `UPGRADE_TESTS` (and `CHART_BRANCH` to test a developer branch). About 5–10 minutes
+Build with Parameters: tick `UPGRADE_TESTS` (and `CHART_BRANCH` to test a developer branch). About 10–20 minutes
 after the check; the agents restart twice (upgrade and rollback) if the branch changes their pods.
 - **Skipped when an earlier stage is red** (lint, unit tests, fresh install, …): a chart that already failed is not put on
   the shared cluster. The Cluster stage then runs only the check and says `UPGRADE_TESTS: SKIPPED – an earlier stage is red`.

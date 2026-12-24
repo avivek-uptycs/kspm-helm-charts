@@ -14,6 +14,10 @@
 #
 # Usage (inside the CI tool image, KUBECONFIG set):   LOCK_HOLDER=<who> ci/scripts/cluster-run.sh <step>...
 #   steps: check     ci/scripts/cluster-check.sh – read-only smoke check + baseline (E1)
+#          agents    ci/scripts/cluster-agents.sh before – read-only: are the agents enrolled at Uptycs, did the chart's
+#                    settings reach the nodes, are the switched-on features active (known QA problems: KNOWN, not red).
+#                    For a run WITHOUT upgrade; the upgrade step runs these checks itself (before / after upgrade /
+#                    after rollback), so "check agents upgrade" is refused.
 #          upgrade   ci/scripts/cluster-upgrade.sh – upgrade the installed releases to the workspace charts, check,
 #                    always roll back (E3). Runs only if every earlier step passed. If it ends with exit 4 (a release
 #                    is NOT back at its baseline) the lock is marked BROKEN and the remaining steps do not run.
@@ -30,15 +34,19 @@ DIR=$(cd "$(dirname "$0")" && pwd)
 LOCK=${CLUSTER_LOCK:-$DIR/cluster-lock.sh}        # tests replace these with stand-ins
 CHECK=${CLUSTER_CHECK:-$DIR/cluster-check.sh}
 UPGRADE=${CLUSTER_UPGRADE:-$DIR/cluster-upgrade.sh}
+AGENTS=${CLUSTER_AGENTS:-$DIR/cluster-agents.sh}
 RESULTS_DIR=${RESULTS_DIR:-ci-results}
-READ_ONLY_STEPS=${CLUSTER_READ_ONLY_STEPS-" check "}   # tests set "" to test the BROKEN-on-abort path
+READ_ONLY_STEPS=${CLUSTER_READ_ONLY_STEPS-" check agents "}   # tests set "" to test the BROKEN-on-abort path
 CLASS=cluster.lock
 # shellcheck source=lib/junit.sh
 . "$DIR/lib/junit.sh"
 usage() { sed -n '/^# Usage/,/^# Environment/p' "$0" | sed '$d; s/^# \{0,1\}//' >&2; exit 2; }
 
 [ $# -gt 0 ] || usage
-for s in "$@"; do case $s in check|upgrade) ;; *) echo "ERROR: unknown step '$s'" >&2; usage ;; esac; done
+for s in "$@"; do case $s in check|agents|upgrade) ;; *) echo "ERROR: unknown step '$s'" >&2; usage ;; esac; done
+if [[ " $* " == *" agents "* && " $* " == *" upgrade "* ]]; then
+  echo "ERROR: steps 'agents' and 'upgrade' together – the upgrade step runs the agent checks itself (before / after upgrade / after rollback)" >&2; exit 2
+fi
 [ -n "${LOCK_HOLDER:-}" ] || { echo "ERROR: LOCK_HOLDER is not set (who is running, e.g. jenkins:<job>#<build>)" >&2; exit 2; }
 
 mkdir -p "$RESULTS_DIR"
@@ -183,10 +191,10 @@ for s in "$@"; do
   fi
   echo "== step $s"
   STEP=$s
-  case $s in check) run "$CHECK"; src=$? ;; upgrade) run "$UPGRADE"; src=$? ;; esac
+  case $s in check) run "$CHECK"; src=$? ;; agents) run "$AGENTS" before; src=$? ;; upgrade) run "$UPGRADE"; src=$? ;; esac
   STEP=""
   if [ "$src" = 0 ]; then junit_pass "$CLASS" "step $s"
-  else junit_fail "$CLASS" "step $s" "step '$s' failed (exit $src) – its own report (junit-cluster-$s.xml) has the details" ""; fi
+  else junit_fail "$CLASS" "step $s" "step '$s' failed (exit $src) – its own report (junit-cluster-$s*.xml) has the details" ""; fi
   worst "$src"
   # exit 4 from a step that changes the cluster = it says the cluster is NOT back where it was: keep everyone out
   if [ "$src" = 4 ] && [[ "$READ_ONLY_STEPS" != *" $s "* ]]; then

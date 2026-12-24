@@ -2,7 +2,7 @@
 # =============================================================================
 # cluster-scenarios.sh – plan piece 6: cluster scenarios as DATA, run on temporary kind clusters.
 #
-# A scenario (format: ci/scripts/lib/scenario.sh) says: these nodes with these labels, install this chart with these
+# A scenario (format: ci/scripts/lib/scenario.sh) says: these nodes with these labels (and taints), install this chart with these
 # values, then expect this in the live cluster. Like a unit test of the validator (piece 5), it must prove the PR:
 #   PROVED          passes on the PR's code AND fails on main's (a [baseline-same] scenario passes on both)
 #   FAILS ON PR     the PR's code does not do it (a chart bug – or a wrong scenario)
@@ -120,13 +120,17 @@ for n in $(seq 1 "$N"); do
 done
 
 # ------------------------------------------------------------- 3. run ---
-new_cluster() {  # new_cluster <layout file>: delete the current one, make one with that layout; 1 when it fails
+new_cluster() {  # new_cluster <scenario dir>: delete the current one, make one with its layout; 1 when it fails
+  # (also when a node lacks a taint the scenario asks for: a scenario must never be judged on the wrong cluster)
   if [ -n "$CL" ]; then kind_delete "$CL"; local k keep=(); for k in "${CLUSTERS[@]}"; do [ "$k" = "$CL" ] || keep+=("$k"); done; CLUSTERS=("${keep[@]+"${keep[@]}"}"); fi
   CLN=$((CLN + 1)); CL="$PREFIX-$CLN"; CLUSTERS+=("$CL")
   # shellcheck disable=SC2034  # KC is read by lib/kind.sh (kind_create, tool): the kubeconfig of this cluster
   KC="$WORK/kubeconfig-$CL"
-  say "== cluster $CL ($(grep -c -- '- role:' "$1") nodes, Kubernetes $K8S)"
-  CLERR=$(kind_create "$CL" "$K8S" "$1" 240) && return 0
+  say "== cluster $CL ($(grep -c -- '- role:' "$1/layout") nodes, Kubernetes $K8S)"
+  if CLERR=$(kind_create "$CL" "$K8S" "$1/layout" 240); then
+    CLERR=$(tool "$DIR/lib/scenario.sh" taints "$1/scenario.json" "$CL" 2>&1) && return 0
+    CLERR="the nodes do not carry the scenario's taints: $(tr '\n' ';' <<<"$CLERR" | sed 's/;$//')"
+  fi
   say "   cluster failed: $(head -1 <<<"$CLERR")"; return 1
 }
 # side <n> <main|pr>: SIDE=pass|fail|nochart|error, SIDE_TXT = what was seen; CLEAN=0 when the cleanup left something
@@ -156,6 +160,22 @@ side() {
   # always: also a failed install can leave a release or namespaces behind
   out=$(tool "$DIR/lib/scenario.sh" cleanup "$rel" "$WORK/$s/charts/$c" "$NS_WAIT" 2>&1) || { CLEAN=0; SIDE_TXT+=$'\n'"cleanup left: $out"; }
 }
+# pullfail <n> <side> <other side> shared|own: images <side> could not download that <other side> uses too (shared)
+# or does not use (own), ", "-joined; empty when none (or a side has no check output, e.g. its install failed)
+pullfail() {
+  local d="$WORK/s/$1"
+  [ -f "$d/$2.check.json" ] || return 0
+  jq -rn --slurpfile a "$d/$2.check.json" --slurpfile b <(cat "$d/$3.check.json" 2>/dev/null || echo '{}') --arg m "$4" '
+    ($b[0].images // []) as $other
+    | [$a[0].pull_failed // [] | .[] | . as $img | select((($other | index($img)) != null) == ($m == "shared"))] | join(", ")'
+}
+# weakchecks <n>: checks of a PROVED scenario that pass on main too – they prove nothing about the PR (a note only)
+weakchecks() {
+  local d="$WORK/s/$1"
+  [ -f "$d/pr.check.json" ] && [ -f "$d/main.check.json" ] || return 0
+  jq -rn --slurpfile p "$d/pr.check.json" --slurpfile m "$d/main.check.json" '
+    [$p[0].checks[] | select(.ok) | . as $c | select(any($m[0].checks[]; .n == $c.n and .ok)) | "expect[\($c.n)] \($c.check)"] | join(", ")'
+}
 CLN=0
 mapfile -t LAYOUTS < <(for n in $(seq 1 "$N"); do [ -z "${STATUS[$n]:-}" ] && md5sum < "$WORK/s/$n/layout" | cut -c1-12; done | awk '!s[$0]++')
 for lay in "${LAYOUTS[@]+"${LAYOUTS[@]}"}"; do
@@ -166,7 +186,7 @@ for lay in "${LAYOUTS[@]+"${LAYOUTS[@]}"}"; do
     say "-- scenario $(name_of "$n")"
     declare -A R=() T=()
     for s in main pr; do
-      if [ "$ALIVE" = 0 ]; then new_cluster "$WORK/s/$n/layout" && ALIVE=1; fi
+      if [ "$ALIVE" = 0 ]; then new_cluster "$WORK/s/$n" && ALIVE=1; fi
       if [ "$ALIVE" = 0 ]; then R[$s]=error; T[$s]="the cluster could not be made: $CLERR"; continue; fi
       side "$n" "$s"; R[$s]=$SIDE; T[$s]=$SIDE_TXT
       say "   $s: $SIDE"
@@ -174,12 +194,18 @@ for lay in "${LAYOUTS[@]+"${LAYOUTS[@]}"}"; do
     done
     det="main: ${R[main]}"$'\n'"${T[main]}"$'\n'"PR: ${R[pr]}"$'\n'"${T[pr]}"
     bs=$(cat "$WORK/s/$n/bs")
+    # images that could not be downloaded: one the other side uses too is not this side's fault (registry / network)
+    pf_shared=$(pullfail "$n" pr main shared); pf_own=$(pullfail "$n" pr main own); pf_main=$(pullfail "$n" main pr shared)
     if [ "${R[pr]}" = error ] || [ "${R[main]}" = error ]; then result "$n" INCOMPLETE "a side could not be judged (cluster problem, not the chart)" "$det"
+    elif [ "${R[pr]}" = fail ] && [ -n "$pf_shared" ]; then result "$n" INCOMPLETE "image could not be downloaded on the PR side: $pf_shared – main uses it too, so not the PR's fault (registry / network): run again" "$det"
+    elif [ "${R[main]}" = fail ] && [ -n "$pf_main" ]; then result "$n" INCOMPLETE "main could not be judged: image could not be downloaded: $pf_main – the PR uses it too (registry / network): run again" "$det"
     elif [ "${R[pr]}" = nochart ]; then result "$n" "FAILS ON PR" "the chart does not exist in the PR code" "$det"
+    elif [ "${R[pr]}" != pass ] && [ -n "$pf_own" ]; then result "$n" "FAILS ON PR" "the PR's code does not do what the scenario expects – image could not be downloaded: $pf_own, and main does not use it (a wrong image or tag in the PR?)" "$det"
     elif [ "${R[pr]}" != pass ]; then result "$n" "FAILS ON PR" "the PR's code does not do what the scenario expects" "$det"
     elif [ "$bs" = 1 ] && [ "${R[main]}" != pass ]; then result "$n" "DIFFERS ON MAIN" "marked [baseline-same] but main behaves differently" "$det"
     elif [ "$bs" != 1 ] && [ "${R[main]}" = pass ]; then result "$n" "PASSES ON MAIN" "passes on main too – proves nothing about this PR (mark [baseline-same] if meant)" "$det"
-    else result "$n" PROVED "$([ "$bs" = 1 ] && echo "passes on the PR and on main ([baseline-same])" || echo "passes on the PR, fails on main")" "$det"; fi
+    elif [ "$bs" = 1 ]; then result "$n" PROVED "passes on the PR and on main ([baseline-same])" "$det"
+    else weak=$(weakchecks "$n"); result "$n" PROVED "passes on the PR, fails on main${weak:+ – note: $weak pass(es) on main too, so it proves nothing about this PR}" "$det"; fi
   done
 done
 

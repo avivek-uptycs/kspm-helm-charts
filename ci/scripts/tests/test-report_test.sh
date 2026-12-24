@@ -135,6 +135,26 @@ n_cluster() {
   txt "== 11. FRESH INSTALL – Does the chart really install and work for a NEW customer" "fresh install question"
 }
 t "[normal] cluster tests: fresh install per Kubernetes/Helm, upgrade matrix per release, QA lock/check/upgrade" n_cluster
+# QA agent checks (cluster-agents.sh): one sub-group per moment x question, in the QA cluster group; KNOWN = skipped
+# with its reason; a failure keeps its own Repro; the existing QA sub-groups stay as they were.
+n_agents() {
+  junit junit-cluster-agents-k8sosquery-before.xml "$(tc cluster.agents.before.enrolled 'osquery: enrolled and sending data on every node')" \
+    "$(tcs cluster.agents.before.config 'osquery: tags on every node = the chart&apos;s tags' 'KNOWN: FAIL – known QA problem QA-2')"
+  junit junit-cluster-agents-kubequery-after-upgrade.xml "$(tc cluster.agents.after-upgrade.feature 'kubequery: image admission webhook served')" \
+    "$(tcf cluster.agents.after-upgrade.enrolled 'kubequery: enrolled and sending data' 'no data accepted by Uptycs' 'Repro: kubectl logs -n kubequery kq-1 | grep code')"
+  junit junit-cluster-agents-kubequery-after-rollback.xml "$(tc cluster.agents.after-rollback.config 'kubequery: flags file = the chart&apos;s ConfigMap')"
+  junit junit-cluster-upgrade.xml "$(tc cluster.upgrade 'default/kubequery back at the baseline after the rollback')"
+  run; rc 0 "report written"; jsn .totals.fail 1 "a failed agent check is a failed case"; jsn .totals.skip 1 "KNOWN = skipped"
+  txt "-- agents now (before any upgrade) · enrolled at Uptycs" "before + enrolled sub-group"
+  txt "-- agents now (before any upgrade) · chart settings delivered" "before + config sub-group"
+  txt "-- agents after the upgrade · features active" "after-upgrade + feature sub-group"
+  txt "-- agents after the rollback · chart settings delivered" "after-rollback sub-group"
+  txt "KNOWN: FAIL – known QA problem QA-2" "KNOWN shown as skipped with its reason"
+  txt "Repro: kubectl logs -n kubequery kq-1 | grep code" "a failed agent check keeps its own Repro"
+  txt "-- upgrade + always rollback" "existing QA sub-group unchanged"
+  txt "== 13. QA CLUSTER" "agent checks are in the QA cluster group"
+}
+t "[normal] QA agent checks -> sub-groups 'agents <moment> · <question>' in the QA cluster group, KNOWN skipped with reason, own Repro on failure" n_agents
 # A failure: listed first with its reason, the detail and ITS OWN Repro line from the failure text.
 n_fail() {
   junit junit-fresh-install.xml "$(tc fresh.k8s1-30-helm4 'install k8sosquery')" \

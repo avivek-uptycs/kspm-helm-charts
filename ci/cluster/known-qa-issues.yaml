@@ -1,0 +1,47 @@
+# Known problems of the shared QA cluster that are NOT caused by the chart under test (ci/scripts/cluster-agents.sh).
+#
+# A check that fails or is BLOCKED is reported KNOWN (skipped, with the id) instead of FAILED only when EVERY line of
+# its problem text (sig: one line per problem, e.g. one per node and tag) is known:
+#   the check's name contains `check`  AND  that line contains `match` of an entry here.
+# One unknown line = FAIL – so a known problem never hides a NEW one on the same check. Keep `match` as exact as
+# possible (node + value), and add one entry per known line rather than one loose match. After the upgrade, a problem
+# exactly as it was before the upgrade is KNOWN too (automatically, no entry needed); a problem that appears only after
+# the upgrade is a FAIL. When a problem is fixed, the check passes and is shown as "FIXED?" in the after-phases:
+# then delete its entry here.
+#
+# Found by the read-only investigation of the QA cluster on 2026-12-22 (ci/DECISIONS.md, "QA enrollment checks").
+issues:
+  - id: QA-1
+    check: "start script copied everything"
+    match: "etc/compliance"
+    note: >-
+      On both QA nodes /opt/uptycs/osquery/etc/compliance is a FILE (from Aug 2023) where the osquery start script
+      expects a folder: every start logs "cp: can't stat .../compliance/: Not a directory", so compliance content is
+      never updated there. Node state, not the chart. Fix on the nodes (a person): move the file away, restart the pod.
+    found: 2026-12-22
+  - id: QA-2
+    check: "tags on every node"
+    match: "node kube-workernode-qa: extra tag team=red "
+    note: >-
+      The nodes keep old tags – worker team=red, master team=blue (files uptycs_tags from 2026-09-18) – although the
+      chart sends no tags now: tags removed from the chart are not removed from the node. Recorded as a QA problem for
+      now; whether the chart or the image should clean them up is checked on kind (Fresh install: "tags removed ->
+      file cleaned").
+    found: 2026-12-22
+  - id: QA-2
+    check: "tags on every node"
+    match: "node kube-masternode-qa: extra tag team=blue "
+    note: >-
+      The nodes keep old tags – worker team=red, master team=blue (files uptycs_tags from 2026-09-18) – although the
+      chart sends no tags now: tags removed from the chart are not removed from the node. Recorded as a QA problem for
+      now; whether the chart or the image should clean them up is checked on kind (Fresh install: "tags removed ->
+      file cleaned").
+    found: 2026-12-22
+  - id: QA-3
+    check: "Gatekeeper"
+    match: "gatekeeper"
+    note: >-
+      kubequery's Gatekeeper controller is switched on (disable_gatekeeper_controller=false) but Gatekeeper is not
+      installed on the QA cluster: BLOCKED, and kubequery logs "Failed to watch ... constrainttemplates" every ~40 s.
+      Either install Gatekeeper on QA or switch the controller off in QA's values (a decision for the QA team).
+    found: 2026-12-22

@@ -31,10 +31,28 @@ new_world() {
   cp -r "$REPO/ci/scripts/tests/fixtures/qa-cluster" "$W/api"; cp "$REPO"/ci/scripts/tests/fixtures/upgrade/*.yaml "$W/api/"
   cp "$W/api/pods.json" "$W/api/pods.orig.json"
   for t in kubectl helm4 helm3; do printf '#!/bin/sh\nexec "%s" %s "$@"\n' "$FAKE" "$t" > "$W/bin/$t"; chmod +x "$W/bin/$t"; done
+  # stand-in for cluster-agents.sh (tested on its own in cluster-agents_test.sh): writes down each call – phase, release,
+  # window start, baseline, the helm history at that moment (to see WHEN it ran) – and ends with the exit code in
+  # $W/api/agents-<release>-<phase>.rc (default 0). Like the real one it writes the results file of the phase.
+  cat > "$W/bin/agents" <<'STUB'
+#!/usr/bin/env bash
+n=${AGENT_RELEASES#*/}; rc=$(cat "$FAKE_CLUSTER_DIR/agents-$n-$1.rc" 2>/dev/null || echo 0)
+last=$(jq -r '.[-1] | "\(.revision):\(.status)"' "$FAKE_CLUSTER_DIR/history-default-$n.json" 2>/dev/null)
+echo "$1 $AGENT_RELEASES since=${AGENT_SINCE:-} base=${AGENT_BASELINE:+$(basename "$AGENT_BASELINE")} helm=$last junit=$(basename "$JUNIT_FILE")" >> "$FAKE_CLUSTER_DIR/agents.log"
+mkdir -p "$(dirname "$AGENT_RESULTS")"; echo '{"phase":"'"$1"'","checks":[]}' > "$AGENT_RESULTS"
+case $rc in
+  0) echo "PASS      osquery: enrolled and sending data on every node – fake"; echo "== Agent checks ($1): nothing failed (1 PASS)" ;;
+  1) echo "FAIL      osquery: enrolled and sending data on every node"; echo "  not shown within 300s that every agent is enrolled"; echo "== Agent checks ($1): 1 check(s) FAILED / BLOCKED – details above" ;;
+  *) echo "ERROR: fake internal error" ;;
+esac
+[ -f "$FAKE_CLUSTER_DIR/agents-hang-$1" ] && sleep 600
+exit "$rc"
+STUB
+  chmod +x "$W/bin/agents"
   export FAKE_CLUSTER_DIR="$W/api" FAKE_CLUSTER="$REPO/ci/scripts/tests/fake-cluster.sh" \
          KUBECTL="$W/bin/kubectl" HELM4="$W/bin/helm4" HELM3="$W/bin/helm3" \
-         RESULTS_DIR="$W/res" CALL_TIMEOUT=10 UPGRADE_WAIT_SECONDS=1 UPGRADE_POLL_SECONDS=0
-  unset UPGRADE_RELEASES CHARTS_DIR UPGRADE_TIMEOUT CLUSTER_CHECK
+         RESULTS_DIR="$W/res" CALL_TIMEOUT=10 UPGRADE_WAIT_SECONDS=1 UPGRADE_POLL_SECONDS=0 CLUSTER_AGENTS="$W/bin/agents"
+  unset UPGRADE_RELEASES CHARTS_DIR UPGRADE_TIMEOUT CLUSTER_CHECK UPGRADE_AGENT_CHECKS
 }
 on()     { echo "${2:-x}" > "$W/api/$1"; }                 # on <switch file> [content]
 up()     { OUT=$("$UP" "$@" 2>&1); RC=$?; }
@@ -88,7 +106,7 @@ test_ok() {
   for c in "baseline: healthy before the upgrade" "target chart renders" "known bug #12: Helm 4 upgrade without --force-conflicts" \
            "CRDs in crds/ match the cluster" "upgrade to kubequery-1.3.5 (helm 4)" "healthy after the upgrade" "rollback to revision 3" \
            "back at the baseline after the rollback"; do want_case "$Q $c" pass; done
-  want_counts "16 0 0"; want_case "$K images allowed" pass; want_case "$Q images allowed" pass
+  want_counts "22 0 0"; want_case "$K images allowed" pass; want_case "$Q images allowed" pass
   [ "$(hist k8sosquery)" = "1:superseded:k8sosquery-1.5.0,2:superseded:k8sosquery-1.5.0,3:superseded:k8sosquery-1.5.0,4:deployed:k8sosquery-1.5.0" ] \
     || fail_if "k8sosquery history: expected an upgrade (3) and a rollback (4) on top of 2, got $(hist k8sosquery)"
   jq -e '.[-1].description == "Rollback to 3"' "$W/api/history-default-kubequery.json" >/dev/null || fail_if "kubequery must be rolled back to revision 3"
@@ -305,7 +323,7 @@ t "[images][neg] a not-allowed image in a hook Job (HOOKS: section of the dry-ru
 test_img_both() { rimg k8sosquery nginx; rimg kubequery nginx; up; want_rc 0
   [ -z "$(changing)" ] || fail_if "nothing may be upgraded or rolled back: $(changing)"
   [ "$(grep -c . "$(REFUSED_FILE)" 2>/dev/null)" = 2 ] || fail_if "upgrade-refused.txt must have one line per release"
-  want_text "NOT upgraded (image not allowed): default/k8sosquery default/kubequery"; want_counts "6 0 2"; }
+  want_text "NOT upgraded (image not allowed): default/k8sosquery default/kubequery"; want_counts "8 0 2"; }
 t "[images][neg] both releases refused -> nothing changed on the cluster, one line each in upgrade-refused.txt" "-" test_img_both
 test_img_error() { printf 'allowed: [docker.io/uptycs]\n' > "$W/bad-allow.yaml"; export IMAGE_ALLOWLIST=$W/bad-allow.yaml; up; unset IMAGE_ALLOWLIST
   want_rc 1; want_case "$K images allowed" fail; want_junit "the image check could not run (exit 2) – default/k8sosquery NOT upgraded"
@@ -398,6 +416,107 @@ test_not_back_chart() {
   want_case "$Q back at the baseline" fail; want_junit "with chart 'kubequery-1.3.6' – expected a revision above 3, deployed, chart kubequery-1.3.5"
 }
 t "[rollback] latest revision after the rollback shows another chart -> 'back' FAILS, exit 4" "-" test_not_back_chart
+
+# ============================================================== AGENTS ===
+# The read-only agent checks (cluster-agents.sh, here a stand-in that writes down each call) run per release at 3 points:
+# before (after the baseline), after-upgrade (before the rollback), after-rollback (after "back at the baseline").
+alog() { cat "$W/api/agents.log" 2>/dev/null; }
+ag_case() { want_case "$1: agents $2: enrolled at Uptycs" "$3"; }
+
+# Situation: normal run. Expect: 6 agent calls in this order, each at the right moment (helm history then):
+# before = baseline revision, after-upgrade = the upgrade's revision (rollback not yet done), after-rollback = the
+# rollback's revision; the later two get the window start (upgrade / rollback start) and the "before" results as baseline.
+test_agents_order() {
+  up; want_rc 0
+  local got; got=$(alog | sed -E 's/since=[0-9T:-]+Z/since=SET/' | awk '{print $1, $2, $3, $4, $5}')
+  local want="before default/k8sosquery since= base= helm=2:deployed
+after-upgrade default/k8sosquery since=SET base=agents-k8sosquery-before.json helm=3:deployed
+after-rollback default/k8sosquery since=SET base=agents-k8sosquery-before.json helm=4:deployed
+before default/kubequery since= base= helm=3:deployed
+after-upgrade default/kubequery since=SET base=agents-kubequery-before.json helm=4:deployed
+after-rollback default/kubequery since=SET base=agents-kubequery-before.json helm=5:deployed"
+  [ "$got" = "$want" ] || fail_if "agent calls (phase release since base helm-revision-then):"$'\n'"$(diff <(echo "$want") <(echo "$got") | sed 's/^/      /')"
+  alog | grep -q 'junit=junit-cluster-agents-kubequery-after-rollback.xml' || fail_if "each phase must write its own JUnit file junit-cluster-agents-<release>-<phase>.xml"
+  for r in "$K" "$Q"; do for ph in before after-upgrade after-rollback; do ag_case "${r%:}" $ph pass; done; done
+}
+t "[agents] normal run -> per release: before (baseline rev), after-upgrade (upgraded rev, before rollback), after-rollback (rolled-back rev); window start + 'before' baseline passed on" \
+  "ci/scripts/cluster-run.sh check upgrade; ls ci-results/junit-cluster-agents-*" test_agents_order
+
+# Situation: an agent check fails AFTER THE UPGRADE (e.g. the new chart breaks enrollment). Expect: FAIL, but the
+# rollback STILL runs and the release is back at its baseline; kubequery still tested; exit 1 (not 4: nothing to
+# repair, the lock is not marked BROKEN).
+test_agents_fail_after_upgrade() {
+  on agents-k8sosquery-after-upgrade.rc 1; up; want_rc 1
+  ag_case default/k8sosquery after-upgrade fail; want_junit "1 check(s) FAILED / BLOCKED"; want_junit "not shown within 300s"
+  want_call '^helm4 rollback k8sosquery 2 '; want_case "$K back at the baseline after the rollback" pass
+  ag_case default/k8sosquery after-rollback pass; want_call '^helm4 upgrade kubequery .*--wait'; want_case "$Q back at the baseline" pass
+  want_text "UPGRADE TEST: FAILED – see the FAIL lines above; every touched release is back at its baseline"
+}
+t "[agents] agent check fails after the upgrade -> FAIL, rollback still runs, back at baseline, kubequery still tested, exit 1 (lock not BROKEN)" \
+  "AGENT_RELEASES=default/k8sosquery ci/scripts/cluster-agents.sh after-upgrade" test_agents_fail_after_upgrade
+
+# Situation: an agent check fails BEFORE the upgrade (the cluster is healthy, but e.g. an agent does not send data).
+# Expect: reported (red), but the upgrade still runs – the "before" results become the baseline, so the same problem
+# is KNOWN afterwards instead of blamed on the chart.
+test_agents_fail_before() {
+  on agents-k8sosquery-before.rc 1; up; want_rc 1
+  ag_case default/k8sosquery before fail; want_call '^helm4 upgrade k8sosquery .*--wait'; want_call '^helm4 rollback k8sosquery 2 '
+  alog | grep -q '^after-upgrade default/k8sosquery since=[0-9T:-]*Z base=agents-k8sosquery-before.json' \
+    || fail_if "after-upgrade must get the 'before' results as baseline"
+}
+t "[agents] agent check fails before the upgrade -> reported red, upgrade still runs, 'before' is the baseline of the later checks" \
+  "AGENT_RELEASES=default/k8sosquery ci/scripts/cluster-agents.sh before" test_agents_fail_before
+
+# Situation: the agent check cannot run (internal error 2, API down 3). Expect: FAIL "could not run – nothing proven"
+# (never a pass), the rollback still runs, exit 1.
+test_agents_cannot_run() {
+  on agents-k8sosquery-after-upgrade.rc 3; on agents-kubequery-before.rc 2; up; want_rc 1
+  ag_case default/k8sosquery after-upgrade fail; want_junit "the agent checks could not run (exit 3) – nothing about the agents is proven"
+  ag_case default/kubequery before fail; want_call '^helm4 rollback k8sosquery 2 '; want_call '^helm4 rollback kubequery 3 '
+}
+t "[agents] agent check cannot run (exit 2 / 3) -> FAIL 'nothing proven' (never a pass), rollback still runs, exit 1" "-" test_agents_cannot_run
+
+# Situation: the helm upgrade fails. Expect: no after-upgrade agent check (skipped: nothing new to check), rollback,
+# then after-rollback runs.
+test_agents_upgrade_fails() {
+  on fail-upgrade-k8sosquery 'Error: timed out'; up; want_rc 1
+  ag_case default/k8sosquery after-upgrade skip; ag_case default/k8sosquery after-rollback pass
+  ! alog | grep -q '^after-upgrade default/k8sosquery' || fail_if "no after-upgrade agent check when the upgrade failed"
+}
+t "[agents] helm upgrade fails -> after-upgrade agent check skipped, rollback, after-rollback checked" "-" test_agents_upgrade_fails
+
+# Situation: the rollback fails / the release is not back. Expect: after-rollback agent check skipped (a human must
+# look at the release first), exit 4 as before.
+test_agents_not_back() {
+  on fail-rollback-k8sosquery 'Error: x'; up; want_rc 4; ag_case default/k8sosquery after-rollback skip
+  new_world; on rollback-unhealthy-k8sosquery; up; want_rc 4; ag_case default/k8sosquery after-rollback skip
+  ! alog | grep -q '^after-rollback' || fail_if "no after-rollback agent check when the release is not back"
+}
+t "[agents] rollback fails / not back at baseline -> after-rollback agent check skipped, exit 4 unchanged" "-" test_agents_not_back
+
+# Situation: UPGRADE_AGENT_CHECKS=0 / a bad value. Expect: no agent call, the 6 cases skipped with the reason / exit 2.
+test_agents_off() {
+  UPGRADE_AGENT_CHECKS=0 up; want_rc 0; [ -z "$(alog)" ] || fail_if "UPGRADE_AGENT_CHECKS=0 must not call the agent checks"
+  ag_case default/k8sosquery before skip; want_junit "switched off (UPGRADE_AGENT_CHECKS=0)"; want_counts "22 0 6"
+  new_world; UPGRADE_AGENT_CHECKS=yes up; want_rc 2; want_text "UPGRADE_AGENT_CHECKS must be 0 or 1"
+}
+t "[agents] UPGRADE_AGENT_CHECKS=0 -> no agent call, 6 cases skipped with the reason; bad value -> exit 2" "UPGRADE_AGENT_CHECKS=0 ..." test_agents_off
+
+# Situation: Abort (TERM) while an agent check waits after the upgrade. Expect: stops at once, the JUnit names the
+# phase, exit 1 (the runner then marks the lock BROKEN: the release is still upgraded, not rolled back).
+test_agents_abort() {
+  on agents-hang-after-upgrade
+  "$UP" > "$W/out" 2>&1 & local pid=$!
+  for _ in $(seq 100); do grep -q '^after-upgrade default/k8sosquery' "$W/api/agents.log" 2>/dev/null && break; sleep 0.1; done
+  local t0=$SECONDS; kill -TERM $pid
+  for _ in $(seq 50); do kill -0 $pid 2>/dev/null || break; sleep 0.1; done
+  kill -0 $pid 2>/dev/null && { kill -9 $pid; fail_if "did not stop within 5 s of TERM"; }
+  wait $pid; RC=$?; OUT=$(cat "$W/out")
+  want_rc 1; [ $((SECONDS - t0)) -le 3 ] || fail_if "abort took $((SECONDS - t0)) s"
+  want_junit "run aborted during: default/k8sosquery agent checks after-upgrade"; want_call "^helm4 upgrade k8sosquery .*--wait"
+}
+t "[agents][abort] TERM while an agent check waits -> stops within 3 s, JUnit names the phase, exit 1 (runner marks BROKEN)" \
+  "press Abort during 'step upgrade'" test_agents_abort
 
 # =============================================================== ABORT ===
 

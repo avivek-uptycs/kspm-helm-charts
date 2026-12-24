@@ -77,19 +77,32 @@ spec_pr() { local n; n=$(basename "${SPEC_FILE:-}"); n=${n#pr-}; n=${n%.yaml}; [
 stage_generate() {
   if [ -z "${SPEC_FILE:-}" ]; then echo "SPEC_FILE not set – nothing to generate"; return 0; fi
   local n; n=$(spec_pr) || { echo "ERROR: SPEC_FILE must be ci/specs/pr-<N>.yaml (got $SPEC_FILE)"; return 1; }
+  # Every passing path writes junit-generate.xml: pr-report.sh counts "PASSED but no JUnit report" as not proven
+  # (Jenkins #73, PR 66: committed tests -> no report -> whole run INCOMPLETE although nothing was wrong).
+  # A failing generate-tests.sh writes none here – run_stage then records the failure.
   if [ -d "ci/generated/pr-$n" ]; then
     echo "Committed generated tests found: ci/generated/pr-$n/ – they run in the unit stage. Nothing to generate."
     echo "(Spec changed on purpose? regenerate: ci/scripts/generate-tests.sh --force $SPEC_FILE, review, commit.)"
+    junit_open "$RESULTS_DIR/junit-generate.xml" "generate"
+    junit_pass "generate.pr-$n" "reviewed tests committed in ci/generated/pr-$n/ – they run in the unit stage"
+    junit_close
     return 0
   fi
   local out="$RESULTS_DIR/generated/pr-$n" rc
   rm -rf "$RESULTS_DIR/generated"
   OUT_DIR="$out" ci/scripts/generate-tests.sh "$SPEC_FILE"; rc=$?
-  if [ "$rc" = 0 ] && [ -d "$out" ]; then
-    : > "$RESULTS_DIR/generated/NEEDS_REVIEW"
-    echo
-    echo "ACTION (QA): draft tests written to $out/ (Jenkins: Build Artifacts). Review them against $SPEC_FILE,"
-    echo "  then commit them as ci/generated/pr-$n/ on helm-automation and re-run – they then run in the unit stage."
+  if [ "$rc" = 0 ]; then
+    junit_open "$RESULTS_DIR/junit-generate.xml" "generate"
+    if [ -d "$out" ]; then
+      : > "$RESULTS_DIR/generated/NEEDS_REVIEW"
+      echo
+      echo "ACTION (QA): draft tests written to $out/ (Jenkins: Build Artifacts). Review them against $SPEC_FILE,"
+      echo "  then commit them as ci/generated/pr-$n/ on helm-automation and re-run – they then run in the unit stage."
+      junit_pass "generate.pr-$n" "draft tests written to $out/ – QA reviews and commits them"
+    else
+      junit_pass "generate.pr-$n" "nothing generated from $SPEC_FILE (no key a draft can be written for)"
+    fi
+    junit_close
   fi
   return "$rc"
 }
