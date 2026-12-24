@@ -636,15 +636,15 @@ test_jenkinsfile_keeps_going() {
     || fail_if "prCheck: INCOMPLETE must be in the build title"
   grep -qF '} else if (rc != 0) {' <<<"$pc" && grep -qF 'error("ci/scripts/pr-checks.sh ${stage} exited ${rc}")' <<<"$pc" \
     || fail_if "prCheck: any other non-zero exit (incl. 3 where INCOMPLETE is not allowed) must fail the stage (onFail)"
-  grep -A1 "catchError(buildResult: onFail, stageResult: onFail)" Jenkinsfile | grep -q "timeout(time: minutes, unit: 'MINUTES')" \
+  grep -q "timeout(time: minutes, unit: 'MINUTES')" <<<"$(grep -A1 "catchError(buildResult: onFail, stageResult: onFail)" Jenkinsfile)" \
     || fail_if "prCheck must be: catchError, then its own timeout inside (a timed-out stage is red, the next stages still run)"
   grep -q "timeout(time: 30, unit: 'MINUTES') { sh 'docker pull" Jenkinsfile || fail_if "docker pull has no 30-min limit (a hung download blocks the agent)"
   # read the whole range first: "grep -q" stops reading early and, with pipefail, the writing sed's SIGPIPE failed the test now and then
   local cbt; cbt=$(sed -n "/stage('Chart branch')/,/^    }/p" Jenkinsfile | sed -n "/timeout(time: 30, unit: 'MINUTES') {$/,/^        }$/p")
   [[ "$cbt" == *use-chart-branch.sh* ]] || fail_if "Chart branch step has no 30-min limit"
-  grep -A4 "always {" Jenkinsfile | grep -q "archiveArtifacts artifacts: 'ci-results/\*.log" || fail_if "logs not archived in post { always }"
+  grep -q "archiveArtifacts artifacts: 'ci-results/\*.log" <<<"$(grep -A4 "always {" Jenkinsfile)" || fail_if "logs not archived in post { always }"
   # piece 8: the report runs BEFORE archiving (its report.txt / report.json / slack.json are archived too)
-  grep -A4 "always {" Jenkinsfile | grep -B4 "archiveArtifacts" | grep -q "buildReport()" || fail_if "buildReport() must run in post { always } before archiveArtifacts"
+  grep -q "buildReport()" <<<"$(grep -A4 "always {" Jenkinsfile | grep -B4 "archiveArtifacts")" || fail_if "buildReport() must run in post { always } before archiveArtifacts"
   grep -q "ci-results/\*.json" Jenkinsfile || fail_if "report.json / slack.json (ci-results/*.json) not archived"
   grep -q -- '-e K8S_VERSIONS' Jenkinsfile || fail_if "K8S_VERSIONS parameter not passed into the tool container"
   grep -q "timeout(time:" Jenkinsfile || fail_if "no build timeout – a hung download could block the agent"
@@ -661,7 +661,7 @@ test_jenkinsfile_spec() {
   grep -q -- '-e SPEC_FILE' Jenkinsfile || fail_if "SPEC_FILE not passed into the tool container"
   grep -q "steps { prCheck('spec', 'FAILURE', 30, true) }" Jenkinsfile || fail_if "Spec stage must be red on a failure and yellow on INCOMPLETE: prCheck('spec', 'FAILURE', 30, true)"
   [ "$(grep -c ', true) }' Jenkinsfile)" = 1 ] || fail_if "only the Spec stage may turn exit 3 into yellow INCOMPLETE"
-  grep -A1 "stage('Spec')" Jenkinsfile | grep -qF "return (env.SPEC_FILE ?: '') != '' || (env.CHART_BRANCH ?: '') != ''" \
+  grep -qF "return (env.SPEC_FILE ?: '') != '' || (env.CHART_BRANCH ?: '') != ''" <<<"$(grep -A1 "stage('Spec')" Jenkinsfile)" \
     || fail_if "Spec stage must run when SPEC_FILE or CHART_BRANCH is set"
   local order; order=$(grep -o "stage('[A-Za-z ]*')" Jenkinsfile | tr '\n' ' ')
   local want="stage('Tool image') stage('Chart branch') stage('Spec') stage('Generate') stage('Lint') stage('Unit tests') stage('Snapshots') stage('Schemas') stage('Catalog') stage('Coverage') stage('Mutation') stage('Validate') stage('Cluster scenarios') stage('Fresh install') stage('Upgrade matrix') stage('Cluster') "
@@ -674,9 +674,9 @@ t "[pr][jenkinsfile] Spec stage: with SPEC_FILE or CHART_BRANCH, after Chart bra
 # Expect:    Jenkins Generate stage only with SPEC_FILE, marks the build UNSTABLE when NEEDS_REVIEW exists, and
 #            archives ci-results/generated/** so QA can download the draft.
 test_jenkinsfile_generate() {
-  grep -A1 "stage('Generate')" Jenkinsfile | grep -q "env.SPEC_FILE" || fail_if "Generate stage must run only when SPEC_FILE is set"
+  grep -q "env.SPEC_FILE" <<<"$(grep -A1 "stage('Generate')" Jenkinsfile)" || fail_if "Generate stage must run only when SPEC_FILE is set"
   grep -q "fileExists('ci-results/generated/NEEDS_REVIEW')" Jenkinsfile || fail_if "Generate stage must check NEEDS_REVIEW"
-  grep -A2 "fileExists('ci-results/generated/NEEDS_REVIEW')" Jenkinsfile | grep -q "unstable(" || fail_if "NEEDS_REVIEW must turn the build UNSTABLE"
+  grep -q "unstable(" <<<"$(grep -A2 "fileExists('ci-results/generated/NEEDS_REVIEW')" Jenkinsfile)" || fail_if "NEEDS_REVIEW must turn the build UNSTABLE"
   grep -q "ci-results/generated/\*\*" Jenkinsfile || fail_if "draft tests (ci-results/generated/**) not archived"
 }
 t "[pr][jenkinsfile] Generate stage: only with SPEC_FILE, NEEDS_REVIEW -> UNSTABLE, drafts archived" \
@@ -718,7 +718,7 @@ t "[pr][jenkinsfile] COVERAGE_GATE parameter (default on) passed to the containe
 #            disableConcurrentBuilds (the lock serialises cluster use – render-only builds must not queue).
 test_jenkinsfile_cluster() {
   grep -q "booleanParam(name: 'CLUSTER_TESTS', defaultValue: false," Jenkinsfile || fail_if "no CLUSTER_TESTS boolean parameter with default false"
-  grep -A1 "stage('Cluster')" Jenkinsfile | grep -qF "when { expression { return params.CLUSTER_TESTS == true || params.UPGRADE_TESTS == true } }" \
+  grep -qF "when { expression { return params.CLUSTER_TESTS == true || params.UPGRADE_TESTS == true } }" <<<"$(grep -A1 "stage('Cluster')" Jenkinsfile)" \
     || fail_if "Cluster stage must run only when CLUSTER_TESTS (or UPGRADE_TESTS) is ticked (missing param = off)"
   local cstage; cstage=$(sed -n "/stage('Cluster')/,/^    }/p" Jenkinsfile)
   grep -qF "clusterRun(steps, " <<<"$cstage" || fail_if "Cluster stage does not call clusterRun(steps, <minutes>)"
@@ -739,9 +739,9 @@ test_jenkinsfile_cluster() {
   grep -q 'docker inspect "\$CLUSTER_CONTAINER"' <<<"$fin3" || fail_if "finally block must check whether the container still runs"
   grep -qF 'docker stop -t 90 "$CLUSTER_CONTAINER"' <<<"$fin6" || fail_if "finally block must stop the container (TERM, 90 s grace) – else an abort leaves the lock held"
   grep -qF "def clusterRun(String steps, int minutes = 45) {" Jenkinsfile || fail_if "clusterRun must default to a 45-min limit (30 min lock wait + check)"
-  sed -n '/^def clusterRun/,/^}/p' Jenkinsfile | sed -n '/try {/,/} finally {/p' | grep -q "timeout(time: minutes, unit: 'MINUTES')" || fail_if "cluster step needs its time limit inside the try"
+  grep -q "timeout(time: minutes, unit: 'MINUTES')" <<<"$(sed -n '/^def clusterRun/,/^}/p' Jenkinsfile | sed -n '/try {/,/} finally {/p')" || fail_if "cluster step needs its time limit inside the try"
   grep -qF "clusterRun(steps, steps.contains('upgrade') ? 120 : 45)" <<<"$cstage" || fail_if "Cluster stage: 45 min for check + agents, 120 min with the upgrade (30 lock + ~25 per release + 3 x 5 min agent checks per release, worst case)"
-  sed -n '/^def clusterRun/,/^}/p' Jenkinsfile | grep -q "catchError(buildResult: 'FAILURE', stageResult: 'FAILURE')" \
+  grep -q "catchError(buildResult: 'FAILURE', stageResult: 'FAILURE')" <<<"$(sed -n '/^def clusterRun/,/^}/p' Jenkinsfile)" \
     || fail_if "Cluster stage must be red (FAILURE) on failure and let the build finish (catchError)"
   grep -q "ci-results/cluster/\*\*" Jenkinsfile || fail_if "ci-results/cluster/** (baseline.json) not archived"
   ! grep -q "disableConcurrentBuilds" Jenkinsfile || fail_if "disableConcurrentBuilds would queue every PR build – the cluster lock already serialises cluster use"
@@ -788,7 +788,7 @@ test_jenkinsfile_fresh() {
   grep -qF "choice(name: 'FRESH_K8S', choices: ['1.30', '1.29 1.30 1.33']," Jenkinsfile || fail_if "no FRESH_K8S choice with 1.30 first and the full list second"
   local known; known=$(sed -n 's/^    \(1\.[0-9]*\)) echo "kindest.*/\1/p' ci/scripts/fresh-install.sh | paste -sd' ')
   [ "$known" = "1.29 1.30 1.33" ] || fail_if "fresh-install.sh node images ($known) must match the FRESH_K8S full choice (1.29 1.30 1.33)"
-  grep -A1 "stage('Fresh install')" Jenkinsfile | grep -qF "when { expression { return params.FRESH_INSTALL_TESTS == true } }" \
+  grep -qF "when { expression { return params.FRESH_INSTALL_TESTS == true } }" <<<"$(grep -A1 "stage('Fresh install')" Jenkinsfile)" \
     || fail_if "Fresh install stage must run only when FRESH_INSTALL_TESTS is ticked (missing param = off)"
   local fn; fn=$(sed -n '/^def freshInstall/,/^}/p' Jenkinsfile)
   [ -n "$fn" ] || fail_if "no freshInstall() function"
@@ -798,8 +798,8 @@ test_jenkinsfile_fresh() {
   grep -qF '"FRESH_K8S=${params.FRESH_K8S ?: '"'1.30'"'}"' <<<"$fn" || fail_if "FRESH_K8S must come from the choice, 1.30 when missing"
   grep -qF '"FRESH_PREFIX=helm-e2-b${env.BUILD_NUMBER}-"' <<<"$fn" || fail_if "cleanup prefix must be helm-e2-b<build>- (with the dash)"
   grep -qF "catchError(buildResult: 'FAILURE', stageResult: 'FAILURE')" <<<"$fn" || fail_if "Fresh install must be red on failure and let the build go on (catchError)"
-  sed -n '/} finally {/,$p' <<<"$fn" | grep -qF 'docker ps -aq --filter "name=^${FRESH_PREFIX}"' || fail_if "finally block must find this build's kind containers by name prefix"
-  sed -n '/} finally {/,$p' <<<"$fn" | grep -qF 'docker rm -f -v $left' || fail_if "finally block must remove the left-over kind containers WITH their volumes (docker rm -f -v)"
+  grep -qF 'docker ps -aq --filter "name=^${FRESH_PREFIX}"' <<<"$(sed -n '/} finally {/,$p' <<<"$fn")" || fail_if "finally block must find this build's kind containers by name prefix"
+  grep -qF 'docker rm -f -v $left' <<<"$(sed -n '/} finally {/,$p' <<<"$fn")" || fail_if "finally block must remove the left-over kind containers WITH their volumes (docker rm -f -v)"
   ! grep -nE 'docker rm( -f)? \$' Jenkinsfile ci/JENKINS_SETUP.md || fail_if "a 'docker rm' of kind containers without -v leaves each node's /var volume (~1 GB) behind (E5)"
   ! grep -qE "credentialsId|KUBECONFIG|docker run" <<<"$fn" || fail_if "freshInstall must not use the QA credential, a kubeconfig or docker run"
   local order; order=$(grep -oE "stage\('(Fresh install|Cluster)'\)" Jenkinsfile | paste -sd' ')
@@ -829,8 +829,8 @@ test_jenkinsfile_upgrade_matrix() {
   grep -qF "if (rc == 3) { unstable(" <<<"$fn" || fail_if "exit 3 (something could not be checked) -> UNSTABLE"
   grep -qF 'else if (rc != 0) { error("ci/scripts/upgrade-matrix.sh exited ${rc}") }' <<<"$fn" || fail_if "any other non-zero exit -> error (red)"
   grep -qF "catchError(buildResult: 'FAILURE', stageResult: 'FAILURE')" <<<"$fn" || fail_if "red on failure and the build goes on (catchError)"
-  sed -n '/} finally {/,$p' <<<"$fn" | grep -qF 'docker ps -aq --filter "name=^${UM_PREFIX}"' || fail_if "finally block must find this build's kind containers by name prefix"
-  sed -n '/} finally {/,$p' <<<"$fn" | grep -qF 'docker rm -f -v $left' || fail_if "finally block must remove the left-over containers WITH their volumes"
+  grep -qF 'docker ps -aq --filter "name=^${UM_PREFIX}"' <<<"$(sed -n '/} finally {/,$p' <<<"$fn")" || fail_if "finally block must find this build's kind containers by name prefix"
+  grep -qF 'docker rm -f -v $left' <<<"$(sed -n '/} finally {/,$p' <<<"$fn")" || fail_if "finally block must remove the left-over containers WITH their volumes"
   ! grep -qE "credentialsId|KUBECONFIG|docker run" <<<"$fn" || fail_if "upgradeMatrix must not use the QA credential, a kubeconfig or docker run"
   grep -qF -- '-e UPGRADE_MATRIX=${params.UPGRADE_MATRIX}' Jenkinsfile || fail_if "the report (pr-report.sh) must get UPGRADE_MATRIX, else an asked-for matrix is never checked"
   local order; order=$(grep -oE "stage\('(Fresh install|Upgrade matrix|Cluster)'\)" Jenkinsfile | paste -sd' ')
