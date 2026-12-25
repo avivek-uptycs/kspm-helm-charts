@@ -107,6 +107,10 @@ An empty list is normal. A lesson adds care, it never overrules the safety rules
 - **One test may cover several cases**: when cases need the same values and the same templates, write one spec line and one
   test, and put all their case IDs in its name. Two tests with the same meaning are dropped as duplicates, and the spec
   line of the dropped one is then unproven. Never two `[spec …]` tags in one name.
+- **`YAML parse error` cannot be tested**: the test tool stops before any assert when the chart prints broken YAML. When the
+  `+` line of a case says so, write no test and no spec line for it. List the case under `untested_cases` with the reason
+  `chart prints broken YAML (YAML parse error), helm-unittest cannot check that`, and tell the developer in `notes:` which
+  value is probably missing `| quote`. Only for this error; any other failure is tested as above.
 - **Leave a case out only with a reason**: list it under `untested_cases` in the spec (`ci/specs/README.md`), with its
   exact ID and a reason QA can judge. "Hard to test" is no reason.
 - **A case with `question: true` can never be left out.** Test what the chart renders today, and copy its question to
@@ -132,6 +136,11 @@ An empty list is normal. A lesson adds care, it never overrules the safety rules
 - **An added line appears exactly once.** For a line the PR adds to a text block (flags, a config file) one test also asserts
   that there is no second copy: `notMatchRegex` with `(?s)<line start>.*<line start>`. For an added list item use `contains`
   with `count: 1`. Put this into the test that already checks the line, not into a new one.
+- **A key printed with the value null**: `equal: {path: <path>, value: null}`. Never `isNull`: in this test tool it means "the
+  key does not exist". Before you expect that a chart accepts `null`, look at every line that reads the key: functions like
+  `mustDeepCopy`, `len`, `index` or `merge` crash on it – then the crash is what you test.
+- **A new object: one test checks its fixed lines too**: `isKind`, `isAPIVersion`, and with `equal` the name, the namespace and the
+  labels the template writes itself. Nobody else notices when one of them gets lost.
 - **No test for lines that change no behaviour**: comments, blank lines and the chart version in `Chart.yaml`. Jenkins
   does not ask for one.
 

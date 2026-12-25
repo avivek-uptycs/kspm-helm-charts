@@ -9,7 +9,7 @@ the same result as running the script on a laptop.
   (the job mounts `$WORKSPACE` into the tool container).
 - Plugins: **Pipeline** and **Git** (plus GitHub Branch Source for step 3).
 - Only for the optional Cluster stage (section 7): network access to the QA cluster API and the Jenkins credential `qa-cluster-kubeconfig`.
-- Only for the optional Fresh install stage (section 8): Docker that can run privileged containers (kind), ~3 GB free
+- Only for the optional Install Tests stage (section 8): Docker that can run privileged containers (kind), ~3 GB free
   disk, internet to download kind and images (confirmed on the controller 2026-12-14: cgroup v1 and inotify 8192/128 work).
 
 ## 2. First run: a plain Pipeline job on our branch
@@ -42,7 +42,7 @@ Jenkins combines the branch with the latest `main` of that repo inside the works
 |---|---|---|
 | Red at stage **Chart branch**: `has NOT pulled the latest changes from main` | Branch conflicts with main, nothing was tested | Developer: `git pull origin main`, resolve, push, re-run |
 | Red at stage **Chart branch**: `could not fetch branch` / `not a valid branch name` | Typo in the branch name or repo URL | Whoever started the build |
-| **Yellow** at stage **Fresh install** or **Cluster** (build title `– fresh-install REFUSED (image not allowed)` / `– upgrade REFUSED (image not allowed)`; `ci-results/<step>-refused.txt`) | C1b: the chart under test renders an image that is not in `ci/cluster/image-allowlist.yaml` (QA upgrade: and does not already run in that release). Fresh install stopped / that release was NOT upgraded – no verdict | Us: is the image wanted? If yes, add it to the allow-list in a reviewed change (prefix ending in `/`, or the full image with tag), then re-run. If not, the PR must not add it |
+| **Yellow** at stage **Install Tests** or **Cluster** (build title `– fresh-install REFUSED (image not allowed)` / `– upgrade REFUSED (image not allowed)`; `ci-results/<step>-refused.txt`) | C1b: the chart under test renders an image that is not in `ci/cluster/image-allowlist.yaml` (QA upgrade: and does not already run in that release). Fresh install stopped / that release was NOT upgraded – no verdict | Us: is the image wanted? If yes, add it to the allow-list in a reviewed change (prefix ending in `/`, or the full image with tag), then re-run. If not, the PR must not add it |
 | **Yellow INCOMPLETE** at stage **Spec** (build title `– INCOMPLETE: new behaviour not tested (no spec)`; Test Result: `chart change has a spec` skipped): `the branch changes charts/ (...) but SPEC_FILE is empty` | A chart change without a spec (D6): nothing is broken by this, but nothing tests what the change adds – not a full pass. A red stage next to it is a real failure and wins | Us: write `ci/specs/pr-<N>.yaml` from the PR (TEMPLATE.yaml), push, re-run with `SPEC_FILE` (later drafted automatically, plan piece 4) |
 | Red at stage **Spec**: `charts: match the charts the branch changes` | The spec names a chart the branch does not change, or misses one it does | Us: fix `charts:` in the spec; if the PR should change that chart too, ask the developer (branch incomplete?) |
 | Red at stage **Coverage** / **Mutation** (gate) | The branch adds a setting, a branch side or a template line no test checks (the log names file:line and a Repro) | Us: add the test (generated drafts from the spec cover most); a real "can't be tested offline" case goes to `ci/coverage/exceptions.yaml` with a reason |
@@ -61,6 +61,17 @@ Jenkins combines the branch with the latest `main` of that repo inside the works
 ends with the link, Slack carries it). Failed first with why + a Repro command, then "need a look", then skipped with
 the reason; then every group. Yellow `Test case list: INCOMPLETE` = some result file could not be read (named in the
 list) – the build's RESULT is not changed by the list otherwise.
+
+`test-cases.html` is the **Helm Automation Test Report**: tabs for the overview, what needs attention, known bugs, AI
+test cases, each Kubernetes version, each chart check and each kind of cluster test; every test tab opens with a short
+summary (what it checks, how, why it matters, tested on, result). View it in Jenkins, or download it: one file is enough.
+- **Page without colours and tabs in Jenkins?** Jenkins blocks styles inside archived pages. The style is therefore also in
+  `ci-results/test-cases.css`, which Jenkins' default rule allows. If it is still plain, the Jenkins admin sets
+  *Manage Jenkins -> System -> Resource Root URL* (Jenkins' own recommendation); a downloaded page always looks right.
+- **Font:** Plus Jakarta Sans comes from Google Fonts; where that is blocked the page uses the computer's own font.
+- **Stage names since 2026-12-25** (history of the old names stays in the old builds): Unit Tests, Feature Catalog, Test
+  Quality (was Mutation), PR Tests (Cluster scenarios), Install Tests (Fresh install), Upgrade Tests (Upgrade matrix),
+  Feature Tests (Cluster features). Parameters, scripts and result files keep their names; so does Helm-regression.
 
 After a PR is merged to main, update helm-automation:
 ```bash
@@ -117,7 +128,7 @@ The first build downloads Kubernetes schemas (~2-3 min in Schemas); later builds
 | Any stage: DNS errors inside the container | Docker DNS on that agent | Build with Parameters, `DOCKER_RUN_ARGS=--network=host` |
 | Lint / Unit / Snapshots / Schemas with `STAGE ...: FAILED` | a real chart problem | the stage output ends with a `Repro:` command to run it locally |
 | Cluster | see section 7c | |
-| Fresh install | see section 8c | |
+| Install Tests | see section 8c | |
 | Cluster, `cluster.upgrade.*` cases | see section 9c | |
 
 ## 7. Cluster tests on the QA cluster (E1)
@@ -181,7 +192,7 @@ docker run --rm --network=host -u $(id -u):$(id -g) -v $PWD:/workspace -w /works
 ```
 
 ## 8. Fresh install on throwaway clusters (E2)
-Optional stage **Fresh install**, only when the build parameter `FRESH_INSTALL_TESTS` is ticked (default off). It runs
+Optional stage **Install Tests**, only when the build parameter `FRESH_INSTALL_TESTS` is ticked (default off). It runs
 `ci/scripts/fresh-install.sh` **on the agent itself** and never touches the QA cluster: for each Kubernetes version
 (`FRESH_K8S`) and Helm 4 and Helm 3, it makes a brand-new kind cluster (`helm-e2-b<build>-<version>-h<helm>`), installs
 both charts with fake values, checks them, uninstalls them and deletes the cluster before making the next one.
@@ -220,7 +231,7 @@ that is left over.
 registry-1.docker.io ... i/o timeout"): `FRESH_PRELOAD_IMAGES=1 FRESH_HELM=4 FRESH_NODEGROUPS=0 ci/scripts/fresh-install.sh`
 pulls the images on the laptop and copies them into every kind node (about 12 minutes). Off in Jenkins.
 
-### 8c. If the Fresh install stage is red
+### 8c. If the Install Tests stage is red
 | Case / message | Meaning | What to do |
 |---|---|---|
 | `preflight: ... Docker is not reachable` | the Jenkins user cannot use Docker | agent admin (docker group) |
@@ -678,12 +689,16 @@ The cloud agent writes spec + tests **by hand** (no tool runs in the cloud) and 
 `claude/ai-tests-pr-<N>` of our fork (no pull request). **Helm-AI-draft-check** proves whether
 that draft is usable before QA spends time on it (`ci/scripts/ai-draft-check.sh`, `ci/jenkins/ai-draft-check.Jenkinsfile`):
 our own guard again (the agent's own run is not proof) → only the draft's YAML files on a copy of the current
-helm-automation → the PR's charts (`pr/<N>`) → Spec check → Validator (main vs PR) → **case check** → **flaky check**. No credentials, no cluster; the
+helm-automation → the PR's charts (`pr/<N>`) → Spec check → Validator (main vs PR) → **case check** → **flaky check** → **cluster tests**. No credentials, never the QA cluster; the
 draft branch's own scripts never run.
 - **Case check:** Jenkins makes its own list of every case the PR changes (`find-cases.sh`) and looks for a working test,
   or a reason in the spec (`untested_cases`), for each one (`check-cases.sh`). If the list cannot be made, the draft is
   never READY (`cases NOT CHECKED` on the line).
 - **Flaky check:** every draft test must give the same answer in 3 runs and together with the whole suite.
+- **Cluster tests:** a draft may have up to 3 (`ci/cluster-cases/pr-<N>/`). `ci/scripts/ai-draft-cluster.sh` runs them on
+  temporary kind clusters on the Jenkins machine (`helm-sc-d<build>-…`, always deleted): main must fail, the PR must pass.
+  Needs Docker and image downloads from Docker Hub inside the clusters. At most 45 min a draft, 90 min together.
+  Failed = BROKEN. Could not run = GAPS "NOT CHECKED". PR from an outside fork = GAPS "NOT RUN" (its code is never installed).
 
 **When it runs:** started by Helm-PR-watch **right after it started the cloud agent** (`WAIT_FOR_DRAFT`): the run looks
 for the draft every 2 minutes, at most 2 hours, and checks it as soon as the agent pushed it (waiting holds no Jenkins
@@ -789,7 +804,7 @@ to the new version → healthy → nothing of the old release left behind → CR
 released version → healthy. Images are checked against `ci/cluster/image-allowlist.yaml` first (C1b).
 
 **Where it runs.**
-- **Helm-automation**: tick `UPGRADE_MATRIX` (default off); stage **Upgrade matrix** after Fresh install. Fork /
+- **Helm-automation**: tick `UPGRADE_MATRIX` (default off); stage **Upgrade Tests** after Install Tests. Fork /
   unproven code is refused (C1, `origin-gate.sh upgrade-matrix`) – the report says INCOMPLETE with the reason.
 - **Helm-regression**: every night on tonight's main (section 12), on by default.
 
@@ -831,7 +846,7 @@ docker rm -f -v $(docker ps -aq --filter name=^helm-um-)    # afterwards: remove
 
 ### Cluster features (customer options)
 
-Helm-automation, tick `CLUSTER_FEATURES` (default off): the stage **Cluster features** runs `ci/scripts/cluster-features.sh`
+Helm-automation, tick `CLUSTER_FEATURES` (default off): the stage **Feature Tests** runs `ci/scripts/cluster-features.sh`
 on this agent, with three temporary kind clusters one after another (about 30-45 min). It never touches the QA cluster.
 
 | Word in `ci-results/cluster-features.txt` | Meaning | Build |

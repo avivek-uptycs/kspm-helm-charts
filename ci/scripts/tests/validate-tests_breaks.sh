@@ -185,6 +185,10 @@ brk "uncovered block side not a gap" "[blocks][neg] changed line with nothing to
 brk "VALIDATE_OUT not written" "[report]" $V \
     'cp "$T/report.json" "$T/report.txt" "$VALIDATE_OUT/"' 'true'
 
+brk "results of the first chart counted for the second" "[breaks] two charts" $V \
+    '  rm -f "$T"/res.*   #' '  :   #'
+brk "missing line break at the end of a file read as a change" "[breaks] old last line" $V \
+    'awk 1 "$o" > "$T/cl.old"; awk 1 "$f" > "$T/cl.new"' 'cp "$o" "$T/cl.old"; cp "$f" "$T/cl.new"'
 # ---- 8b (real PR 61 run)
 brk "check 8 compares chart files by content again" "chart file (../gke.yaml)" $V \
     'if [ "${4:-0}" = 1 ] && [[ "$rp" == "$cdir"/* && "$rp" != "$cdir"/tests/* ]]; then' 'if false; then'

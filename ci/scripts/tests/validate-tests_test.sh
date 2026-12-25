@@ -358,6 +358,29 @@ b_good() { vt "$(suite a "$GOOD_EXTRA" "$GOOD_MODE" "$GOOD_NOEXTRA" "$GOOD_PORT"
   want '[.mutations[] | select(.status == "KILLED") | .killers | length > 0] | all' 'true' "every caught break names its killer"
   want '.summary.breaks_caught == .summary.breaks' 'true' "score = caught / (caught + survived)"; }
 t "[breaks] four good tests -> PASS (exit 0), every break caught with the test that caught it" "$REPRO '[breaks]'" b_good
+# Situation: the PR changes two charts, the second one has fewer breaks than workers. Expect: each chart's breaks counted on
+#            their own (seen with PR #30: results of the first chart were counted for the second -> ERROR).
+b_twocharts() {
+  local d v; for d in "$B" "$A"; do v=1; [ "$d" = "$B" ] || v=2; mkdir -p "$d/charts/zapp/templates"
+    printf 'apiVersion: v2\nname: zapp\nversion: 0.1.0\n' > "$d/charts/zapp/Chart.yaml"; printf 'x: 1\n' > "$d/charts/zapp/values.yaml"
+    printf 'apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: z\ndata:\n  fixed: "%s"\n' "$v" > "$d/charts/zapp/templates/z.yaml"; done
+  sed -i 's/charts: .*/charts: [app, zapp]/; s/^  negative:/    - "zapp -> fixed 2"\n  negative:/' "$T/spec.yaml"; mkdir -p "$T/new"
+  printf 'suite: z\ntemplates: [z.yaml]\ntests:\n  - it: "z [spec positive 3]"\n    asserts:\n      - equal: {path: data.fixed, value: "2"}\n' > "$T/new/z_test.yaml"
+  vt "$(suite a "$GOOD_EXTRA" "$GOOD_MODE" "$GOOD_NOEXTRA" "$GOOD_PORT")" "zapp:$T/new/z_test.yaml"
+  rc 0 "both charts are fully tested"; hasnt "results" "no count error"; verdict "z [spec positive 3]" accepted null "it catches the break of its chart"
+  want '[.mutations[] | select(.chart == "zapp")] | length > 0 and length < 4' 'true' "the second chart has fewer breaks than workers, else this test proves nothing"; }
+t "[breaks] two charts, the second with fewer breaks than workers -> each counted on its own" "$REPRO '[breaks] two charts'" b_twocharts
+# Situation: main's template has no line break at the end of the file, the PR adds lines after it: git shows the last old line
+#            as changed, but its text is the same (PR #30). Expect: no break of that line, so no gap nobody can explain.
+b_eof() {
+  printf 'apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: e\ndata:\n  old: "1"' > "$B/charts/app/templates/eof.yaml"
+  printf 'apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: e\ndata:\n  old: "1"\n  new: "2"\n' > "$A/charts/app/templates/eof.yaml"
+  sed -i 's/^  negative:/    - "new line -> data.new"\n  negative:/' "$T/spec.yaml"; mkdir -p "$T/new"
+  printf 'suite: e\ntemplates: [eof.yaml]\ntests:\n  - it: "e [spec positive 3]"\n    asserts:\n      - equal: {path: data.new, value: "2"}\n' > "$T/new/e_test.yaml"
+  vt "$(suite a "$GOOD_EXTRA" "$GOOD_MODE" "$GOOD_NOEXTRA" "$GOOD_PORT")" "app:$T/new/e_test.yaml"
+  rc 0 "only the new line changed, and it is tested"
+  want '[.mutations[] | select(.file == "eof.yaml") | .line] | unique' '[7]' "line 6 has the same text on main"; }
+t "[breaks] old last line without a line break -> not a changed line" "$REPRO '[breaks] old last line'" b_eof
 b_catchnone() {  # sets mode itself: renders the same on main – proves nothing about the PR
   vt "$(suite a "$GOOD_EXTRA" '  - it: "mode set explicitly [spec positive 2]"
     set: {mode: fast}

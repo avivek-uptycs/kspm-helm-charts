@@ -225,7 +225,8 @@ changed_lines() {  # changed_lines <chart>
   local f o
   for f in "$A/charts/$1/templates"/*; do
     [ -f "$f" ] || continue; o="$B/charts/$1/templates/$(basename "$f")"; [ -f "$o" ] || o=/dev/null
-    git diff --no-index -U0 --no-color "$o" "$f" 2>/dev/null | awk -v f="$(basename "$f")" '
+    awk 1 "$o" > "$T/cl.old"; awk 1 "$f" > "$T/cl.new"   # a line break added at the end of the file is no change of that line
+    git diff --no-index -U0 --no-color "$T/cl.old" "$T/cl.new" 2>/dev/null | awk -v f="$(basename "$f")" '
       /^@@ / { split($3, a, ","); s = substr(a[1], 2) + 0; n = (2 in a) ? a[2] + 0 : 1; for (j = s; j < s + n; j++) print f "\t" j }'
   done
 }
@@ -380,6 +381,7 @@ for CH in $CHARTS; do
   [ "$total" -gt 0 ] || continue
   mkdir -p "$T/morig"; cp -r "$A/charts/$CH/templates" "$T/morig/$CH"; cp "$A/charts/$CH/values.yaml" "$T/morig/$CH.values.yaml" 2>/dev/null
   jobs=$JOBS; [ "$jobs" -gt "$total" ] && jobs=$total; [ "$jobs" -ge 1 ] || jobs=1
+  rm -f "$T"/res.*   # of the chart before: with fewer workers now, an old one would be counted here
   for n in $(seq 1 "$jobs"); do
     rm -rf "$T/mw$n"; mkdir -p "$T/mw$n/charts"; ln -s "$REPO/ci" "$T/mw$n/ci"; cp -r "$T/pr/charts/$CH" "$T/mw$n/charts/"
     awk -v n="$n" -v j="$jobs" '(NR - 1) % j + 1 == n' "$T/todo-$CH.tsv" > "$T/todo.$n"; : > "$T/res.$n"

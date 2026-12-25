@@ -294,6 +294,10 @@ Never two `[spec …]` tags in one name
 `[spec negative 1] [baseline-same] <case id> <what happens>`
 **Test both sides of every fallback in a changed line**
 **Follow the code for each template on its own.**
+**`YAML parse error` cannot be tested**
+**A key printed with the value null**: `equal: {path: <path>, value: null}`. Never `isNull`
+**A new object: one test checks its fixed lines too**
+Only for this error; any other failure is tested as above.
 **Not when another line uses the same key without a fallback**
 left out while the fallback has a different value
 set the key to `""` – `null` proves nothing there

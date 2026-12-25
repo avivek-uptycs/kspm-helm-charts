@@ -1438,7 +1438,27 @@ Open: job not yet created in Jenkins; first full nightly run not yet seen.
 
 - **Measured (rehearsals on a laptop with a fresh agent, before the lessons existed):** PR #66: 2 of 7 -> 7 of 7 cases, READY.
   PR #62: 9 of 15 -> 14 of 15, BROKEN for 1 wrong test of 31. Two PRs only, so a person's review stays necessary.
+- **Cluster tests by the agent (2026-12-25):** only data in the fixed scenario format, at most 3 a PR, run only for PRs proven
+  to come from uptycslabs, and a draft is never READY before they are proven (fail on main, pass on the PR). Laptop proof with
+  fresh agents: 16 of 16 cluster tests correct (PR #30, #49, #58, #61, #62, #66). Not seen in the real Jenkins yet.
+- **First try on PRs never used for the rules (2026-12-25, PR #30, #49, #58):** 35 of 39 unit tests correct, 0 flaky; 1 READY,
+  2 BROKEN – every wrong test was found by the check. After the rules and two validator fixes it led to, second drafts:
+  PR #30 8 of 8, PR #58 25 of 25 (223 of 230 breaks). So a person's review stays necessary.
 - **Proven in the real Jenkins:** checklists in `ai-queue` (24 Dec, PR #63 and #66); Helm-AI-draft-check #14 (Learn, nothing to
   do) and #15 (PR #63 CONFLICT -> no score). **Not yet:** saving a score, comparison and lessons after an approval, and
   whether the lessons help – with the next PR that changes a chart.
 - **Limits:** two settings changed together, and kinds of list items only the PR introduces, are not on the checklist.
+
+## Helm Automation Test Report (2026-12-25)
+- **Why:** the page `test-cases.html` was one long table, and Jenkins showed it without any style. Now: tabs, versions side
+  by side, a summary at the top of every test tab, the reason for the result in words, build number, date and commit.
+- **Short names** for tabs and stages, chosen by QA: Unit Tests, Feature Catalog, Test Quality (Mutation), PR Tests (Cluster
+  scenarios), Install Tests (Fresh install), Upgrade Tests (Upgrade matrix), Feature Tests (Cluster features). Only the
+  Helm-automation pipeline and the report; parameters, scripts, result files and Helm-regression keep their names.
+- **Style in its own file** (`test-cases.css`) + a copy in the page; no JavaScript. **Not yet proven:** how the real Jenkins
+  shows it (depends on its Content-Security-Policy) – check on the first build; way out: Resource Root URL.
+- **Nothing is guessed:** a cluster test shows the Kubernetes version its script recorded (JUnit property), a test without a
+  mark shows "not recorded" as author, an INCOMPLETE build says whether it stopped or could not prove something.
+- **PR #66** (reviewed before this mark existed): its tests show "AI, file changed in review", because its header only says
+  "+ edge 3 and 4". The approved file is left as it is.
+- **Left for later:** time per step and comparison with the last build (not saved today); the same page for Helm-regression.
