@@ -66,12 +66,16 @@ brk "cluster: missing step not called unfinished" "[cluster][never]" '|| CL_ENDE
 brk "cluster: a report without one passed check is passed" "[cluster][never]" 'elif [ "$p" -gt 0 ]; then seen=passed' 'else seen=passed'
 brk "cluster: failure only yellow" "[cluster][red]" 'red:red) worse 2; line' 'red:red) worse 1; line'
 brk "cluster: gap called good" "[cluster][yellow]" 'yellow:yellow) worse 1; line' 'yellow:yellow) line'
-brk "cluster: gaps not counted next to failures" "[cluster][red]" 'echo ", $i not tested")" ;;
-    yellow' 'echo "")" ;;
+brk "cluster: gaps not counted next to failures" "[cluster][red]" 'echo ", $i not tested")$sk" ;;
+    yellow' 'echo "")$sk" ;;
     yellow'
 brk "cluster: PR of a broken promise not named" "[cluster][red]" 'name="what PR #${BASH_REMATCH[1]} promised: ${BASH_REMATCH[2]}"' 'name="${BASH_REMATCH[2]}"'
 brk "cluster: check name cut at its colon" "[cluster][red]" 'name=${name%%  >>  *}' 'name=${name%%: *}'
 brk "cluster: too many lines" "[red] everything" '[ "$n" -le 2 ] ||' 'true ||'
+brk "cluster: skipped checks hidden when green" "[cluster][skipped]" 'open question(s) noted")$sk)' 'open question(s) noted"))'
+brk "cluster: skipped checks hidden next to failures" "[cluster][skipped]" 'echo ", $i not tested")$sk"' 'echo ", $i not tested")"'
+brk "cluster: skipped checks hidden next to gaps" "[cluster][skipped]" 'could not be tested$sk"' 'could not be tested"'
+brk "cluster: report without a skipped count trusted" "[cluster][skipped]" 'noted,\ ([0-9]+)\ skipped$ ]]' 'noted(,\ ([0-9]+)\ skipped)?$ ]]'
 brk "cluster: text not escaped" "[cluster][yellow]" '◦ $(esc <<<"$line")' '◦ $line'
 brk "cluster: switched off called passed" "[good] by hand" '$what: switched off for this run' '$what: passed'
 brk "write error ignored" "[old]" 'echo "ERROR: cannot write in $OUT" >&2; exit 2;' 'exit 0;'

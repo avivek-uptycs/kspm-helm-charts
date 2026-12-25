@@ -3,7 +3,7 @@
 # and the default DaemonSet must keep the node no group selects (the control-plane). Before PR 62 a list value
 # was written into nodeSelector as it is, which Kubernetes refuses -> fails on main.
 id: pr62-list-values
-it: "group nodeSelector node-type [large, xlarge] -> group pods really run on both labelled nodes only [spec positive 1]"
+it: "group nodeSelector node-type [large, xlarge] -> group pods are placed on both labelled nodes and nowhere else [spec positive 1]"
 chart: k8sosquery
 nodes:
   worker: {node-type: large}

@@ -102,17 +102,18 @@ esac
 # ---- the tests on real temporary clusters: one line each; a failure names the checks (at most 2, the rest is counted)
 CL_ENDED=1; clusters=""; next_qa=""; next_team=""
 cluster() {   # cluster <step> <state> <what it tests, in plain words>
-  local rep="$OUT/clusters/$1.txt" st=$2 what=$3 p="" f="" i="" o="" seen="" kind cls name why n line more=""
+  local rep="$OUT/clusters/$1.txt" st=$2 what=$3 p="" f="" i="" o="" sk="" seen="" kind cls name why n line more=""
   [[ "$st" =~ ^(passed|yellow|red|off)$ ]] || CL_ENDED=""
-  if [[ "$(tail -1 "$rep" 2>/dev/null)" =~ ^--\ ([0-9]+)\ passed,\ ([0-9]+)\ failed,\ ([0-9]+)\ could\ not\ be\ checked,\ ([0-9]+)\ noted ]]; then
+  if [[ "$(tail -1 "$rep" 2>/dev/null)" =~ ^--\ ([0-9]+)\ passed,\ ([0-9]+)\ failed,\ ([0-9]+)\ could\ not\ be\ checked,\ ([0-9]+)\ noted,\ ([0-9]+)\ skipped$ ]]; then
     p=${BASH_REMATCH[1]}; f=${BASH_REMATCH[2]}; i=${BASH_REMATCH[3]}; o=${BASH_REMATCH[4]}
+    [ "${BASH_REMATCH[5]}" = 0 ] || sk=", ${BASH_REMATCH[5]} skipped"   # never hidden: green does not cover them
     if [ "$f" -gt 0 ]; then seen=red; elif [ "$i" -gt 0 ]; then seen=yellow; elif [ "$p" -gt 0 ]; then seen=passed; fi
   fi
   case "$st:$seen" in
     off:*) clusters+=$'\n'"• $what: switched off for this run"; return ;;
-    passed:passed) clusters+=$'\n'"• $G $what: passed ($p checks$([ "$o" = 0 ] || echo ", $o known issue(s) / open question(s) noted"))"; return ;;
-    red:red) worse 2; line="• $R $what: $f failed$([ "$i" = 0 ] || echo ", $i not tested")" ;;
-    yellow:yellow) worse 1; line="• $Y $what: no failure, but $i could not be tested" ;;
+    passed:passed) clusters+=$'\n'"• $G $what: passed ($p checks$([ "$o" = 0 ] || echo ", $o known issue(s) / open question(s) noted")$sk)"; return ;;
+    red:red) worse 2; line="• $R $what: $f failed$([ "$i" = 0 ] || echo ", $i not tested")$sk" ;;
+    yellow:yellow) worse 1; line="• $Y $what: no failure, but $i could not be tested$sk" ;;
     none:*) worse 2; clusters+=$'\n'"• $R $what: not started"; return ;;
     *) worse 2; clusters+=$'\n'"• $R $what: no result – $(stopped)"; return ;;
   esac

@@ -25,12 +25,12 @@ report() {   # report <failed> <incomplete> <warnings> [line …]
     echo "  kubequery: this build 1.3.5; from 1.3.5"; echo "  PASS        upgrade.k8sosquery-1.5.0 | install 1.5.0"; [ $# = 0 ] || printf '  %s\n' "$@"
     echo "-- $f failed, $i could not be checked, $w warning(s) / known bug(s)"; } > "$D/upgrade-matrix/upgrade-matrix.txt"
 }
-cl() {   # cl <step> <passed> <failed> <incomplete> <noted> [line …]
+cl() {   # cl <step> <passed> <failed> <incomplete> <noted> [line …]   (SK=<skipped>, 0)
   local s=$1 p=$2 f=$3 i=$4 o=$5; shift 5; mkdir -p "$D/clusters"
   { echo "== $s on main bb0a745"; echo "  PASS        a | b"; [ $# = 0 ] || printf '  %s\n' "$@"
-    echo "-- $p passed, $f failed, $i could not be checked, $o noted, 0 skipped"; } > "$D/clusters/$s.txt"
+    echo "-- $p passed, $f failed, $i could not be checked, $o noted, ${SK:-0} skipped"; } > "$D/clusters/$s.txt"
 }
-clgood() { cl fresh-install 40 0 0 6; cl features 35 0 0 4; cl pr-cases 2 0 0 0; }
+clgood() { SK=8 cl fresh-install 40 0 0 6; cl features 35 0 0 4; cl pr-cases 2 0 0 0; }
 msg() { OUT=$(env OUT="$D" JOB_RESULT="$1" UM_STATE="$2" FRESH_STATE="${FR-passed}" FEATURES_STATE="${FE-passed}" CASES_STATE="${CA-passed}" MAIN_REPO="${REPO-$WEB.git}" BUILD_URL=http://j/7/ "$SCRIPT" 2>&1); RC=$?
         [ "$RC" = 0 ] || fail_if "exit code $RC"; MT=$(jq -r .text "$D/slack.json" 2>/dev/null); [ -n "$MT" ] || fail_if "no message written"; }
 t() {
@@ -51,7 +51,7 @@ Tested: latest company main (<$WEB/commit/$SHA|bb0a745>) with our test suite
 • kubequery: from 1.3.5 to latest main
 
 *Tests on real temporary clusters*
-• :large_green_circle: Fresh install on a new cluster: passed (40 checks, 6 known issue(s) / open question(s) noted)
+• :large_green_circle: Fresh install on a new cluster: passed (40 checks, 6 known issue(s) / open question(s) noted, 8 skipped)
 • :large_green_circle: Customer options: passed (35 checks, 4 known issue(s) / open question(s) noted)
 • :large_green_circle: Promises of merged PRs: passed (2 checks)
 
@@ -98,6 +98,11 @@ t "[cluster][red] failing cluster tests: which test, which check, which PR's pro
 a_cl_yellow() { checks; report 0 0 0; FE=yellow; cl features 0 0 1 0 "INCOMPLETE  features.setup | images allowed  >>  INCOMPLETE: nothing was installed: <!channel>"
   msg UNSTABLE passed; has "something needs a look"; has "Helm-automation team: see in the build log why"; hasnt "QA: find"; has "• :large_yellow_circle: Customer options: no failure, but 1 could not be tested"; has "not tested: images allowed – INCOMPLETE: nothing was installed: &lt;!channel&gt;"; hasnt "all good"; hasnt "<!channel>"; }
 t "[cluster][yellow] a cluster test with a gap: yellow, not called passed, text escaped" a_cl_yellow
+a_cl_skip() { checks; report 0 0 0; FR=red FE=yellow
+  SK=3 cl fresh-install 30 1 0 0 "FAIL        f | one  >>  x"; SK=4 cl features 9 0 1 0 "INCOMPLETE  f | two  >>  y"; SK=5 cl pr-cases 2 0 0 0; msg FAILURE passed
+  has "Fresh install on a new cluster: 1 failed, 3 skipped"; has "Customer options: no failure, but 1 could not be tested, 4 skipped"; has "Promises of merged PRs: passed (2 checks, 5 skipped)"
+  unset FR FE; clgood; sed -i 's/, 0 skipped$//' "$D/clusters/features.txt"; msg SUCCESS passed; hasnt "all good"; hasnt "Customer options: passed"; }
+t "[cluster][skipped] skipped checks are counted on every line; a report that does not say how many is not trusted" a_cl_skip
 a_cl_never() { local v s; checks; report 0 0 0
   for v in FR FE CA; do for s in none started error red yellow ""; do unset FR FE CA; printf -v "$v" %s "$s"; msg SUCCESS passed; hasnt "all good"; has ":red_circle: *Helm-regression:"; done; done
   unset FR FE CA; FR=none; msg FAILURE passed; has "did not finish"; has "Fresh install on a new cluster: not started"; FR=started; msg ABORTED passed; has "no result – the run was stopped"; unset FR
