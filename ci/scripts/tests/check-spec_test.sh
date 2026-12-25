@@ -360,7 +360,7 @@ t "[spec][behaviour] feature w/o edge / bugfix w/o negative / refactor with posi
 # Expect:    rejected: template text '<...>', TODO, TBD, '...', a line shorter than 15 characters.
 test_placeholders() {
   local l
-  for l in "<customer sets X -> the chart renders Y>" "TODO describe" "tbd later when we know" "renders the field ..." "works fine"; do
+  for l in "<customer sets X -> the chart renders Y>" "TODO describe" "tbd later when we know" "renders the field ..." "renders the fields..." "... renders the field" "sets ... in the args" "works fine"; do
     good 123; edit pr-123.yaml ".expected_behavior.negative = [\"$l\"]"
     run_check ci/specs/pr-123.yaml
     if [ "$l" = "works fine" ]; then rejected "too short to test"; else rejected "is a placeholder"; fi
@@ -368,6 +368,16 @@ test_placeholders() {
 }
 t "[spec][behaviour] '<...>' / TODO / tbd / '...' / 'works fine' -> rejected (placeholder / too short)" \
   "set expected_behavior.negative: [\"TODO describe\"]" test_placeholders
+
+# Situation: "..." inside an example value – the line is complete (a good PR 37 draft was rejected for it).
+# Expect:    accepted, in a behaviour line and in an untested_cases reason.
+test_dots_in_value() {
+  good 123; edit pr-123.yaml '.expected_behavior.negative = ["image from a registry with a port (host:5000/...:5.0.7) -> no memory env"] | .untested_cases = [{"case": "k8sosquery.daemonset.priorityClassName:text", "reason": "same output as host:5000/...:5.0.7, tested there"}]'
+  run_check ci/specs/pr-123.yaml
+  accepted
+}
+t "[spec][behaviour] '...' inside an example value (host:5000/...:5.0.7) -> accepted" \
+  "set expected_behavior.negative: [\"image host:5000/...:5.0.7 -> no memory env\"]" test_dots_in_value
 
 # Situation: wrong shapes: unknown list name, a number as a line, a string instead of a list, the same line twice.
 # Expect:    rejected each time.

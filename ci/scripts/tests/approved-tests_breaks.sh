@@ -52,6 +52,8 @@ brk "half-finished approval not said"   "what is missing" 'case $WHY in *pushed*
 brk "asks for a closed PR"              "closed meanwhile" '[ "$PR_OPEN" = yes ] || { echo "CLOSED $n"; exit 4; }' 'true'
 brk "commands keep the draft note"      "commands in"    'git rm -qf ci/generated/pr-$1/ai-draft.yaml' 'true'
 brk "commands do not mark REVIEWED"     "commands in"    '|# REVIEWED \$(date' '|# SEEN \$(date'
+brk "unreviewed cluster test approved"  "cluster test still" ' || $2 ~ /^ci\/cluster-cases\//' ''
+brk "commands leave the cluster test out" "with a cluster test" 'approve_commands "$n" "${ncl#0}"' 'approve_commands "$n"'
 jbrk "run not recorded"                 '          approvedRunRecord()
 ' ''
 jbrk "stopped build counts as done"     '    aborted { script { approvedRunForget() } }' '    aborted { script { echo "x" } }'

@@ -130,6 +130,15 @@ brk "failed last step exits 0 with an empty list" "[big][neg]" \
     '|| { echo "ERROR: cases.json could not be written" >&2; exit 2; }' ''
 brk "parallel renders share one temp file" "[jobs]" \
     'raw="$T/raw.$BASHPID"' 'raw="$T/raw.$$"'
+# ---- both sides crash
+brk "same crash on both sides listed as a change" "[same-crash]" \
+    '&& [ "$(crash "$bd")" = "$(crash "$ad")" ]; then continue; fi' '&& false; then continue; fi'
+brk "any crash on both sides counts as the same" "[same-crash]" \
+    '[ "$(crash "$bd")" = "$(crash "$ad")" ]' 'true'
+brk "same crash through another helper listed as a change" "[same-crash]" \
+    's/^.*: executing "[^"]*" at </at </; ' ''
+brk "same YAML error on another line listed as a change" "[same-crash]" \
+    '; s/(yaml: line )[0-9]+/\1N/' ''
 # ---- profiles
 brk "FIND_ONLY_PROFILES ignored (all profiles rendered)" "[render]" \
     'grep -qwF -- "$nm" <<<"$FIND_ONLY_PROFILES"; then continue; fi' 'false; then continue; fi'

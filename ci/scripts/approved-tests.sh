@@ -64,8 +64,8 @@ fetch_suite() {
 approval() {
   local n=$1 ref=$2 list f c tests=0 rv
   ID=""; WHO=""; WHY=""
-  list=$(g ls-tree -r "$ref" -- "ci/specs/pr-$n.yaml" "ci/generated/pr-$n/") || die "could not list the files of PR #$n at $ref"
-  list=$(awk -F'\t' -v s="ci/specs/pr-$n.yaml" '$2 == s || $2 ~ /_test\.yaml$/' <<<"$list")
+  list=$(g ls-tree -r "$ref" -- "ci/specs/pr-$n.yaml" "ci/generated/pr-$n/" "ci/cluster-cases/pr-$n/") || die "could not list the files of PR #$n at $ref"
+  list=$(awk -F'\t' -v s="ci/specs/pr-$n.yaml" '$2 == s || $2 ~ /_test\.yaml$/ || $2 ~ /^ci\/cluster-cases\//' <<<"$list")
   grep -q "ci/specs/pr-$n.yaml\$" <<<"$list" || { WHY="ci/specs/pr-$n.yaml is not on $FORK_BRANCH yet"; return 0; }
   while IFS=$'\t' read -r _ f; do
     c=$(g show "$ref:$f") || die "could not read $f at $ref"
@@ -153,22 +153,23 @@ write_json() { mkdir -p "$(dirname "$2")" && jq -n --arg t "$1" '{text: $t}' > "
 esc() { sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g' <<<"$1"; }   # a PR title must never become a Slack link or @channel
 
 # the commands a reviewer copies (tested as they are, ci/scripts/tests/approved-tests_test.sh)
-approve_commands() {
+approve_commands() {   # approve_commands <N> [<has cluster tests>]
+  local cc="" cy=""; [ -z "${2:-}" ] || { cc=" ci/cluster-cases/pr-$1"; cy=" ci/cluster-cases/pr-$1/*.yaml"; }
   cat <<CMDS
 NAME="Your Name"
 git fetch $FORK_URL $FORK_BRANCH && git checkout -B approve-pr-$1 FETCH_HEAD
 git fetch $FORK_URL claude/ai-tests-pr-$1
-git checkout FETCH_HEAD -- ci/specs/pr-$1.yaml ci/generated/pr-$1
+git checkout FETCH_HEAD -- ci/specs/pr-$1.yaml ci/generated/pr-$1$cc
 git rm -qf ci/generated/pr-$1/ai-draft.yaml
-sed -i.bak "s|^# .*$MARK|# REVIEWED \$(date +%F) \$NAME – AI draft|" ci/specs/pr-$1.yaml ci/generated/pr-$1/*.yaml
-rm -f ci/specs/pr-$1.yaml.bak ci/generated/pr-$1/*.bak
-git add ci/specs/pr-$1.yaml ci/generated/pr-$1 && git commit -m "Approve tests for PR #$1"
+sed -i.bak "s|^# .*$MARK|# REVIEWED \$(date +%F) \$NAME – AI draft|" ci/specs/pr-$1.yaml ci/generated/pr-$1/*.yaml$cy
+rm -f ci/specs/pr-$1.yaml.bak ci/generated/pr-$1/*.bak${cc:+$cc/*.bak}
+git add ci/specs/pr-$1.yaml ci/generated/pr-$1$cc && git commit -m "Approve tests for PR #$1"
 git push $FORK_URL HEAD:$FORK_BRANCH
 CMDS
 }
 
 message_ask() {
-  local n=$1 sha=$2 round=$3 rounds=$4 minutes=$5 verdict=$6 out=$7 ref f c count=0 web check next pushed="" t
+  local n=$1 sha=$2 round=$3 rounds=$4 minutes=$5 verdict=$6 out=$7 ref f c count=0 ncl web check next pushed="" t
   pr_info "$n"
   [ "$PR_OPEN" = yes ] || { echo "CLOSED $n"; exit 4; }
   ref=refs/approved-tests/draft-$n
@@ -179,12 +180,14 @@ message_ask() {
     count=$((count + c))
   done < <(g ls-tree -r --name-only "$sha" -- "ci/generated/pr-$n/")
   [ "$count" -gt 0 ] || die "no tests found in the draft ${sha:0:7} of PR #$n"
+  ncl=$(g ls-tree -r --name-only "$sha" -- "ci/cluster-cases/pr-$n/" | grep -c .)
   fetch_suite; approval "$n" "$SUITE"
   # pushed, but not finished: say what is missing instead of only asking again
   case $WHY in *pushed*) pushed=$'\n'"*Almost approved:* $WHY" ;; esac
   web=${FORK_URL%.git}
-  check="GREEN – $count new test(s), all valid"
-  [ "$verdict" = READY ] || check="YELLOW – $count new test(s), but some lines of the spec have no test yet (see the build)"
+  [ "$ncl" = 0 ] || count+=" new test(s) and $ncl cluster"
+  check="GREEN – $count new test(s), all valid"; [ "$ncl" = 0 ] || check="GREEN – $count test(s), all valid"
+  [ "$verdict" = READY ] || { check=${check/GREEN/YELLOW}; check="${check%, all valid}, but something is not tested or not checked yet (see the build)"; }
   next="Helm-automation starts by itself after the push."
   if [ "$round" -lt "$rounds" ]; then next+=" Next reminder in $minutes minutes."
   else next+=" Last message: without a push in $minutes minutes this build ends. You can still approve later – the 09:00 IST weekday run picks it up, or run Helm-automation with CHART_BRANCH=pr/$n."; fi
@@ -194,7 +197,7 @@ message_ask() {
 *Review:* $web/compare/$FORK_BRANCH...claude/ai-tests-pr-$n
 *To approve:* put your name in line 1 and run this in a clone of our fork (write access needed, no pull request):
 \`\`\`
-$(approve_commands "$n")
+$(approve_commands "$n" "${ncl#0}")
 \`\`\`
 *Next:* $next"
   [ -z "${BUILD_URL:-}" ] || t+=$'\n'"*Build:* $BUILD_URL"

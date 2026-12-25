@@ -41,7 +41,26 @@ Helm-AI-draft-check: it makes the list again itself, compares it with the tests 
 | the list could not be made (too slow, unstable, error) | GAPS, "cases NOT CHECKED" + why – never READY |
 | a question case skipped, or a case ID that does not exist | BROKEN |
 | a flaky test | BROKEN, the test named |
+| a cluster test fails on the PR, or passes on main without `[baseline-same]` | BROKEN, the test named |
+| a cluster test could not be run (cluster problem, time limit, PR from a fork) | GAPS, "NOT CHECKED" / "NOT RUN" – never READY |
 | the PR changes no values key | the case check does not apply |
+
+## Cluster tests written by the agent
+
+Tests of the printed YAML cannot see what Kubernetes does with it. For a PR that changes where pods run, permissions, or a
+field Kubernetes checks or stores, the agent also writes at most 3 cluster tests, `ci/cluster-cases/pr-<N>/<name>.yaml`
+(step 4b of `draft-tests.md`; format: `ci/scripts/lib/scenario.sh`). For other PRs it writes none and says why.
+
+```
+draft ─► ai-draft-check.sh check   (tool image)     format, one spec line per test, PR from uptycslabs?
+     ─► ai-draft-cluster.sh        (Jenkins agent)  temporary clusters: main must fail, the PR must pass; then deleted
+     ─► ai-draft-check.sh finish   (tool image)     result added to the draft: READY / GAPS / BROKEN
+```
+- Never the QA cluster. A test is data in a fixed format, it cannot name a command to run.
+- Code from a fork is never installed: such a draft stays GAPS, a person decides.
+- QA approves the cluster tests with the same commands as the others; afterwards Helm-regression runs them every night.
+- Limits: fake secrets, so pods may crash and "healthy" is not a good promise; one public image, so a promise about an
+  image version stays with the YAML tests.
 
 ## What the cloud session can do (measured 2026-12-20, three one-time diagnostic runs)
 

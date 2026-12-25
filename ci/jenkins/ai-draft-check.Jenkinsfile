@@ -25,8 +25,11 @@
 // While it waits it holds no executor (only a few seconds per look), so several PRs can wait at the same time. Memory
 //   outside the workspace, shared by all runs and jobs: $JENKINS_HOME/helm-watch-state (ai-drafts-checked.txt,
 //   approved-runs.txt, ai-draft-scores.jsonl, ai-drafts/, ai-learned.txt) – so the job is pinned to one node (RUN_NODE).
-// Safe: no credentials while checking, no kubeconfig, no cluster; network only to fetch the public repos (and the GitHub
-// API, no login, for the PR's origin). The draft branch's own scripts / Jenkinsfile never run – only its YAML files are
+// Cluster tests: when a draft has some (ci/cluster-cases/pr-<N>/) and its PR comes from uptycslabs, ci/scripts/
+//   ai-draft-cluster.sh runs them on temporary kind clusters on this machine (must fail on main, pass on the PR); then
+//   "ai-draft-check.sh finish" adds the result. Never the QA cluster; this run's clusters are always removed.
+// Safe: no credentials while checking, no kubeconfig of a real cluster; network only to fetch the public repos, images
+// for the temporary clusters (and the GitHub API, no login, for the PR's origin). The draft branch's own scripts / Jenkinsfile never run – only its YAML files are
 // used, after our guard allowed them.
 //
 // Jenkins setup (once): New Item -> Pipeline, name Helm-AI-draft-check, same folder as Helm-automation; Pipeline script
@@ -61,7 +64,7 @@ H 18 * * 1-5''')
 
   options {
     // several runs may wait at the same time (one per PR): each has its own workspace, the shared memory is locked
-    timeout(time: 8, unit: 'HOURS')   // backstop: 2 h wait for the draft + 3 h check + 90 min approval
+    timeout(time: 10, unit: 'HOURS')   // backstop: 2 h wait for the draft + 5 h check (with cluster tests) + 90 min approval
     buildDiscarder(logRotator(numToKeepStr: '100'))
   }
 
@@ -73,7 +76,7 @@ H 18 * * 1-5''')
     stage('Check drafts') {
       when { beforeAgent true; expression { env.DRAFT_WAIT != 'stop' } }
       agent { label "${params.RUN_NODE ?: 'built-in'}" }
-      options { timeout(time: 3, unit: 'HOURS') }
+      options { timeout(time: 5, unit: 'HOURS') }
       steps {
         script {
           // params are empty on the very first build of a new job: fall back to the defaults
@@ -93,6 +96,7 @@ H 18 * * 1-5''')
             rc = sh(returnStatus: true, script: tool(
                     'sh -c \'if [ -n "$DRAFT_PR" ]; then exec ci/scripts/ai-draft-check.sh check "$DRAFT_PR" $DRAFT_SHA; else exec ci/scripts/ai-draft-check.sh auto; fi\''))
           }
+          if (fileExists('.cache/ai-draft-check/cluster/todo')) { rc = clusterTests(image) }
           if (rc == 0) { currentBuild.result = 'SUCCESS' }
           else if (rc == 3) { unstable('AI draft: GAPS or CONFLICT – see the summary (QA can still review; the draft needs more or the PR must be updated)') }
           else if (rc == 1) { currentBuild.result = 'FAILURE' }
@@ -151,6 +155,26 @@ String tool(String line) {
   return 'docker run --rm --init -u "$(id -u):$(id -g)" -e HOME=/tmp -e KUBECONFIG=/nonexistent -e DRAFT_PR -e DRAFT_SHA -e BUILD_URL' +
          ' -e STATE=/state/ai-drafts-checked.txt -e RUNS=/state/approved-runs.txt -e LEARN_DIR=/state' +
          ' -v "$WORKSPACE":/workspace -v "$JENKINS_HOME/helm-watch-state":/state -w /workspace "$TOOL_IMAGE" ' + line
+}
+// the drafts' cluster tests on temporary clusters, on the agent itself (kind needs Docker; a container with the Docker
+// socket would be root on the agent). Then the check's results are written again, with theirs: returns that exit code.
+int clusterTests(String image) {
+  withEnv(["RUN_ID=d${env.BUILD_NUMBER}", "TOOL_IMAGE=${image}"]) {
+    try {
+      timeout(time: 110, unit: 'MINUTES') { sh(returnStatus: true, script: 'ci/scripts/ai-draft-cluster.sh') }
+    } finally {
+      timeout(time: 5, unit: 'MINUTES') {
+        sh '''
+          left=$(docker ps -aq --filter "name=^helm-sc-${RUN_ID}-")
+          if [ -n "$left" ]; then
+            echo "Cluster tests: removing this run's temporary clusters (left by an abort or timeout)"
+            docker rm -fv $left >/dev/null || true
+          fi
+        '''
+      }
+    }
+    return sh(returnStatus: true, script: tool('ci/scripts/ai-draft-check.sh finish'))
+  }
 }
 // a few words of draft-learn.sh at the end of the build title; rc = its exit code
 void addNote(String file, int rc) {

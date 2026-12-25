@@ -19,6 +19,10 @@
 #      given, never the agent's word), check-cases.sh: every case needs a test the validator accepted, or a reason
 #      under untested_cases. The list cannot be made (too slow, unstable, error) = "cases NOT CHECKED": never READY
 #  10. Flaky: flaky-check.sh – every draft test gives the same answer in 3 runs + with the full suite
+#  11. Cluster tests (ci/cluster-cases/pr-<N>/*.yaml, only when the draft has some): the format is checked here. They RUN
+#      after this script, on the Jenkins machine itself (kind needs Docker, this container has none): ai-draft-cluster.sh,
+#      on temporary clusters; "finish" then adds the result. Until then such a draft is at most GAPS "NOT RUN yet" – a run
+#      that dies in between is never READY. PROVED = fails on main, passes on the PR. PR from a fork: never run, GAPS.
 #      (9 + 10 run whenever spec and validator could run, so QA sees every problem at once)
 #
 # Verdict per draft (exit code of `check`):
@@ -35,6 +39,7 @@
 #   ci/scripts/ai-draft-check.sh new <N>     Helm-AI-draft-check while it waits for the agent: "DRAFT <N> <sha>" (there
 #                                            now, and taken by this run) | "NONE <N>" (not pushed yet) | "HANDLED <N> <sha>"
 #                                            (another run checks or checked it)
+#   ci/scripts/ai-draft-check.sh finish      after ai-draft-cluster.sh: add the cluster results, write all results again
 #   ci/scripts/ai-draft-check.sh due         Helm-PR-watch: print "DRAFT <N> <sha>" for draft commits not started yet
 #   ci/scripts/ai-draft-check.sh mark <N> <sha>   Helm-PR-watch: remember that a check was started for that commit
 # Exit of a check / auto run: the worst verdict – 2 ERROR > 1 BROKEN / REJECTED > 3 GAPS / CONFLICT > 0; nothing new = 0.
@@ -78,6 +83,8 @@ FLAKY_TOOL=${FLAKY_TOOL:-ci/scripts/flaky-check.sh}; CASES_TIMEOUT=${CASES_TIMEO
 STARTED=${STARTED:-.cache/pr-watch/ai-drafts-started.txt}
 case $STARTED in /*) ;; *) STARTED=$REPO/$STARTED ;; esac
 WT=$REPO/.cache/ai-draft-check/wt
+CLIN=$REPO/.cache/ai-draft-check/cluster        # what ai-draft-cluster.sh runs: todo + pr-<N>/{main,pr,cases}
+SCEN_LIB=${SCEN_LIB:-$(dirname "$0")/lib/scenario.sh}
 
 usage() { sed -n '/^# Usage/,/^# Exit of/p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
@@ -141,10 +148,60 @@ check_flaky() {
 }
 flaky_names() { jq -r --arg s "$1" '.tests[] | select(.status == $s) | .it' "$2/flaky-report.json" 2>/dev/null | head -2 | cut -c1-80 | paste -sd ';' - | sed 's/;/; /g'; }
 
+# check_cluster <N> <result dir>: sets CL_ST (none|todo|gaps|broken) + CL_TXT; todo = ready to run, listed in $CLIN/todo
+check_cluster() {
+  local n=$1 o=$2/cluster in=$CLIN/pr-$1 f files=() bad="" origin ids p k i spec=$WT/ci/specs/pr-$1.yaml
+  for f in "$WT/ci/cluster-cases/pr-$n"/*.yaml; do [ -f "$f" ] && files+=("$f"); done
+  CL_ST=none; CL_TXT="no cluster test"
+  if [ ${#files[@]} = 0 ]; then   # the agent's reason, as plain short text (it is only shown)
+    f=$(yq -r '.cluster_tests // ""' "$WT/ci/generated/pr-$n/ai-draft.yaml" 2>/dev/null | tr -cd 'A-Za-z0-9 .,()/-' | cut -c1-100); [ -z "$f" ] || CL_TXT+=" (agent: $f)"
+    return; fi
+  mkdir -p "$o"; CL_ST=broken
+  for f in "${files[@]}"; do
+    [ "$(yq -o=json -I0 '.' "$f" 2>/dev/null | wc -l)" = 1 ] || { bad+="$(basename "$f"): one YAML document per file; "; continue; }
+    [[ "$(yq -r '.id' "$f")" == "pr$n-"* ]] || bad+="$(basename "$f"): id must start with pr$n-; "
+    ids=$(yq -r '.it' "$f" | grep -oE '\[spec (positive|negative|edge) [0-9]+\]')
+    if [ "$(grep -c . <<<"$ids")" != 1 ]; then bad+="$(basename "$f"): it: must name exactly one spec line; "
+    else k=$(awk '{print $2}' <<<"$ids"); i=$(tr -cd 0-9 <<<"$ids")
+      [ "${#i}" -le 3 ] && [ "$((10#$i))" -ge 1 ] && [ "$(yq -r ".expected_behavior.$k | length" "$spec" 2>/dev/null || echo 0)" -ge "$((10#$i))" ] || bad+="$(basename "$f"): the spec has no line $ids; "; fi
+    p=$(yq -r '.chart' "$f"); [[ "$p" =~ ^[a-z0-9-]+$ ]] && [ -d "$WT/charts/$p" ] || bad+="$(basename "$f"): no chart of that name; "
+  done
+  p=$(mktemp -d) && "$SCEN_LIB" validate "$p" "${files[@]}" > "$o/format.log" 2>&1 || { rm -rf "$p"; CL_ST=gaps; CL_TXT="cluster tests NOT CHECKED (the format check did not run)"; return; }
+  rm -rf "$p"
+  bad+=$(awk -F'\t' '$3 != "" { printf "%s: %s; ", $2, $3 }' "$o/format.log")
+  if [ -n "$bad" ]; then printf '%s\n' "$bad" >> "$o/format.log"; CL_TXT="cluster test WRONG FORMAT: $(cut -c1-200 <<<"${bad%; }")"; return; fi
+  origin=$(sed -nE 's/^  origin: +(upstream|fork) .*/\1/p' "$2/chart-under-test.txt" 2>/dev/null | head -1)
+  CL_ST=gaps
+  [ "$origin" = upstream ] || { CL_TXT="${#files[@]} cluster test(s) NOT RUN (only code proven to come from uptycslabs runs on a cluster)"; return; }
+  if ! { rm -rf "$in"; mkdir -p "$in/main" "$in/pr" "$in/cases"; } || ! g -C "$WT" archive refs/chart-under-test/main -- charts 2> "$o/copy.log" | tar -x -C "$in/main" 2>> "$o/copy.log" \
+     || ! cp -r "$WT/charts" "$in/pr/" || ! cp "${files[@]}" "$in/cases/"; then CL_TXT="cluster tests NOT RUN (the charts could not be copied)"; return; fi
+  echo "$n" >> "$CLIN/todo"
+  CL_ST=todo; CL_TXT="${#files[@]} cluster test(s) NOT RUN yet"
+}
+# cluster_result <result dir>: what ai-draft-cluster.sh left there -> CL_ST (ok|gaps|broken) + CL_TXT. No clear answer = gaps.
+cluster_result() {
+  local o=$1/cluster rc n; rc=$(cat "$o/rc" 2>/dev/null)
+  n=$(cl_lines 'PROVED' "$o" | grep -c .); CL_ST=gaps
+  case $rc in
+    0) if [ "$n" -gt 0 ]; then CL_ST=ok; CL_TXT="$n cluster test(s) PROVED"; else CL_TXT="cluster tests NOT CHECKED (no result was written)"; fi ;;
+    1) CL_ST=broken; CL_TXT="cluster test WRONG or a chart bug: $(cl_lines 'FAILS ON PR|PASSES ON MAIN|DIFFERS ON MAIN|INVALID' "$o" | head -3 | paste -sd ',' - | sed 's/,/, /g')" ;;
+    3) CL_TXT="cluster test NOT CHECKED: $(cl_lines 'SKIPPED|INCOMPLETE' "$o" | head -3 | paste -sd ',' - | sed 's/,/, /g')" ;;
+    124|137|143) CL_TXT="cluster tests NOT CHECKED (stopped at the time limit)" ;;
+    *) CL_TXT="cluster tests NOT CHECKED (could not run${rc:+, exit $rc} – see cluster/run.log)" ;;
+  esac
+}
+cl_lines() { sed -nE "s/^  ($1) +([a-z0-9-]+) .*/\\2 \\1/p" "$2/cluster-scenarios.txt" 2>/dev/null; }   # "<id> <status>"
+
+# with_cluster: VERDICT + WHY = the draft without its cluster tests (BASE_V, BASE_WHY) and what CL_ST says
+with_cluster() {
+  VERDICT=$BASE_V; WHY=$BASE_WHY${CL_TXT:+, $CL_TXT}
+  case $BASE_V:$CL_ST in READY:broken|GAPS:broken) VERDICT=BROKEN ;; READY:todo|READY:gaps) VERDICT=GAPS ;; esac
+}
+
 # check_one <N> [<expected draft commit>]: sets VERDICT, WHY, WARN, DSHA; writes $OUT/pr-<N>/
 check_one() {
   local n=$1 want=${2:-} d ref parent files f rc_cb rc_spec rc_val pr_head checked
-  VERDICT=ERROR; WHY=""; WARN=""; DSHA=""
+  VERDICT=ERROR; WHY=""; WARN=""; DSHA=""; CL_ST=none; CL_TXT=""
   d=$OUT/pr-$n; rm -rf "$d"; mkdir -p "$d"
   ref=refs/ai-draft/check/$n
   if ! g fetch -q --no-tags "$FORK_URL" "+refs/heads/claude/ai-tests-pr-$n:$ref" > "$d/fetch.log" 2>&1; then
@@ -211,6 +268,8 @@ check_one() {
   elif [ "$rc_spec" = 3 ] || [ "$rc_val" = 3 ]; then VERDICT=GAPS
   elif [ "$CASES_ST" != ok ]; then VERDICT=GAPS
   else VERDICT=READY; fi
+  # 11. the cluster tests: format now, run later
+  [ "$VERDICT" = ERROR ] || check_cluster "$n" "$d"
 }
 
 # cleanup <N>: after EVERY draft, whatever the verdict: no work copy, no local draft branch, no fetched ref left behind
@@ -236,41 +295,77 @@ meaning() {
 sev() { case $1 in ERROR) echo 4 ;; BROKEN|REJECTED) echo 3 ;; GAPS|CONFLICT) echo 2 ;; *) echo 1 ;; esac; }
 rc_of() { case $1 in 4) echo 2 ;; 3) echo 1 ;; 2) echo 3 ;; *) echo 0 ;; esac; }
 
-# run <N…> with optional "<N>=<sha>" expectations: checks each, writes summary + slack + state
-run_list() {
-  local item n want worst=0 s line lines=()
-  : > "$OUT/summary.txt"
-  for item in "$@"; do
-    n=${item%%=*}; want=""; [[ "$item" == *=* ]] && want=${item#*=}
-    echo "== draft for PR #$n"
-    check_one "$n" "$want"; cleanup "$n"
-    line=$(printf '%-10s PR #%-5s draft %s  %s' "$VERDICT" "$n" "${DSHA:0:7}" "$WHY")
-    [ -z "$WARN" ] || line+="  WARNING: $WARN"
-    line+="  => $(meaning "$VERDICT" "$n")"
-    case $VERDICT in READY|GAPS|BROKEN|CONFLICT)
-      [ -z "$FORK_WEB" ] || line+="  review: $FORK_WEB/compare/helm-automation...claude/ai-tests-pr-$n" ;; esac
-    echo "$line" | tee -a "$OUT/summary.txt"; lines+=("$line")
-    s=$(sev "$VERDICT"); [ "$s" -gt "$worst" ] && worst=$s
-    if [ "$VERDICT" != ERROR ] && [ -n "$DSHA" ]; then locked remember "$n" "$DSHA" "$VERDICT" "$(date -u +%Y-%m-%dT%H:%MZ)" || exit 2
-    elif [ -n "$DSHA" ]; then locked remember "$n" "$DSHA" || exit 2; fi        # ERROR: free for the next run
-    [ -z "$want" ] || [ "$want" = "$DSHA" ] || locked remember "$n" "$want" SUPERSEDED "$(date -u +%Y-%m-%dT%H:%MZ)" || exit 2
-    [ -z "$DSHA" ] || echo "$n $DSHA $VERDICT" >> "$OUT/verdicts.txt"
-    case $VERDICT in READY|GAPS) echo "$n $DSHA $VERDICT" >> "$OUT/approval.txt" ;; esac
-  done
-  local overall
-  case $worst in
+# save / load: everything "finish" needs to write a draft's lines again, in pr-<N>/record.json
+save() {
+  mkdir -p "$OUT/pr-$1" && jq -n --arg n "$1" --arg w "$2" --arg s "$DSHA" --arg v "$BASE_V" --arg y "$BASE_WHY" --arg wa "$WARN" --arg cs "$CL_ST" --arg ct "$CL_TXT" \
+    '{n: $n, want: $w, sha: $s, verdict: $v, why: $y, warn: $wa, cluster: $cs, cluster_text: $ct}' > "$OUT/pr-$1/record.json" || die "cannot write $OUT/pr-$1/record.json"
+}
+load() {
+  local f=$OUT/pr-$1/record.json; jq -e --arg n "$1" '.n == $n' "$f" > /dev/null 2>&1 || die "$f is missing or broken"
+  want=$(jq -r .want "$f"); DSHA=$(jq -r .sha "$f"); BASE_V=$(jq -r .verdict "$f"); BASE_WHY=$(jq -r .why "$f"); WARN=$(jq -r .warn "$f"); CL_ST=$(jq -r .cluster "$f"); CL_TXT=$(jq -r .cluster_text "$f")
+}
+start_report() {
+  rm -f "$OUT/slack.json" "$OUT/verdicts.txt" "$OUT/approval.txt" "$OUT/all-ask-approval"
+  : > "$OUT/summary.txt"; WORST=0; LINES_OUT=()
+}
+# add_draft <N> <want>: this draft's line in every result file + the shared memory
+add_draft() {
+  local n=$1 want=$2 s line
+  line=$(printf '%-10s PR #%-5s draft %s  %s' "$VERDICT" "$n" "${DSHA:0:7}" "$WHY")
+  [ -z "$WARN" ] || line+="  WARNING: $WARN"
+  line+="  => $(meaning "$VERDICT" "$n")"
+  case $VERDICT in READY|GAPS|BROKEN|CONFLICT)
+    [ -z "$FORK_WEB" ] || line+="  review: $FORK_WEB/compare/helm-automation...claude/ai-tests-pr-$n" ;; esac
+  echo "$line" | tee -a "$OUT/summary.txt"; LINES_OUT+=("$line")
+  s=$(sev "$VERDICT"); [ "$s" -gt "$WORST" ] && WORST=$s
+  if [ "$VERDICT" != ERROR ] && [ -n "$DSHA" ]; then locked remember "$n" "$DSHA" "$VERDICT" "$(date -u +%Y-%m-%dT%H:%MZ)" || exit 2
+  elif [ -n "$DSHA" ] && [ "$CMD" != finish ]; then locked remember "$n" "$DSHA" || exit 2; fi        # ERROR: free for the next run
+  [ -z "$want" ] || [ "$want" = "$DSHA" ] || locked remember "$n" "$want" SUPERSEDED "$(date -u +%Y-%m-%dT%H:%MZ)" || exit 2
+  [ -z "$DSHA" ] || echo "$n $DSHA $VERDICT" >> "$OUT/verdicts.txt"
+  case $VERDICT in READY|GAPS) echo "$n $DSHA $VERDICT" >> "$OUT/approval.txt" ;; esac
+}
+end_report() {
+  local overall last text count=${#LINES_OUT[@]}
+  case $WORST in
     4|3) overall="RED – at least one draft is wrong or could not be checked (next step on each line)" ;;
     2)   overall="YELLOW – the drafts can be reviewed, but something is missing (next step on each line)" ;;
     *)   overall="GREEN – every checked draft is ready for QA review (or not needed)" ;;
   esac
-  [ ! -f "$OUT/approval.txt" ] || [ "$(wc -l < "$OUT/approval.txt")" != "$#" ] || : > "$OUT/all-ask-approval"
-  local last text
-  last="AI DRAFT CHECK: $overall – $# draft(s): $(printf '%s\n' "${lines[@]}" | awk '{print $1}' | sort | uniq -c | awk '{printf "%s%s %s", (NR>1?", ":""), $1, $2}')"
+  [ ! -f "$OUT/approval.txt" ] || [ "$(wc -l < "$OUT/approval.txt")" != "$count" ] || : > "$OUT/all-ask-approval"
+  last="AI DRAFT CHECK: $overall – $count draft(s): $(printf '%s\n' "${LINES_OUT[@]}" | awk '{print $1}' | sort | uniq -c | awk '{printf "%s%s %s", (NR>1?", ":""), $1, $2}')"
   echo "$last" | tee -a "$OUT/summary.txt"
-  text="Helm-AI-draft-check: ${last#AI DRAFT CHECK: }"$'\n```\n'"$(printf '%s\n' "${lines[@]}" | cut -c1-600)"$'\n```'
+  text="Helm-AI-draft-check: ${last#AI DRAFT CHECK: }"$'\n```\n'"$(printf '%s\n' "${LINES_OUT[@]}" | cut -c1-600)"$'\n```'
   [ -z "${BUILD_URL:-}" ] || text+=$'\n'"$BUILD_URL"
   jq -n --arg t "${text:0:3000}" '{text: $t}' > "$OUT/slack.json" 2>/dev/null || echo "WARNING: could not write $OUT/slack.json (no Slack message)"
-  return "$(rc_of "$worst")"
+  return "$(rc_of "$WORST")"
+}
+
+# run <N…> with optional "<N>=<sha>" expectations: checks each, writes summary + slack + state
+run_list() {
+  local item n want
+  rm -rf "$CLIN"; mkdir -p "$CLIN" || die "cannot write $CLIN"
+  start_report; : > "$OUT/drafts.txt"
+  for item in "$@"; do
+    n=${item%%=*}; want=""; [[ "$item" == *=* ]] && want=${item#*=}
+    echo "== draft for PR #$n"
+    check_one "$n" "$want"; cleanup "$n"
+    BASE_V=$VERDICT; BASE_WHY=$WHY; with_cluster
+    save "$n" "$want"; echo "$n" >> "$OUT/drafts.txt"; add_draft "$n" "$want"
+  done
+  end_report
+}
+
+# finish: the cluster tests ran (or not) – every draft's lines again, now with their result
+finish() {
+  local n want
+  [ -s "$OUT/drafts.txt" ] || die "nothing to finish: no $OUT/drafts.txt (run check or auto first)"
+  start_report
+  while read -r n; do
+    load "$n"; [ "$CL_ST" != todo ] || cluster_result "$OUT/pr-$n"
+    with_cluster; save "$n" "$want"; add_draft "$n" "$want"
+  done < "$OUT/drafts.txt"
+  rm -rf "$CLIN"
+  end_report
 }
 
 # new_drafts <memory file>: sets DUE=("<N>=<sha>" …) – draft branches of the fork whose commit is not in the file
@@ -331,16 +426,19 @@ g rev-parse --git-dir > /dev/null 2>&1 || die "run from the repo root of a git c
 [ -x "$GUARD" ] || die "guard not found: $GUARD"
 [[ "$CASES_TIMEOUT" =~ ^[1-9][0-9]{0,3}$ ]] || die "CASES_TIMEOUT must be 1-9999 seconds, got '$CASES_TIMEOUT'"
 command -v yq > /dev/null && command -v jq > /dev/null || die "yq and jq are needed (run in the CI tool image)"
-case ${1:-} in
+CMD=${1:-}
+case $CMD in
   due)  [ $# = 1 ] || usage; due; exit 0 ;;
   mark) [ $# = 3 ] && [[ "$2" =~ ^[1-9][0-9]{0,5}$ ]] && [[ "$3" =~ ^[0-9a-f]{40}$ ]] || usage; mark "$2" "$3"; exit 0 ;;
   new)  [ $# = 2 ] && [[ "$2" =~ ^[1-9][0-9]{0,5}$ ]] || usage; new_one "$2"; exit 0 ;;
   check|auto) ;;
+  finish) [ $# = 1 ] || usage; finish; exit ;;
   *) usage ;;
 esac
 SUITE=$(g rev-parse -q --verify HEAD) || die "no HEAD commit"
 mkdir -p "$OUT" || die "cannot write $OUT"
-rm -f "$OUT/summary.txt" "$OUT/slack.json" "$OUT/verdicts.txt" "$OUT/approval.txt" "$OUT/all-ask-approval"
+rm -f "$OUT/summary.txt" "$OUT/slack.json" "$OUT/verdicts.txt" "$OUT/approval.txt" "$OUT/all-ask-approval" "$OUT/drafts.txt"
+rm -rf "$CLIN"
 case $1 in
   check) { [ $# = 2 ] || { [ $# = 3 ] && [[ "$3" =~ ^[0-9a-f]{40}$ ]]; }; } && [[ "$2" =~ ^[1-9][0-9]{0,5}$ ]] || usage
          run_list "$2${3:+=$3}" ;;

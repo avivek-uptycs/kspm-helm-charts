@@ -39,6 +39,9 @@ CLASS="spec.$(basename "$SPEC" .yaml)"
 junit_open "${JUNIT_FILE:-}" "spec"
 REJECTED=0; WARNINGS=()
 
+# Unfinished text: TODO & co, or "..." standing alone or ending the line. Inside a value it is an example, not a gap
+# (host:5000/...:5.0.7 – a good line was rejected for it, unbiased test on PR 37)
+UNFINISHED='\b(TODO|TBD|FIXME|XXX)\b|(^|[[:space:]])\.\.\.|\.\.\.[[:space:]]*$'
 # report <check name> <errors...> – one result line per check, one JUnit case per check
 ERRS=()
 err()  { ERRS+=("$1"); }
@@ -206,7 +209,7 @@ if [ "$(q 'has("expected_behavior")')" = true ]; then
       while [ "$i" -lt "$n" ]; do
         line=$(q ".expected_behavior.${k}[$i]"); tag=$(q ".expected_behavior.${k}[$i] | tag"); i=$((i + 1))
         if [ "$tag" != "!!str" ]; then err "expected_behavior.$k line $i must be a sentence in quotes (got $tag '$line')"; continue; fi
-        if [[ "$line" =~ ^\<.*\>$ ]] || grep -qiE '\b(TODO|TBD|FIXME|XXX)\b|\.\.\.' <<<"$line"; then
+        if [[ "$line" =~ ^\<.*\>$ ]] || grep -qiE "$UNFINISHED" <<<"$line"; then
           err "expected_behavior.$k line $i is a placeholder ('$line') – write what the chart must render"
         elif [ "${#line}" -lt 15 ]; then
           err "expected_behavior.$k line $i is too short to test ('$line') – say the situation AND the expected output"
@@ -234,7 +237,7 @@ if [ "$(q 'has("untested_cases")')" = true ]; then
       cid=$(q "$e.case // \"\""); why=$(q "$e.reason // \"\"")
       [[ "$cid" =~ ^[a-z0-9-]+\.[A-Za-z0-9_.-]+:[a-z0-9-]+$ ]] \
         || err "untested_cases entry $i: case '$cid' is not a case ID like kubequery.uptycsProtectDisabled:text – copy it from cases.json"
-      if [ "$(q "$e.reason | tag")" != "!!str" ] || [ "${#why}" -lt 15 ] || grep -qiE '\b(TODO|TBD|FIXME|XXX)\b|\.\.\.' <<<"$why"; then
+      if [ "$(q "$e.reason | tag")" != "!!str" ] || [ "${#why}" -lt 15 ] || grep -qiE "$UNFINISHED" <<<"$why"; then
         err "untested_cases entry $i ($cid): reason missing, too short or a placeholder – say why no test is needed"
       fi
     done

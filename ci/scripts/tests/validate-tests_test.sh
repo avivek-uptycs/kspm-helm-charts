@@ -374,6 +374,38 @@ b_rej5() {  # fails on main only because its values file exists only in the PR's
   verdict "kind with pr file [spec edge 1]" rejected 5 "it fails on main for a reason that is not the change and catches none of the breaks"
   reason_has "kind with pr file [spec edge 1]" "catches none of the"; rc 1 "rejected"; }
 t "[breaks][neg] test that fails on main but catches no break of the changed code -> rejected (check 5)" "$REPRO '[breaks]'" b_rej5
+# Situation: the PR reads a value in a way that crashes for null (PR 37); no single break removes that crash.
+# Expect:    the crash test is accepted: with the PR's whole change taken out the chart renders again.
+CRASH='    asserts:
+      - failedTemplate: {errorPattern: "wrong type for value"}'
+b_crash() {
+  sed -i '1i {{- $v := trunc 63 .Values.name }}' "$A/charts/app/templates/cm.yaml"
+  vt "$(suite a "$GOOD_EXTRA" "$GOOD_NOEXTRA" "$GOOD_MODE" "$GOOD_PORT" '  - it: "name null -> crash [spec edge 1]"
+    set: {name: null}
+'"$CRASH")"
+  verdict "name null -> crash [spec edge 1]" accepted null "main renders, the PR crashes – the test proves it"
+  want '[.tests[] | select(.it | startswith("name null")) | .catches[0] | startswith("the whole change taken out")]' '[true]' "says what proved it"; }
+t "[breaks][crash] new crash that no single break removes -> accepted" "$REPRO '[breaks][crash]'" b_crash
+b_crash_old() {  # the crash is on main too; the test fails on main only because its values file is new in the PR
+  sed -i '1i {{- $v := trunc 63 .Values.name }}' "$A/charts/app/templates/cm.yaml" "$B/charts/app/templates/cm.yaml"
+  printf 'mode: fast\n' > "$A/charts/app/tests/only-pr.yaml"
+  vt "$(suite a "$GOOD_EXTRA" "$GOOD_NOEXTRA" "$GOOD_MODE" "$GOOD_PORT" '  - it: "old crash [spec edge 1]"
+    values: [only-pr.yaml]
+    set: {name: null}
+'"$CRASH")"
+  verdict "old crash [spec edge 1]" rejected 5 "the crash is there without the PR"; reason_has "old crash [spec edge 1]" "without the change too"; rc 1 "rejected"; }
+t "[breaks][crash][neg] crash that main has too -> rejected (check 5)" "$REPRO '[breaks][crash]'" b_crash_old
+b_crash_only() {  # a new template: counting documents fails without the PR, but says nothing about what the template renders
+  printf 'kind: Extra\nmode: {{ .Values.mode | quote }}\n' > "$A/charts/app/templates/new.yaml"
+  suite a "$GOOD_EXTRA" "$GOOD_NOEXTRA" "$GOOD_MODE" "$GOOD_PORT" '  - it: "new file [spec edge 1]"
+    templates: [new.yaml]
+    set: {mode: x}
+    asserts:
+      - hasDocuments: {count: 1}' > /dev/null
+  sed -i 's/^templates: .*/templates: [cm.yaml, new.yaml]/; s/^    set: {extra: \[a\]}/&\n    template: cm.yaml/' "$T/new/a_test.yaml"
+  vt "app:$T/new/a_test.yaml"
+  verdict "new file [spec edge 1]" rejected 5 "the second chance is for crash tests only"; }
+t "[breaks][crash][neg] weak test of a new template -> still rejected (check 5)" "$REPRO '[breaks][crash]'" b_crash_only
 b_always() { vt "$(suite a "$GOOD_EXTRA" "$GOOD_NOEXTRA")"
   want '[.tests[] | select(.it | startswith("no extra")) | .catches] | flatten' '["cm.yaml:10 with-always"]' "A: the baseline-same negative test catches exactly the forced-true break"
   verdict "no extra by default [spec negative 1] [baseline-same]" accepted null "it guards the empty side of the changed with"; }

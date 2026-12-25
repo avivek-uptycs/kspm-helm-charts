@@ -36,6 +36,8 @@
 #     template that fails). Same output as the PR = collateral; other output = the real changed lines are listed; not
 #     possible alone, or new in the PR = listed as new output, as before (when in doubt a test is asked for).
 #   - main renders, the PR fails: nothing is rendered any more, so every other template is collateral.
+# Both sides fail for the same reason (same expression and message; only the line number or the helpers on the way
+# there differ) = not a change: the installer sees the same failure, no test can tell the two apart (PR 37, PR 64).
 # Notes: the chart default is a placeholder (_LIKE_THIS_) that reaches the rendered output.
 #
 # Impact map per key: where it is defined (file, line, default, before and after), every template line of every
@@ -148,6 +150,9 @@ render() {
     sed -E "$MASK" "$raw" > "$raw.m"; split_render "$raw.m" "$out"
   else sed "s|$dir|<chart>|g; s|$T|<work>|g" "$raw.err" | head -5 > "$out/RENDER-FAILED"; fi
 }
+
+# crash <render dir> -> why the render failed, without line numbers and the include chain that led there
+crash() { sed -E '1{s/^.*: executing "[^"]*" at </at </; s/(yaml: line )[0-9]+/\1N/}' "$1/RENDER-FAILED"; }
 
 repro() {  # repro <chart> <profile index> <key> <label> <yaml value|UNSET> -> one command line (PR checkout)
   local c=$1 i=$2 k=$3 v=$5 p base file ns args set
@@ -279,6 +284,7 @@ for ck in $KEYS; do
     changes='[]'; rep=""
     for pe in "${PROFS[@]}"; do i=${pe%%:*}; nm=${pe#*:}
       bd="$W/$fi_/$nm/before"; ad="$W/$fi_/$nm/after"; coll='[]'; why=""
+      if [ -f "$bd/RENDER-FAILED" ] && [ -f "$ad/RENDER-FAILED" ] && [ "$(crash "$bd")" = "$(crash "$ad")" ]; then continue; fi
       if [ -f "$bd/RENDER-FAILED" ] && [ ! -f "$ad/RENDER-FAILED" ]; then
         alone "$c" "$W/prof/$nm" "$W/ov.$fi_.yaml" "$bd" "$ad" "$W/$fi_/$nm/alone"; bd="$W/$fi_/$nm/alone/out"
         why="main fails for this input, the PR does not; this template itself is the same"

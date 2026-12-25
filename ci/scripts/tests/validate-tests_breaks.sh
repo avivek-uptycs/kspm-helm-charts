@@ -105,7 +105,15 @@ brk "install keeps no test (test entries read from the wrong input)" "[breaks] f
     '(.key | tostring) as $i | select($k | has($i))' 'select($k | has(.key | tostring))'
 # ---- check 5 breaks
 brk "test catching no break accepted" "[breaks][neg] test that fails on main but catches no break" $V \
-    'if $n > 0 and ($k | length) == 0 then' 'if false then'
+    'elif $n > 0 and ($k | length) == 0 then' 'elif false then'
+brk "crash test never gets its second run" "[breaks][crash]" $V \
+    'if $n > 0 and ($k | length) == 0 and crashonly' 'if false and crashonly'
+brk "every test that catches nothing gets the second run" "[breaks][crash]" $V \
+    'and crashonly and (.baseline_same' 'and (.baseline_same'
+brk "a crash main has too is accepted" "[breaks][crash]" $V \
+    'elif $rev[.vid] == "fail" then' 'elif true then'
+brk "the PR's change is not taken out for the second run" "[breaks][crash]" $V \
+    'cp -r "$B/charts/$c/templates" "$R/charts/$c/"' 'cp -r "$A/charts/$c/templates" "$R/charts/$c/"'
 brk "every break counted as survived (killers ignored)" "[breaks] four good" $V \
     'if [ -z "$killers" ]; then' 'if true; then'
 brk "changed values defaults not broken" "[breaks] four good" $V \

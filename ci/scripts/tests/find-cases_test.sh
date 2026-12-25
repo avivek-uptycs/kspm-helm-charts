@@ -454,6 +454,31 @@ test_refused() {
 }
 t "[collateral] the PR refuses an input -> gone templates are collateral, the failure is not" "a new template that fails for true" test_refused
 
+# Situation: main and the PR both crash for the same input. Expect: same reason, only another line number or another
+# helper on the way = unchanged-by-pr (no test can tell the two apart: PR 37 text-special, PR 64 null); another
+# message = a change that asks for a test.
+same_crash() {  # same_crash <main: templates/stop.yaml> <PR: templates/stop.yaml>
+  chart "$B" before; chart "$A" after; repo "$RP"; local d
+  for d in "$B" "$A"; do printf '{{- define "app.cut" -}}\n{{ trunc 3 .Values.name }}\n{{- end }}\n' > "$d/charts/app/templates/_helpers.tpl"; done
+  printf '{{- define "app.via" -}}\n{{ include "app.cut" . }}\n{{- end }}\n' >> "$A/charts/app/templates/_helpers.tpl"
+  printf "$1" > "$B/charts/app/templates/stop.yaml"; printf "$2" > "$A/charts/app/templates/stop.yaml"
+  fnd FIND_ONLY_PROFILES=default FIND_KEYS=app:name; [ "$RC" = 0 ] || fail_if "must exit 0, got $RC: $(head -3 "$T/err")"
+}
+test_same_crash() {
+  same_crash 'kind: S\nn: {{ include "app.cut" . }}\n' 'kind: S\nm: 1\nn: {{ include "app.via" . }}\n'
+  want "$(case_of null) | .status" '"unchanged-by-pr"' "null: the same error, reached through another helper"
+  want "$(case_of null) | .questions" '[]' "nothing to ask about something the PR does not change"
+  want "$(case_of unset) | .status" '"observed"' "an input that renders is still a change"
+  same_crash 'kind: S\nn: x: {{ .Values.replicas }}\n' 'kind: S\nm: 1\nn: x: {{ .Values.replicas }}\n'
+  want "$(case_of unset) | .status" '"unchanged-by-pr"' "the same YAML error one line further down"
+}
+t "[same-crash] both sides crash for the same reason -> unchanged-by-pr" "FIND_ONLY_PROFILES=default FIND_KEYS=app:name ... (trunc of null, YAML error one line lower)" test_same_crash
+test_other_crash() {
+  same_crash '{{ fail "name is wrong" }}\n' '{{ fail "name must be a text" }}\n'
+  want "$(case_of unset) | [.changed_by_pr[].templates[].template]" '["RENDER-FAILED"]' "the installer reads another message"
+}
+t "[same-crash][neg] both sides crash, another message -> still a case" "... ({{ fail }} with another text)" test_other_crash
+
 # Situation: the PR adds a whole chart. Expect: before = CHART-ABSENT, every case shows new output, exit 0.
 test_chart_absent() {
   chart "$B" before; chart "$A" after; repo "$RP"; mkdir -p "$A/charts/new/templates"

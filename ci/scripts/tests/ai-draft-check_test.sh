@@ -35,7 +35,7 @@ cat > "$T/bin/use-branch" <<'EOF'
 n=${2#pr/}
 echo "use-branch $1 $2 spec=$([ -f "ci/specs/pr-$n.yaml" ] && echo yes || echo no) guard=$(git hash-object ci/scripts/ai-draft-guard.sh)" >> "$CALLS"
 mkdir -p ci-results
-printf 'Chart under test\n  PR:      #%s (refs/pull/%s/head) @ %s  "t"\n  origin:  upstream (test)\n' "$n" "$n" "${CB_SHA:-1111111111111111111111111111111111111111}" > ci-results/chart-under-test.txt
+printf 'Chart under test\n  PR:      #%s (refs/pull/%s/head) @ %s  "t"\n  origin:  %s (test)\n' "$n" "$n" "${CB_SHA:-1111111111111111111111111111111111111111}" "${ORIGIN:-upstream}" > ci-results/chart-under-test.txt
 [ "${CB_RC:-0}" = 2 ] && echo "ERROR: could not fetch pr/$n" >&2
 [ -n "${NO_MAIN:-}" ] || git -c safe.directory='*' update-ref refs/chart-under-test/main HEAD   # as the real script
 exit "${CB_RC:-0}"
@@ -95,7 +95,7 @@ newenv() {
   "${G[@]}" -C "$F" branch -q -m main helm-automation 2>/dev/null || true
   "${G[@]}" clone -q "$F" "$W" 2>/dev/null
   E=(FORK_URL="$F" CHART_REPO=https://example.invalid/upstream.git CALLS="$CALLS" USE_BRANCH="$T/bin/use-branch" PR_CHECKS="$T/bin/pr-checks" PROVE="$T/bin/prove"
-     FIND_TOOL="$T/bin/find" CASES_TOOL="$T/bin/cases" FLAKY_TOOL="$T/bin/flaky")
+     SCEN_LIB="$REPO/ci/scripts/lib/scenario.sh" FIND_TOOL="$T/bin/find" CASES_TOOL="$T/bin/cases" FLAKY_TOOL="$T/bin/flaky")
 }
 # draft <N> [base] [extra cmd]: the agent's draft for PR <N> on <base> (default: the suite commit), pushed to the fork.
 # <extra cmd> runs in the agent's clone before the commit (to make a bad draft).
@@ -151,7 +151,7 @@ RP="ci/scripts/tests/ai-draft-check_test.sh"
 # Situation: the agent pushed a correct draft for PR #5; spec OK + validator PASS.
 t_ready() {
   draft 5; run check 5
-  want_rc 0; want_sum "^READY +PR #5 +draft ${DSHA:0:7}  spec OK, validator PASS, cases OK, not flaky  => GREEN – the draft works: QA reviews it now"; want_text "AI DRAFT CHECK: GREEN – every checked draft is ready for QA review (or not needed) – 1 draft(s): 1 READY"
+  want_rc 0; want_sum "^READY +PR #5 +draft ${DSHA:0:7}  spec OK, validator PASS, cases OK, not flaky, no cluster test  => GREEN – the draft works: QA reviews it now"; want_text "AI DRAFT CHECK: GREEN – every checked draft is ready for QA review (or not needed) – 1 draft(s): 1 READY"
   want_call "use-branch https://example.invalid/upstream.git pr/5 spec=yes guard=$("${G[@]}" -C "$R" hash-object ci/scripts/ai-draft-guard.sh)"
   want_call "pr-checks spec CHART_BRANCH=pr/5 SPEC_FILE=ci/specs/pr-5.yaml spec=# AI DRAFT test=yes"
   want_call "prove validate CHART_BRANCH=pr/5 SPEC_FILE=ci/specs/pr-5.yaml"
@@ -209,7 +209,7 @@ t_cases_notests() {
 }
 t "[cases] draft without any test -> every case is reported as open" "$RP 'without any test'" t_cases_notests
 t_flaky() {
-  draft 5; E+=(FLAKY_RC=1); run check 5; want_rc 1; want_sum "^BROKEN .*cases OK, FLAKY: clock test  =>"
+  draft 5; E+=(FLAKY_RC=1); run check 5; want_rc 1; want_sum "^BROKEN .*cases OK, FLAKY: clock test, no cluster test  =>"
   E=("${E[@]/FLAKY_RC=1/FLAKY_RC=3}"); run check 5; want_rc 1; want_sum "^BROKEN .*always red: wrong test"
 }
 t "[flaky] a test changes its answer (or is always red) -> BROKEN, the test named" "$RP '[flaky]'" t_flaky
@@ -422,6 +422,81 @@ t "[link] READY / GAPS / BROKEN / CONFLICT line + Slack carry the GitHub compare
 t "[link] ERROR / REJECTED / SUPERSEDED get no review link" "check 5 with CB_RC=2 / evil.sh / spec committed" t_nolink
 t "[link] fork URL not on github.com (a path) -> no link" "FORK_URL=<path> check 5" t_nolink_local
 
+# ================================================================ cluster tests written by the agent (step 11)
+# Situation: the draft also has ci/cluster-cases/pr-5/*.yaml. ai-draft-check.sh checks the format, the job runs
+#            ai-draft-cluster.sh on the agent (here with a stand-in for cluster-scenarios.sh), then "finish".
+# Expect:    never READY before the tests ran and are PROVED; a wrong test or a chart bug = BROKEN; whatever is not
+#            clear = GAPS; code not proven to be uptycslabs' is never handed over to run.
+cat > "$T/bin/scenarios" <<'EOF'
+#!/usr/bin/env bash
+echo "scenarios origin=$SCEN_ORIGIN id=$RUN_ID main=$(ls "$1/charts" | paste -sd, -) pr=$(cat "$2/charts/k8sosquery/side" 2>/dev/null || echo same) cases=$(for f in "${@:3}"; do basename "$f"; done | paste -sd, -)" >> "$CALLS"
+[ -z "${SC_SLEEP:-}" ] || exec sleep "$SC_SLEEP"
+[ -n "${SC_NOFILE:-}" ] || printf '== Cluster scenarios\n  %-15s %s\n      why\n        main: fail\n-- summary\n  PROVED: 9\n' "${SC_ST:-PROVED}" "pr5-one does it [spec positive 1] (a.yaml)" > "$RESULTS_DIR/cluster-scenarios.txt"
+exit "${SC_RC:-0}"
+EOF
+chmod +x "$T/bin/scenarios"
+SPEC5="printf 'expected_behavior:\n  positive: [a -> b]\n' >> ci/specs/pr-5.yaml; mkdir -p ci/cluster-cases/pr-5; "
+case_file() {   # case_file <file> <id> <it> [<more yaml>]: a line for <extra cmd> of draft
+  printf 'cat > ci/cluster-cases/pr-5/%s <<"Y"\n# AI DRAFT – REVIEW BEFORE COMMITTING\nid: %s\nit: "%s"\nchart: k8sosquery\nexpect: [{object_exists: {kind: DaemonSet, name: x}}]\n%s\nY\n' "$1" "$2" "$3" "${4:-}"
+}
+cluster_run() { local o; o=$(cd "$R" && timeout -k 5 60 env "${E[@]}" SCENARIOS="$T/bin/scenarios" RUN_ID=d7 "${RUN_CLUSTER:-$REPO/ci/scripts/ai-draft-cluster.sh}" 2>&1); CRC=$?; COUT=$o; }
+TODO() { cat "$R/.cache/ai-draft-check/cluster/todo" 2>/dev/null; }
+good_case() { draft 5 "" "$SPEC5$(case_file a.yaml pr5-one 'does it [spec positive 1]')"; }
+t_cl_proved() {
+  good_case; run check 5; want_rc 3; want_sum "^GAPS .*not flaky, 1 cluster test\(s\) NOT RUN yet  =>"; want_state "^5 $DSHA GAPS "; want_nocall scenarios
+  [ "$(TODO)" = 5 ] || fail_if "todo must list PR 5, got: $(TODO)"
+  cluster_run; [ "$CRC" = 0 ] || fail_if "ai-draft-cluster.sh: exit $CRC: $COUT"; want_call "scenarios origin=upstream id=d7-5 main=k8sosquery pr=same cases=a.yaml"
+  run finish; want_rc 0; want_sum "^READY .*not flaky, 1 cluster test\(s\) PROVED  =>"; want_state "^5 $DSHA READY "
+  [ "$(cat "$R/ci-results/ai-draft-check/approval.txt")" = "5 $DSHA READY" ] && [ "$(cat "$R/ci-results/ai-draft-check/verdicts.txt")" = "5 $DSHA READY" ] || fail_if "approval.txt / verdicts.txt must hold only the final verdict"
+  [ "$(grep -c '^READY\|^GAPS' "$R/ci-results/ai-draft-check/summary.txt")" = 1 ] && [ -e "$R/ci-results/ai-draft-check/all-ask-approval" ] || fail_if "one line per draft, all-ask-approval set"
+  grep -q PROVED "$R/ci-results/ai-draft-check/slack.json" || fail_if "Slack must tell the final result"
+  [ ! -e "$R/.cache/ai-draft-check/cluster" ] || fail_if "the copied charts must be removed"; want_clean
+}
+t "[cluster] good cluster test: GAPS 'NOT RUN yet' -> run on the agent -> finish: READY, every result file has the final verdict" "$RP '[cluster]'" t_cl_proved
+t_cl_bad() {
+  local st; for st in "FAILS ON PR" "PASSES ON MAIN" "DIFFERS ON MAIN"; do
+    good_case; E+=("SC_ST=$st" SC_RC=1); run check 5; cluster_run; run finish; want_rc 1; want_sum "^BROKEN .*cluster test WRONG or a chart bug: pr5-one $st  =>"; [ ! -e "$R/ci-results/ai-draft-check/approval.txt" ] || fail_if "$st: nobody may be asked to approve"; done
+}
+t "[cluster][neg] the test fails on the PR / passes on main -> BROKEN, named, no approval asked" "$RP '[cluster][neg]'" t_cl_bad
+t_cl_unclear() {
+  good_case; E+=("SC_ST=INCOMPLETE" SC_RC=3); run check 5; cluster_run; run finish; want_rc 3; want_sum "^GAPS .*cluster test NOT CHECKED: pr5-one INCOMPLETE"
+  E+=(SC_NOFILE=1 SC_RC=0); run check 5; cluster_run; run finish; want_rc 3; want_sum "^GAPS .*NOT CHECKED \(no result was written\)"
+  E+=(SC_RC=2); run check 5; cluster_run; run finish; want_rc 3; want_sum "^GAPS .*NOT CHECKED \(could not run, exit 2"
+  E+=(SC_SLEEP=30 CLUSTER_TIMEOUT=1); run check 5; cluster_run; run finish; want_rc 3; want_sum "^GAPS .*NOT CHECKED \(stopped at the time limit\)"
+  run check 5; run finish; want_rc 3; want_sum "^GAPS .*NOT CHECKED \(could not run – see"   # the job died before the cluster step
+}
+t "[cluster][neg] cluster problem / no result / time limit / step never ran -> GAPS 'NOT CHECKED', never READY" "$RP '[cluster][neg]'" t_cl_unclear
+t_cl_fork() { good_case; E+=(ORIGIN=fork); run check 5; want_rc 3; want_sum "^GAPS .*1 cluster test\(s\) NOT RUN \(only code proven to come from uptycslabs"; [ -z "$(TODO)" ] || fail_if "fork code must never be handed over to run"; cluster_run; [ "$CRC" = 2 ] || fail_if "nothing listed -> exit 2"; want_nocall scenarios; }
+t "[cluster][neg] PR from a fork (or origin unknown) -> never run on a cluster, GAPS" "ORIGIN=fork" t_cl_fork
+t_cl_format() {
+  local x; while IFS='|' read -r id it more say; do
+    draft 5 "" "$SPEC5$(case_file a.yaml "$id" "$it" "$more")"; run check 5; want_rc 1; want_sum "^BROKEN .*cluster test WRONG FORMAT: .*$say"; [ -z "$(TODO)" ] || fail_if "$say: must not run"; done <<'L'
+one|x [spec positive 1]||id must start with pr5-
+pr5-one|x||exactly one spec line
+pr5-one|x [spec positive 1] [spec edge 1]||exactly one spec line
+pr5-one|x [spec positive 2]||the spec has no line
+pr5-one|x [spec positive 0]||the spec has no line
+pr5-one|x [spec positive 1]|run: rm|unknown field
+pr5-one|x [spec positive 1]|---|one YAML document per file
+L
+  draft 5 "" "$SPEC5$(case_file a.yaml pr5-one 'x [spec positive 1]')"$'\n'"sed -i 's/^chart: .*/chart: nochart/' ci/cluster-cases/pr-5/a.yaml"; run check 5; want_sum "^BROKEN .*no chart of that name"
+}
+t "[cluster][neg] wrong format, id of another PR, no / unknown spec line, unknown chart -> BROKEN, not run" "$RP 'wrong format'" t_cl_format
+t_cl_worse() {
+  good_case; E+=(VAL_RC=1); run check 5; cluster_run; run finish; want_rc 1; want_sum "^BROKEN .*validator FAIL.*1 cluster test\(s\) PROVED"
+  E=("${E[@]/VAL_RC=1/VAL_RC=3}"); run check 5; cluster_run; run finish; want_rc 3; want_sum "^GAPS .*validator GAPS.*PROVED"
+}
+t "[cluster] proved cluster tests never hide a problem of the other checks" "VAL_RC=1 / 3" t_cl_worse
+t_cl_two() {
+  good_case; local a=$DSHA; draft 6; run auto; want_rc 3; cluster_run; run finish; want_rc 0
+  want_sum "^READY +PR #5 .*PROVED"; want_sum "^READY +PR #6 .*no cluster test"; want_text "2 draft(s): 2 READY"; want_state "^5 $a READY "; want_state "^6 $DSHA READY "
+}
+t "[cluster] two drafts, one with cluster tests -> both in the final result" "check auto" t_cl_two
+t_cl_reason() { draft 5 "" 'echo "cluster_tests: none – only a *flag* <!channel>" >> ci/generated/pr-5/ai-draft.yaml'; run check 5; want_rc 0; want_sum "no cluster test \(agent: none  only a flag channel\)"; }
+t "[cluster] no cluster test -> the agent's reason is shown, as plain text (no Slack markup)" "cluster_tests: none – …" t_cl_reason
+t_cl_total() { good_case; E+=(CLUSTER_TOTAL=0); run check 5; cluster_run; [ "$CRC" = 2 ] || fail_if "CLUSTER_TOTAL=0 must be refused"; run finish x; want_rc 2; rm -rf "$R/ci-results"; run finish; want_rc 2; want_text "nothing to finish"; }
+t "[cluster][usage] time limit 0, finish with an argument / before a check -> exit 2" "finish x" t_cl_total
+
 # ================================================================ the job (static)
 # Situation: someone edits ci/jenkins/ai-draft-check.Jenkinsfile.
 t_jenkinsfile() {
@@ -475,6 +550,11 @@ t_jenkinsfile() {
   grep -qE 'unstable\(|currentBuild.result|error\(' <<<"$(awk '/^void learn\(\)/,/^}/' "$J")" && fail_if "Learn must not set a result"
   grep -qF -- '-e LEARN_DIR=/state' "$J" || fail_if "scores must be kept in the shared memory folder, not in the workspace"
   grep -qE '(^|[^a-zA-Z])retry *\(' "$J" && fail_if "no retry"
+  # cluster tests: after the check, before its colour is set; always cleaned up; then the results are written again
+  local cl; cl=$(sed -n '/^int clusterTests(/,/^}/p' "$J")
+  [ "$(grep -n "fileExists('.cache/ai-draft-check/cluster/todo')) { rc = clusterTests(image) }" "$J" | cut -d: -f1)" -lt "$(grep -n "if (rc == 0) { currentBuild.result = 'SUCCESS' }" "$J" | cut -d: -f1)" ] 2>/dev/null || fail_if "the cluster tests' result must count for the colour"
+  grep -qF "script: 'ci/scripts/ai-draft-cluster.sh'" <<<"$cl" && grep -qF "return sh(returnStatus: true, script: tool('ci/scripts/ai-draft-check.sh finish'))" <<<"$cl" || fail_if "clusterTests: run on the agent, then finish in the tool image"
+  grep -qF 'withEnv(["RUN_ID=d${env.BUILD_NUMBER}"' <<<"$cl" && sed -n '/finally/,$p' <<<"$cl" | grep -F 'name=^helm-sc-${RUN_ID}-' > /dev/null || fail_if "this run's clusters (own name, d<build>) must be removed after an abort"
 }
 t "[jenkinsfile] Helm-AI-draft-check: 18:00 IST safety net only, validated DRAFT_PR/DRAFT_SHA by name, no kubeconfig/extra mounts, 0/3/1/other -> green/yellow/red/red, 2 h draft wait without executor, 3 x 30 min approval, Helm-automation only on START" \
   "grep -n 'cron\|rc ==\|credentialsId\|-e \|DRAFT_' ci/jenkins/ai-draft-check.Jenkinsfile" t_jenkinsfile

@@ -21,7 +21,8 @@
 #   5 mutations   breaks of the changed code (lib/mutate.awk always=1 on changed template lines – incl. with-always,
 #                 the "condition forced true" break of a with – + every changed values.yaml default set back to
 #                 main's value): which tests catch each break; a test that catches none while there are breaks to
-#                 catch is rejected (it proves nothing about the change). A break no test catches is NO OUTPUT
+#                 catch is rejected (it proves nothing about the change) – except a crash test (only failedTemplate)
+#                 that fails once the PR's templates and values are set back to main: the crash is the PR's. A break no test catches is NO OUTPUT
 #                 CHANGE (not scored, listed apart) only when the parsed YAML is the same for every input set
 #                 (defaults, profiles, every new and existing test's inputs; chance masked) AND some input set
 #                 reaches it (template: the text changes; values: a probe value changes the output) – else SURVIVED
@@ -402,14 +403,33 @@ for CH in $CHARTS; do
   jq -c --slurpfile m "$T/mut-$CH.json" '. + $m[0]' "$T/mutants.json" > "$T/c.tmp" && mv "$T/c.tmp" "$T/mutants.json"
 done
 # per candidate: the breaks it catches; none while its chart has breaks to catch -> rejected (check 5)
-jq -c --slurpfile m "$T/mutants.json" '
+jq -c --slurpfile m "$T/mutants.json" --slurpfile nm "$T/newm.json" '
+  def crashonly: . as $c | [$nm[0][] | select(.chart == $c.chart and .src == $c.src and .idx == $c.idx) | .asserts[]]
+    | length > 0 and all(.type == "failedTemplate" and (.not | not));
   ($m[0] | map(select(.status == "KILLED" or .status == "SURVIVED"))) as $sc
   | map(if .status != "candidate" then .
         else .vid as $v | .chart as $c | ([$sc[] | select(.chart == $c)] | length) as $n
         | ([$sc[] | select(.chart == $c and (.killers | index($v)))] | map("\(.file)\(if .line then ":\(.line)" else "" end) \(.kind)")) as $k
         | . + {catches: $k, breaks_in_chart: $n}
-        | if $n > 0 and ($k | length) == 0 then . + {status: "rejected", check: 5, reason: "catches none of the \($n) break(s) of the changed code – it does not test what the PR changed"}
+        | if $n > 0 and ($k | length) == 0 and crashonly and (.baseline_same | not) then . + {status: "crash-recheck"}
+          elif $n > 0 and ($k | length) == 0 then . + {status: "rejected", check: 5, reason: "catches none of the \($n) break(s) of the changed code – it does not test what the PR changed"}
           else . + {status: "accepted"} end end)' "$T/cases.json" > "$T/c.tmp" && mv "$T/c.tmp" "$T/cases.json"
+# a crash often has no single line to break (a new helper reads a null value – PR 37): take the PR's whole change out
+# (main's templates and values, the PR's tests/ files). The test fails then = the PR causes the crash = accepted.
+: > "$T/run-rev.tsv"
+for c in $(jq -r '[.[] | select(.status == "crash-recheck") | .chart] | unique | .[]' "$T/cases.json"); do
+  [ -d "$B/charts/$c" ] || continue
+  R="$T/rev"; rm -rf "$R"; mkdir -p "$R/charts"; ln -s "$REPO/ci" "$R/ci"; cp -r "$A/charts/$c" "$R/charts/"
+  rm -rf "$R/charts/$c/templates" "$R/charts/$c"/*values*.yaml
+  cp -r "$B/charts/$c/templates" "$R/charts/$c/"; cp "$B/charts/$c"/*values*.yaml "$R/charts/$c/" 2>/dev/null
+  install "$R" '^crash-recheck$'; runtests "$R" "$c" "$T/run-rev-$c.tsv"; cat "$T/run-rev-$c.tsv" >> "$T/run-rev.tsv"
+done
+jq -c --rawfile r "$T/run-rev.tsv" '
+  ($r | split("\n") | map(select(. != "") | split("\t") | {(.[0]): .[1]}) | add // {}) as $rev
+  | map(if .status != "crash-recheck" then .
+        elif $rev[.vid] == "fail" then . + {status: "accepted", catches: ["the whole change taken out (the PR causes this crash)"]}
+        else . + {status: "rejected", check: 5, reason: "catches none of the \(.breaks_in_chart) break(s) of the changed code, and the crash is there without the change too – it does not test what the PR changed"} end)' \
+  "$T/cases.json" > "$T/c.tmp" && mv "$T/c.tmp" "$T/cases.json"
 
 # =============================================================== check 4 ===
 echo '[]' > "$T/blocks.json"

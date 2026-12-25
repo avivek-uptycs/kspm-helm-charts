@@ -293,6 +293,8 @@ when main fails in another template, leave the tag out
 Never two `[spec …]` tags in one name
 `[spec negative 1] [baseline-same] <case id> <what happens>`
 **Test both sides of every fallback in a changed line**
+**Follow the code for each template on its own.**
+**Not when another line uses the same key without a fallback**
 left out while the fallback has a different value
 set the key to `""` – `null` proves nothing there
 These tests need no case ID
@@ -307,6 +309,30 @@ L
 }
 t "[instructions] checklist: read first, description last; every case tested or a reason; question cases never left out" \
   "read Step 2 and 'The checklist rules' in ci/ai/draft-tests.md" t_instr_cases
+
+# Situation: someone edits step 4b (cluster tests). Expect: the agent is told when one is needed and when not, that it must
+#            fail on main and pass on the PR, and the example in the text is accepted by the real format check.
+t_instr_cluster() {
+  local D=${RUN_INSTRUCTIONS:-$REPO/ci/ai/draft-tests.md} rule w ex
+  while IFS= read -r rule; do grep -qF -- "$rule" "$D" || fail_if "cluster test rule missing: $rule"; done <<'L'
+cluster test when the PR changes one of these, and only then
+| what a ServiceAccount may do: Role, ClusterRole, a binding | `can_i` |
+| where pods run: `nodeSelector`, affinity, tolerations, node groups | `pods_on`, `not_on` |
+**It must fail on main and pass on the PR.**
+**`it:` names exactly one spec line**
+**Every name, label and namespace comes from the templates**
+**Do not wait for healthy pods**
+**Do not set the image**
+At most 3 files, one promise each.
+`cluster_tests: none – <short reason>`
+[ ! -d ci/cluster-cases/pr-<N> ] || git add ci/cluster-cases/pr-<N>/
+L
+  w=$(mktemp -d "$TMPROOT/ex.XXXXXX")
+  ex=$(awk '/^```/{ if (f && b ~ /\nid: pr<N>/) { printf "%s", b; exit } f=!f; b="\n"; next } f { b = b $0 "\n" }' "$D" | sed 's/<N>/70/g; s/<short-name>/x/; s/<chart>/k8sosquery/; s/<name>/n/; s/<short sha>/abc/')
+  printf '%s\n' "$ex" > "$w/a.yaml"; OUT=$("$REPO/ci/scripts/lib/scenario.sh" validate "$w" "$w/a.yaml" 2>&1)
+  [ "$OUT" = $'1\tpr70-x\t' ] || fail_if "the example of step 4b must be a valid cluster test, the format check says: $OUT"
+}
+t "[instructions] cluster tests: when, when not, fail on main + pass on the PR; the example has a valid format" "read Step 4b in ci/ai/draft-tests.md" t_instr_cluster
 
 # Situation: the agent runs the checklist command of the instructions exactly as written, on a queue branch with: a good
 #            checklist, one for another commit, an unstable / failed one, none at all.
@@ -450,6 +476,18 @@ t "[guard] file over 200 KB -> REJECTED" "210 KB test file" t_g_size
 
 t_g_yaml() { draft_branch; good_files; put ci/generated/pr-70/kubequery_test.yaml $'# REVIEW BEFORE COMMITTING\nsuite: [unclosed'; commit; guard; want_rc 1; want_text "not valid YAML"; }
 t "[guard] invalid YAML -> REJECTED" "suite: [unclosed" t_g_yaml
+
+cl_ok() { printf '# AI DRAFT – REVIEW BEFORE COMMITTING\nid: pr70-a\n'; }
+t_g_cluster() { local i; draft_branch; good_files; for i in a b c; do put "ci/cluster-cases/pr-70/$i.yaml" "$(cl_ok)"; done; commit; guard; want_rc 0; want_text "+ 3 cluster test(s)"; }
+t "[guard] 3 marked cluster tests in ci/cluster-cases/pr-70/ -> may be pushed" "ci/cluster-cases/pr-70/a.yaml" t_g_cluster
+t_g_cluster_bad() {
+  local f i; draft_branch; good_files; for i in a b c d; do put "ci/cluster-cases/pr-70/$i.yaml" "$(cl_ok)"; done; commit; guard; want_rc 1; want_text "4 cluster tests, at most 3"
+  for f in ci/cluster-cases/pr-71/a.yaml ci/cluster-cases/a.yaml ci/cluster-cases/pr-70/a.sh ci/cluster-cases/pr-70/sub/a.yaml ci/cluster-cases/pr-70/A_b.yaml; do
+    git -C "$WS" checkout -q -B claude/ai-tests-pr-70 origin/helm-automation; good_files; put "$f" "$(cl_ok)"; commit; guard; want_rc 1; want_text "$f"; done
+  git -C "$WS" checkout -q -B claude/ai-tests-pr-70 origin/helm-automation; good_files; put ci/cluster-cases/pr-70/a.yaml "id: a"; put ci/cluster-cases/pr-70/b.yaml "$(cl_ok)"$'\n# REVIEWED 2026-12-19 QA'; commit; guard
+  want_rc 1; want_text "a.yaml: needs a 'REVIEW BEFORE COMMITTING'"; want_text "b.yaml: must not have a '# REVIEWED' line"
+}
+t "[guard] cluster test: a 4th one, another PR's folder, a script, a subfolder, no draft mark, marked reviewed -> REJECTED" "ci/cluster-cases/pr-71/a.yaml" t_g_cluster_bad
 
 t_g_usage() { draft_branch; good_files; commit; OUT=$(cd "$WS" && "$GUARD" 2>&1); RC=$?; want_rc 2; guard ""; want_rc 2; guard 07; want_rc 2; guard abc; want_rc 2; guard 70 71; want_rc 2; }
 t "[guard] usage: no / 07 / abc / two numbers -> exit 2" "ai-draft-guard.sh 07" t_g_usage

@@ -230,12 +230,27 @@ dbrk "baseline-same when main fails elsewhere"   'when main fails in another tem
 dbrk "one test per case (duplicates)"            '**One test may cover several cases**' '**One test per case**'
 dbrk "two spec tags in one name allowed"         'Never two `[spec …]` tags in one name' 'Several tags are fine'
 dbrk "null of the parent allowed"                '**`null` means the key itself**' '**`null` of the parent is fine**'
+dbrk "empty text also where it breaks the chart" '**Not when another line uses the same key without a fallback**' '**Always**'
+dbrk "same result assumed for every template"    '**Follow the code for each template on its own.**' '**Templates behave alike.**'
 dbrk "only one side of a fallback tested"        '**Test both sides of every fallback in a changed line**' '**Test the fallback**'
 dbrk "fallback tested with the same value (proves nothing)" 'left out while the fallback has a different value' 'left out'
 dbrk "empty map fallback tested with null (proves nothing)" 'set the key to `""` – `null` proves nothing there' 'set the key to `null`'
 dbrk "second copy of an added line not checked"  '**An added line appears exactly once.**' '**An added line appears.**'
 dbrk "fallback rules dropped without a checklist" 'The rules about fallbacks and added lines hold here too.' ''
 dbrk "no checklist -> the command crashes"       " 2>/dev/null || echo '{\"status\": \"absent\"}' > \$W/cases.json" ''
+
+# ---- cluster tests (step 4b)
+dbrk "cluster tests for everything"              'cluster test when the PR changes one of these, and only then' 'cluster test always'
+dbrk "cluster test may pass on main"             '**It must fail on main and pass on the PR.**' '**It must pass.**'
+dbrk "cluster test without a spec line"          '**`it:` names exactly one spec line**' '**`it:` is free text**'
+dbrk "waits for healthy pods"                    '**Do not wait for healthy pods**' '**Wait for healthy pods**'
+dbrk "example with a wrong field"                'wait: 180' 'waiting: 180'
+dbrk "cluster tests never committed"             '[ ! -d ci/cluster-cases/pr-<N> ] || git add ci/cluster-cases/pr-<N>/
+' ''
+brk guard "more than 3 cluster tests"            "[guard] cluster test" '[ "$ncluster" -le 3 ] ||' 'true ||'
+brk guard "cluster test in a subfolder"          "[guard] cluster test" 'c=${path#ci/cluster-cases/pr-$N/}' 'c=${path##*/}'
+brk guard "any name for a cluster test"          "[guard] cluster test" '[[ "$c" =~ ^[a-z0-9][a-z0-9-]*$ ]] || { bad "$path: the name' 'true || { bad "$path: the name'
+brk guard "cluster test without the draft mark"  "[guard] cluster test" '|| "$path" == ci/cluster-cases/* ]]' ']]'
 
 # ---- ONLY=<N> (the request names the PR: one stuck PR cannot block newer ones)
 brk plan "ONLY ignored (the oldest PR blocks the rest)" "ONLY=71 with PRs" \

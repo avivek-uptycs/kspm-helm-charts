@@ -89,8 +89,8 @@ brk "due / auto ignore the memory"            "[due]"            '    if known "
 brk "watcher starts a checked draft again"    "next morning"      ' || known "$STATE" "$n" "$sha"; then continue; fi' '; then continue; fi'
 brk "a draft taken by two runs"               "[new]"             'take() { ! known "$STATE" "$1" "$2" || exit 1;' 'take() {'
 brk "a dead run blocks its draft for ever"    "died"              ' && !($3 == "CHECKING" && now - $4 > max)' ''
-brk "ERROR keeps the draft taken"             "free again"        '    elif [ -n "$DSHA" ]; then locked remember "$n" "$DSHA" || exit 2; fi' '    fi'
-brk "BROKEN asks for approval"                "[approval]"        '    case $VERDICT in READY|GAPS) echo' '    case $VERDICT in READY|GAPS|BROKEN) echo'
+brk "ERROR keeps the draft taken"             "free again"        '  elif [ -n "$DSHA" ] && [ "$CMD" != finish ]; then locked remember "$n" "$DSHA" || exit 2; fi' '  fi'
+brk "BROKEN asks for approval"                "[approval]"        '  case $VERDICT in READY|GAPS) echo' '  case $VERDICT in READY|GAPS|BROKEN) echo'
 brk "unlistable fork read as NONE"            "never NONE"        '"refs/heads/claude/ai-tests-pr-$1" 2>/dev/null) || die' '"refs/heads/claude/ai-tests-pr-$1" 2>/dev/null) || true || die'
 brk "MAX_DRAFTS ignored"                      "MAX_DRAFTS=2"      'if [ "${#DUE[@]}" -ge "$MAX_DRAFTS" ]; then' 'if false; then'
 brk "PRs sorted as text"                      "as numbers"        'sort -t- -k4,4n <<<"$heads"' 'sort -t- -k4,4 <<<"$heads"'
@@ -98,15 +98,43 @@ brk "no cleanup after a draft"                "adds a script"     '    check_one
 brk "PR-moved warning lost"                   "moved on since"    '[ "$checked" != "$pr_head" ]; then' '[ "$checked" = x ]; then'
 brk "branch-moved warning lost"               "branch is now"     '[ "$want" = "$DSHA" ] || WARN=' '[ -n "$DSHA" ] || WARN='
 brk "mark writes twice"                       "[due]"             '  grep -q "^$1 $2\( \|$\)" "$STARTED" 2>/dev/null || echo' '  echo'
-brk "no plain next step on a line"            "[plain]"           '    line+="  => $(meaning "$VERDICT" "$n")"' '    true'
+brk "no plain next step on a line"            "[plain]"           '  line+="  => $(meaning "$VERDICT" "$n")"' '  true'
 brk "RED summary says GREEN"                  "[plain]"           '    4|3) overall="RED –' '    9) overall="RED –'
-brk "no review link"                         "[link]"   '      [ -z "$FORK_WEB" ] || line+="  review:' '      true || line+="  review:'
-brk "review link on ERROR / REJECTED"        "[link]"   '    case $VERDICT in READY|GAPS|BROKEN|CONFLICT)' '    case $VERDICT in *)'
+brk "no review link"                         "[link]"   '    [ -z "$FORK_WEB" ] || line+="  review:' '    true || line+="  review:'
+brk "review link on ERROR / REJECTED"        "[link]"   '  case $VERDICT in READY|GAPS|BROKEN|CONFLICT)' '  case $VERDICT in *)'
 brk "review link for any fork URL"           "[link]"   'FORK_WEB=""; [[ "$FORK_URL" =~' 'FORK_WEB="https://github.com/x/y"; [[ "$FORK_URL" =~'
 brk "review link keeps .git"                 "[link]"   'FORK_WEB="https://github.com/${BASH_REMATCH[1]%.git}"' 'FORK_WEB="https://github.com/${BASH_REMATCH[1]}"'
 brk "no Slack message"                        "[slack]"           "  jq -n --arg t \"\${text:0:3000}\" '{text: \$t}' > \"\$OUT/slack.json\"" "  true"
 
 brk "log shows an error when no draft asks for approval" "[approval]" '[ ! -f "$OUT/approval.txt" ] || [' '['
+
+# ---- cluster tests of a draft
+brk "cluster test not run yet counted as READY" "[cluster] good" 'READY:todo|READY:gaps) VERDICT=GAPS' 'READY:gaps) VERDICT=GAPS'
+brk "unclear cluster result counted as READY" "[cluster][neg] cluster problem" 'READY:todo|READY:gaps) VERDICT=GAPS' 'READY:todo) VERDICT=GAPS'
+brk "wrong cluster test counted as READY" "[cluster][neg] the test" 'READY:broken|GAPS:broken) VERDICT=BROKEN' 'GAPS:broken) VERDICT=BROKEN'
+brk "fork code handed over to a cluster" "from a fork" '[ "$origin" = upstream ] ||' 'true ||'
+brk "exit 0 without a result believed" "[cluster][neg] cluster problem" 'if [ "$n" -gt 0 ]; then CL_ST=ok' 'if true; then CL_ST=ok'
+brk "cluster test failure read as unclear" "[cluster][neg] the test" '1) CL_ST=broken; CL_TXT="cluster test WRONG' '1) CL_TXT="cluster test WRONG'
+brk "wrong format still runs" "wrong format" 'if [ -n "$bad" ]; then printf' 'if false; then printf'
+brk "format check of the runner ignored" "wrong format" 'bad+=$(awk' ': $(awk'
+brk "id of another PR accepted" "wrong format" '== "pr$n-"* ]] ||' '== * ]] ||'
+brk "two documents in one file accepted" "wrong format" "| wc -l)\" = 1 ] ||" "| wc -l)\" -ge 1 ] ||"
+brk "unknown spec line accepted" "wrong format" '&& [ "$(yq -r ".expected_behavior.$k | length" "$spec" 2>/dev/null || echo 0)" -ge "$((10#$i))" ]' ''
+brk "proved cluster test hides other problems" "never hide" 'VERDICT=$BASE_V; WHY=$BASE_WHY' 'VERDICT=$BASE_V; [ "$CL_ST" != ok ] || VERDICT=READY; WHY=$BASE_WHY'
+brk "finish appends to the old results" "[cluster] good" '  rm -f "$OUT/slack.json" "$OUT/verdicts.txt" "$OUT/approval.txt" "$OUT/all-ask-approval"
+  : >' '  : >'
+brk "finish forgets the other drafts" "two drafts" '  done < "$OUT/drafts.txt"' '  done < <(head -1 "$OUT/drafts.txt")'
+brk "copied charts left behind" "[cluster] good" '  done < "$OUT/drafts.txt"
+  rm -rf "$CLIN"' '  done < "$OUT/drafts.txt"'
+brk "agent's reason with Slack markup" "reason is shown" "tr -cd 'A-Za-z0-9 .,()/-'" "cat"
+cbrk() {  # cbrk <what> <tests> <old> <new>: ci/scripts/ai-draft-cluster.sh
+  local SCRIPT=ci/scripts/ai-draft-cluster.sh VAR=RUN_CLUSTER; brk "$@"
+}
+cbrk "origin not passed on" "[cluster] good" 'SCEN_ORIGIN=upstream ' 'SCEN_ORIGIN=fork '
+cbrk "exit code of the run lost" "[cluster][neg]" 'rc=$?; echo "$rc" > "$o/rc"' 'rc=$?; echo 0 > "$o/rc"'
+cbrk "no time limit" "[cluster][neg]" 'timeout -k 120 "$left" ' ''
+cbrk "clusters without this run's name" "[cluster] good" 'RUN_ID=$ID-$n' 'RUN_ID=x'
+cbrk "time limit 0 accepted" "time limit 0" '^[1-9][0-9]{0,4}$ ]] ||' '^[0-9]+$ ]] ||'
 
 # ---- the job (ci/jenkins/ai-draft-check.Jenkinsfile), checked by the static [jenkinsfile] test
 JF=ci/jenkins/ai-draft-check.Jenkinsfile
@@ -159,6 +187,9 @@ jbrk "Learn looks at the old checkout" "      checkout(changelog: false, poll: f
       sh 'git clean -ffdxq -e .cache/ &&" "      sh 'git clean -ffdxq -e .cache/ &&"
 jbrk "Learn also in a run that stopped" "    stage('Learn') {
       when { expression { env.DRAFT_WAIT != 'stop' } }" "    stage('Learn') {"
+jbrk "cluster tests never run"         "if (fileExists('.cache/ai-draft-check/cluster/todo')) { rc = clusterTests(image) }" ""
+jbrk "cluster result not added"        "return sh(returnStatus: true, script: tool('ci/scripts/ai-draft-check.sh finish'))" "return 0"
+jbrk "clusters stay after an abort"    'name=^helm-sc-${RUN_ID}-' 'name=^x-${RUN_ID}-'
 jbrk "job pushes"                       "          int rc" "          sh 'git push origin HEAD'
           int rc"
 

@@ -160,6 +160,17 @@ m_run() {  # the copy-and-paste commands of the message, run exactly as they are
   OUT=$("${G[@]}" -C "$F" ls-tree -r --name-only helm-automation); no ai-draft.yaml; no .bak
 }
 t "[slack] the commands in the message, run as they are, approve the tests (and leave no draft note / .bak behind)" "commands in" m_run
+m_cluster() {  # the draft also has a cluster test: the same commands must take it along, marked as reviewed
+  draft 70; "${G[@]}" -C "$W" checkout -q d; mkdir -p "$W/ci/cluster-cases/pr-70"; printf '# AI DRAFT – REVIEW BEFORE COMMITTING (x)\nid: pr70-a\n' > "$W/ci/cluster-cases/pr-70/a.yaml"
+  "${G[@]}" -C "$W" add -A; "${G[@]}" -C "$W" commit -qm c; "${G[@]}" -C "$W" push -q -f "$F" HEAD:claude/ai-tests-pr-70 2>/dev/null; DSHA=$("${G[@]}" -C "$W" rev-parse HEAD); "${G[@]}" -C "$W" checkout -q helm-automation
+  api 70 open $S1; run message ask 70 "$DSHA" 1 3 30 READY "$T/e/m.json"; text; has "GREEN – 2 new test(s) and 1 cluster test(s), all valid"
+  sed -n '/^```$/,/^```$/p' <<<"$OUT" | grep -v '^```' | sed 's/Your Name/Ravi K/' > "$T/e/cmds"; "${G[@]}" clone -q "$F" "$T/e/rev" 2>/dev/null
+  OUT=$(cd "$T/e/rev" && bash -e "$T/e/cmds" 2>&1); RC=$?; rc 0; run look 70; has "APPROVED 70"
+  OUT=$("${G[@]}" -C "$F" show helm-automation:ci/cluster-cases/pr-70/a.yaml 2>&1; "${G[@]}" -C "$F" ls-tree -r --name-only helm-automation); has "# REVIEWED"; has "Ravi K"; no "REVIEW BEFORE"; no .bak
+}
+t "[slack] draft with a cluster test -> counted; the commands approve it too" "with a cluster test" m_cluster
+a_cluster() { approve 70; mkdir -p "$W/ci/cluster-cases/pr-70"; echo '# AI DRAFT – REVIEW BEFORE COMMITTING' > "$W/ci/cluster-cases/pr-70/a.yaml"; push c; run look 70; no "APPROVED 70"; has "a.yaml is pushed but still marked"; }
+t "[look] cluster test still marked as a draft -> WAITING, said so" "cluster test still" a_cluster
 m_late() { run message late 70 $S1 "Ravi K" "$T/e/m.json"; rc 0; text; has "*PR #70: approved tests found* (approved by Ravi K). Helm-automation has started for commit 1111111"; }
 t "[slack] late approval found by the watcher" "found by" m_late
 u_bad() { local a; for a in "" "look" "look x" "look 070" "claim 70 abc $S1" "record 70 $S1 12" "release 70 $S1 me" "message ask 70 $S1 1 3 30 BROKEN f" "nope"; do run $a; rc 2; done; }
