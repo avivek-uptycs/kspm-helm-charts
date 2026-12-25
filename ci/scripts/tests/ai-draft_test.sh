@@ -292,6 +292,12 @@ when main fails in another template, leave the tag out
 **One test may cover several cases**
 Never two `[spec …]` tags in one name
 `[spec negative 1] [baseline-same] <case id> <what happens>`
+**Test both sides of every fallback in a changed line**
+left out while the fallback has a different value
+set the key to `""` – `null` proves nothing there
+These tests need no case ID
+**An added line appears exactly once.**
+The rules about fallbacks and added lines hold here too.
 **No test for lines that change no behaviour**: comments, blank lines and the chart version
 `CHECKLIST: none` → work from 2b and 2c alone, and write that line under `notes:`. Never make up a case ID
 L

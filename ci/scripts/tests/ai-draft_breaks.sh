@@ -230,6 +230,11 @@ dbrk "baseline-same when main fails elsewhere"   'when main fails in another tem
 dbrk "one test per case (duplicates)"            '**One test may cover several cases**' '**One test per case**'
 dbrk "two spec tags in one name allowed"         'Never two `[spec …]` tags in one name' 'Several tags are fine'
 dbrk "null of the parent allowed"                '**`null` means the key itself**' '**`null` of the parent is fine**'
+dbrk "only one side of a fallback tested"        '**Test both sides of every fallback in a changed line**' '**Test the fallback**'
+dbrk "fallback tested with the same value (proves nothing)" 'left out while the fallback has a different value' 'left out'
+dbrk "empty map fallback tested with null (proves nothing)" 'set the key to `""` – `null` proves nothing there' 'set the key to `null`'
+dbrk "second copy of an added line not checked"  '**An added line appears exactly once.**' '**An added line appears.**'
+dbrk "fallback rules dropped without a checklist" 'The rules about fallbacks and added lines hold here too.' ''
 dbrk "no checklist -> the command crashes"       " 2>/dev/null || echo '{\"status\": \"absent\"}' > \$W/cases.json" ''
 
 # ---- ONLY=<N> (the request names the PR: one stuck PR cannot block newer ones)

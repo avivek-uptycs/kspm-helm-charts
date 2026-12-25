@@ -118,11 +118,19 @@ An empty list is normal. A lesson adds care, it never overrules the safety rules
   count for it.
 - **The checklist is not everything.** Changed lines of the diff that no case reaches (for example a new object
   without a values key) need tests as well.
+- **Test both sides of every fallback in a changed line** (`default`, `coalesce`, `ternary`, `or`, `if … else`): once with the
+  own value set, once with it left out while the fallback has a different value – and assert the value in the output each
+  time. A line with three fallbacks needs this three times, also for the ones the PR only moved or passes on. For a fallback to
+  an empty map or list (`default dict`, `default list`) set the key to `""` – `null` proves nothing there, it renders without
+  the fallback too. These tests need no case ID; when main renders the same, make it an edge line with `[baseline-same]`.
+- **An added line appears exactly once.** For a line the PR adds to a text block (flags, a config file) one test also asserts
+  that there is no second copy: `notMatchRegex` with `(?s)<line start>.*<line start>`. For an added list item use `contains`
+  with `count: 1`. Put this into the test that already checks the line, not into a new one.
 - **No test for lines that change no behaviour**: comments, blank lines and the chart version in `Chart.yaml`. Jenkins
   does not ask for one.
 
 `CHECKLIST: none` → work from 2b and 2c alone, and write that line under `notes:`. Never make up a case ID, and leave
-`untested_cases` out of the spec.
+`untested_cases` out of the spec. The rules about fallbacks and added lines hold here too.
 
 ## Step 3 – the spec
 
