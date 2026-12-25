@@ -91,7 +91,7 @@ cleanup_all() {
 aborted() {
   trap '' TERM INT HUP; local p; for p in $(jobs -p); do kill "$p" 2>/dev/null; done; wait
   echo "ABORTED – deleting this run's clusters"
-  junit_open "$RESULTS_DIR/junit-cluster-features.xml" cluster-features
+  junit_open "$RESULTS_DIR/junit-cluster-features.xml" cluster-features; junit_prop kubernetes "$K8S"
   junit_fail features.setup "run finished" "the run was aborted – results are incomplete"; junit_close; cleanup_all; exit 1; }
 trap aborted TERM INT HUP
 trap cleanup_all EXIT
@@ -409,7 +409,7 @@ if [ -z "$PRE" ] && [ "$PRELOAD" = 1 ]; then
   for i in "$KIND_OSQ_IMAGE" "$KIND_KQ_IMAGE" "$PROTECT_IMAGE"; do   # only the chart's own, fixed test images
     "$DOCKER" image inspect "$i" >/dev/null 2>&1 || "$DOCKER" pull -q "$i" >/dev/null 2>&1 || PRE+="  - image $i cannot be pulled on this machine"$'\n'; done
 fi
-junit_open "$RESULTS_DIR/junit-cluster-features.xml" cluster-features
+junit_open "$RESULTS_DIR/junit-cluster-features.xml" cluster-features; junit_prop kubernetes "$K8S"
 if [ -n "$PRE" ]; then
   junit_fail features.setup "preflight: Docker, tool image, kind" "the run cannot start" "$PRE"; junit_close
   printf 'ERROR: preflight failed – no cluster was made:\n%s' "$PRE" >&2; exit 2

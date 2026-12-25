@@ -166,7 +166,7 @@ upgrade-matrix.sh ─► upgrade-matrix.txt + junit-upgrade-matrix.xml
 cluster-run.sh   ─► junit-cluster-*.xml + ci-results/cluster/
        │
 pr-report.sh (reads ALL of the above) ─► report.txt / report.json / report-result.txt / slack.json
-test-report.sh (junit-*.xml + validate/report.json) ─► test-cases.txt / .html / .json + link line in slack.json
+test-report.sh (junit-*.xml + validate/report.json) ─► test-cases.txt / .html + .css / .json + link line in slack.json
 sendSlack() (Jenkins' Slack plugin, bot Jenkins-AI) ─► Slack
 ```
 
@@ -237,15 +237,15 @@ No cron. Options: `timeout(5 h)`, keep 50 builds. Concurrent builds are allowed 
 | 3 | Spec | `SPEC_FILE` or `CHART_BRANCH` | `check-spec.sh`; chart change + no spec → INCOMPLETE (yellow) | red / yellow |
 | 4 | Generate | `SPEC_FILE` | draft tests to `ci-results/generated/` + `NEEDS_REVIEW` (yellow) when not committed yet | yellow |
 | 5 | Lint | always | `helm lint --strict` per chart × base values file | red |
-| 6 | Unit tests | always | `helm unittest` all charts (+ committed generated tests of the spec's PR) | red |
+| 6 | Unit Tests | always | `helm unittest` all charts (+ committed generated tests of the spec's PR) | red |
 | 7 | Snapshots | always | profile output vs saved snapshot | red on helm-automation, **yellow** with `CHART_BRANCH` (intended change) |
 | 8 | Schemas | always | kubeconform strict per profile × K8s version (known failures skipped) | red |
-| 9 | Catalog | always | catalog shape, tests exist, every merged PR on uptycslabs main catalogued | red; **yellow** with `CHART_BRANCH` (our job, not the PR's) |
+| 9 | Feature Catalog | always | catalog shape, tests exist, every merged PR on uptycslabs main catalogued | red; **yellow** with `CHART_BRANCH` (our job, not the PR's) |
 | 10 | Coverage | always | keys + branches; gate on by default | red |
-| 11 | Mutation | always | `changed`: only lines the branch changed; no branch → "nothing to measure" | red only on measurement error (report-only) |
+| 11 | Test Quality | always | `changed`: only lines the branch changed; no branch → "nothing to measure" | red only on measurement error (report-only) |
 | 12 | Validate | `CHART_BRANCH` | `pr-prove.sh validate` → `validate-tests.sh` | red / yellow |
-| 13 | Cluster scenarios | `CHART_BRANCH` and `CLUSTER_SCENARIOS` | `pr-prove.sh scenarios` on kind (upstream code only) | red / yellow |
-| 14 | Fresh install | `FRESH_INSTALL_TESTS` | `fresh-install.sh` on the agent | red |
+| 13 | PR Tests | `CHART_BRANCH` and `CLUSTER_SCENARIOS` | `pr-prove.sh scenarios` on kind (upstream code only) | red / yellow |
+| 14 | Install Tests | `FRESH_INSTALL_TESTS` | `fresh-install.sh` on the agent | red |
 | 15 | Cluster | `CLUSTER_TESTS` or `UPGRADE_TESTS` | `cluster-run.sh check [upgrade]`; upgrade skipped if build already red | red |
 | post | Report | always | `pr-report.sh` → one RESULT in the build title; `test-report.sh` → test case list; archive; JUnit; Slack | can only make the build worse (list broken = yellow) |
 
@@ -520,12 +520,17 @@ mismatch, planned cluster rows); when it is not, the AI line says "not used" and
 `ci-results/test-cases.html` / `.txt` / `.json` (Build Artifacts; link in the console and in Slack): EVERY test case of
 the build – its name in plain words, its result (PASS / FAIL / LOOK = a person decides / SKIP with its reason) and a
 **Repro** command – grouped by the question each group answers (lint, unit, snapshots, schemas, catalog, coverage,
-mutation, validator, scenarios, fresh install, upgrade matrix, QA cluster). Failed first, then need-a-look, then
+test quality, validator, PR tests, install tests, upgrade tests, feature tests, QA cluster). Failed first, then need-a-look, then
 skipped (known bugs with the reason from the test's `skip:` line). Coverage (~260 rows) is a summary per chart + gaps
 by name in the text, every row folded in the HTML. Unit tests: group = the suite title, Repro = `helm unittest -f`
 that file. PR builds: first step `use-chart-branch.sh` named in the header. It only lists – the RESULT stays
 `pr-report.sh`'s. Exit 0 written · 3 some result unreadable / none found (row "could NOT be read", warning; yellow) ·
 2 not written (yellow). The HTML has no JavaScript (Jenkins serves artifacts with a strict CSP) and escapes every name.
+**The page** (2026-12-25, "Helm Automation Test Report"): template `lib/test-report-html.jq`, style `lib/test-report.css`
+(also written beside the page as `test-cases.css`, because Jenkins blocks styles inside it), logo `lib/test-report-logo.svg`.
+Tabs are plain links (CSS `:target`). From `report.json`: why it is not a full pass, unfinished stages, the PR commit.
+Kubernetes version of a cluster test = the JUnit property `kubernetes` its script writes (`junit_prop`), never a guess.
+AI tab: header `– AI draft` = AI wrote the file, `# added by: <name>` above a test = that person (ci/generated/README.md).
 
 Slack: PR/branch builds always; helm-automation builds only on FAIL; Helm-regression after every run.
 Every pipeline posts with `sendSlack()` = Jenkins' Slack plugin to #helm-automation-results; the bot

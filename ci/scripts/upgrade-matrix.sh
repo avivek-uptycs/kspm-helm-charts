@@ -77,7 +77,7 @@ case $WORK in "$PWD"/*) ;; *) echo "ERROR: UM_WORK must be under the repo ($PWD)
 for c in $CHARTS; do [ -f "$CD/$c/Chart.yaml" ] || { echo "ERROR: $CD/$c/Chart.yaml not found" >&2; exit 2; }; done
 
 say() { echo "[$(date +%H:%M:%S)] $*"; }
-mkdir -p "$RESULTS_DIR"; junit_open "$RESULTS_DIR/junit-upgrade-matrix.xml" "upgrade-matrix"
+mkdir -p "$RESULTS_DIR"; junit_open "$RESULTS_DIR/junit-upgrade-matrix.xml" "upgrade-matrix"; junit_prop kubernetes "$K8S"
 FAILS=0; INCOMPLETE=0; WARNS=0; REPORT=()
 pass()  { junit_pass "$1" "$2"; REPORT+=("  PASS        $1 | $2"); }
 fail()  { junit_fail "$1" "$2" "$3" "$3

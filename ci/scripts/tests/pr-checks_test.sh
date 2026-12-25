@@ -581,13 +581,13 @@ t "[pr][jenkinsfile] CHART_BRANCH=pr/<N> without SPEC_FILE -> the committed ci/s
   "grep -n 'specFileFor' Jenkinsfile" test_jenkinsfile_spec_from_pr
 
 # Situation (review C1): CHART_BRANCH is a fork PR and someone ticks FRESH_INSTALL_TESTS or UPGRADE_TESTS.
-# Expect:    both steps go through ci/scripts/origin-gate.sh first (Fresh install: the whole stage; Cluster: only the
+# Expect:    both steps go through ci/scripts/origin-gate.sh first (Install Tests: the whole stage; Cluster: only the
 #            upgrade step – the read-only check still runs); refused (exit 3) = UNSTABLE + reason in the title, never
 #            red-or-green silence; any other exit = error. Behaviour of the gate: ci/scripts/tests/origin-gate_test.sh.
 test_jenkinsfile_origin_gate() {
-  local fstage; fstage=$(sed -n "/stage('Fresh install') {/,/^    }/p" Jenkinsfile)
+  local fstage; fstage=$(sed -n "/stage('Install Tests') {/,/^    }/p" Jenkinsfile)
   grep -qF "steps { script { if (originGate('fresh-install')) { freshInstall() } } }" <<<"$fstage" \
-    || fail_if "Fresh install must run freshInstall() only when originGate('fresh-install') allows it"
+    || fail_if "Install Tests must run freshInstall() only when originGate('fresh-install') allows it"
   [ "$(grep -v '^def freshInstall() {' Jenkinsfile | grep -c 'freshInstall()')" = 1 ] || fail_if "freshInstall() must be called in exactly one place (the gated one; its definition line does not count)"
   local cstage; cstage=$(sed -n "/stage('Cluster') {/,/^    }/p" Jenkinsfile)
   grep -qF "} else if (originGate('upgrade')) {" <<<"$cstage" || fail_if "the upgrade step must be gated by originGate('upgrade')"
@@ -600,12 +600,12 @@ test_jenkinsfile_origin_gate() {
   grep -qF 'error("ci/scripts/origin-gate.sh ${step} exited ${rc}")' <<<"$g" || fail_if "any other exit code must be an error"
   [ "$(grep -c 'return true' <<<"$g")" = 1 ] || fail_if "originGate may return true in exactly one place (rc == 0)"
 }
-t "[pr][jenkinsfile] C1: Fresh install and the QA upgrade run only after ci/scripts/origin-gate.sh allows it (refused = UNSTABLE + reason)" \
+t "[pr][jenkinsfile] C1: Install Tests and the QA upgrade run only after ci/scripts/origin-gate.sh allows it (refused = UNSTABLE + reason)" \
   "grep -n 'originGate' Jenkinsfile" test_jenkinsfile_origin_gate
 
 # Situation: C1b – the chart under test renders an image that is not in ci/cluster/image-allowlist.yaml.
-# Expect: Fresh install exit 3 and an upgrade-refused.txt after the QA upgrade make the stage + build UNSTABLE (yellow)
-# with the reason – never red (the chart may be fine), never green; any other non-zero Fresh install exit stays red.
+# Expect: Install Tests exit 3 and an upgrade-refused.txt after the QA upgrade make the stage + build UNSTABLE (yellow)
+# with the reason – never red (the chart may be fine), never green; any other non-zero Install Tests exit stays red.
 test_jenkinsfile_image_gate() {
   local fn; fn=$(sed -n '/^def freshInstall/,/^}/p' Jenkinsfile)
   grep -qF "if (rc == 3) { imageRefused('fresh-install') } else if (rc != 0) { error(\"ci/scripts/fresh-install.sh exited \${rc}\") }" <<<"$fn" \
@@ -624,7 +624,7 @@ test_jenkinsfile_image_gate() {
   ! grep -qE "error\(|FAILURE|currentBuild.result" <<<"$g" || fail_if "imageRefused must never make the build red"
   [ "$(grep -c "imageRefused('" Jenkinsfile)" = 2 ] || fail_if "imageRefused must be called in exactly 2 places (fresh-install, upgrade)"
 }
-t "[pr][jenkinsfile] C1b: image refused (Fresh install exit 3, upgrade-refused.txt after the upgrade) -> UNSTABLE + reason, never red; other Fresh install failures red" \
+t "[pr][jenkinsfile] C1b: image refused (Install Tests exit 3, upgrade-refused.txt after the upgrade) -> UNSTABLE + reason, never red; other Install Tests failures red" \
   "grep -n 'imageRefused\|returnStatus' Jenkinsfile" test_jenkinsfile_image_gate
 
 # Situation: a failing stage must not stop the build before the other checks ran.
@@ -667,7 +667,7 @@ test_jenkinsfile_spec() {
   grep -qF "return (env.SPEC_FILE ?: '') != '' || (env.CHART_BRANCH ?: '') != ''" <<<"$(grep -A1 "stage('Spec')" Jenkinsfile)" \
     || fail_if "Spec stage must run when SPEC_FILE or CHART_BRANCH is set"
   local order; order=$(grep -o "stage('[A-Za-z ]*')" Jenkinsfile | tr '\n' ' ')
-  local want="stage('Tool image') stage('Chart branch') stage('Spec') stage('Generate') stage('Lint') stage('Unit tests') stage('Snapshots') stage('Schemas') stage('Catalog') stage('Coverage') stage('Mutation') stage('Validate') stage('Cluster scenarios') stage('Fresh install') stage('Upgrade matrix') stage('Cluster features') stage('Cluster') "
+  local want="stage('Tool image') stage('Chart branch') stage('Spec') stage('Generate') stage('Lint') stage('Unit Tests') stage('Snapshots') stage('Schemas') stage('Feature Catalog') stage('Coverage') stage('Test Quality') stage('Validate') stage('PR Tests') stage('Install Tests') stage('Upgrade Tests') stage('Feature Tests') stage('Cluster') "
   [ "$order" = "$want" ] || fail_if "stages must be exactly (each once, in this order): $want – got: $order"
 }
 t "[pr][jenkinsfile] Spec stage: with SPEC_FILE or CHART_BRANCH, after Chart branch, before Lint, red on reject, yellow INCOMPLETE without a spec" \
@@ -693,7 +693,7 @@ test_jenkinsfile_mutation() {
   grep -q "choice(name: 'MUTATION', choices: \['changed', 'full', 'off'\]" Jenkinsfile || fail_if "no MUTATION choice parameter with changed first"
   grep -q "MUTATION        = \"\${params.MUTATION ?: 'changed'}\"" Jenkinsfile || fail_if "no env fallback MUTATION=changed (first build of a new job has no params)"
   grep -q -- '-e MUTATION' Jenkinsfile || fail_if "MUTATION not passed into the tool container"
-  grep -q "stage('Mutation')  { steps { prCheck('mutation', 'FAILURE', env.MUTATION == 'full' ? 240 : 60) } }" Jenkinsfile \
+  grep -q "stage('Test Quality') { steps { prCheck('mutation', 'FAILURE', env.MUTATION == 'full' ? 240 : 60) } }" Jenkinsfile \
     || fail_if "Mutation stage must be prCheck('mutation', 'FAILURE', full ? 240 : 60)"
   grep -q "timeout(time: 5, unit: 'HOURS')" Jenkinsfile || fail_if "build backstop must be 5 h (longer than a 4 h full mutation run)"
   ! grep -q "timeout(time: 30, unit: 'MINUTES')               //" Jenkinsfile || fail_if "old 30-min build timeout still there: it would stop every full mutation run"
@@ -791,8 +791,8 @@ test_jenkinsfile_fresh() {
   grep -qF "choice(name: 'FRESH_K8S', choices: ['1.30', '1.29 1.30 1.33']," Jenkinsfile || fail_if "no FRESH_K8S choice with 1.30 first and the full list second"
   local known; known=$(sed -n 's/^    \(1\.[0-9]*\)) echo "kindest.*/\1/p' ci/scripts/fresh-install.sh | paste -sd' ')
   [ "$known" = "1.29 1.30 1.33" ] || fail_if "fresh-install.sh node images ($known) must match the FRESH_K8S full choice (1.29 1.30 1.33)"
-  grep -qF "when { expression { return params.FRESH_INSTALL_TESTS == true } }" <<<"$(grep -A1 "stage('Fresh install')" Jenkinsfile)" \
-    || fail_if "Fresh install stage must run only when FRESH_INSTALL_TESTS is ticked (missing param = off)"
+  grep -qF "when { expression { return params.FRESH_INSTALL_TESTS == true } }" <<<"$(grep -A1 "stage('Install Tests')" Jenkinsfile)" \
+    || fail_if "Install Tests stage must run only when FRESH_INSTALL_TESTS is ticked (missing param = off)"
   local fn; fn=$(sed -n '/^def freshInstall/,/^}/p' Jenkinsfile)
   [ -n "$fn" ] || fail_if "no freshInstall() function"
   grep -qF "timeout(time: 90, unit: 'MINUTES') { rc = sh(returnStatus: true, script: 'ci/scripts/fresh-install.sh') }" <<<"$fn" \
@@ -800,15 +800,15 @@ test_jenkinsfile_fresh() {
   grep -qF '"RUN_ID=b${env.BUILD_NUMBER}"' <<<"$fn" || fail_if "RUN_ID must be b<build> (cluster names helm-e2-b<build>-...)"
   grep -qF '"FRESH_K8S=${params.FRESH_K8S ?: '"'1.30'"'}"' <<<"$fn" || fail_if "FRESH_K8S must come from the choice, 1.30 when missing"
   grep -qF '"FRESH_PREFIX=helm-e2-b${env.BUILD_NUMBER}-"' <<<"$fn" || fail_if "cleanup prefix must be helm-e2-b<build>- (with the dash)"
-  grep -qF "catchError(buildResult: 'FAILURE', stageResult: 'FAILURE')" <<<"$fn" || fail_if "Fresh install must be red on failure and let the build go on (catchError)"
+  grep -qF "catchError(buildResult: 'FAILURE', stageResult: 'FAILURE')" <<<"$fn" || fail_if "Install Tests must be red on failure and let the build go on (catchError)"
   grep -qF 'docker ps -aq --filter "name=^${FRESH_PREFIX}"' <<<"$(sed -n '/} finally {/,$p' <<<"$fn")" || fail_if "finally block must find this build's kind containers by name prefix"
   grep -qF 'docker rm -f -v $left' <<<"$(sed -n '/} finally {/,$p' <<<"$fn")" || fail_if "finally block must remove the left-over kind containers WITH their volumes (docker rm -f -v)"
   ! grep -nE 'docker rm( -f)? \$' Jenkinsfile ci/JENKINS_SETUP.md || fail_if "a 'docker rm' of kind containers without -v leaves each node's /var volume (~1 GB) behind (E5)"
   ! grep -qE "credentialsId|KUBECONFIG|docker run" <<<"$fn" || fail_if "freshInstall must not use the QA credential, a kubeconfig or docker run"
-  local order; order=$(grep -oE "stage\('(Fresh install|Cluster)'\)" Jenkinsfile | paste -sd' ')
-  [ "$order" = "stage('Fresh install') stage('Cluster')" ] || fail_if "Fresh install must come right before Cluster, got: $order"
+  local order; order=$(grep -oE "stage\('(Install Tests|Cluster)'\)" Jenkinsfile | paste -sd' ')
+  [ "$order" = "stage('Install Tests') stage('Cluster')" ] || fail_if "Install Tests must come right before Cluster, got: $order"
 }
-t "[pr][jenkinsfile] Fresh install stage (E2): off by default, FRESH_K8S choice 1.30 first, script on the agent, 60 min, red, finally removes only this build's clusters" \
+t "[pr][jenkinsfile] Install Tests stage (E2): off by default, FRESH_K8S choice 1.30 first, script on the agent, 60 min, red, finally removes only this build's clusters" \
   "grep -n 'FRESH\\|freshInstall' Jenkinsfile" test_jenkinsfile_fresh
 
 # Situation: H4 – release check: tick UPGRADE_MATRIX to upgrade the released versions to this build on kind.
@@ -816,12 +816,12 @@ t "[pr][jenkinsfile] Fresh install stage (E2): off by default, FRESH_K8S choice 
 #            code never on a cluster); ci/scripts/upgrade-matrix.sh on the agent itself (not docker run: Docker socket =
 #            root), RUN_ID = this build, 120-min limit; exit 3 -> yellow, other non-zero -> red (catchError); a finally
 #            block removes ONLY this build's clusters (prefix helm-um-b<build>- with the dash) WITH their volumes; no QA
-#            credential; the report gets UPGRADE_MATRIX; it comes after Fresh install and before Cluster.
+#            credential; the report gets UPGRADE_MATRIX; it comes after Install Tests and before Cluster.
 test_jenkinsfile_upgrade_matrix() {
   grep -q "booleanParam(name: 'UPGRADE_MATRIX', defaultValue: false," Jenkinsfile || fail_if "no UPGRADE_MATRIX boolean parameter with default false"
-  local st; st=$(sed -n "/stage('Upgrade matrix')/,/^    }/p" Jenkinsfile)
-  grep -qF "when { expression { return params.UPGRADE_MATRIX == true } }" <<<"$st" || fail_if "Upgrade matrix stage must run only when UPGRADE_MATRIX is ticked"
-  grep -qF "steps { script { if (originGate('upgrade-matrix')) { upgradeMatrix() } } }" <<<"$st" || fail_if "Upgrade matrix must run upgradeMatrix() only when originGate('upgrade-matrix') allows it"
+  local st; st=$(sed -n "/stage('Upgrade Tests')/,/^    }/p" Jenkinsfile)
+  grep -qF "when { expression { return params.UPGRADE_MATRIX == true } }" <<<"$st" || fail_if "Upgrade Tests stage must run only when UPGRADE_MATRIX is ticked"
+  grep -qF "steps { script { if (originGate('upgrade-matrix')) { upgradeMatrix() } } }" <<<"$st" || fail_if "Upgrade Tests must run upgradeMatrix() only when originGate('upgrade-matrix') allows it"
   [ "$(grep -v '^def upgradeMatrix() {' Jenkinsfile | grep -c 'upgradeMatrix()')" = 1 ] || fail_if "upgradeMatrix() must be called in exactly one place (the gated one)"
   local fn; fn=$(sed -n '/^def upgradeMatrix/,/^}/p' Jenkinsfile)
   [ -n "$fn" ] || fail_if "no upgradeMatrix() function"
@@ -836,16 +836,16 @@ test_jenkinsfile_upgrade_matrix() {
   grep -qF 'docker rm -f -v $left' <<<"$(sed -n '/} finally {/,$p' <<<"$fn")" || fail_if "finally block must remove the left-over containers WITH their volumes"
   ! grep -qE "credentialsId|KUBECONFIG|docker run" <<<"$fn" || fail_if "upgradeMatrix must not use the QA credential, a kubeconfig or docker run"
   grep -qF -- '-e UPGRADE_MATRIX=${params.UPGRADE_MATRIX}' Jenkinsfile || fail_if "the report (pr-report.sh) must get UPGRADE_MATRIX, else an asked-for matrix is never checked"
-  local order; order=$(grep -oE "stage\('(Fresh install|Upgrade matrix|Cluster)'\)" Jenkinsfile | paste -sd' ')
-  [ "$order" = "stage('Fresh install') stage('Upgrade matrix') stage('Cluster')" ] || fail_if "order must be Fresh install, Upgrade matrix, Cluster – got: $order"
+  local order; order=$(grep -oE "stage\('(Install Tests|Upgrade Tests|Cluster)'\)" Jenkinsfile | paste -sd' ')
+  [ "$order" = "stage('Install Tests') stage('Upgrade Tests') stage('Cluster')" ] || fail_if "order must be Install Tests, Upgrade Tests, Cluster – got: $order"
 }
-t "[pr][jenkinsfile] Upgrade matrix stage (H4): off by default, origin-gated, script on the agent, 120 min, exit 3 yellow / else red, finally removes only this build's clusters, report told" \
+t "[pr][jenkinsfile] Upgrade Tests stage (H4): off by default, origin-gated, script on the agent, 120 min, exit 3 yellow / else red, finally removes only this build's clusters, report told" \
   "grep -n 'UPGRADE_MATRIX\\|upgradeMatrix' Jenkinsfile" test_jenkinsfile_upgrade_matrix
 
-# Situation: tick CLUSTER_FEATURES to try the customer options on kind. Expect: the same rules as the Upgrade matrix stage.
+# Situation: tick CLUSTER_FEATURES to try the customer options on kind. Expect: the same rules as the Upgrade Tests stage.
 test_jenkinsfile_cluster_features() {
   grep -q "booleanParam(name: 'CLUSTER_FEATURES', defaultValue: false," Jenkinsfile || fail_if "no CLUSTER_FEATURES boolean parameter with default false"
-  local st; st=$(sed -n "/stage('Cluster features')/,/^    }/p" Jenkinsfile)
+  local st; st=$(sed -n "/stage('Feature Tests')/,/^    }/p" Jenkinsfile)
   grep -qF "when { expression { return params.CLUSTER_FEATURES == true } }" <<<"$st" || fail_if "the stage must run only when CLUSTER_FEATURES is ticked"
   grep -qF "steps { script { if (originGate('cluster-features')) { clusterFeatures() } } }" <<<"$st" || fail_if "clusterFeatures() only when originGate('cluster-features') allows it"
   [ "$(grep -v '^def clusterFeatures() {' Jenkinsfile | grep -c 'clusterFeatures()')" = 1 ] || fail_if "clusterFeatures() must be called in exactly one place (the gated one)"
@@ -860,14 +860,14 @@ test_jenkinsfile_cluster_features() {
   grep -qF 'docker rm -f -v $left' <<<"$(sed -n '/} finally {/,$p' <<<"$fn")" || fail_if "finally must remove them WITH their volumes"
   ! grep -qE "credentialsId|KUBECONFIG|docker run" <<<"$fn" || fail_if "no QA credential, kubeconfig or docker run"
   grep -qF -- '-e CLUSTER_FEATURES=${params.CLUSTER_FEATURES}' Jenkinsfile || fail_if "the report must get CLUSTER_FEATURES"
-  local order; order=$(grep -oE "stage\('(Upgrade matrix|Cluster features|Cluster)'\)" Jenkinsfile | paste -sd' ')
-  [ "$order" = "stage('Upgrade matrix') stage('Cluster features') stage('Cluster')" ] || fail_if "order must be Upgrade matrix, Cluster features, Cluster – got: $order"
+  local order; order=$(grep -oE "stage\('(Upgrade Tests|Feature Tests|Cluster)'\)" Jenkinsfile | paste -sd' ')
+  [ "$order" = "stage('Upgrade Tests') stage('Feature Tests') stage('Cluster')" ] || fail_if "order must be Upgrade Tests, Feature Tests, Cluster – got: $order"
 }
-t "[pr][jenkinsfile] Cluster features stage: off by default, origin-gated, script on the agent, 90 min, exit 3 yellow / else red, finally removes only this build's clusters, report told" \
+t "[pr][jenkinsfile] Feature Tests stage: off by default, origin-gated, script on the agent, 90 min, exit 3 yellow / else red, finally removes only this build's clusters, report told" \
   "grep -n 'CLUSTER_FEATURES\\|clusterFeatures' Jenkinsfile" test_jenkinsfile_cluster_features
 
-# Situation: E5 – the agent died in the middle of a Fresh install build, so its kind clusters were never deleted.
-# Expect:    EVERY build (not only Fresh install ones) runs ci/scripts/sweep-kind.sh in the first stage, on the agent
+# Situation: E5 – the agent died in the middle of a Install Tests build, so its kind clusters were never deleted.
+# Expect:    EVERY build (not only Install Tests ones) runs ci/scripts/sweep-kind.sh in the first stage, on the agent
 #            (kind containers live in the agent's Docker, not in the tool image), after git clean; it can never fail
 #            the build (|| true); no settings passed, so the safe default of 6 h applies.
 test_jenkinsfile_sweep() {
@@ -901,18 +901,18 @@ t "[pr][coverage] COVERAGE_GATE=1: repo as committed -> PASSED; new key without 
   "COVERAGE_GATE=1 ci/scripts/pr-checks.sh coverage (then add probeKnob to values.yaml + a template)" test_coverage_gate
 
 # ================================================================= SUMMARY ===
-# Piece 8b: Validate + Cluster scenarios stages – after Mutation, before Fresh install; only for a CHART_BRANCH build;
+# Piece 8b: Validate + PR Tests stages – after Test Quality, before Install Tests; only for a CHART_BRANCH build;
 # validate in the tool image, scenarios on the agent; exit 1 red, other non-zero yellow (never green);
 # CLUSTER_SCENARIOS default on; finally removes only THIS build's helm-sc-b<N>- clusters.
 test_jenkinsfile_prove() {
-  local order; order=$(grep -oE "stage\('(Mutation|Validate|Cluster scenarios|Fresh install)'\)" Jenkinsfile | tr '\n' ' ')
-  [ "$order" = "stage('Mutation') stage('Validate') stage('Cluster scenarios') stage('Fresh install') " ] || fail_if "stage order must be Mutation, Validate, Cluster scenarios, Fresh install – got: $order"
+  local order; order=$(grep -oE "stage\('(Test Quality|Validate|PR Tests|Install Tests)'\)" Jenkinsfile | tr '\n' ' ')
+  [ "$order" = "stage('Test Quality') stage('Validate') stage('PR Tests') stage('Install Tests') " ] || fail_if "stage order must be Test Quality, Validate, PR Tests, Install Tests – got: $order"
   local v; v=$(sed -n "/stage('Validate')/,/^    }/p" Jenkinsfile)
   [[ "$v" == *"return (env.CHART_BRANCH ?: '') != ''"* ]] || fail_if "Validate must run only with CHART_BRANCH"
   [[ "$v" == *"prove('validate', 60)"* ]] || fail_if "Validate must call prove('validate', 60)"
-  local c; c=$(sed -n "/stage('Cluster scenarios')/,/^    }/p" Jenkinsfile)
-  [[ "$c" == *"params.CLUSTER_SCENARIOS != false"* ]] || fail_if "Cluster scenarios must be switchable by CLUSTER_SCENARIOS"
-  [[ "$c" == *"prove('scenarios', 60)"* ]] || fail_if "Cluster scenarios must call prove('scenarios', 60)"
+  local c; c=$(sed -n "/stage('PR Tests')/,/^    }/p" Jenkinsfile)
+  [[ "$c" == *"params.CLUSTER_SCENARIOS != false"* ]] || fail_if "PR Tests must be switchable by CLUSTER_SCENARIOS"
+  [[ "$c" == *"prove('scenarios', 60)"* ]] || fail_if "PR Tests must call prove('scenarios', 60)"
   [[ "$c" == *'RUN_ID=b${env.BUILD_NUMBER}'* ]] || fail_if "RUN_ID must be b<build> (cluster names helm-sc-b<N>-...)"
   [[ "$c" == *'docker ps -aq --filter "name=^helm-sc-${RUN_ID}-"'* ]] || fail_if "finally must remove only this build's helm-sc-b<N>- containers"
   grep -q "booleanParam(name: 'CLUSTER_SCENARIOS', defaultValue: true," Jenkinsfile || fail_if "CLUSTER_SCENARIOS parameter (default on) missing"
@@ -923,7 +923,7 @@ test_jenkinsfile_prove() {
   [[ "$p" == *'} else if (rc != 0) {'* && "$p" == *'unstable('* ]] || fail_if "any other non-zero exit must be yellow (never green)"
   [[ "$p" != *"withCredentials"* ]] || fail_if "prove must never see credentials (it runs PR code)"
 }
-t "[pr][jenkinsfile] 8b: Validate (tool image) + Cluster scenarios (agent, CLUSTER_SCENARIOS, own clusters removed) after Mutation; 1 red, other yellow, no credentials" \
+t "[pr][jenkinsfile] 8b: Validate (tool image) + PR Tests (agent, CLUSTER_SCENARIOS, own clusters removed) after Test Quality; 1 red, other yellow, no credentials" \
   "sed -n \"/stage('Validate')/,/^def prCheck/p\" Jenkinsfile" test_jenkinsfile_prove
 
 # Situation: a build finished – QA must see EVERY test case by name, its result and how to run it again.
@@ -937,12 +937,13 @@ test_jenkinsfile_test_case_list() {
   local f; f=$(sed -n '/^def testCaseList()/,/^}/p' Jenkinsfile)
   [ -n "$f" ] || fail_if "no testCaseList() function"
   [[ "$f" == *'"$TOOL_IMAGE" ci/scripts/test-report.sh'* ]] || fail_if "test-report.sh must run in the tool image"
-  [[ "$f" == *'-e CHART_BRANCH -e CHART_REPO -e SPEC_FILE -e BUILD_URL -e TOOL_IMAGE'* ]] || fail_if "test-report.sh needs CHART_BRANCH, CHART_REPO, SPEC_FILE (repro lines), BUILD_URL (Slack link), TOOL_IMAGE"
+  [[ "$f" == *'-e CHART_BRANCH -e CHART_REPO -e SPEC_FILE -e BUILD_URL -e GIT_COMMIT -e TOOL_IMAGE'* ]] || fail_if "test-report.sh needs CHART_BRANCH, CHART_REPO, SPEC_FILE (repro lines), BUILD_URL (Slack link), GIT_COMMIT (shown on the page), TOOL_IMAGE"
   [[ "$f" == *"timeout(time: 5, unit: 'MINUTES')"* ]] || fail_if "test-report.sh must have a 5-min limit"
   [[ "$f" == *'if (rc == 0) {'*'artifact/ci-results/test-cases.html'* ]] || fail_if "exit 0 must print the link to the HTML list"
   [[ "$f" == *'} else if (rc == 3) {'*'unstable('*'} else {'*'unstable('* ]] || fail_if "exit 3 and any other exit must be yellow (never green)"
   [[ "$f" != *withCredentials* && "$f" != *"currentBuild.result = 'SUCCESS'"* ]] || fail_if "the list must never see credentials nor make the build greener"
   grep -qF "ci-results/*.html" Jenkinsfile || fail_if "test-cases.html (ci-results/*.html) not archived"
+  grep -qF "ci-results/*.css" Jenkinsfile || fail_if "test-cases.css (ci-results/*.css) not archived – Jenkins would show the page without its style"
 }
 t "[pr][jenkinsfile] test case list: after the report, before Slack, tool image, 5 min, 0 = links, else yellow; HTML archived" \
   "sed -n '/^def testCaseList()/,/^}/p' Jenkinsfile" test_jenkinsfile_test_case_list

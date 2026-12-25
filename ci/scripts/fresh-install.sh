@@ -547,7 +547,7 @@ tags_upgrade() {
   local restarted_by_upgrade=no; [ "$uid1" != "$uid0" ] && restarted_by_upgrade=yes
   local det; det="node tags after the upgrade (${TAGS_WAIT}s): '$(paste -sd' ' <<<"$before")', want '$(paste -sd' ' <<<"$want")'
 osquery pods restarted by the upgrade: $restarted_by_upgrade (pod uids before: ${uid0:-none}, after: ${uid1:-none})
-Repro: FRESH_K8S=${v:-1.30} FRESH_HELM=${H#helm} FRESH_KEEP=1 ci/scripts/fresh-install.sh; then on the kind node: cat $OSQ_DIR/etc/uptycs_tags"
+Repro: FRESH_K8S=${v:-1.30} FRESH_HELM=$([ "$H" = helm4 ] && echo 4 || echo 3) FRESH_KEEP=1 ci/scripts/fresh-install.sh; then on the kind node: cat $OSQ_DIR/etc/uptycs_tags"
   if wait_node_tags "$want"; then
     fail "$C" "$name" "helm upgrade does not change the node's tags: osquery is not restarted when only the tags change (no checksum of the ConfigMap on the pods) – only a manual restart (kubectl rollout restart) brought the tags '${new:-none}'" "$det"
   else

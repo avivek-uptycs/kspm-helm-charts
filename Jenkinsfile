@@ -12,8 +12,8 @@
 //                        test, right after the Chart branch stage. Rejected spec -> build FAILS (red).
 //                        D4: no committed ci/generated/pr-<N>/ yet -> Generate writes DRAFT tests to the build
 //                        artifacts and the build turns UNSTABLE (yellow) until QA reviews and commits them;
-//                        committed -> they run in Unit tests together with ours.
-// MUTATION            -> D5b mutation testing (Mutation stage, report only): changed (default) = only the template lines
+//                        committed -> they run in Unit Tests together with ours.
+// MUTATION            -> D5b mutation testing (Test Quality stage, report only): changed (default) = only the template lines
 //                        CHART_BRANCH changed vs main (no CHART_BRANCH: nothing to measure, seconds); full = every
 //                        template line of both charts (~14 h on a 5-CPU agent, stopped at 4 h – run it on a laptop,
 //                        ~40 min on 20 CPUs); off = nothing.
@@ -21,21 +21,21 @@
 //                        across all jobs and laptops), read-only smoke check + baseline (revisions, images + digests),
 //                        releases the lock. Needs tool image 1.1+ (kubectl, helm4) and the Jenkins credential
 //                        'qa-cluster-kubeconfig' (Secret file, ci/JENKINS_SETUP.md).
-// FRESH_INSTALL_TESTS -> E2 (default off): Fresh install stage – ci/scripts/fresh-install.sh on THIS agent: one new,
+// FRESH_INSTALL_TESTS -> E2 (default off): Install Tests stage – ci/scripts/fresh-install.sh on THIS agent: one new,
 //                        throwaway kind cluster per Kubernetes version (FRESH_K8S) x Helm 4 and 3, both charts installed
 //                        with fake values, checked, uninstalled, cluster deleted. Never the QA cluster. Needs Docker
 //                        (privileged containers) on the agent; kind is downloaded once (.cache/kind, sha256 checked).
 //                        E4: then kubequery with Uptycs Protect + both admission controllers on the same throwaway
 //                        cluster (webhooks, failurePolicy Ignore, cluster not blocked, known bug #14, customer's own
 //                        Gatekeeper CRD) – only there, never on the shared QA cluster.
-// UPGRADE_MATRIX      -> H4 (default off): Upgrade matrix stage – ci/scripts/upgrade-matrix.sh on THIS agent: the newest
+// UPGRADE_MATRIX      -> H4 (default off): Upgrade Tests stage – ci/scripts/upgrade-matrix.sh on THIS agent: the newest
 //                        release of each of the 3 newest minor lines (published Helm repo, sha256 checked) installed on
 //                        a new throwaway kind cluster, upgraded to this build's charts, checked, rolled back. ~15-25 min.
-//                        Same gates as Fresh install (C1 origin, C1b images). Also runs every night in Helm-regression.
-// CLUSTER_FEATURES    -> (default off): Cluster features stage – ci/scripts/cluster-features.sh on THIS agent: customer options on
+//                        Same gates as Install Tests (C1 origin, C1b images). Also runs every night in Helm-regression.
+// CLUSTER_FEATURES    -> (default off): Feature Tests stage – ci/scripts/cluster-features.sh on THIS agent: customer options on
 //                        three throwaway kind clusters, one at a time (own namespace, webhook certificate, new CA / enroll
 //                        secret, own CA secret, scheduling, probes, recovery, Protect sidecar, wrong CA). ~30-45 min.
-//                        Same gates as Fresh install (C1 origin, C1b images). OPEN = question for the chart owners, not red.
+//                        Same gates as Install Tests (C1 origin, C1b images). OPEN = question for the chart owners, not red.
 // UPGRADE_TESTS       -> E3 (default off): in the Cluster stage, after the read-only check: upgrades the releases on the
 //                        QA cluster to the charts of this build (main, or CHART_BRANCH), checks them and ALWAYS rolls back
 //                        (ci/scripts/cluster-upgrade.sh, Helm 4). Skipped when an earlier stage is already red (a broken
@@ -69,15 +69,15 @@ pipeline {
     choice(name: 'MUTATION', choices: ['changed', 'full', 'off'],
            description: 'Mutation testing: changed = only template lines CHART_BRANCH changed vs main (no CHART_BRANCH: nothing to measure; a branch like CON-7487 ~3 min); full = every template line of both charts – NOT on this 5-CPU agent (~14 h, stopped after 4 h): run full on a laptop (~40 min, 20 CPUs) or a bigger agent; off = skip')
     booleanParam(name: 'COVERAGE_GATE', defaultValue: true,
-           description: 'D5b gate (on since step 4, every measure at 100%): a values key no test sets, a template branch side no test takes, a template break nothing notices, or a STALE exception turns Coverage / Mutation red. Off = report only (gaps are skipped tests)')
+           description: 'D5b gate (on since step 4, every measure at 100%): a values key no test sets, a template branch side no test takes, a template break nothing notices, or a STALE exception turns Coverage / Test Quality red. Off = report only (gaps are skipped tests)')
     booleanParam(name: 'FRESH_INSTALL_TESTS', defaultValue: false,
-           description: 'E2/E4: Fresh install stage – both charts on brand-new throwaway kind clusters on this agent (Helm 4 and 3), plus kubequery with Protect + admission webhooks, plus k8sosquery node groups + update strategy on a 3-node cluster; never the QA cluster. ~18 min for one Kubernetes version.')
+           description: 'E2/E4: Install Tests stage – both charts on brand-new throwaway kind clusters on this agent (Helm 4 and 3), plus kubequery with Protect + admission webhooks, plus k8sosquery node groups + update strategy on a 3-node cluster; never the QA cluster. ~18 min for one Kubernetes version.')
     booleanParam(name: 'UPGRADE_MATRIX', defaultValue: false,
-           description: 'H4: Upgrade matrix stage – the newest release of each of the 3 newest minor lines (published Helm repo) installed on a throwaway kind cluster on this agent, upgraded to this build\'s charts, checked, rolled back; never the QA cluster. ~15-25 min. Runs every night in Helm-regression anyway.')
+           description: 'H4: Upgrade Tests stage – the newest release of each of the 3 newest minor lines (published Helm repo) installed on a throwaway kind cluster on this agent, upgraded to this build\'s charts, checked, rolled back; never the QA cluster. ~15-25 min. Runs every night in Helm-regression anyway.')
     booleanParam(name: 'CLUSTER_FEATURES', defaultValue: false,
-           description: 'Cluster features stage – customer options on three throwaway kind clusters on this agent, one at a time: own namespace, webhook certificate, new CA / enroll secret, own CA secret, scheduling, probes, labels, recovery after a pod or node restart, Protect sidecar, wrong CA; never the QA cluster. ~30-45 min.')
+           description: 'Feature Tests stage – customer options on three throwaway kind clusters on this agent, one at a time: own namespace, webhook certificate, new CA / enroll secret, own CA secret, scheduling, probes, labels, recovery after a pod or node restart, Protect sidecar, wrong CA; never the QA cluster. ~30-45 min.')
     choice(name: 'FRESH_K8S', choices: ['1.30', '1.29 1.30 1.33'],
-           description: 'E2: Kubernetes versions for the Fresh install stage: 1.30 = same as the QA cluster (~18 min); "1.29 1.30 1.33" = release check (~55 min)')
+           description: 'E2: Kubernetes versions for the Install Tests stage: 1.30 = same as the QA cluster (~18 min); "1.29 1.30 1.33" = release check (~55 min)')
     booleanParam(name: 'CLUSTER_TESTS', defaultValue: false,
            description: 'E1: Cluster stage on the QA cluster (read-only smoke check + baseline, then the agent checks: enrolled at Uptycs, chart settings on the nodes, features active – all under the cluster lock). Needs TOOL_IMAGE 1.1 or newer and the Jenkins credential qa-cluster-kubeconfig (Secret file). Waits up to 30 min if another run holds the cluster.')
     booleanParam(name: 'CLUSTER_SCENARIOS', defaultValue: true,
@@ -115,8 +115,8 @@ pipeline {
         // Undo everything an earlier build left in this reused workspace (replaced charts, logs),
         // keep only the schema cache. Tracked files were already reset by the checkout.
         sh 'git clean -ffdxq -e .cache/'
-        // E5: remove OLD left-over Fresh install kind clusters (older than 6 h: the agent died mid-build, so no finally
-        // ran). Every build, not only Fresh install ones: left-over nodes restart with Docker and use CPU/memory.
+        // E5: remove OLD left-over Install Tests kind clusters (older than 6 h: the agent died mid-build, so no finally
+        // ran). Every build, not only Install Tests ones: left-over nodes restart with Docker and use CPU/memory.
         // Only kind clusters named helm-e2-*; never fails the build (problems are WARNINGs).
         sh 'ci/scripts/sweep-kind.sh || true'
         script {
@@ -178,11 +178,11 @@ pipeline {
       }
     }
     stage('Lint')      { steps { prCheck('lint') } }
-    stage('Unit tests') { steps { prCheck('unit') } }
+    stage('Unit Tests') { steps { prCheck('unit') } }
     stage('Snapshots') { steps { prCheck('snapshots', env.CHART_BRANCH ? 'UNSTABLE' : 'FAILURE') } }
     stage('Schemas')   { steps { prCheck('schemas') } }
     // D1: catalog is ours (helm-automation) – when testing a developer branch a stale catalog is not their fault -> yellow.
-    stage('Catalog')   { steps { prCheck('catalog', env.CHART_BRANCH ? 'UNSTABLE' : 'FAILURE') } }
+    stage('Feature Catalog') { steps { prCheck('catalog', env.CHART_BRANCH ? 'UNSTABLE' : 'FAILURE') } }
     // D5b: values-key + branch coverage. GATE (parameter COVERAGE_GATE, default on since step 4 closed every gap): a gap
     // or a STALE exception is a failed test (coverage.keys.<chart>, coverage.branches.<chart>) and the stage is red;
     // listed exceptions are skipped tests. Gate off = report only (gaps skipped, stage green). A failed branch
@@ -192,7 +192,7 @@ pipeline {
     // GATE (COVERAGE_GATE, default on): a survivor or STALE exception fails its template file's test case
     // (coverage.mutations.<chart>) and the stage is red; gate off = report only (skipped). A failed measurement is
     // always red. Runs on every CPU of the agent (count in the log).
-    stage('Mutation')  { steps { prCheck('mutation', 'FAILURE', env.MUTATION == 'full' ? 240 : 60) } }
+    stage('Test Quality') { steps { prCheck('mutation', 'FAILURE', env.MUTATION == 'full' ? 240 : 60) } }
     // 8b: does the PR PROVE its new behaviour? Validator on main vs the PR with its spec + reviewed tests (tool image, no
     // credentials). Green = proved, red = a test rejected / existing test weakened, yellow = gaps or cannot prove (no spec,
     // no reviewed tests: the reason is in the log and in the report).
@@ -200,9 +200,9 @@ pipeline {
       when { expression { return (env.CHART_BRANCH ?: '') != '' } }
       steps { prove('validate', 60) }
     }
-    // 8b: the PR's cluster scenarios on throwaway kind clusters (agent, like Fresh install) – only uptycslabs code
+    // 8b: the PR's cluster scenarios on throwaway kind clusters (agent, like Install Tests) – only uptycslabs code
     // (origin from the Chart branch stage, unknown = fork). finally removes this build's scenario clusters after an abort.
-    stage('Cluster scenarios') {
+    stage('PR Tests') {
       when { expression { return (env.CHART_BRANCH ?: '') != '' && params.CLUSTER_SCENARIOS != false } }
       steps {
         withEnv(["RUN_ID=b${env.BUILD_NUMBER}"]) {
@@ -214,7 +214,7 @@ pipeline {
                 sh '''
                   left=$(docker ps -aq --filter "name=^helm-sc-${RUN_ID}-")
                   if [ -n "$left" ]; then
-                    echo "Cluster scenarios: removing this build's kind clusters (left by an abort or timeout)"
+                    echo "PR Tests: removing this build's kind clusters (left by an abort or timeout)"
                     docker rm -f -v $left >/dev/null || true
                   fi
                 '''
@@ -228,20 +228,20 @@ pipeline {
     // (bug #7) are skipped tests. Before Cluster: it never touches the QA cluster.
     // C1 (review 2026-12-19): only helm-automation's own charts or code proven to come from uptycslabs (origin-gate.sh);
     // anything else is REFUSED – the stage turns yellow and the report says INCOMPLETE with the reason.
-    stage('Fresh install') {
+    stage('Install Tests') {
       when { expression { return params.FRESH_INSTALL_TESTS == true } }
       steps { script { if (originGate('fresh-install')) { freshInstall() } } }
     }
     // H4: released versions -> this build's charts on throwaway kind clusters on this agent, only when asked
     // (UPGRADE_MATRIX). Red when an upgrade check fails; yellow (INCOMPLETE) when something could not be checked (old
-    // release does not install here, download failed, image refused). Same origin gate as Fresh install.
-    stage('Upgrade matrix') {
+    // release does not install here, download failed, image refused). Same origin gate as Install Tests.
+    stage('Upgrade Tests') {
       when { expression { return params.UPGRADE_MATRIX == true } }
       steps { script { if (originGate('upgrade-matrix')) { upgradeMatrix() } } }
     }
     // Customer options on throwaway kind clusters on this agent, only when asked (CLUSTER_FEATURES). Red when a check fails;
-    // yellow (INCOMPLETE) when something could not be checked or an image is refused. Same origin gate as Fresh install.
-    stage('Cluster features') {
+    // yellow (INCOMPLETE) when something could not be checked or an image is refused. Same origin gate as Install Tests.
+    stage('Feature Tests') {
       when { expression { return params.CLUSTER_FEATURES == true } }
       steps { script { if (originGate('cluster-features')) { clusterFeatures() } } }
     }
@@ -278,7 +278,7 @@ pipeline {
     always {
       // Piece 8: ONE result for the whole build (PASS / PASS WITH LIMITATIONS / INCOMPLETE / FAIL), then Slack.
       script { buildReport() }
-      archiveArtifacts artifacts: 'ci-results/*.log, ci-results/*.txt, ci-results/*.xml, ci-results/*.json, ci-results/*.html, ci-results/generated/**, ci-results/cluster/**, ci-results/validate/**, ci-results/ai/**', allowEmptyArchive: true
+      archiveArtifacts artifacts: 'ci-results/*.log, ci-results/*.txt, ci-results/*.xml, ci-results/*.json, ci-results/*.html, ci-results/*.css, ci-results/generated/**, ci-results/cluster/**, ci-results/validate/**, ci-results/ai/**', allowEmptyArchive: true
       script {
         // C4: per-test results on the "Test Result" page. Stage colours stay as set above (red/yellow),
         // so the JUnit step must not change the build result itself.
@@ -291,7 +291,7 @@ pipeline {
     }
     aborted { script { approvedRunForget() } }   // a stopped build did not test anything: it may be started again
     failure {
-      echo 'PR checks FAILED – open the red stage(s); each ends with "STAGE <name>: FAILED" (or the branch problem) and a Repro command. Spec stage red = fix ci/specs/pr-<N>.yaml (lines marked -). Cluster stage red = Test Result page, cluster.* cases (preflight, lock, checks, upgrade); ci-results/cluster/ in Build Artifacts (baseline.json, upgrade-<release>-<phase>.json/.log). Lock BROKEN = a release is not back at its baseline: see JENKINS_SETUP section 9. Fresh install stage red = Test Result page, fresh.* cases (each with the reason and a Repro).'
+      echo 'PR checks FAILED – open the red stage(s); each ends with "STAGE <name>: FAILED" (or the branch problem) and a Repro command. Spec stage red = fix ci/specs/pr-<N>.yaml (lines marked -). Cluster stage red = Test Result page, cluster.* cases (preflight, lock, checks, upgrade); ci-results/cluster/ in Build Artifacts (baseline.json, upgrade-<release>-<phase>.json/.log). Lock BROKEN = a release is not back at its baseline: see JENKINS_SETUP section 9. Install Tests stage red = Test Result page, fresh.* cases (each with the reason and a Repro).'
     }
     unstable {
       echo 'UNSTABLE: INCOMPLETE in the build title = the change\'s NEW behaviour is not tested yet (Spec stage: no spec) – not a failure of the change, but not a full pass either; and/or draft tests were generated (Generate stage – review and commit them) and/or snapshots differ (chart output of this branch changed – expected for an intended change, review the diff in the Snapshots stage) and/or the feature catalog on helm-automation needs updating (Catalog stage – not the branch\'s fault).'
@@ -413,7 +413,7 @@ def testCaseList() {
     timeout(time: 5, unit: 'MINUTES') {
       rc = sh(returnStatus: true, script: '''
         docker run --rm $DOCKER_RUN_ARGS -u "$(id -u):$(id -g)" -v "$WORKSPACE":/workspace -w /workspace \\
-          -e CHART_BRANCH -e CHART_REPO -e SPEC_FILE -e BUILD_URL -e TOOL_IMAGE \\
+          -e CHART_BRANCH -e CHART_REPO -e SPEC_FILE -e BUILD_URL -e GIT_COMMIT -e TOOL_IMAGE \\
           "$TOOL_IMAGE" ci/scripts/test-report.sh
       ''')
     }
@@ -558,7 +558,7 @@ def freshInstall() {
           sh '''
             left=$(docker ps -aq --filter "name=^${FRESH_PREFIX}")
             if [ -n "$left" ]; then
-              echo "Fresh install: removing this build's kind clusters (left by an abort or timeout)"
+              echo "Install Tests: removing this build's kind clusters (left by an abort or timeout)"
               docker rm -f -v $left >/dev/null || true
             fi
           '''
@@ -579,14 +579,14 @@ def upgradeMatrix() {
         // ~5-8 min per cluster (3 clusters, one at a time); downloads + helm --wait 5 min each leave room
         int rc = 0
         timeout(time: 120, unit: 'MINUTES') { rc = sh(returnStatus: true, script: 'ci/scripts/upgrade-matrix.sh') }
-        if (rc == 3) { unstable('Upgrade matrix: INCOMPLETE – something could not be checked (see ci-results/upgrade-matrix.txt)') }
+        if (rc == 3) { unstable('Upgrade Tests: INCOMPLETE – something could not be checked (see ci-results/upgrade-matrix.txt)') }
         else if (rc != 0) { error("ci/scripts/upgrade-matrix.sh exited ${rc}") }
       } finally {
         timeout(time: 5, unit: 'MINUTES') {
           sh '''
             left=$(docker ps -aq --filter "name=^${UM_PREFIX}")
             if [ -n "$left" ]; then
-              echo "Upgrade matrix: removing this build's kind clusters (left by an abort or timeout)"
+              echo "Upgrade Tests: removing this build's kind clusters (left by an abort or timeout)"
               docker rm -f -v $left >/dev/null || true
             fi
           '''
@@ -605,14 +605,14 @@ def clusterFeatures() {
       try {
         int rc = 0
         timeout(time: 90, unit: 'MINUTES') { rc = sh(returnStatus: true, script: 'ci/scripts/cluster-features.sh') }
-        if (rc == 3) { unstable('Cluster features: INCOMPLETE – something could not be checked (see ci-results/cluster-features.txt)') }
+        if (rc == 3) { unstable('Feature Tests: INCOMPLETE – something could not be checked (see ci-results/cluster-features.txt)') }
         else if (rc != 0) { error("ci/scripts/cluster-features.sh exited ${rc}") }
       } finally {
         timeout(time: 5, unit: 'MINUTES') {
           sh '''
             left=$(docker ps -aq --filter "name=^${CF_LEFT}")
             if [ -n "$left" ]; then
-              echo "Cluster features: removing this build's kind clusters (left by an abort or timeout)"
+              echo "Feature Tests: removing this build's kind clusters (left by an abort or timeout)"
               docker rm -f -v $left >/dev/null || true
             fi
           '''

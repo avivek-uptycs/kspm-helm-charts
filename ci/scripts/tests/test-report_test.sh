@@ -12,10 +12,13 @@ set -uo pipefail
 REPO=$(pwd)
 [ -f "$REPO/ci/scripts/test-report.sh" ] || { echo "ERROR: run from the repo root" >&2; exit 2; }
 FILTER=${1:-}
+export TEST_REPORT_LIB=${TEST_REPORT_LIB:-$REPO/ci/scripts/lib}   # a broken copy of the page template (test-report_breaks.sh)
 SCRIPT=${RUN_SCRIPT:-$REPO/ci/scripts/test-report.sh}   # RUN_SCRIPT: a broken copy (test-report_breaks.sh)
 PASS=0; FAILN=0; FAILED=()
 TMPROOT=$(mktemp -d); trap 'rm -rf "$TMPROOT"' EXIT
 
+# shellcheck source=ci/scripts/lib/parts.sh
+. "$REPO/ci/scripts/lib/parts.sh"
 fail_if() { ERR+="  - $1"$'\n'; }
 # put <path> <content>: a file in the fake workspace
 put() { mkdir -p "$(dirname "$WS/$1")"; printf '%s\n' "$2" > "$WS/$1"; }
@@ -29,7 +32,7 @@ $(printf '    %s\n' "$@")
 tc()   { echo "<testcase classname=\"$1\" name=\"$2\"></testcase>"; }
 tcf()  { echo "<testcase classname=\"$1\" name=\"$2\"><failure message=\"$3\">$4</failure></testcase>"; }
 tcs()  { echo "<testcase classname=\"$1\" name=\"$2\"><skipped message=\"$3\"/></testcase>"; }
-run() { OUT=$(cd "$WS" && env "$@" "$SCRIPT" 2>&1); RC=$?; TXT=$(cat "$WS/ci-results/test-cases.txt" 2>/dev/null); HTML=$(cat "$WS/ci-results/test-cases.html" 2>/dev/null); }
+run() { OUT=$(cd "$WS" && env "$@" "$SCRIPT" 2>&1); RC=$?; TXT=$(cat "$WS/ci-results/test-cases.txt" 2>/dev/null); HTML=$(sed "/<style>/,/<\/style>/d" "$WS/ci-results/test-cases.html" 2>/dev/null); CSS=$(cat "$WS/ci-results/test-cases.css" 2>/dev/null); }   # HTML: without the style
 rc() { [ "$RC" = "$1" ] || fail_if "exit code must be $1 ($2), got $RC"; }
 has()  { grep -qF -- "$2" <<<"$1" || fail_if "$3 must contain: $2"; }
 hasnt(){ ! grep -qF -- "$2" <<<"$1" || fail_if "$3 must NOT contain: $2"; }
@@ -40,7 +43,8 @@ jsn()  { local v; v=$(jq -r "$1" "$WS/ci-results/test-cases.json" 2>/dev/null); 
 t() {
   local name=$1 fn=$2
   [ -n "$FILTER" ] && [[ "$name" != *"$FILTER"* ]] && return
-  ERR=""; OUT=""; RC=""; TXT=""; HTML=""
+  mine || return 0
+  ERR=""; OUT=""; RC=""; TXT=""; HTML=""; CSS=""
   T=$(mktemp -d "$TMPROOT/t.XXXXXX"); WS=$T/ws; mkdir -p "$WS/ci-results"
   put ci-results/report.txt "PR #66 \"isolation\" @ 9249e0c        RESULT: INCOMPLETE"
   "$fn"
@@ -132,10 +136,10 @@ n_cluster() {
   txt "-- kubequery 1.2.9 → this build      Repro: KIND_KEEP=1 ci/scripts/upgrade-matrix.sh" "upgrade matrix sub-group"
   txt "-- k8sosquery 1.5.0 → this build" "second line"
   txt "-- customer options (scheduling, probes, labels, flags, Protect sidecar)      Repro: CF_GROUPS=options KIND_KEEP=1 ci/scripts/cluster-features.sh" "cluster features sub-group + repro"
-  txt "OPEN: refused. Intended?" "an open question shows its text"; txt "== 13. CLUSTER FEATURES – Do the options customers use really work" "cluster features question"
+  txt "OPEN: refused. Intended?" "an open question shows its text"; txt "== 13. FEATURE TESTS – Do the options customers use really work" "cluster features question"
   txt "-- health check (read-only)" "QA check"; txt "-- upgrade + always rollback" "QA upgrade"; txt "-- lock (one run at a time)" "QA lock"
   txt "ci/scripts/cluster-run.sh check upgrade" "QA upgrade repro includes the upgrade step"
-  txt "== 11. FRESH INSTALL – Does the chart really install and work for a NEW customer" "fresh install question"
+  txt "== 11. INSTALL TESTS – Does the chart really install and work for a NEW customer" "fresh install question"
 }
 t "[normal] cluster tests: fresh install per Kubernetes/Helm, upgrade matrix per release, QA lock/check/upgrade" n_cluster
 # QA agent checks (cluster-agents.sh): one sub-group per moment x question, in the QA cluster group; KNOWN = skipped
@@ -166,12 +170,13 @@ Repro: FRESH_K8S=1.30 FRESH_HELM=4 FRESH_KEEP=1 ci/scripts/fresh-install.sh; kub
   run; rc 0 "a failed test is reported, the report itself worked"
   jsn .totals.fail 1 "one failed"
   txt "==== FAILED (1) – start here" "failed section first"
-  txt "FAIL  [Fresh install › Kubernetes 1.30 · Helm 4] kubequery: pods Running" "names group + test"
+  txt "FAIL  [Install Tests › Kubernetes 1.30 · Helm 4] kubequery: pods Running" "names group + test"
   txt "why:   pod kubequery-0 CrashLoopBackOff" "reason"; txt "| last log: panic: x" "detail shown"
   txt "Repro: FRESH_K8S=1.30 FRESH_HELM=4 FRESH_KEEP=1 ci/scripts/fresh-install.sh; kubectl --context kind-helm-fresh logs kubequery-0" "the failure's own repro (not the group's)"
   [ "$(awk '/==== FAILED/{f=NR} /==== EVERY TEST CASE/{e=NR} END{print (f && e && f < e) ? "ok" : "no"}' <<<"$TXT")" = ok ] || fail_if "FAILED must come before the full list"
-  out "FAIL  [Fresh install › Kubernetes 1.30 · Helm 4] kubequery: pods Running" "console lists the failure"
-  html "❌ FAIL" "html failure"; html "Failed (1) – start here" "html failed section"
+  out "FAIL  [Install Tests › Kubernetes 1.30 · Helm 4] kubequery: pods Running" "console lists the failure"
+  html "✕ Failed" "html failure"; html '<section class="panel" id="look"><h1>Needs attention</h1>' "html section with the failures"
+  html "1 of 2 test cases failed." "the summary of the tab says how many failed"
 }
 t "[normal] a failed test: listed first with reason, detail and its own Repro (text, HTML, console)" n_fail
 # Coverage: ~260 rows – summary per chart and measure in the text, the full list folded in the HTML.
@@ -187,7 +192,7 @@ n_cov() {
   hasnt "$TXT" "PASS  key3" "test-cases.txt (passed coverage rows are summarised, not listed)"
   txt "(every coverage row, with its reason: test-cases.html)" "points to the full list"
   hasnt "$TXT" "SKIP  [Coverage" "test-cases.txt top SKIPPED list (coverage exceptions stay in the Coverage summary)"
-  html "key3" "html has every coverage row"; html "<details><summary>k8sosquery – settings" "folded"
+  html "key3" "html has every coverage row"; html '<details class="sub"><summary>k8sosquery – settings' "folded"
 }
 t "[normal] coverage: summary per chart + gaps by name in the text, every row folded in the HTML" n_cov
 # Snapshots changed on a PR / branch build: a reviewer decides (NEED A LOOK), not a failure; on our own branch: FAIL.
@@ -227,7 +232,107 @@ n_slack() {
 }
 t "[normal] Slack message gets a 'See all test cases' link line; the text names the build" n_slack
 
+# ---- the page (test-cases.html + test-cases.css)
+# Every tab leads to a panel, the open tab is marked, the style is in its own file (Jenkins blocks styles in the page).
+n_page() {
+  junit junit-lint.xml "$(tc lint.k8sosquery values.yaml)"; junit junit-schemas.xml "$(tc schemas.k8s-1.29.0.kubequery default)" "$(tc schemas.k8s-1.33.0.kubequery default)"
+  put ci-results/report.json '{"commit":"","failures":[],"incomplete":[],"limitations":[],"stages":[]}'
+  run BUILD_URL=http://jenkins/job/Helm-automation/71/ GIT_COMMIT=0123456789abcdef; rc 0 "ok"
+  html "<b>Helm Automation Test Report</b>" "heading"; html "Helm-automation build #71" "build number"; html "<code>0123456</code>" "short commit"
+  grep -qE '[0-9]{2} [A-Z][a-z]{2} 20[0-9]{2}, [0-9]{2}:[0-9]{2} IST' <<<"$HTML" || fail_if "the page must show date and time (IST)"
+  html '<link rel="stylesheet" href="test-cases.css">' "style file linked"; has "$CSS" ".panel:target" "test-cases.css (tabs)"
+  has "$CSS" 'body:has(#g2:target) nav a[href="#g2"]' "test-cases.css (open tab marked)"; has "$CSS" 'nav a[href="#k1-33"]' "test-cases.css (version tab marked)"
+  grep -qF ".panel:target" "$WS/ci-results/test-cases.html" || fail_if "the page must also hold a copy of the style (a downloaded page has no css file)"
+  local i; for i in $(grep -oE 'href="#[^"]+"' <<<"$HTML" | sort -u | sed 's/href="#//; s/"//'); do grep -qF "id=\"$i\"" <<<"$HTML" || fail_if "link #$i leads nowhere"; done
+  ! grep -qE ' style="' <<<"$HTML" || fail_if "no style=\"\" attribute (Jenkins blocks it)"
+}
+t "[normal] page: heading, build number, commit, date; every tab leads somewhere; style in test-cases.css and in the page" n_page
+# Every test tab opens with a summary: what, how, why, tested on, result.
+n_about() {
+  junit junit-fresh-install.xml "$(tc fresh.k8s1-30-helm4 'install kubequery')" "$(tc fresh.k8s1-30-helm3 'install kubequery')"
+  run; rc 0 "ok"
+  html "<b>A new customer can install both charts.</b>" "what it checks"; html "<dt>How</dt>" "how"; html "<dt>Why it matters</dt>" "why"
+  html "<dt>Tested on</dt><dd>Kubernetes 1.30 · Helm 4, Kubernetes 1.30 · Helm 3</dd>" "tested on"; html "Everything that ran passed." "result"
+  html '<th class="vc">Kubernetes 1.30 · Helm 4</th><th class="vc">Kubernetes 1.30 · Helm 3</th>' "one column per version"
+  [ "$(grep -o '<td>install kubequery</td>' <<<"$HTML" | wc -l)" -ge 1 ] || fail_if "the same check is one row"
+}
+t "[normal] page: a test tab opens with a summary; the same check side by side per version" n_about
+# The Kubernetes version of cluster tests is what the script recorded, never a guess.
+n_k8s() {
+  junit junit-upgrade-matrix.xml "$(tc upgrade.kubequery-1.2.9 'upgrade to this build (1.3.5)')"
+  sed -i 's#<testcase#<properties><property name="kubernetes" value="1.33"/></properties>\n    <testcase#' "$WS/ci-results/junit-upgrade-matrix.xml"
+  run; rc 0 "ok"; jsn '.rows[0].k8s' 1.33 "version from the JUnit property"; html 'id="k1-33"' "tab for that version"; hasnt "$HTML" "1.30" "test-cases.html (no other version)"
+  junit junit-upgrade-matrix.xml "$(tc upgrade.kubequery-1.2.9 'upgrade to this build (1.3.5)')"
+  run; rc 0 "ok"; jsn '.rows[0].k8s' "" "not recorded"; hasnt "$HTML" "Kubernetes 1." "test-cases.html (version not recorded = none shown)"; hasnt "$HTML" "Kubernetes null" "test-cases.html"
+}
+t "[normal] page: Kubernetes version of a cluster test = what the script recorded; not recorded = not shown" n_k8s
+# Who wrote the new tests: AI file, a test a person added, approval; the validator's proof per test.
+n_ai() {
+  put ci/generated/pr-66/kubequery_test.yaml '# REVIEWED 2026-12-21 Asha R – AI draft
+suite: "kubequery | pr-66"
+tests:
+  - it: "[spec positive 1] rule is there"
+    asserts: []
+  # added by: Ben
+  - it: "[spec edge 2] flag once"
+    asserts: []'
+  put ci-results/validate/report.json '{"pr":66,"tests":[
+    {"chart":"kubequery","file":"kubequery_test.yaml","it":"[spec positive 1] rule is there","status":"accepted","baseline_same":false,"on_pr":"pass","on_main":"fail"},
+    {"chart":"kubequery","file":"kubequery_test.yaml","it":"[spec edge 2] flag once","status":"rejected","check":3,"reason":"passes on main too","on_pr":"pass","on_main":"pass"}]}'
+  run CHART_BRANCH=pr/66; rc 0 "ok"
+  jsn '[.ai.tests[].by] | join(",")' "AI,Ben" "AI wrote the file, Ben added one test"; jsn .ai.approved_by "Asha R, 2026-12-21" "who approved"
+  jsn '[.ai.tests[] | "\(.kind) \(.on_pr) \(.off_pr) \(.status)"] | join(", ")' "positive true true PASS, edge true false FAIL" "proof per test"
+  html '<span class="pill ai">AI</span>' "AI mark"; html "<td>Ben</td>" "person"; html "passes on main too" "why rejected"
+}
+t "[normal] page: AI test cases – who wrote each test, who approved, proved with and without the change" n_ai
+# PASS WITH LIMITATIONS: the reason, and the changed lines once for all setups with the same change.
+n_why() {
+  put ci-results/report.txt 'PR #66 "x" @ 9249e0c   RESULT: PASS WITH LIMITATIONS'
+  put ci-results/report.json '{"commit":"9249e0c","limitations":["snapshots: chart output changed in 2 profile(s) – review the diff: kubequery/default, kubequery/gke"]}'
+  local d; d=$'rules\n  + one list entry added:\n    - networkpolicies'; for i in $(seq 1 20); do d+=$'\n'"    - line$i"; done
+  junit junit-snapshots.xml "$(tcf snapshots.kubequery default 'chart output changed – see the diff' "$d")" "$(tcf snapshots.kubequery gke 'chart output changed – see the diff' "$d")"
+  run CHART_BRANCH=pr/66; rc 0 "ok"
+  html "Why it is not a full pass" "reason box"; html "The chart output changed in 2 kubequery setups. A person must confirm it is intended." "reason in plain words"
+  html "The same change is in 2 customer setups" "same change shown once"; html '<span class="add">    - line20</span>' "whole change, more than 15 lines"
+  hasnt "$TXT" "line20" "test-cases.txt (stays short)"; hasnt "$HTML" "did not finish" "test-cases.html (a finished build)"
+}
+t "[normal] page: why it is not a full pass, and what changed (all lines, once per change)" n_why
+
 # -------------------------------------------------------------- negative ---
+# An unfinished build says so on every tab; an INCOMPLETE that did finish does not claim it stopped.
+g_unfinished() {
+  put ci-results/report.json '{"incomplete":["stage unit: did not finish (no line in unit.log)"],"stages":["lint: passed (1 passed, 0 skipped)","unit: did not finish"]}'
+  junit junit-lint.xml "$(tc lint.k8sosquery values.yaml)"; run; rc 0 "ok"
+  html "This build did not finish." "banner"; html "1 step did not finish:</b> Unit Tests" "which step"; hasnt "$HTML" "Everything passed" "test-cases.html"
+  put ci-results/report.json "{\"incomplete\":[\"spec: no spec – the change's new behaviour is not tested yet | Repro: x\"]}"
+  run; rc 0 "ok"; html "This build is incomplete." "banner"; hasnt "$HTML" "did not finish" "test-cases.html (the build did finish)"
+  html "new behaviour is not tested yet</li>" "the reason, without the Repro"
+}
+t "[negative] page: unfinished build -> banner on every tab and what is missing; no spec -> 'incomplete', not 'did not finish'" g_unfinished
+# FAIL without a failed test case (branch conflict): the page still says why.
+g_failwhy() {
+  put ci-results/report.txt "PR #5   RESULT: FAIL"; put ci-results/report.json '{"failures":["chart branch: conflicts with main – charts/x"]}'
+  junit junit-lint.xml "$(tc lint.k8sosquery values.yaml)"; run; rc 0 "ok"; html "Why it failed" "box"; html "conflicts with main" "reason"; hasnt "$HTML" "Every test that ran passed" "test-cases.html"
+}
+t "[negative] page: FAIL without a failed test case -> the reason from report.json is shown" g_failwhy
+# Nobody marked who wrote the tests: say so, never guess. A person added something to an AI file without marking it: say that.
+g_nomark() {
+  local v='{"pr":7,"tests":[{"chart":"kubequery","file":"kubequery_test.yaml","it":"a","status":"accepted"}]}'
+  put ci-results/validate/report.json "$v"
+  put ci/generated/pr-7/kubequery_test.yaml $'# our tests\nsuite: x\ntests:\n  - it: "a"\n    asserts: []'
+  run CHART_BRANCH=pr/7; jsn '.ai.tests[0].by' "not recorded" "no mark"; jsn .ai.approved_by "" "not approved"; html "nobody yet" "approval missing"
+  put ci/generated/pr-7/kubequery_test.yaml $'# REVIEWED 2026-12-21 Asha – AI draft (cloud agent), + edge 3\nsuite: x\ntests:\n  - it: "a"\n    asserts: []'
+  run CHART_BRANCH=pr/7; jsn '.ai.tests[0].by' "AI, file changed in review" "changed without a mark"
+  html "<b>0</b><span>written by AI</span>" "not counted as pure AI"; html "<b>1</b><span>in an AI file that a person changed</span>" "own number"
+  rm -r "$WS/ci-results/validate"; junit junit-lint.xml "$(tc lint.k8sosquery values.yaml)"; run CHART_BRANCH=pr/7; html "the check that proves them did not run" "new tests, but not checked"
+}
+t "[negative] page: no mark who wrote a test -> 'not recorded'; AI file changed without a mark -> says so; tests not checked -> says so" g_nomark
+# The page template is missing: exit 2, no half page.
+g_nolib() {
+  junit junit-lint.xml "$(tc lint.k8sosquery values.yaml)"; run TEST_REPORT_LIB="$WS/none"; rc 2 "not written"
+  out "ERROR: could not write" "said"; [ ! -e "$WS/ci-results/test-cases.html" ] && [ ! -e "$WS/ci-results/test-cases.css" ] || fail_if "no half page may be left"
+}
+t "[negative] page template missing -> exit 2, no half page left" g_nolib
 # A broken result file: listed as a FAILED row (its tests are missing), other files still listed, exit 3.
 g_broken() {
   junit junit-lint.xml "$(tc lint.k8sosquery values.yaml)"; put ci-results/junit-unit-kubequery.xml "<testsuites><testsuite><testcase"
@@ -272,10 +377,10 @@ g_escape() {
 t "[negative] a test name with <script> and & -> escaped in the HTML, the page has no JavaScript" g_escape
 # Last build's list must not survive a run that fails half-way (here: test-cases.json cannot be written).
 g_stale() {
-  put ci-results/test-cases.txt "OLD LIST"; put ci-results/test-cases.html "OLD"; mkdir -p "$WS/ci-results/test-cases.json"
+  put ci-results/test-cases.txt "OLD LIST"; put ci-results/test-cases.html "OLD"; put ci-results/test-cases.css "OLD"; mkdir -p "$WS/ci-results/test-cases.json"
   junit junit-lint.xml "$(tc lint.k8sosquery values.yaml)"
   run; rc 2 "could not write"
-  [ ! -e "$WS/ci-results/test-cases.txt" ] && [ ! -e "$WS/ci-results/test-cases.html" ] \
+  [ ! -e "$WS/ci-results/test-cases.txt" ] && [ ! -e "$WS/ci-results/test-cases.html" ] && [ ! -e "$WS/ci-results/test-cases.css" ] \
     || fail_if "the old test-cases.txt/.html must be removed before writing – a failed run must not show last build's list"
   out "ERROR: could not write" "says the list was not written"
 }
@@ -317,7 +422,7 @@ e_long() {
   junit junit-lint.xml "$(tcf lint.k8sosquery $'two\nlines' 'too long' "$d")"
   run; rc 0 "ok"
   txt "k8sosquery with two lines: helm lint" "line break in a name becomes a space"
-  txt "| line 15" "first 15 detail lines"; hasnt "$TXT" "| line 16" "test-cases.txt (detail cut at 15 lines)"
+  txt "| line 15" "first 15 detail lines"; hasnt "$TXT" "| line 16" "test-cases.txt (detail cut at 15 lines)"; hasnt "$HTML" "line 16" "test-cases.html (detail cut at 15 lines)"
   txt "| (… more in the stage log)" "says where the rest is"
 }
 t "[edge] a name with a line break stays on one line; a long failure is cut after 15 lines with a pointer" e_long
@@ -354,6 +459,6 @@ X
 }
 t "[edge] RESULTS_DIR elsewhere -> read from and written to that folder" e_rd
 
-echo
+echo; parts_line
 echo "test-report tests: $PASS passed, $FAILN failed"
 [ "$FAILN" = 0 ] || { printf '  failed: %s\n' "${FAILED[@]}"; exit 1; }

@@ -53,7 +53,7 @@ REPRO="SCEN_ORIGIN=upstream KIND_KEEP=1 ci/scripts/cluster-scenarios.sh <main-di
 kind_node_image "$K8S" >/dev/null || { echo "ERROR: SCEN_K8S: unknown Kubernetes version '$K8S' (known: 1.29 1.30 1.33)" >&2; exit 2; }
 
 say() { echo "[$(date +%H:%M:%S)] $*"; }
-mkdir -p "$RESULTS_DIR"; junit_open "$RESULTS_DIR/junit-cluster-scenarios.xml" "cluster-scenarios"
+mkdir -p "$RESULTS_DIR"; junit_open "$RESULTS_DIR/junit-cluster-scenarios.xml" "cluster-scenarios"; junit_prop kubernetes "$K8S"
 CL=""; CLUSTERS=(); CLEANED=0
 cleanup_all() {
   [ "$CLEANED" = 1 ] && return; CLEANED=1

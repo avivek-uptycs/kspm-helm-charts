@@ -12,21 +12,26 @@
 #                            A file this script does not know is still listed (group "Other results") – never dropped.
 #   validate/report.json     the validator's verdict per new test and per spec promise (no JUnit of its own)
 #   report.txt               first line = build title + RESULT (pr-report.sh)
+#   report.json              why it is not a full pass, which stages did not finish, the PR commit (pr-report.sh)
+# Kubernetes version of a cluster test: JUnit property "kubernetes" (lib/junit.sh junit_prop); not there = not shown.
+# Who wrote a new test: see "who wrote it" below and ci/generated/README.md.
 # Also reads the unit test files (charts/<chart>/tests/*_test.yaml, ci/generated/pr-<N>/<chart>_test.yaml) to name the
 # file each unit test is in – helm-unittest can only run a whole file, so that is the finest repro there is.
 #
 # Writes ($RESULTS_DIR):
 #   test-cases.txt    plain text: header, FAILED / NEED A LOOK / SKIPPED first, then every group (coverage as a summary)
-#   test-cases.html   the same as a web page; coverage rows folded (<details>). No JavaScript and no inline-only
-#                     tricks: Jenkins serves archived HTML with a strict Content-Security-Policy, so the page must read
-#                     well without styles (status words + symbols, plain tables).
-#   test-cases.json   the rows (group, sub, name, status, why, repro) – what the two files are made from
+#   test-cases.html   "Helm Automation Test Report": the same as a web page with tabs (lib/test-report-html.jq). No
+#                     JavaScript: Jenkins serves archived HTML with a strict Content-Security-Policy.
+#   test-cases.css    its style (lib/test-report.css) – Jenkins blocks styles inside the page but allows this file; the
+#                     page also holds a copy, so a downloaded page looks right on its own
+#   test-cases.json   the rows (group, sub, name, status, why, repro, k8s) + build data – what the files are made from
 #   slack.json        when it exists and BUILD_URL is set: a "See all test cases" link line is added to its text
 # Stdout: header + totals per group + every failed / need-a-look test with its Repro (the Jenkins console).
 #
 # Usage (repo root, tool image: bash, yq, jq):   ci/scripts/test-report.sh
 # Env: RESULTS_DIR (ci-results) · CHART_BRANCH (a branch / PR build: changed snapshots are "need a look", not failed)
-#      BUILD_URL · TOOL_IMAGE (in the Repro lines) · SLACK_JSON ($RESULTS_DIR/slack.json)
+#      BUILD_URL · GIT_COMMIT · TOOL_IMAGE (in the Repro lines) · SLACK_JSON ($RESULTS_DIR/slack.json) ·
+#      TEST_REPORT_LIB (lib/ beside this script: page template, style, logo)
 # Exit: 0 written · 3 written, but some results could not be read or none were found (the list is incomplete) ·
 #       2 could not write it (usage, tools missing)
 # =============================================================================
@@ -37,8 +42,9 @@ SLACK=${SLACK_JSON:-$RD/slack.json}
 [ $# -eq 0 ] || { echo "Usage: $0   (no arguments; env RESULTS_DIR, CHART_BRANCH, BUILD_URL, TOOL_IMAGE)" >&2; exit 2; }
 for t in yq jq; do command -v "$t" >/dev/null || { echo "ERROR: $t missing – run in the tool image" >&2; exit 2; }; done
 [ -d "$RD" ] || { echo "ERROR: no results folder $RD – nothing ran in this workspace" >&2; exit 2; }
-OUT_TXT=$RD/test-cases.txt; OUT_HTML=$RD/test-cases.html; OUT_JSON=$RD/test-cases.json
-rm -f "$OUT_TXT" "$OUT_HTML" "$OUT_JSON"   # never leave last run's list behind
+OUT_TXT=$RD/test-cases.txt; OUT_HTML=$RD/test-cases.html; OUT_JSON=$RD/test-cases.json; OUT_CSS=$RD/test-cases.css
+LIB=${TEST_REPORT_LIB:-$(cd "$(dirname "$0")" && pwd)/lib}
+rm -f "$OUT_TXT" "$OUT_HTML" "$OUT_JSON" "$OUT_CSS"   # never leave last run's list behind
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 RC=0
 
@@ -58,8 +64,10 @@ for f in "$RD"/junit-*.xml; do
   jq -c --arg f "$b" '
     def arr: if . == null then [] elif type == "array" then . else [.] end;
     def txt: if . == null then "" elif type == "array" then map(tostring) | join("") elif type == "object" then (.["+content"] // "" | txt) else tostring end;
-    [(.testsuites // .) | .testsuite | arr[] | .testcase | arr[]]
-    | .[] | {file: $f, class: (.["+@classname"] // ""), name: (.["+@name"] // "" | gsub("[\r\n\t]+"; " ")),
+    [(.testsuites // .) | .testsuite | arr[]
+     | ([.properties | select(type == "object") | .property | arr[] | select(.["+@name"] == "kubernetes") | .["+@value"] // ""] | first // "") as $k
+     | .testcase | arr[] | {tc: ., k: (if $k | test("^[0-9]+\\.[0-9]+$") then $k else "" end)}]
+    | .[] | .k as $k | .tc | {file: $f, k8s: $k, class: (.["+@classname"] // ""), name: (.["+@name"] // "" | gsub("[\r\n\t]+"; " ")),
              status: (if .failure != null or .error != null then "FAIL" elif .skipped != null then "SKIP" else "PASS" end),
              why: ((.failure // .error // .skipped) | if . == null then "" elif type == "object" then (.["+@message"] // "") else "" end),
              detail: ((.failure // .error) | if . == null then "" else txt end)}' "$TMP/x.json" >> "$TMP/raw.jsonl" 2>"$TMP/x.err" || {
@@ -101,6 +109,40 @@ done
 jq -s -c 'reduce .[] as $r ({}; ($r.chart + "\u0001" + ($r.it | tostring | gsub("[\r\n\t]+"; " "))) as $k | if has($k) then . else .[$k] = $r end)' \
   "$TMP/units.tsv" > "$TMP/units.json" 2>/dev/null || echo '{}' > "$TMP/units.json"
 
+# ---------------------------------------------------------------- who wrote it (tests of ci/generated/pr-<N>/)
+# File header "# AI DRAFT …" or "# REVIEWED <date> <who> – AI draft" (written by the approve command) = AI wrote the file.
+# "# added by: <name>" in the comment right above a test = that person wrote this test. A header that says "+ …" after
+# "AI draft" = a person added something without marking which test: shown as "AI, file changed in review". No mark at
+# all = "not recorded" (never guessed). JSON lines {file, it, by, approved}
+: > "$TMP/by.jsonl"
+GEN=ci/generated/pr-none; [[ "${CHART_BRANCH:-}" =~ ^pr/([0-9]+)$ ]] && GEN=ci/generated/pr-${BASH_REMATCH[1]}
+for f in "$GEN"/*_test.yaml; do
+  [ -f "$f" ] || continue
+  hd=$(sed -n '/^[^#]/q;p' "$f"); by="not recorded"
+  if grep -qE '^# (AI DRAFT|REVIEWED .*AI draft)' <<<"$hd"; then by=AI; grep -qE '^# REVIEWED .*AI draft.*\+ ' <<<"$hd" && by="AI, file changed in review"; fi
+  ap=$(sed -nE 's/^# REVIEWED +([0-9]{4}-[0-9]{2}-[0-9]{2}) +([^–]*[^ –]).*$/\2, \1/p' <<<"$hd" | head -1)
+  # one line per test, in file order: the name in its "added by" comment, or empty
+  awk '/^ *#/ { if (match($0, /# added by: */)) m = substr($0, RSTART + RLENGTH); next } /^ *- it:/ { print m } { m = "" }' "$f" > "$TMP/marks"
+  yq -o json -I0 '.tests' "$f" 2>/dev/null | jq -c --arg f "$f" --arg by "$by" --arg ap "$ap" --rawfile m "$TMP/marks" '
+    ($m | split("\n")[:-1]) as $m | (if ($m | length) != length then [] else $m end) as $m
+    | to_entries[] | {file: $f, it: .value.it, by: (if ($m[.key] // "") != "" then $m[.key] else $by end), approved: $ap}' >> "$TMP/by.jsonl" || echo "WARNING: could not read who wrote the tests of $f"
+done
+# AI tab: every new test the validator judged, with who wrote it
+echo null > "$TMP/ai.json"
+if [ -f "$VJ" ]; then
+  jq --slurpfile b "$TMP/by.jsonl" '
+    if (.tests // []) == [] then null else {pr: "#\(.pr // "?")", approved_by: ([$b[] | select(.approved != "") | .approved] | first // ""),
+      tests: [.tests[] | . as $t | ((.file // "") | split("/") | last) as $n
+        | ([$b[] | select(.it == $t.it and (.file == $t.file or ((.file | split("/") | last) == $n)))] | first) as $w
+        | (.it // "?" | capture("\\[spec (?<k>positive|negative|edge)") // {k: "–"}) as $k
+        | {name: (.it // "?" | gsub("\\[(spec|baseline-same)[^\\]]*\\] *"; "")), kind: $k.k, same: (.baseline_same == true),
+           on_pr: (if .on_pr == null then null else .on_pr == "pass" end), off_pr: (if .on_main == null then null else .on_main != "pass" end),
+           status: (if .status == "accepted" then "PASS" elif .status == "duplicate" then "SKIP" else "FAIL" end),
+           why: (if .status == "accepted" then "" else (.reason // "") end), by: ($w.by // "not recorded")}]} end' "$VJ" > "$TMP/ai.json" 2>/dev/null || echo null > "$TMP/ai.json"
+elif [ -s "$TMP/by.jsonl" ]; then
+  echo '{"tests": [], "none": "This pull request has new tests, but the check that proves them did not run in this build."}' > "$TMP/ai.json"
+fi
+
 # ---------------------------------------------------------------- rows -> groups in plain words
 TITLE=$(head -1 "$RD/report.txt" 2>/dev/null | sed 's/[[:space:]]\{2,\}/  /')
 [ -n "$TITLE" ] || TITLE="(report.txt missing – the build has no verdict)"
@@ -109,17 +151,17 @@ jq -s -c --slurpfile u "$TMP/units.json" --arg cb "${CHART_BRANCH:-}" --arg envb
   def arrow: gsub(" -> "; " → ") | gsub("->"; "→");
   def grp($k): {spec: [1, "PR spec", "Does the PR say what it must do?"],
                 lint: [2, "Lint", "Is each chart well-formed?"],
-                unit: [3, "Unit tests", "Does the chart produce the right Kubernetes objects for each setting?"],
+                unit: [3, "Unit Tests", "Does the chart produce the right Kubernetes objects for each setting?"],
                 snapshots: [4, "Snapshots", "Is the output for each customer setup the same as the reviewed one?"],
                 schemas: [5, "Schemas", "Will Kubernetes accept every object the chart makes?"],
-                catalog: [6, "Feature catalog", "Is every chart feature tracked, with tests that exist?"],
+                catalog: [6, "Feature Catalog", "Is every chart feature tracked, with tests that exist?"],
                 coverage: [7, "Coverage", "Is every setting and every if/else path of the templates tested?"],
-                mutation: [8, "Mutation", "Does a test fail when the changed chart code is broken on purpose?"],
+                mutation: [8, "Test Quality", "Does a test fail when the changed chart code is broken on purpose?"],
                 validate: [9, "New tests of this PR (validator)", "Are the PR'"'"'s new tests real: pass on the PR, fail on main, catch breaks?"],
-                scenarios: [10, "Cluster scenarios", "Does the PR'"'"'s promise hold on a real (temporary) cluster, PR vs main?"],
-                fresh: [11, "Fresh install", "Does the chart really install and work for a NEW customer (temporary kind clusters)?"],
-                upgrade: [12, "Upgrade matrix", "Can customers on RELEASED versions upgrade to this build and go back (temporary kind clusters)?"],
-                features: [13, "Cluster features", "Do the options customers use really work on a cluster (temporary kind clusters)?"],
+                scenarios: [10, "PR Tests", "Does the PR'"'"'s promise hold on a real (temporary) cluster, PR vs main?"],
+                fresh: [11, "Install Tests", "Does the chart really install and work for a NEW customer (temporary kind clusters)?"],
+                upgrade: [12, "Upgrade Tests", "Can customers on RELEASED versions upgrade to this build and go back (temporary kind clusters)?"],
+                features: [13, "Feature Tests", "Do the options customers use really work on a cluster (temporary kind clusters)?"],
                 qa: [14, "QA cluster", "Is the shared QA cluster healthy, and does upgrade + always-rollback work there?"],
                 other: [99, "Other results", "Results this report does not know yet – listed by their raw names"]}[$k];
   def T: "$T";
@@ -186,15 +228,19 @@ jq -s -c --slurpfile u "$TMP/units.json" --arg cb "${CHART_BRANCH:-}" --arg envb
        elif $st == "SKIP" and ($c.skipwhy // "") != "" then $c.skipwhy
        else $r.why end) as $why
     | ([$r.detail | split("\n")[] | select(test("^ *Repro: "))] | first // null | if . == null then null else sub("^ *Repro: *"; "") end) as $own
+    | (if $c.g == "snapshots" then 300 else 15 end) as $max   # a changed snapshot: the page shows what changed
     | {gi: grp($c.g)[0], group: grp($c.g)[1], question: grp($c.g)[2], sub: $c.sub, name: $c.label, status: $st, why: $why,
-       repro: ($own // $c.repro), detail: ($r.detail | split("\n") | map(select(test("^ *Repro: ") | not)) | .[0:15] | join("\n")),
-       more: (($r.detail | split("\n") | length) > 15), source: $r.file} ]
+       repro: ($own // $c.repro), detail: ($r.detail | split("\n") | map(select(test("^ *Repro: ") | not)) | .[0:$max] | join("\n")),
+       more: (($r.detail | split("\n") | length) > $max), source: $r.file, k8s: ($r.k8s // "")} ]
   | sort_by(.gi)' "$TMP/raw.jsonl" > "$TMP/rows.json" || { echo "ERROR: could not build the test list" >&2; exit 2; }
 
-jq -n --slurpfile r "$TMP/rows.json" --arg title "$TITLE" --arg url "${BUILD_URL:-}" --arg img "$IMG" --arg cb "${CHART_BRANCH:-}" \
+RJ=$TMP/report.json; jq -e 'select(type == "object")' "$RD/report.json" > "$RJ" 2>/dev/null || echo '{}' > "$RJ"
+COMMIT=$(jq -r '.commit // ""' "$RJ"); [ -n "$COMMIT" ] || COMMIT=${GIT_COMMIT:-$(git -c safe.directory='*' rev-parse HEAD 2>/dev/null)}
+jq -n --slurpfile r "$TMP/rows.json" --slurpfile rep "$RJ" --slurpfile ai "$TMP/ai.json" --arg commit "${COMMIT:0:7}" --arg title "$TITLE" --arg url "${BUILD_URL:-}" --arg img "$IMG" --arg cb "${CHART_BRANCH:-}" \
   --arg repo "${CHART_REPO:-https://github.com/uptycslabs/kspm-helm-charts.git}" '
   $r[0] as $rows
-  | {title: $title, build_url: $url, chart_branch: $cb,
+  | {title: $title, build_url: $url, chart_branch: $cb, commit: $commit, finished: (now + 19800 | strftime("%d %b %Y, %H:%M IST")), ai: $ai[0],
+     report: ($rep[0] | {failures: (.failures // []), incomplete: (.incomplete // []), limitations: (.limitations // []), stages: (.stages // [])}),
      first_step: (if $cb == "" then "" else "$T ci/scripts/use-chart-branch.sh \($repo) \($cb)   (puts this branch'"'"'s charts in place, with our tests; afterwards: git checkout -- charts)" end),
      repro_prefix: "docker run --rm --network=host -u $(id -u):$(id -g) -e HOME=/tmp -v $PWD:/workspace -w /workspace \($img)",
      totals: {all: ($rows | length), pass: ([$rows[] | select(.status == "PASS")] | length), fail: ([$rows[] | select(.status == "FAIL")] | length),
@@ -210,7 +256,7 @@ jq -r --argjson incomplete "$([ "$RC" = 3 ] && echo true || echo false)" '
      + ([$x[] | select(.status == "SKIP")] | length | if . > 0 then " · \(.) skipped" else "" end);
   def item: "  \(.status | sym)[\(.group) › \(.sub)] \(.name)"
      + (if .why != "" then "\n          why:   \(.why)" else "" end)
-     + (if .detail != "" and .status == "FAIL" then "\n" + (.detail | split("\n") | map("          | " + .) | join("\n")) + (if .more then "\n          | (… more in the stage log)" else "" end) else "" end)
+     + (if .detail != "" and .status == "FAIL" then "\n" + (.detail | split("\n") | .[0:15] | map("          | " + .) | join("\n")) + (if .more or (.detail | split("\n") | length) > 15 then "\n          | (… more in the stage log)" else "" end) else "" end)
      + (if .repro != "" then "\n          Repro: \(.repro)" else "" end);
   . as $d
   | "HELM CHART TEST CASES – \($d.title)",
@@ -240,48 +286,13 @@ jq -r --argjson incomplete "$([ "$RC" = 3 ] && echo true || echo false)" '
                     + (if ($rp | length) > 1 and .repro != "" then "\n          Repro: \(.repro)" else "" end)))
        end)' "$OUT_JSON" > "$OUT_TXT" || { echo "ERROR: could not write $OUT_TXT" >&2; exit 2; }
 
-# ---------------------------------------------------------------- html (no JavaScript; readable without CSS)
-jq -r --argjson incomplete "$([ "$RC" = 3 ] && echo true || echo false)" '
-  def h: tostring | @html;
-  def sym: {PASS: "✅ PASS", FAIL: "❌ FAIL", REVIEW: "🟡 LOOK", SKIP: "⏭ SKIP"}[.];
-  def counts($x): "\([$x[] | select(.status == "PASS")] | length) passed"
-     + ([$x[] | select(.status == "FAIL")] | length | if . > 0 then " · \(.) FAILED" else "" end)
-     + ([$x[] | select(.status == "REVIEW")] | length | if . > 0 then " · \(.) need a look" else "" end)
-     + ([$x[] | select(.status == "SKIP")] | length | if . > 0 then " · \(.) skipped" else "" end);
-  def row($withgroup; $rp): "<tr class=\"\(.status | ascii_downcase)\"><td class=\"st\">\(.status | sym)</td>"
-     + (if $withgroup then "<td>\(.group | h) › \(.sub | h)</td>" else "" end)
-     + "<td>\(.name | h)"
-     + (if .why != "" and .status != "PASS" then "<br><small>why: \(.why | h)</small>" else "" end)
-     + (if .detail != "" and .status == "FAIL" then "<pre>\(.detail | h)\(if .more then "\n(… more in the stage log)" else "" end)</pre>" else "" end)
-     + "</td>" + (if $rp then "<td><code>\(.repro | h)</code></td>" else "" end) + "</tr>";
-  # one repro for the whole table -> shown once above it, not on every row
-  def table($rows; $withgroup): ([$rows[].repro] | unique) as $u | ($withgroup or ($u | length) > 1) as $rp
-     | (if $rp or $u[0] == "" then "" else "<p>How to run it again (repo root): <code>\($u[0] | h)</code></p>" end)
-     + "<table><tr><th>Result</th>" + (if $withgroup then "<th>Group</th>" else "" end)
-     + "<th>Test case</th>" + (if $rp then "<th>How to run it again (repo root)</th>" else "" end) + "</tr>"
-     + ([$rows[] | row($withgroup; $rp)] | join("")) + "</table>";
-  . as $d
-  | "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Test cases – \($d.title | h)</title>",
-    "<style>body{font-family:sans-serif;font-size:14px;margin:16px;color:#1d2430}table{border-collapse:collapse;width:100%;margin:6px 0 14px}th,td{border:1px solid #c9d3df;padding:4px 6px;vertical-align:top;text-align:left}th{background:#e8eff7}td.st{white-space:nowrap}tr.fail td{background:#fdecec}tr.review td{background:#fdf6e7}tr.skip td{background:#f3f4f6}code,pre{font-size:12px}pre{white-space:pre-wrap;margin:4px 0;background:#f6f8fb;padding:4px}h2{border-bottom:2px solid #2f6fb3;padding-bottom:2px}</style></head><body>",
-    "<h1>Helm chart test cases</h1><p><b>\($d.title | h)</b></p>",
-    (if $d.build_url != "" then "<p>Build: <a href=\"\($d.build_url | h)\">\($d.build_url | h)</a></p>" else "" end),
-    "<p>The build RESULT is decided by <code>report.txt</code>; this page lists every test case behind it.</p>",
-    "<p><b>\($d.totals.all) test cases</b> – ✅ \($d.totals.pass) passed · ❌ \($d.totals.fail) failed · 🟡 \($d.totals.review) need a look · ⏭ \($d.totals.skip) skipped</p>",
-    (if $incomplete then "<p><b>WARNING: some results could not be read or none were found – this list is INCOMPLETE (see “Other results”).</b></p>" else "" end),
-    "<p><small>Symbols: ✅ checked and right · ❌ checked and wrong · 🟡 a person must decide · ⏭ not run here, reason given (known bugs turn red when fixed).<br>In the commands, <code>$T</code> = <code>\($d.repro_prefix | h)</code> (run from the repo root)</small></p>",
-    (if $d.first_step != "" then "<p>This build tested <b>\($d.chart_branch | h)</b>. Before any repro command, first run: <code>\($d.first_step | h)</code></p>" else "" end),
-    "<h2>Groups</h2><table><tr><th>#</th><th>Group</th><th>Question it answers</th><th>Result</th></tr>",
-    ($d.rows | group_by(.gi)[] | "<tr><td>\(.[0].gi)</td><td><a href=\"#g\(.[0].gi)\">\(.[0].group | h)</a></td><td>\(.[0].question | h)</td><td>\(counts(.) | h)</td></tr>"),
-    "</table>",
-    ([$d.rows[] | select(.status == "FAIL")] | if length > 0 then "<h2>❌ Failed (\(length)) – start here</h2>" + table(.; true) else "" end),
-    ([$d.rows[] | select(.status == "REVIEW")] | if length > 0 then "<h2>🟡 Need a look (\(length))</h2>" + table(.; true) else "" end),
-    ([$d.rows[] | select(.status == "SKIP" and .group != "Coverage")] | if length > 0 then "<details><summary><b>⏭ Skipped (\(length))</b> – each with its reason (coverage exceptions: see Coverage)</summary>" + table(.; true) + "</details>" else "" end),
-    ($d.rows | group_by(.gi)[] | . as $g
-     | "<h2 id=\"g\($g[0].gi)\">\($g[0].gi). \($g[0].group | h)</h2><p><i>\($g[0].question | h)</i> – \(counts($g) | h)</p>",
-       ($g | group_by(.sub)[] | . as $s
-        | if $g[0].group == "Coverage" then "<details><summary>\($s[0].sub | h) – \(counts($s) | h)</summary>" + table($s; false) + "</details>"
-          else "<h3>\($s[0].sub | h)</h3>" + table($s; false) end)),
-    "</body></html>"' "$OUT_JSON" > "$OUT_HTML" || { echo "ERROR: could not write $OUT_HTML" >&2; exit 2; }
+# ---------------------------------------------------------------- html + its style (template, style and logo: lib/)
+page() {   # page css|html <style file>
+  jq -r --arg part "$1" --rawfile css "$2" --rawfile logo "$LIB/test-report-logo.svg" --argjson incomplete "$([ "$RC" = 3 ] && echo true || echo false)" \
+    -f "$LIB/test-report-html.jq" "$OUT_JSON"
+}
+{ cat "$LIB/test-report.css" && page css /dev/null; } > "$OUT_CSS" && page html "$OUT_CSS" > "$OUT_HTML" || {
+  rm -f "$OUT_HTML" "$OUT_CSS"; echo "ERROR: could not write $OUT_HTML" >&2; exit 2; }
 
 # ---------------------------------------------------------------- Slack link
 if [ -n "${BUILD_URL:-}" ] && [ -f "$SLACK" ]; then
