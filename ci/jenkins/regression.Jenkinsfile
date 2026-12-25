@@ -12,6 +12,9 @@
 // H4 (UPGRADE_MATRIX, on): then tonight's main is the TARGET of ci/scripts/upgrade-matrix.sh – the newest release of
 // each of the 3 newest minor lines upgraded to it on throwaway kind clusters on this agent (never the QA cluster).
 // Red when an upgrade check fails, yellow when something could not be checked; no bisect (each run ~15-25 min).
+// Then three steps on REAL temporary clusters, tonight's main again (ci/scripts/regression-clusters.sh, each with its own
+// tick box, all on): FRESH_INSTALL (both charts on a new cluster) · CLUSTER_FEATURES (the customers' options) · PR_CASES
+// (the cluster cases of every merged PR). Same colours, no bisect. A red step does not stop the next one.
 //
 // Jenkins setup (once): New Item -> Pipeline, name Helm-regression, same folder as Helm-automation; Pipeline script from
 // SCM: repo https://github.com/avivek-uptycs/kspm-helm-charts.git, branch helm-automation, Script Path
@@ -33,17 +36,23 @@ pipeline {
     string(name: 'DOCKER_RUN_ARGS', defaultValue: '', description: 'Extra "docker run" options, e.g. --network=host')
     booleanParam(name: 'UPGRADE_MATRIX', defaultValue: true,
            description: 'H4: after the checks, upgrade the newest release of each of the 3 newest minor lines (published Helm repo) to tonight\'s main on throwaway kind clusters on this agent (~15-25 min). Red = an upgrade breaks, yellow = something could not be checked')
+    booleanParam(name: 'FRESH_INSTALL', defaultValue: true,
+           description: 'After the upgrade matrix: install both charts of tonight\'s main on brand-new temporary clusters on this agent (~20 min)')
+    booleanParam(name: 'CLUSTER_FEATURES', defaultValue: true,
+           description: 'Then: the customers\' options (own namespace, own CA secret, tolerations, ...) on temporary clusters (~10 min)')
+    booleanParam(name: 'PR_CASES', defaultValue: true,
+           description: 'Then: the cluster cases of every merged PR (ci/cluster-cases/pr-<N>/): does main still do what the PR promised? (~5 min)')
     booleanParam(name: 'SLACK_NOTIFY', defaultValue: true,
            description: 'Send one message with the result to Slack after every run, good or bad (bot Jenkins-AI, credential slack-integration-token). No credential = skipped; never changes the result')
   }
 
-  // once a night, 02:00-02:59 IST (H = a fixed minute Jenkins picks); done before Helm-PR-watch at 09:00 IST
+  // once a night, 00:00-00:59 IST (H = a fixed minute Jenkins picks); normally done (~1-1.5 h) before Helm-selftest at 03:00 IST
   triggers { cron('''TZ=Asia/Kolkata
-H 2 * * *''') }
+H 0 * * *''') }
 
   options {
     disableConcurrentBuilds()
-    timeout(time: 4, unit: 'HOURS')   // backstop: each check run has the pr-checks limits; bisect at most MAX_PROBES runs per check
+    timeout(time: 8, unit: 'HOURS')   // backstop: each check run has the pr-checks limits; bisect at most MAX_PROBES runs per check
     buildDiscarder(logRotator(numToKeepStr: '60'))
   }
 
@@ -118,6 +127,19 @@ H 2 * * *''') }
         }
       }
     }
+    // Real temporary clusters: every step reports its own end in CL_<step> (read by the Slack message)
+    stage('Fresh install') {
+      when { expression { return params.FRESH_INSTALL != false } }
+      steps { script { env.CL_FRESH = 'started'; env.CL_FRESH = clusterStep('fresh-install', 90) } }
+    }
+    stage('Cluster features') {
+      when { expression { return params.CLUSTER_FEATURES != false } }
+      steps { script { env.CL_FEATURES = 'started'; env.CL_FEATURES = clusterStep('features', 60) } }
+    }
+    stage('PR cluster cases') {
+      when { expression { return params.PR_CASES != false } }
+      steps { script { env.CL_CASES = 'started'; env.CL_CASES = clusterStep('pr-cases', 60) } }
+    }
   }
 
   post {
@@ -135,13 +157,17 @@ H 2 * * *''') }
           currentBuild.description = (lines.length > 0 ? lines[0].replace('Helm regression: ', '') : '') + (red ? " – ${red}" : '')
         }
         if (env.UM_NOTE) { currentBuild.description = (currentBuild.description ?: '') + env.UM_NOTE }
+        if (env.CL_NOTE) { currentBuild.description = (currentBuild.description ?: '') + env.CL_NOTE }
         // one message for the whole run, from the recorded results. If it cannot be made, say that – never stay silent
         if (params.SLACK_NOTIFY != false) {
           String msg = 'ci-results/regression/slack.json'
           try {
             withEnv(["JOB_RESULT=${currentBuild.currentResult}", "UM_STATE=${params.UPGRADE_MATRIX == false ? 'off' : (env.UM_STATE ?: 'none')}",
+                     "FRESH_STATE=${params.FRESH_INSTALL == false ? 'off' : (env.CL_FRESH ?: 'none')}",
+                     "FEATURES_STATE=${params.CLUSTER_FEATURES == false ? 'off' : (env.CL_FEATURES ?: 'none')}",
+                     "CASES_STATE=${params.PR_CASES == false ? 'off' : (env.CL_CASES ?: 'none')}",
                      "MAIN_REPO=${params.MAIN_REPO ?: 'https://github.com/uptycslabs/kspm-helm-charts.git'}", "MSG_IMAGE=${params.TOOL_IMAGE ?: 'bparekhuptycs/kspm:helm-ci-tools-1.1'}"]) {
-              sh 'docker run --rm --network=none -u "$(id -u):$(id -g)" -e BUILD_URL -e JOB_RESULT -e UM_STATE -e MAIN_REPO -v "$WORKSPACE":/workspace -w /workspace "$MSG_IMAGE" ci/scripts/regression-message.sh'
+              sh 'docker run --rm --network=none -u "$(id -u):$(id -g)" -e BUILD_URL -e JOB_RESULT -e UM_STATE -e FRESH_STATE -e FEATURES_STATE -e CASES_STATE -e MAIN_REPO -v "$WORKSPACE":/workspace -w /workspace "$MSG_IMAGE" ci/scripts/regression-message.sh'
             }
           } catch (e) {
             echo "Slack: the message could not be made (${e})"
@@ -159,6 +185,37 @@ H 2 * * *''') }
 // The token stays inside the plugin: no shell and no script of ours ever sees it. true = Slack took the message;
 // a Slack problem is only a log line and never changes the build result.
 // The same function is in every pipeline that posts (ci/scripts/tests/slack-text_test.sh keeps the copies equal).
+// One step of ci/scripts/regression-clusters.sh, on the agent itself (Docker for kind, not in the tool image). Returns how it
+// ended: passed (exit 0) | red (1) | yellow (3) | error (anything else: red, but the next step still runs). An abort or the time
+// limit is not caught: the run stops there. Clusters: helm-e2- / helm-cf- / helm-sc-n<build>-*; finally removes exactly this
+// build's, WITH their volumes (E5), when the script could not do it itself.
+String clusterStep(String step, int minutes) {
+  int rc = 2
+  withEnv(["RUN_ID=n${env.BUILD_NUMBER}", "MAIN_REF=refs/regression/main", "CL_LEFT=helm-(e2|cf|sc)-n${env.BUILD_NUMBER}-",
+           "TOOL_IMAGE=${params.TOOL_IMAGE ?: 'bparekhuptycs/kspm:helm-ci-tools-1.1'}", "DOCKER_RUN_ARGS=${params.DOCKER_RUN_ARGS ?: ''}"]) {
+    try {
+      timeout(time: minutes, unit: 'MINUTES') { rc = sh(returnStatus: true, script: "ci/scripts/regression-clusters.sh ${step}") }
+    } finally {
+      timeout(time: 5, unit: 'MINUTES') {
+        sh '''
+          left=$(docker ps -aq --filter "name=^${CL_LEFT}")
+          if [ -n "$left" ]; then
+            echo "Removing this build's kind clusters (left by an abort or timeout)"
+            docker rm -f -v $left >/dev/null || true
+          fi
+          rm -rf .regression-cl
+        '''
+      }
+    }
+  }
+  if (rc == 0) { return 'passed' }
+  env.CL_NOTE = (env.CL_NOTE ?: '') + " – ${step} ${rc == 1 ? 'RED' : rc == 3 ? 'YELLOW' : 'did not run'}"
+  if (rc == 3) { unstable("${step}: something could not be checked (see ci-results/regression/clusters/${step}.txt)"); return 'yellow' }
+  currentBuild.result = 'FAILURE'
+  echo(rc == 1 ? "${step}: FAILED on tonight's main (see ci-results/regression/clusters/${step}.txt)" : "${step}: could not run (exit ${rc}) – nothing is known, see the log above")
+  return rc == 1 ? 'red' : 'error'
+}
+
 boolean sendSlack(String file) {
   if (params.SLACK_NOTIFY == false) { echo 'Slack: switched off (SLACK_NOTIFY)'; return false }
   try {

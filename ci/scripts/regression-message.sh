@@ -4,14 +4,16 @@
 # in the recorded results. Sent after every run (all good / needs a look / problem / did not finish), so a morning without
 # a message means: the job did not run, or Slack was not reachable.
 #
-# "All good" is written only when everything agrees: every check PASS, the upgrade report without a failure or a gap (or
-# the upgrade test switched off), and Jenkins' own result SUCCESS. Anything missing or contradicting -> a red message.
+# "All good" is written only when everything agrees: every check PASS, the upgrade report and the three cluster reports without
+# a failure or a gap (or the test switched off), and Jenkins' own result SUCCESS. Anything missing or contradicting -> a red message.
 #
 # Usage (repo root, CI tool image, needs jq):  ci/scripts/regression-message.sh
 # Reads:  OUT/result.json (regression.sh) · OUT/upgrade-matrix/upgrade-matrix.txt (upgrade-matrix.sh)
+#         OUT/clusters/{fresh-install,features,pr-cases}.txt (regression-clusters.sh)
 # Env:    JOB_RESULT  Jenkins' result: SUCCESS | UNSTABLE | FAILURE | ABORTED
 #         UM_STATE    how the upgrade test ended: passed | yellow | red (exit 0 / 3 / 1) · error (exit 2) · started (cut
 #                     off in the middle) · none (never started) · off (UPGRADE_MATRIX unticked)
+#         FRESH_STATE, FEATURES_STATE, CASES_STATE   the same words for the three cluster tests
 #         MAIN_REPO   (optional) https://github.com/<owner>/<repo>.git: PR numbers become links · BUILD_URL (optional)
 #         OUT         (ci-results/regression)
 # Writes: OUT/slack.json ({"text": …}), at most 6 lines per part. Exit: 0 written · 2 could not write
@@ -97,6 +99,41 @@ case "$UM:${f:+$([ "$f" -gt 0 ] && echo red || { [ "$i" -gt 0 ] && echo yellow |
   *) worse 2; up="*Upgrade test: no result* – $(stopped)" ;;
 esac
 
+# ---- the tests on real temporary clusters: one line each; a failure names the checks (at most 2, the rest is counted)
+CL_ENDED=1; clusters=""; next_qa=""; next_team=""
+cluster() {   # cluster <step> <state> <what it tests, in plain words>
+  local rep="$OUT/clusters/$1.txt" st=$2 what=$3 p="" f="" i="" o="" seen="" kind cls name why n line more=""
+  [[ "$st" =~ ^(passed|yellow|red|off)$ ]] || CL_ENDED=""
+  if [[ "$(tail -1 "$rep" 2>/dev/null)" =~ ^--\ ([0-9]+)\ passed,\ ([0-9]+)\ failed,\ ([0-9]+)\ could\ not\ be\ checked,\ ([0-9]+)\ noted ]]; then
+    p=${BASH_REMATCH[1]}; f=${BASH_REMATCH[2]}; i=${BASH_REMATCH[3]}; o=${BASH_REMATCH[4]}
+    if [ "$f" -gt 0 ]; then seen=red; elif [ "$i" -gt 0 ]; then seen=yellow; elif [ "$p" -gt 0 ]; then seen=passed; fi
+  fi
+  case "$st:$seen" in
+    off:*) clusters+=$'\n'"• $what: switched off for this run"; return ;;
+    passed:passed) clusters+=$'\n'"• $G $what: passed ($p checks$([ "$o" = 0 ] || echo ", $o known issue(s) / open question(s) noted"))"; return ;;
+    red:red) worse 2; line="• $R $what: $f failed$([ "$i" = 0 ] || echo ", $i not tested")" ;;
+    yellow:yellow) worse 1; line="• $Y $what: no failure, but $i could not be tested" ;;
+    none:*) worse 2; clusters+=$'\n'"• $R $what: not started"; return ;;
+    *) worse 2; clusters+=$'\n'"• $R $what: no result – $(stopped)"; return ;;
+  esac
+  clusters+=$'\n'"$line"; n=0
+  while read -r kind cls; do
+    n=$((n + 1)); [ "$n" -le 2 ] || { more=$((n - 2)); continue; }
+    name=${cls#* | }; why=${name#*  >>  }; name=${name%%  >>  *}
+    # a case of a merged PR is named pr<N>-…: say which promise is broken
+    if [[ "$name" =~ ^pr([0-9]+)-[^\ ]*\ (.*)$ ]]; then name="what PR #${BASH_REMATCH[1]} promised: ${BASH_REMATCH[2]}"; why=${why##*: }; fi
+    line="$([ "$kind" = FAIL ] && echo failed || echo "not tested"): ${name:0:90} – ${why:0:60}"
+    clusters+=$'\n'"      ◦ $(esc <<<"$line")"
+  done < <(grep -E '^  (FAIL|INCOMPLETE) ' "$rep" | sort -s -k1,1)
+  [ -z "$more" ] || clusters+=$'\n'"      ◦ … and $more more in the build"
+  if [ "$seen" = red ]; then next_qa=1; else next_team=1; fi
+}
+cluster fresh-install "${FRESH_STATE:-none}" "Fresh install on a new cluster"
+cluster features "${FEATURES_STATE:-none}" "Customer options"
+cluster pr-cases "${CASES_STATE:-none}" "Promises of merged PRs"
+[ -z "$next_qa" ] || clusters+=$'\n'"      Next: QA: find the cause in the build log (these tests cannot name the PR)"
+[ -z "$next_team" ] || clusters+=$'\n'"      Next: Helm-automation team: see in the build log why something was not tested"
+
 # ---- the headline; Jenkins' own result can only make it worse
 extra=""
 case "$JOB:$SEV" in
@@ -104,7 +141,7 @@ case "$JOB:$SEV" in
   *:2) ;;
   *) worse 2; extra="The build ended $(esc <<<"$JOB"), which does not match the results above: please open the build log." ;;
 esac
-done_all=""; [ -n "$CHECKS_OK" ] && [[ "$UM" =~ ^(passed|yellow|red|off)$ ]] && done_all=1
+done_all=""; [ -n "$CHECKS_OK" ] && [[ "$UM" =~ ^(passed|yellow|red|off)$ ]] && [ -n "$CL_ENDED" ] && done_all=1
 case "$SEV" in
   0) head="$G *Helm-regression: all good*" ;;
   1) head="$Y *Helm-regression: something needs a look*" ;;
@@ -112,7 +149,7 @@ case "$SEV" in
 esac
 text="$head"
 [ -z "$MAIN" ] || text+=$'\n'"Tested: latest company main ($MAIN) with our test suite"
-text+=$'\n\n'"$checks"$'\n\n'"$up"
+text+=$'\n\n'"$checks"$'\n\n'"$up"$'\n\n'"*Tests on real temporary clusters*$clusters"
 [ -z "$extra" ] || text+=$'\n\n'"$extra"
 [ -z "${BUILD_URL:-}" ] || text+=$'\n\n'"Build: $BUILD_URL"
 jq -n --arg t "$text" '{text: $t}' > "$MSG" || { rm -f "$MSG"; echo "ERROR: could not write $MSG" >&2; exit 2; }

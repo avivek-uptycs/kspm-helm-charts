@@ -94,8 +94,8 @@ Jenkins folder kspm-qa-automation – every job checks out helm-automation from 
      ├─ new PR commit ──► Helm-automation  CHART_BRANCH=pr/N  ──► report + Slack
      └─ merged PR    ──► Helm-add-to-suite (Stage A: dry run)
                           └─ Stage B (pending): fork PR / auto-merge
-  Helm-regression   (cron ~02:00 IST)
-     └─ latest main + our suite, bisect ──► GREEN / YELLOW / RED + Slack
+  Helm-regression   (cron ~00:00 IST)
+     └─ latest main + our suite, bisect, upgrades, temporary clusters ──► GREEN / YELLOW / RED + Slack
   Helm-automation (manual or from the watcher)
      └─ offline checks ──► optional kind / QA-cluster stages ──► report
 
@@ -113,7 +113,7 @@ Planned (not live): a scheduled Claude cloud agent drafts spec + tests
 | `Jenkinsfile` | Main pipeline **Helm-automation**: all stages, parameters, report, Slack |
 | `ci/jenkins/pr-watch.Jenkinsfile` | Job **Helm-PR-watch**: cron `H/10 * * * *`, starts PR builds and merged-PR runs |
 | `ci/jenkins/add-to-suite.Jenkinsfile` | Job **Helm-add-to-suite**: merged PR → tests into the suite (prepare/check/publish) |
-| `ci/jenkins/regression.Jenkinsfile` | Job **Helm-regression**: cron `H 2 * * *` IST, latest main + bisect |
+| `ci/jenkins/regression.Jenkinsfile` | Job **Helm-regression**: cron `H 0 * * *` IST, latest main + bisect, upgrade matrix, cluster tests |
 | `ci/tool-image/Dockerfile`, `versions.sh` | The CI tool image `bparekhuptycs/kspm:helm-ci-tools-1.1` (all tool versions pinned) |
 | `ci/scripts/pr-checks.sh` | The offline check stages: `spec generate lint unit snapshots schemas catalog coverage mutation` |
 | `ci/scripts/use-chart-branch.sh` | Puts a branch / PR's chart code into the workspace (merged with latest main, in memory) |
@@ -285,7 +285,7 @@ already exists in the catalog, and all checks are green. Proven end-to-end on th
 merged by the bot; PR #2 `[needs QA]` left open).
 
 ### 4.4 Pipeline 4 – Helm-regression (`ci/jenkins/regression.Jenkinsfile`, `ci/scripts/regression.sh`)
-**Trigger:** every night ~02:00 IST (`TZ=Asia/Kolkata`, `H 2 * * *`), `disableConcurrentBuilds`, timeout 4 h.
+**Trigger:** every night ~00:00 IST (`TZ=Asia/Kolkata`, `H 0 * * *`), `disableConcurrentBuilds`, timeout 8 h.
 
 1. Fetch uptycslabs `main` into `refs/regression/main` (T). B = `merge-base(HEAD, T)` (the main our suite knows).
 2. Worktree `.cache/regression/wt`: main's chart code at T + our tests; run `CHECKS` (lint unit snapshots schemas
@@ -295,6 +295,8 @@ merged by the bot; PR #2 `[needs QA]` left open).
    its parent green; PR number from the merge subject.
 5. Output `ci-results/regression/{summary.txt,result.txt,result.json,slack.json}`; exit 0 GREEN (SUCCESS), 3 YELLOW
    (UNSTABLE), 1 RED (FAILURE). Slack: one plain message after every run (`regression-message.sh`), also when it could not finish.
+6. After the checks: upgrade matrix, then fresh install, customer options and the cluster cases of merged PRs, all on tonight's
+   main on temporary kind clusters (`regression-clusters.sh`, `ci-results/regression/clusters/*.txt`).
 
 ### 4.5 Pipeline 5 (pending) – AI draft tests via scheduled Claude cloud agent (`ci/ai/`)
 Not live. Designed flow: hourly on workdays → `ai-draft-plan.sh` (no AI; ≤1 PR per run; one draft per PR ever) → agent
@@ -427,7 +429,7 @@ fork, branch `helm-automation` (setup: `ci/JENKINS_SETUP.md`):
 | Helm-automation | `Jenkinsfile` | manual / Helm-PR-watch | `qa-cluster-kubeconfig` (Cluster stage), `slack-integration-token` (post only, inside `slackSend`) |
 | Helm-PR-watch | `ci/jenkins/pr-watch.Jenkinsfile` | cron H/10 | none |
 | Helm-add-to-suite | `ci/jenkins/add-to-suite.Jenkinsfile` | Helm-PR-watch / manual (only `PR_NUMBER` needed) | `helm-bot-github-token` (publish only), `slack-integration-token` (post only) |
-| Helm-regression | `ci/jenkins/regression.Jenkinsfile` | cron H 2 IST | `slack-integration-token` (post only, inside `slackSend`) |
+| Helm-regression | `ci/jenkins/regression.Jenkinsfile` | cron H 0 IST | `slack-integration-token` (post only, inside `slackSend`) |
 
 Jenkins facts that matter: declarative parameters are re-read from the Jenkinsfile on every run; cron runs use
 defaults; the first "Build Now" of a new job runs with the defaults (live).

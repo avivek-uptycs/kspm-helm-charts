@@ -39,12 +39,12 @@ jbrk() { local SCRIPT=ci/jenkins/regression.Jenkinsfile VAR=RUN_JENKINSFILE; brk
 
 # ---- the timer
 jbrk "timer: no regression run" "  triggers { cron('''TZ=Asia/Kolkata
-H 2 * * *''') }" "  // no timer"
+H 0 * * *''') }" "  // no timer"
 jbrk "timer: on the server's clock" "cron('''TZ=Asia/Kolkata
-H 2 * * *''')" "cron('H 2 * * *')"
+H 0 * * *''')" "cron('H 0 * * *')"
 jbrk "timer: another time zone" "TZ=Asia/Kolkata" "TZ=UTC"
-jbrk "timer: another hour" "H 2 * * *''')" "H 9 * * *''')"
-jbrk "timer: a second one" "H 2 * * *''') }" "H 2 * * *''')
+jbrk "timer: another hour" "H 0 * * *''')" "H 9 * * *''')"
+jbrk "timer: a second one" "H 0 * * *''') }" "H 0 * * *''')
     cron('H * * * *') }"
 # ---- H4: the Upgrade matrix stage in ci/jenkins/regression.Jenkinsfile
 jbrk "H4: matrix off by default" "booleanParam(name: 'UPGRADE_MATRIX', defaultValue: true," "booleanParam(name: 'UPGRADE_MATRIX', defaultValue: false,"
@@ -56,12 +56,26 @@ jbrk "upgrade test not reached = passed" "(env.UM_STATE ?: 'none')" "(env.UM_STA
 jbrk "upgrade crash told as passed" "rc == 3 ? 'yellow' : 'error'" "rc == 3 ? 'yellow' : 'passed'"
 jbrk "cut-off upgrade test not known" "env.UM_STATE = 'started'" ""
 jbrk "Jenkins' result not given to the message" "-e JOB_RESULT -e UM_STATE" "-e UM_STATE"
+jbrk "cluster state not given to the message" "-e FEATURES_STATE -e" "-e"
 jbrk "message never sent" "          sendSlack(msg)" ""
 jbrk "silent when the message cannot be made" "            writeFile file: msg" "            echo"
 jbrk "another credential" "tokenCredentialId: 'slack-integration-token'" "tokenCredentialId: 'qa-cluster-kubeconfig'"
 jbrk "H4: matrix note lost from the build title" "if (env.UM_NOTE) { currentBuild.description = (currentBuild.description ?: '') + env.UM_NOTE }" ""
 jbrk "H4: left-over clusters removed without their volumes" '                    docker rm -f -v $left' '                    docker rm -f $left'
 jbrk "H4: matrix before the checks (main not fetched yet)" "    stage('Upgrade matrix') {" "    stage('Upgrade matrixX') {"
+
+# ---- the three steps on temporary clusters
+jbrk "cluster: off by default" "booleanParam(name: 'PR_CASES', defaultValue: true," "booleanParam(name: 'PR_CASES', defaultValue: false,"
+jbrk "cluster: stage not reached = passed" "(env.CL_FRESH ?: 'none')" "(env.CL_FRESH ?: 'passed')"
+jbrk "cluster: cut off in the middle not known" "env.CL_FEATURES = 'started'; " ""
+jbrk "cluster: runs another step" "clusterStep('pr-cases', 60)" "clusterStep('features', 60)"
+jbrk "cluster: crash told as passed" "if (rc == 0) { return 'passed' }" "if (rc != 1 && rc != 3) { return 'passed' }"
+jbrk "cluster: crash told as an ordinary failure" "return rc == 1 ? 'red' : 'error'" "return 'red'"
+jbrk "cluster: gap not yellow" 'if (rc == 3) { unstable("${step}' 'if (rc == 99) { unstable("${step}'
+jbrk "cluster: failure leaves the build green" "  currentBuild.result = 'FAILURE'
+  echo(rc == 1" "  echo(rc == 1"
+jbrk "cluster: removes other builds' clusters" 'CL_LEFT=helm-(e2|cf|sc)-n${env.BUILD_NUMBER}-' 'CL_LEFT=helm-'
+jbrk "cluster: note lost from the build title" "if (env.CL_NOTE) { currentBuild.description = (currentBuild.description ?: '') + env.CL_NOTE }" ""
 
 # ---- the answer (bisect)
 brk "culprit = the last GREEN commit instead of the first red one" "PR #2 of 4" \

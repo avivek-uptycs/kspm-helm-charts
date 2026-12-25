@@ -6,3 +6,4 @@ ci-results/
 .cluster-scenarios/
 .cluster-features/
 .upgrade-matrix/
+.regression-cl/

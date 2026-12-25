@@ -380,7 +380,7 @@ t_old_results() {
   CHECKS=lint; run run
   [ ! -e "$RD/slack.json" ] || fail_if "last night's message must be gone"; want_rc 0; want_result GREEN
   # shellcheck disable=SC2010  # our own log names (no spaces)
-  ls "$RD/runs" | grep -q -- '-unit-' && fail_if "logs of last night's unit runs must be gone"
+  grep -q -- '-unit-' <<<"$(ls "$RD/runs")" && fail_if "logs of last night's unit runs must be gone"
 }
 t "a red night then a green night -> old slack.json and old run logs gone (results folder rewritten)" "night 1 red, night 2 CHECKS=lint" t_old_results
 
@@ -389,8 +389,8 @@ t "a red night then a green night -> old slack.json and old run logs gone (resul
 t_jenkinsfile() {
   local J="${RUN_JENKINSFILE:-$REPO/ci/jenkins/regression.Jenkinsfile}"   # RUN_JENKINSFILE: a broken copy (regression_breaks.sh)
   [ -f "$J" ] || { fail_if "ci/jenkins/regression.Jenkinsfile missing"; return; }
-  grep -A1 -F "triggers { cron('''TZ=Asia/Kolkata" "$J" | grep -xF "H 2 * * *''') }" > /dev/null \
-    || fail_if "must run once a night at ~02:00 IST: TZ=Asia/Kolkata + H 2 * * * (without TZ it is the Jenkins server's clock)"
+  grep -A1 -F "triggers { cron('''TZ=Asia/Kolkata" "$J" | grep -xF "H 0 * * *''') }" > /dev/null \
+    || fail_if "must run once a night at ~00:00 IST, so it ends before Helm-selftest (03:00): TZ=Asia/Kolkata + H 0 * * * (without TZ it is the Jenkins server's clock)"
   [ "$(grep -vE '^ *//' "$J" | grep -c 'cron(')" = 1 ] || fail_if "exactly one timer"
   grep -qF "disableConcurrentBuilds()" "$J"       || fail_if "one regression at a time"
   grep -qF "+refs/heads/\${branch}:refs/regression/main" "$J" || fail_if "main must be fetched into refs/regression/main"
@@ -414,7 +414,7 @@ t_jenkinsfile() {
   grep -qiE 'git push|--force' "$J" && fail_if "the regression job must never push"
   # H4: upgrade matrix after the checks, tonight's main as the target, on the agent, never touching the workspace charts
   grep -qF "booleanParam(name: 'UPGRADE_MATRIX', defaultValue: true," "$J" || fail_if "UPGRADE_MATRIX must be on by default (the regression cron uses the defaults)"
-  local um; um=$(sed -n "/stage('Upgrade matrix')/,/^  post/p" "$J")
+  local um; um=$(sed -n "/stage('Upgrade matrix')/,/stage('Fresh install')/p" "$J")
   [ -n "$um" ] || fail_if "no stage 'Upgrade matrix'"
   [ "$(grep -oE "stage\('(Regression|Upgrade matrix)'\)" "$J" | paste -sd' ')" = "stage('Regression') stage('Upgrade matrix')" ] || fail_if "Upgrade matrix must come after Regression (main is fetched there)"
   grep -qF "when { expression { return params.UPGRADE_MATRIX != false } }" <<<"$um" || fail_if "the stage must run unless UPGRADE_MATRIX is unticked (empty params on a new job = on)"
@@ -431,11 +431,30 @@ t_jenkinsfile() {
   grep -qF "env.UM_STATE = 'started'" <<<"$um" || fail_if "an upgrade test cut off in the middle must be known as started"
   grep -qF "\"UM_STATE=\${params.UPGRADE_MATRIX == false ? 'off' : (env.UM_STATE ?: 'none')}\"" "$J" || fail_if "stage not reached = none, never passed"
   grep -qF '"JOB_RESULT=${currentBuild.currentResult}"' "$J" || fail_if "the message must know Jenkins' own result"
-  grep -qF -- '-e BUILD_URL -e JOB_RESULT -e UM_STATE -e MAIN_REPO ' "$J" || fail_if "the values must reach regression-message.sh"
+  grep -qF -- '-e BUILD_URL -e JOB_RESULT -e UM_STATE -e FRESH_STATE -e FEATURES_STATE -e CASES_STATE -e MAIN_REPO ' "$J" || fail_if "the values must reach regression-message.sh"
   [ "$(grep -oE "rm -rf ci-results/regression'|fetch --quiet --no-tags|ci/scripts/regression-message.sh'|writeFile file: msg|^          sendSlack\(msg\)" "$J" | sed 's/^ *//' | paste -sd'|')" = "rm -rf ci-results/regression'|fetch --quiet --no-tags|ci/scripts/regression-message.sh'|writeFile file: msg|sendSlack(msg)" ] \
     || fail_if "order: old results removed, main fetched, message made (or the fallback text), message sent once"
   grep -qF "if (env.UM_NOTE) { currentBuild.description = (currentBuild.description ?: '') + env.UM_NOTE }" "$J" || fail_if "post must keep the upgrade matrix note in the build title"
   grep -q withCredentials <<<"$um" && fail_if "no credential in the Upgrade matrix stage"
+  # the three steps on temporary clusters: on by default, after the upgrade matrix, each with its own state for the message
+  [ "$(grep -oE "stage\('[^']+'\)" "$J" | paste -sd' ')" = "stage('Regression') stage('Upgrade matrix') stage('Fresh install') stage('Cluster features') stage('PR cluster cases')" ] || fail_if "stages, in this order: Regression, Upgrade matrix, Fresh install, Cluster features, PR cluster cases"
+  local p v s x cs; cs=$(sed -n '/^String clusterStep(/,/^}/p' "$J")
+  while read -r p v s x; do
+    grep -qF "booleanParam(name: '$p', defaultValue: true," "$J" || fail_if "$p must be on by default"
+    grep -qF "when { expression { return params.$p != false } }" "$J" || fail_if "$p: the stage must run unless it is unticked"
+    grep -qE "steps \{ script \{ env\.$v = 'started'; env\.$v = clusterStep\('$x', [0-9]+\) \} \}" "$J" || fail_if "$p: must run '$x'; cut off in the middle = started"
+    grep -qF "\"$s=\${params.$p == false ? 'off' : (env.$v ?: 'none')}\"" "$J" || fail_if "$p: stage not reached = none, never passed"
+  done <<<"FRESH_INSTALL CL_FRESH FRESH_STATE fresh-install
+CLUSTER_FEATURES CL_FEATURES FEATURES_STATE features
+PR_CASES CL_CASES CASES_STATE pr-cases"
+  grep -qF 'rc = sh(returnStatus: true, script: "ci/scripts/regression-clusters.sh ${step}")' <<<"$cs" || fail_if "clusterStep: must run regression-clusters.sh on the agent itself"
+  grep -qF 'int rc = 2' <<<"$cs" && grep -qF "if (rc == 0) { return 'passed' }" <<<"$cs" || fail_if "clusterStep: only exit 0 is passed"
+  grep -qF '"MAIN_REF=refs/regression/main"' <<<"$cs" || fail_if "clusterStep: must test tonight's main"
+  grep -qE "if \(rc == 3\) \{ unstable\(.*return 'yellow' \}" <<<"$cs" || fail_if "clusterStep: exit 3 -> UNSTABLE, yellow"
+  grep -A2 -F "currentBuild.result = 'FAILURE'" <<<"$cs" | grep -qF "return rc == 1 ? 'red' : 'error'" || fail_if "clusterStep: exit 1 = red, anything else = error, both FAILURE"
+  grep -qE 'catchError|catch \(' <<<"$cs" && fail_if "clusterStep: an abort or the time limit must not be swallowed"
+  grep -qF '"RUN_ID=n${env.BUILD_NUMBER}"' <<<"$cs" && grep -qF '"CL_LEFT=helm-(e2|cf|sc)-n${env.BUILD_NUMBER}-"' <<<"$cs" && grep -qF 'docker rm -f -v $left' <<<"$cs" || fail_if "clusterStep: finally must remove only this build's clusters WITH their volumes"
+  grep -qF "if (env.CL_NOTE) { currentBuild.description = (currentBuild.description ?: '') + env.CL_NOTE }" "$J" || fail_if "post must keep the cluster notes in the build title"
 }
 t "[jenkinsfile] Helm-regression: regression cron, one at a time, validated params passed by name, exit 0/3/1 -> green/yellow/red, Slack credential only in post, archived, never pushes; H4 upgrade matrix after it on tonight's main" \
   "grep -n 'cron\|rc ==\|credentialsId\|-e ' ci/jenkins/regression.Jenkinsfile" t_jenkinsfile

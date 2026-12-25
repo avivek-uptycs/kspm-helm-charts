@@ -562,7 +562,7 @@ stages before it render main's charts with no credentials. The bot never writes 
 script, whatever FORK_SLUG says) and never force-pushes helm-automation.
 
 ## 12. Regression run + which PR broke it (Helm-regression, Phase F)
-Every night (~02:00 IST) the job **Helm-regression** tests the **latest uptycslabs `main`** with **our suite** (its checkout
+Every night (~00:00 IST) the job **Helm-regression** tests the **latest uptycslabs `main`** with **our suite** (its checkout
 of `helm-automation`: tests, snapshots, profiles, catalog) – the same checks as every build: lint, unit, snapshots,
 schemas, catalog, coverage (gate on; mutation is not part of it). It does not wait for a PR: it finds what changed
 on main since the main our suite was last brought up to date with (`merge-base` of helm-automation and main).
@@ -590,7 +590,7 @@ Create it once:
    `https://github.com/avivek-uptycs/kspm-helm-charts.git`, branch `*/helm-automation`,
    **Script Path `ci/jenkins/regression.Jenkinsfile`** -> Save.
 3. **Build Now** once. Like every new job, this first build runs with the defaults – a real run (read-only: it
-   fetches main without credentials, pushes nothing, uses no cluster). From then on it runs every night by itself.
+   fetches main without credentials, pushes nothing, uses only temporary clusters on this agent, never the QA cluster). From then on it runs every night by itself.
 
 **Upgrade matrix (H4, section 15)** – after the checks, the stage **Upgrade matrix** upgrades the newest release of each
 of the 3 newest minor lines to **tonight's main** (`git archive` of the fetched main into `.regression-um/`, removed after;
@@ -600,7 +600,20 @@ released version breaks, yellow = something could not be checked; the build titl
 and the Slack message of the run lists what failed. No bisect for it (~15–25 min per run). Archived:
 `ci-results/regression/upgrade-matrix/` (`upgrade-matrix.txt`, `junit-upgrade-matrix.xml`).
 
-Time: one pass of all checks on the agent (~the chart stages of a Helm-automation build), plus for each red check: one
+**Tests on real temporary clusters** – then three more stages install **tonight's main** for real
+(`ci/scripts/regression-clusters.sh`; kind clusters on this agent, deleted at the end, never the QA cluster):
+
+| Stage | Tick box (all on) | Question it answers |
+|---|---|---|
+| Fresh install | `FRESH_INSTALL` | Can a new customer install both charts? (`fresh-install.sh`) |
+| Cluster features | `CLUSTER_FEATURES` | Do the customers' options really work? (`cluster-features.sh`) |
+| PR cluster cases | `PR_CASES` | Does main still do what each **merged** PR promised? (`ci/cluster-cases/pr-<N>/`; cases of a PR not in main yet are left out) |
+
+Red = a check failed on main, yellow = something could not be tested (no cluster, image not downloaded or not allowed);
+a red stage does not stop the next one. These stages cannot name the PR (no bisect). One line per check:
+`ci-results/regression/clusters/<fresh-install|features|pr-cases>.txt`.
+
+Time: the clusters add about 35-45 min (estimate); besides that one pass of all checks on the agent (~the chart stages of a Helm-automation build), plus for each red check: one
 repeat, one run on the suite's main, and at most log2(merges since then) bisect runs (MAX_PROBES caps it, default 10).
 Rules: one run at a time; it never changes the workspace's files (a git worktree in `.cache/regression/wt`, removed at
 the end); bisect names ONE green -> red step – if main was broken, fixed and broken again, a later night names the next.

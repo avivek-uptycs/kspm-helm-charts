@@ -25,11 +25,17 @@ report() {   # report <failed> <incomplete> <warnings> [line …]
     echo "  kubequery: this build 1.3.5; from 1.3.5"; echo "  PASS        upgrade.k8sosquery-1.5.0 | install 1.5.0"; [ $# = 0 ] || printf '  %s\n' "$@"
     echo "-- $f failed, $i could not be checked, $w warning(s) / known bug(s)"; } > "$D/upgrade-matrix/upgrade-matrix.txt"
 }
-msg() { OUT=$(env OUT="$D" JOB_RESULT="$1" UM_STATE="$2" MAIN_REPO="${REPO-$WEB.git}" BUILD_URL=http://j/7/ "$SCRIPT" 2>&1); RC=$?
+cl() {   # cl <step> <passed> <failed> <incomplete> <noted> [line …]
+  local s=$1 p=$2 f=$3 i=$4 o=$5; shift 5; mkdir -p "$D/clusters"
+  { echo "== $s on main bb0a745"; echo "  PASS        a | b"; [ $# = 0 ] || printf '  %s\n' "$@"
+    echo "-- $p passed, $f failed, $i could not be checked, $o noted, 0 skipped"; } > "$D/clusters/$s.txt"
+}
+clgood() { cl fresh-install 40 0 0 6; cl features 35 0 0 4; cl pr-cases 2 0 0 0; }
+msg() { OUT=$(env OUT="$D" JOB_RESULT="$1" UM_STATE="$2" FRESH_STATE="${FR-passed}" FEATURES_STATE="${FE-passed}" CASES_STATE="${CA-passed}" MAIN_REPO="${REPO-$WEB.git}" BUILD_URL=http://j/7/ "$SCRIPT" 2>&1); RC=$?
         [ "$RC" = 0 ] || fail_if "exit code $RC"; MT=$(jq -r .text "$D/slack.json" 2>/dev/null); [ -n "$MT" ] || fail_if "no message written"; }
 t() {
   local name=$1 fn=$2; [ -z "$FILTER" ] || [[ "$name" == *"$FILTER"* ]] || return 0
-  ERR=""; OUT=""; MT=""; unset REPO; D=$(mktemp -d "$TMPROOT/XXXXXX"); "$fn"
+  ERR=""; OUT=""; MT=""; unset REPO FR FE CA; D=$(mktemp -d "$TMPROOT/XXXXXX"); clgood; "$fn"
   if [ -z "$ERR" ]; then PASS=$((PASS + 1)); echo "PASS  $name"
   else FAILN=$((FAILN + 1)); FAILED+=("$name"); echo "FAIL  $name"; printf '%s' "$ERR"; echo "  Repro: ci/scripts/tests/regression-message_test.sh '$name'"; echo "  Message:"; sed 's/^/    | /' <<<"$MT"; tail -3 <<<"$OUT"; fi
 }
@@ -44,10 +50,15 @@ Tested: latest company main (<$WEB/commit/$SHA|bb0a745>) with our test suite
 • k8sosquery: from 1.5.0, 1.4.4 to latest main
 • kubequery: from 1.3.5 to latest main
 
+*Tests on real temporary clusters*
+• :large_green_circle: Fresh install on a new cluster: passed (40 checks, 6 known issue(s) / open question(s) noted)
+• :large_green_circle: Customer options: passed (35 checks, 4 known issue(s) / open question(s) noted)
+• :large_green_circle: Promises of merged PRs: passed (2 checks)
+
 Build: http://j/7/"; [ "$MT" = "$want" ] || fail_if "the whole text must be exactly:"$'\n'"$want"; }
 t "[good] all good: the exact text" a_good
-a_part() { checks; jq '.checks |= .[0:2]' "$D/result.json" > "$D/x"; mv "$D/x" "$D/result.json"; msg SUCCESS off
-  has "2 of 2 passed* (lint, unit)"; has "switched off for this run"; has "all good"; hasnt "Upgrade test: passed"; }
+a_part() { checks; jq '.checks |= .[0:2]' "$D/result.json" > "$D/x"; mv "$D/x" "$D/result.json"; FR=off FE=off CA=off; msg SUCCESS off
+  has "2 of 2 passed* (lint, unit)"; has "Upgrade test: switched off for this run"; has "Customer options: switched off for this run"; has "all good"; hasnt "Upgrade test: passed"; }
 t "[good] by hand with two checks and no upgrade test: says exactly what ran" a_part
 a_warn() { checks; report 0 0 2; msg SUCCESS passed; has "all good"; has "2 known issue(s) / warning(s) noted (not failures)"; }
 t "[good] known issues in the upgrade test are mentioned" a_warn
@@ -73,12 +84,29 @@ t "[red] upgrade failures: chart, old version and what failed in plain words" a_
 a_umy() { checks; report 0 1 0 "INCOMPLETE  upgrade.kubequery-1.1.6 | install 1.1.6: x"; msg UNSTABLE yellow; has "something needs a look"; has "no failure, but 1 could not be tested"; hasnt "all good"; }
 t "[yellow] upgrade test with a gap: not called passed" a_umy
 a_many() { local n l=(); for n in 1 2 3 4 5 6 7 8; do l+=("FAIL        upgrade.k8sosquery-1.$n.0 | healthy after upgrade: $(printf 'x%.0s' {1..900})"); done
-  checks "lint=BROKEN|PR #1" "unit=BROKEN|PR #2" "snapshots=BEHIND|PR #3" "schemas=BROKEN|PR #4" "catalog=BEHIND|PR #5" "coverage=BROKEN|PR #6"; report 8 0 0 "${l[@]}"; msg FAILURE red
-  has "0 of 6 passed*"; has "… and 2 more in the build"; [ "$(grep -c "pods not healthy" <<<"$MT")" = 6 ] || fail_if "exactly 6 upgrade lines expected"; [ "${#MT}" -le 3500 ] || fail_if "too long for one Slack message: ${#MT}"; }
+  checks "lint=BROKEN|PR #1" "unit=BROKEN|PR #2" "snapshots=BEHIND|PR #3" "schemas=BROKEN|PR #4" "catalog=BEHIND|PR #5" "coverage=BROKEN|PR #6"; report 8 0 0 "${l[@]}"
+  l=(); for n in 1 2 3 4 5; do l+=("FAIL        x | $(printf 'n%.0s' {1..400})  >>  $(printf 'y%.0s' {1..900})"); done; FR=red FE=red CA=red; for n in fresh-install features pr-cases; do cl "$n" 1 5 0 0 "${l[@]}"; done; msg FAILURE red
+  has "0 of 6 passed*"; has "… and 2 more in the build"; [ "$(grep -c "pods not healthy" <<<"$MT")" = 6 ] || fail_if "exactly 6 upgrade lines expected"; [ "${#MT}" -le 4000 ] || fail_if "too long for one Slack message: ${#MT}"; }
 t "[red] everything red: at most 6 upgrade lines, the rest is counted, fits in one message" a_many
 
-a_crash() { msg FAILURE none; has ":red_circle: *Helm-regression: the run did not finish*"; has "*Checks: no result* – it could not run to the end"; has "Upgrade test: not started"; hasnt "Tested:"; hasnt "passed"
-  checks; msg FAILURE error; has "did not finish"; has "6 of 6 passed"; has "*Upgrade test: no result* – it could not run to the end"
+a_cl_red() { checks; report 0 0 0; FR=red CA=red
+  cl fresh-install 30 5 1 0 "INCOMPLETE  fresh.k8s1-30-helm3 | cluster created  >>  agent problem" "FAIL        fresh.k8s1-30-helm4 | behaviour: tags reach the node  >>  helm: no" "FAIL        f | two  >>  x" "FAIL        f | three  >>  x" "FAIL        f | four  >>  x" "FAIL        f | five  >>  x"
+  cl pr-cases 1 1 0 0 "FAIL        scenarios | pr62-list-values group nodeSelector [large, xlarge] -> pods on both  >>  FAILS ON PR: the PR's code does not do what the scenario expects"
+  msg FAILURE passed; has ":red_circle: *Helm-regression: problem found*"; has "• :red_circle: Fresh install on a new cluster: 5 failed, 1 not tested"; has "◦ failed: behaviour: tags reach the node – helm: no"; has "… and 4 more in the build"
+  has "• :large_green_circle: Customer options: passed"; has "failed: what PR #62 promised: group nodeSelector [large, xlarge] -&gt; pods on both – the PR's code does not do"; has "QA: find the cause"; hasnt "all good"; hasnt "does not match"; }
+t "[cluster][red] failing cluster tests: which test, which check, which PR's promise; at most 2 lines each" a_cl_red
+a_cl_yellow() { checks; report 0 0 0; FE=yellow; cl features 0 0 1 0 "INCOMPLETE  features.setup | images allowed  >>  INCOMPLETE: nothing was installed: <!channel>"
+  msg UNSTABLE passed; has "something needs a look"; has "Helm-automation team: see in the build log why"; hasnt "QA: find"; has "• :large_yellow_circle: Customer options: no failure, but 1 could not be tested"; has "not tested: images allowed – INCOMPLETE: nothing was installed: &lt;!channel&gt;"; hasnt "all good"; hasnt "<!channel>"; }
+t "[cluster][yellow] a cluster test with a gap: yellow, not called passed, text escaped" a_cl_yellow
+a_cl_never() { local v s; checks; report 0 0 0
+  for v in FR FE CA; do for s in none started error red yellow ""; do unset FR FE CA; printf -v "$v" %s "$s"; msg SUCCESS passed; hasnt "all good"; has ":red_circle: *Helm-regression:"; done; done
+  unset FR FE CA; FR=none; msg FAILURE passed; has "did not finish"; has "Fresh install on a new cluster: not started"; FR=started; msg ABORTED passed; has "no result – the run was stopped"; unset FR
+  cl features 35 1 0 0 "FAIL        a | b: c"; msg SUCCESS passed; hasnt "all good"; hasnt "Customer options: passed"; cl features 0 0 0 4; msg SUCCESS passed; hasnt "all good"
+  rm "$D/clusters/features.txt"; msg SUCCESS passed; hasnt "all good"; hasnt "Customer options: passed"; }
+t "[cluster][never] a cluster test not started, cut off, without a report or contradicting it: never 'all good'" a_cl_never
+
+a_crash() { FR=none FE=none CA=none; msg FAILURE none; has ":red_circle: *Helm-regression: the run did not finish*"; has "*Checks: no result* – it could not run to the end"; has "Upgrade test: not started"; hasnt "Tested:"; hasnt "passed"
+  unset FR FE CA; checks; msg FAILURE error; has "did not finish"; has "6 of 6 passed"; has "*Upgrade test: no result* – it could not run to the end"
   report 0 0 0; msg ABORTED started; has "did not finish"; has "the run was stopped (by a person or the time limit)"; hasnt "Upgrade test: passed"; }
 t "[stop] checks or upgrade test did not finish / were stopped: says so, never silent" a_crash
 a_never() { local s; checks; report 0 0 0

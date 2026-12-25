@@ -1336,8 +1336,14 @@ Open: job not yet created in Jenkins; first full nightly run not yet seen.
   `ci/jenkins/regression.Jenkinsfile` (= the job's Script Path), `ci-results/regression/`, `refs/regression/`.
 - **Helm-selftest Slack (2026-12-24, user decision):** plain words for the group; every full run (a missing morning message =
   it did not run), a quick run only when its result changes, always when a run did not finish.
-- **Night jobs in India time (2026-12-24):** Helm-regression ~02:00 IST, Helm-selftest full tier ~03:00 IST (TZ=Asia/Kolkata;
+- **Night jobs in India time (2026-12-24):** Helm-regression ~02:00 IST (since 2026-12-25 ~00:00, see below), Helm-selftest full tier ~03:00 IST (TZ=Asia/Kolkata;
   before, the Jenkins server's clock decided). Both take up to ~4 h, so they end before Helm-PR-watch at 09:00 IST.
+- **Cluster tests every night (2026-12-25, user decision):** Helm-regression also runs fresh install, the customers' options and the
+  cluster cases of merged PRs on tonight's main (`regression-clusters.sh`), each with a tick box, on by default. Start moved to
+  ~00:00 IST so the longer run ends before Helm-selftest (03:00). The three cluster scripts are used unchanged. A PR's cases
+  run only when main's history has its merge ("Merge pull request #N" or "(#N)"): approved tests can reach our branch before
+  the merge and would be red every night. A cluster that could not be made, or an image that could not be downloaded, is
+  yellow, never blamed on the chart. No bisect: one probe would take 10-20 min.
 
 ## QA enrollment checks (2026-12-22, real kind run 2026-12-23)
 - **Why:** a pod can be Running 1/1 while the agent sends nothing. Kind clusters use a fake Uptycs address, so only the
