@@ -169,6 +169,7 @@ jq -s -c --slurpfile u "$TMP/units.json" --arg cb "${CHART_BRANCH:-}" --arg envb
     . as $r | ($r.class | split(".")) as $p
     | if $r.class == "other" then {g: "other", sub: "unreadable results", label: $r.name, repro: ""}
       elif $p[0] == "spec" then {g: "spec", sub: "spec", label: $r.name, repro: "\(T) \(if $envb != "" then "env " + $envb else "" end)ci/scripts/pr-checks.sh spec"}
+      elif $p[0] == "generate" then {g: "spec", sub: "test drafts from the spec", label: $r.name, repro: "\(T) \(if $envb != "" then "env " + $envb else "" end)ci/scripts/pr-checks.sh generate"}
       elif $p[0] == "lint" then {g: "lint", sub: ($p[1] // "?"), label: "\($p[1] // "?") with \($r.name): helm lint --strict finds no problem",
                                   repro: "\(T) helm lint --strict charts/\($p[1] // "?") -f charts/\($p[1] // "?")/\($r.name)"}
       elif $p[0] == "unit" then

@@ -1455,8 +1455,8 @@ Open: job not yet created in Jenkins; first full nightly run not yet seen.
 - **Short names** for tabs and stages, chosen by QA: Unit Tests, Feature Catalog, Test Quality (Mutation), PR Tests (Cluster
   scenarios), Install Tests (Fresh install), Upgrade Tests (Upgrade matrix), Feature Tests (Cluster features). Only the
   Helm-automation pipeline and the report; parameters, scripts, result files and Helm-regression keep their names.
-- **Style in its own file** (`test-cases.css`) + a copy in the page; no JavaScript. **Not yet proven:** how the real Jenkins
-  shows it (depends on its Content-Security-Policy) – check on the first build; way out: Resource Root URL.
+- **Style in its own file** (`test-cases.css`) + a copy in the page; no JavaScript. **Proven in the real Jenkins**
+  (#78, PR #66, 2026-12-25): colours, tabs and logo show; only the font is the computer's own. Way out for the font: Resource Root URL.
 - **Nothing is guessed:** a cluster test shows the Kubernetes version its script recorded (JUnit property), a test without a
   mark shows "not recorded" as author, an INCOMPLETE build says whether it stopped or could not prove something.
 - **PR #66** (reviewed before this mark existed): its tests show "AI, file changed in review", because its header only says

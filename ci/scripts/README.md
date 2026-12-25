@@ -127,11 +127,11 @@ lib/mutate.awk (kinds, refusals, per-object blob mode), JUnit one case per templ
 `lib/junit.sh` – helper that writes JUnit XML (used by pr-checks.sh, check-snapshots.sh, validate-schemas.sh;
 `JUNIT_FILE=<file>` enables it in the two check scripts; `junit_group` puts helm-unittest cases into `unit.<chart>`).
 
-`tests/test-report_test.sh` – 34 tests for the test case list (normal / negative / edge): every case once with the right totals,
+`tests/test-report_test.sh` – 35 tests for the test case list (normal / negative / edge): every case once with the right totals,
 plain-word names (arrows, schema versions, lint/snapshot sentences, fresh/upgrade/QA sub-groups), unit repro = its file, known-bug
 reason from `skip:`, failures first with their own Repro, changed snapshot LOOK on a PR / FAIL on ours, validator rows, Slack link,
 unreadable / missing results -> exit 3 + named row, HTML escaping, one-case files, `<error>`, long details cut, RESULTS_DIR; the page: tabs, style file, tab summaries, versions side by side, who wrote a test, reasons, unfinished builds.
-`tests/test-report_breaks.sh` – 51 planted bugs, all caught (`pbrk` = in the page template). Both run in parts (`PARTS=6 PART=0..5`).
+`tests/test-report_breaks.sh` – 52 planted bugs, all caught (`pbrk` = in the page template). Both run in parts (`PARTS=6 PART=0..5`).
 
 `tests/junit-reports_test.sh` – 18 tests for the reports: counts per stage, unit grouping `unit.<chart>.<suite>`, known bugs skipped, failures carry the
 reason/diff, crashes still reported, broken unit test file never looks green, stale reports replaced, XML escaping,

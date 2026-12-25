@@ -134,6 +134,7 @@ brk "console does not list failures" "failed test" \
 brk "style file missing (Jenkins shows a bare page)" "page: heading" \
     '&& page html "$OUT_CSS" > "$OUT_HTML" ||' '&& page html "$OUT_CSS" > "$OUT_HTML" && rm "$OUT_CSS" ||'
 brk "build commit not shown" "page: heading" 'COMMIT=${GIT_COMMIT:-' 'COMMIT=${NO_COMMIT:-'
+brk "Generate step under Other results" "Generate step" 'elif $p[0] == "generate" then' 'elif $p[0] == "generateX" then'
 brk "Kubernetes version of cluster tests lost" "page: Kubernetes version" 'k8s: ($r.k8s // "")}' 'k8s: ""}'
 pbrk "Kubernetes version guessed when not recorded" "page: Kubernetes version" 'if (.k8s // "")=="" then null else .k8s end' 'if (.k8s // "")=="" then "1.30" else .k8s end'
 brk "a person's test shown as AI" "page: AI test cases" '(if ($m[.key] // "") != "" then $m[.key] else $by end)' '$by'

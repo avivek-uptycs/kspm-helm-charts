@@ -247,6 +247,14 @@ n_page() {
   ! grep -qE ' style="' <<<"$HTML" || fail_if "no style=\"\" attribute (Jenkins blocks it)"
 }
 t "[normal] page: heading, build number, commit, date; every tab leads somewhere; style in test-cases.css and in the page" n_page
+# Seen in Jenkins #78: the Generate step was listed under "Other results". It belongs to the PR spec.
+n_generate() {
+  junit junit-spec.xml "$(tc spec.pr-66 'spec is complete')"; junit junit-generate.xml "$(tc generate.pr-66 'reviewed tests committed in ci/generated/pr-66/')"
+  run CHART_BRANCH=pr/66 SPEC_FILE=ci/specs/pr-66.yaml; rc 0 "ok"
+  jsn '[.rows[].group] | unique | join(",")' "PR spec" "both in PR spec"; txt "-- test drafts from the spec" "own part"
+  txt "SPEC_FILE=ci/specs/pr-66.yaml ci/scripts/pr-checks.sh generate" "repro"; hasnt "$HTML" "Other results" "test-cases.html"
+}
+t "[normal] page: Generate step listed under PR spec, not under Other results" n_generate
 # Every test tab opens with a summary: what, how, why, tested on, result.
 n_about() {
   junit junit-fresh-install.xml "$(tc fresh.k8s1-30-helm4 'install kubequery')" "$(tc fresh.k8s1-30-helm3 'install kubequery')"
