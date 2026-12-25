@@ -12,14 +12,13 @@ SCRIPT=ci/scripts/pr-watch.sh; TESTS=ci/scripts/tests/pr-watch_test.sh; VAR=RUN_
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 mkdir -p "$TMP/lib"; cp ci/scripts/lib/github-list.sh "$TMP/lib/"   # the broken copy sources lib/ next to itself
 CAUGHT=0; MISSED=0; MISSED_LIST=()
-# PART / PARTS: run only every PARTS-th break, e.g. PARTS=4 PART=0..3 in four containers at the same time (default: all)
-PART=${PART:-0}; PARTS=${PARTS:-1}; K=0
-mine() { K=$((K + 1)); [ $((K % PARTS)) = "$PART" ]; }
+# shellcheck source=../lib/parts.sh
+. ci/scripts/lib/parts.sh   # PARTS=4 PART=0..3: run a part of this file
 
 # brk <what it breaks, in words> <tests to run (name part)> <exact old text> <new text>
 # The old text must occur exactly once in the script (plain text, no regex).
 brk() {
-  mine || return
+  mine || return 0
   # shellcheck disable=SC2155  # basename cannot fail
   local what=$1 filter=$2 copy="$TMP/$(basename "$SCRIPT")"
   local src old=$3 new=$4 rest n=0; src=$(<"$SCRIPT"); rest=$src
@@ -101,7 +100,7 @@ brk "a failed save ignored (directory target)" "saving the list fails" \
 # ---- the Jenkins job (ci/jenkins/pr-watch.Jenkinsfile), checked by the static [jenkinsfile] tests
 JF=ci/jenkins/pr-watch.Jenkinsfile
 jbrk() {  # jbrk <what> <exact old text> <new text>
-  mine || return
+  mine || return 0
   local what=$1 old=$2 new=$3 src rest n=0
   src=$(<"$JF"); rest=$src
   while [[ "$rest" == *"$old"* ]]; do n=$((n + 1)); rest=${rest#*"$old"}; done
@@ -210,7 +209,7 @@ jbrk "H2: rebuild WARNING not yellow" \
 
 # ---- lib/github-list.sh (reading GitHub: token on stdin, plain reasons) – broken in the copy's lib/ folder
 lbrk() {  # lbrk <what> <tests> <exact old text> <new text>
-  mine || return
+  mine || return 0
   local what=$1 filter=$2 old=$3 new=$4 lib=ci/scripts/lib/github-list.sh src rest n=0 rc
   src=$(<"$lib"); rest=$src
   while [[ "$rest" == *"$old"* ]]; do n=$((n + 1)); rest=${rest#*"$old"}; done
@@ -254,6 +253,6 @@ jbrk "Watch merges reads without the token"     "String out = readGitHub(run, 'm
 jbrk "refused token not turned yellow"         "  if (out.contains('# WARNING: GitHub refused the read token')) {" "  if (false) {"
 jbrk "title note overwritten by Watch PRs"      "(currentBuild.description ? ', ' + currentBuild.description.replaceFirst(/^, /, '') : '')" "''"
 
-echo
+echo; parts_line
 echo "PR watch breaks: $CAUGHT caught, $MISSED missed, $((CAUGHT + MISSED)) total"
 if [ "$MISSED" -gt 0 ]; then printf '  missed: %s\n' "${MISSED_LIST[@]}"; exit 1; fi

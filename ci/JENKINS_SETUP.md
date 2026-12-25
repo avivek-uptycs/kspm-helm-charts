@@ -633,6 +633,11 @@ Safe: it runs only this branch's own code, in the tool image, with **no credenti
 (`KUBECONFIG=/nonexistent`); every file runs on its own copy of the repo, so the workspace is never changed. The network
 stays on: kubeconform inside 4 test files downloads Kubernetes schemas (a cache warm-up step fetches them once per build).
 
+Long files run in **parts** at the same time (`SPLIT` in `ci/scripts/selftest.sh`, e.g. `fresh-install_breaks:6`), because one
+file must end within its time limit (tests 30 min, breaks 90 min). The report still has one line per file. It is red when
+a part is missing or the parts together did not run every test of the file. By hand: `PARTS=4 PART=0` … `PART=3`. To split
+another file: use `ci/scripts/lib/parts.sh` in it (3 lines, see its header) and add it to `SPLIT`.
+
 Create it once:
 1. In the folder that holds Helm-automation: **New Item** -> name `Helm-selftest` -> **Pipeline** -> OK.
 2. Pipeline -> Definition **Pipeline script from SCM** -> **SCM: Git**, repo

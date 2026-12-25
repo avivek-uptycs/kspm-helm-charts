@@ -12,6 +12,8 @@ set -uo pipefail
 TESTS=ci/scripts/tests/cluster-scenarios_test.sh
 [ -f ci/scripts/cluster-scenarios.sh ] || { echo "ERROR: run from the repo root" >&2; exit 2; }
 ONLY=${1:-}
+# shellcheck source=../lib/parts.sh
+. ci/scripts/lib/parts.sh   # PARTS=4 PART=0..3: run a part of this file
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 CAUGHT=0; MISSED=0; MISSED_LIST=()
 
@@ -20,6 +22,7 @@ CAUGHT=0; MISSED=0; MISSED_LIST=()
 brk() {
   local what=$1 filter=$2 file=$3 old=$4 new=$5 old2=${6:-} new2=${7:-} src rest n=0
   [ -n "$ONLY" ] && [[ "$what" != *"$ONLY"* ]] && return
+  mine || return 0
   rm -rf "$TMP/ci"; mkdir -p "$TMP/ci"; cp -r ci/scripts ci/cluster "$TMP/ci/"
   src=$(<"ci/scripts/$file"); rest=$src
   while [[ "$rest" == *"$old"* ]]; do n=$((n + 1)); rest=${rest#*"$old"}; done
@@ -145,7 +148,8 @@ brk "invalid scenarios still run" "only invalid scenarios" $R \
 # ---- step 1a: pod_logs, container_file, can_i (lib/scenario.sh reads + check + validate)
 brk "1a: pod list for reads passed as arguments (too long on a real cluster)" "big pod list" $L \
     'done < <(jq -r --slurpfile P "$w/pods"' 'done < <(jq -r --argjson P "[$(cat "$w/pods")]"'
-brk "1a: reads ignore the selector (every pod is read)" "[check][1a]" $L \
+# one test only: with every [1a] test this break reads ~4000 pods of the big-list test one by one (23 min)
+brk "1a: reads ignore the selector (every pod is read)" "[check][1a] pod_logs contains: PR logs" $L \
     '| [$P[0].items[] | select(.metadata.deletionTimestamp == null) | select(.metadata.labels as $l | all($want | to_entries[]; $l[.key] == .value))];' '| [$P[0].items[] | select(.metadata.deletionTimestamp == null)];'
 brk "1a: text always counted as found" "[check][1a]" $L \
     '    has=false; [ -z "$e" ] && grep -qF -- "$t" "$w/read" && has=true' '    has=true'
@@ -266,6 +270,6 @@ brk "SKIPPED does not give exit 3" "[safety] fork PR" $R \
 brk "report text not written" "nodeSelector scenario" $R \
     '} | tee "$RESULTS_DIR/cluster-scenarios.txt"' '} | cat'
 
-echo
+echo; parts_line
 echo "Cluster scenario breaks: $CAUGHT caught, $MISSED missed, $((CAUGHT + MISSED)) total"
 [ "$MISSED" = 0 ] || { printf '  missed: %s\n' "${MISSED_LIST[@]}"; exit 1; }

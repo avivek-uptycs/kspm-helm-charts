@@ -19,6 +19,7 @@ PASS=0; FAILN=0; FAILED=()
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 # the job's own settings (Jenkins passes them into this container) must not leak into the fake runs
 unset ONLY JOBS BASE_REF SLOW TEST_TIMEOUT BREAKS_TIMEOUT SELFTEST_DIR RESULTS_DIR TOOL_IMAGE BUILD_URL
+unset SPLIT PART PARTS
 unset SHELLCHECK_RC SHELLCHECK_OUT SHELLCHECK_FILES SHELLCHECK_IMAGE
 G=(git -c user.name=t -c user.email=t@t -c init.defaultBranch=main -c commit.gpgsign=false)
 
@@ -281,6 +282,68 @@ t_xml() {
   ! grep -q 'name="a <b>' <<<"$(JU)" || fail_if "junit.xml has unescaped < in a name"
 }
 t "[edge] test names and reasons with < > & \" are escaped in junit.xml" "$RP escaped" t_xml
+
+# ================================================================ long files in parts (SPLIT, lib/parts.sh)
+# psuite <file> <n> [<extra line in t()>]: a fake file with n tests that supports PART; breaks files say CAUGHT
+psuite() {
+  local ok=PASS a=passed b=failed; [[ "$1" != *_breaks.sh ]] || { ok=CAUGHT; a=caught; b=missed; }
+  cp "$REPO/ci/scripts/lib/parts.sh" "$R/ci/scripts/lib/parts.sh"
+  suite "$1" ". ci/scripts/lib/parts.sh; N=0; F=0
+t() { mine || return 0; ${3:-:}
+  N=\$((N + 1)); echo \"$ok  test \$1\"; }
+for i in \$(seq 1 $2); do t \$i; done; echo; parts_line
+echo \"Fake tests: \$N $a, \$F $b, \$((N + F)) total\"; [ \$F = 0 ]"
+}
+t_parts() {
+  local i; psuite a_test.sh 5; psuite b_breaks.sh 7; good b_test.sh; commit; E=(JOBS=3 "SPLIT=a_test:2 b_breaks:3"); st run full
+  want_rc 0; want_sum '^GREEN +a_test.sh +5 .*longest of 2 parts'; want_sum '^GREEN +b_breaks.sh +7 .*longest of 3 parts'
+  want_text "SELFTEST: GREEN – 3 file(s), 14 tests/breaks"; want_text "start a_test.sh (part 2 of 2)"
+  for i in 1 2 3 4 5; do [ "$(grep -c "^PASS  test $i\$" "$R/ci-results/selftest/a_test.sh.log")" = 1 ] || fail_if "test $i must be in the joined log exactly once"; done
+  want_ju 'classname="selftest.a_test" name="test 5"'; [ -z "$(find "$R/ci-results/selftest" -name "*.part[0-9]*")" ] || fail_if "the logs of the parts must be joined, not left over"
+}
+t "[parts] SPLIT: tests and breaks run in parts -> one GREEN row per file, every test exactly once" "$RP parts" t_parts
+t_parts_fail() {
+  psuite a_test.sh 5 '[ $1 != 4 ] || { F=1; echo "FAIL  test 4"; return; }'; commit; E=(SPLIT=a_test:2); st run quick
+  want_red a_test.sh "1 failed: test 4"; want_ju 'name="test 4"><failure'
+}
+t "[parts] a failure in one part -> the file is RED with the test's name" "$RP 'failure in one part'" t_parts_fail
+t_parts_crash() { psuite a_test.sh 5 '[ $1 != 4 ] || exit 7'; commit; E=(SPLIT=a_test:2); st run quick; want_red a_test.sh "no summary line in part 1 of 2 .*exit 7"; }
+t "[parts] one part crashes -> RED, the part is named" "$RP 'part crashes'" t_parts_crash
+t_parts_timeout() { psuite a_test.sh 4 '[ $1 != 4 ] || sleep 63'; commit; E=(SPLIT=a_test:2 TEST_TIMEOUT=2); st run quick; want_red a_test.sh "TIMEOUT after 2s"; }
+t "[parts] one part hangs -> RED TIMEOUT" "$RP 'part hangs'" t_parts_timeout
+t_parts_ignored() { good a_test.sh; commit; E=(SPLIT=a_test:2); st run quick; want_red a_test.sh "does not say which tests it ran"; }
+t "[parts] a file that ignores PART (runs everything in every part) -> RED, not counted twice" "$RP 'ignores PART'" t_parts_ignored
+t_parts_lost() {
+  suite a_test.sh 'echo "PASS  t$PART"; echo "PART $PART/2: 1 of 3"; echo "Fake tests: 1 passed, 0 failed, 1 total"'
+  suite b_test.sh 'echo "PASS  t$PART"; echo "PART $PART/2: 2 of 4"; echo "Fake tests: 1 passed, 0 failed, 1 total"'
+  suite c_test.sh 'echo "PASS  t$PART"; echo "PART $PART/2: 1 of $((PART + 2))"; echo "Fake tests: 1 passed, 0 failed, 1 total"'
+  commit; E=(JOBS=3 "SPLIT=a_test:2 b_test:2 c_test:2"); st run quick
+  want_red a_test.sh "the 2 parts ran 2 of 3"; want_red b_test.sh "part 1 of 2 ran 2 but reports 1 results"; want_red c_test.sh "parts do not agree"
+}
+t "[parts] a test that no part ran / a result missing / parts that disagree -> RED (never silently less)" "$RP 'no part ran'" t_parts_lost
+t_parts_env() {
+  suite a_test.sh '[ -z "${PART+x}${PARTS+x}" ] && echo "PASS  clean" || echo "FAIL  sees PART"; echo "x tests: 1 passed, 0 failed, 1 total"'
+  psuite b_test.sh 2 '[ -z "$(printenv PART PARTS)" ] || { F=1; echo "FAIL  tests started by this file would run only a part"; return; }'
+  commit; E=(PART=1 PARTS=2 SPLIT=b_test:2); st run quick; want_rc 0
+}
+t "[parts] PART / PARTS reach only the split file, not other files or the tests it starts" "$RP 'reach only'" t_parts_env
+t_parts_lib() {
+  local p all="" o; psuite a_test.sh 11
+  for p in 0 1 2 3; do all+=$(cd "$R" && PARTS=4 PART=$p ci/scripts/tests/a_test.sh | grep '^PASS')$'\n'; done
+  [ "$(grep . <<<"$all" | sort -u | wc -l)" = 11 ] && [ "$(grep -c . <<<"$all")" = 11 ] || fail_if "4 parts together must run the 11 tests exactly once"
+  o=$(cd "$R" && ci/scripts/tests/a_test.sh); [ "$(grep -c '^PASS' <<<"$o")" = 11 ] || fail_if "without PART the whole file must run"
+  for p in "4 4" "x 2" "0 0" "0 x" "-1 2"; do (cd "$R" && PART=${p% *} PARTS=${p#* } ci/scripts/tests/a_test.sh >/dev/null 2>&1); [ $? = 2 ] || fail_if "PART / PARTS '$p' must be refused (exit 2)"; done
+}
+t "[parts] lib/parts.sh: 4 parts = every test once; not set = all; wrong values refused" "$RP 'lib/parts.sh'" t_parts_lib
+t_parts_usage() { local v; good a_test.sh; commit; for v in a_test a_test:1 a_test:10 a:2 'a_test:2;x'; do E=("SPLIT=$v"); st run quick; want_rc 2; want_text "SPLIT: "; done; }
+t "[parts] bad SPLIT -> exit 2" "$RP 'bad SPLIT'" t_parts_usage
+# Situation: a file is added to SPLIT or renamed. Expect: the real files of the default SPLIT exist and support PART.
+t_parts_static() {
+  local e f; e=$(sed -n 's/^SPLIT=${SPLIT-\(.*\)}$/\1/p' "$ST"); [ -n "$e" ] || fail_if "no default SPLIT"
+  for f in $e; do f="$REPO/ci/scripts/tests/${f%:*}.sh"; [ -f "$f" ] || { fail_if "SPLIT names $f, which does not exist"; continue; }
+    grep -qE '^\. .*lib/parts.sh' "$f" && grep -qF 'mine || return 0' "$f" && grep -qE '^echo; parts_line$' "$f" || fail_if "$(basename "$f") does not use lib/parts.sh (source, mine, parts_line)"; done
+}
+t "[parts][static] every file of the default SPLIT exists and supports PART" "$RP 'default SPLIT'" t_parts_static
 
 t_stale() {
   good a_test.sh; commit; mkdir -p "$R/ci-results/selftest"; echo "RED old" > "$R/ci-results/selftest/old_test.sh.log"

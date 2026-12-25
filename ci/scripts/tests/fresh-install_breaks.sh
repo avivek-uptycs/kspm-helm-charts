@@ -17,10 +17,13 @@ CAUGHT=0; MISSED=0; MISSED_LIST=()
 # brk <what it breaks, in words> <tests to run (name part)> <exact old text> <new text>
 # The old text must occur exactly once in the script (plain text, no regex).
 ONLY=${1:-}   # a part of a break description: run only those
+# shellcheck source=../lib/parts.sh
+. ci/scripts/lib/parts.sh   # PARTS=4 PART=0..3: run a part of this file
 brk() {
   # shellcheck disable=SC2155  # basename cannot fail
   local what=$1 filter=$2 copy="$TMP/$(basename "$SCRIPT")"
   [ -n "$ONLY" ] && [[ "$what" != *"$ONLY"* ]] && return
+  mine || return 0
   mkdir -p "$TMP/lib"; cp ci/scripts/lib/junit.sh "$TMP/lib/"
   local src old=$3 new=$4 rest n=0; src=$(<"$SCRIPT"); rest=$src
   while [[ "$rest" == *"$old"* ]]; do n=$((n + 1)); rest=${rest#*"$old"}; done
@@ -71,7 +74,9 @@ brk "Kubernetes version of the node not checked" "another Kubernetes version" \
     'elif [ "$got" != "v$want" ]; then' 'elif false; then'
 brk "installs run although the cluster failed" "kind cannot create" \
     'for c in $CHARTS; do skip "$C" "install $c" "no cluster"; done
+    [ "$PRELOAD" = 1 ] && skip "$C" "$P_LOAD" "no cluster"
     delete_cluster "$N"; CLUSTERS=(); return' 'for c in $CHARTS; do skip "$C" "install $c" "no cluster"; done
+    [ "$PRELOAD" = 1 ] && skip "$C" "$P_LOAD" "no cluster"
     delete_cluster "$N"; CLUSTERS=()'
 brk "clusters never deleted (agent fills up)" "[normal] defaults" \
     '"$KIND" delete cluster --name "$1" >/dev/null 2>&1 ||' 'true ||'
@@ -469,7 +474,7 @@ brk "abort leaves the run's clusters" "[abort]" \
 brk "exit 0 although a check failed" "kubequery install fails" \
     'if [ "$FAILS" = 0 ]; then say "FRESH INSTALL: PASSED' 'if true; then say "FRESH INSTALL: PASSED'
 # ---- C1b images
-brk "no image check before the clusters" "refused before any cluster" $'img_preflight\n\nsay "fresh install:' $'\nsay "fresh install:'
+brk "no image check before the clusters" "refused before any cluster" $'\nimg_preflight\n[ "$PRELOAD"' $'\n[ "$PRELOAD"'
 brk "node-group value sets not checked before the clusters" "3 node-group value sets" 'for v in "RollingUpdate false 0" "OnDelete false 0" "RollingUpdate true 1"; do' 'for v in "RollingUpdate false 0"; do'
 brk "refused before the clusters, run goes on" "refused before any cluster" $'say "FRESH INSTALL: REFUSED – an image is not in ci/cluster/image-allowlist.yaml (adding one is a reviewed change)"; junit_close; exit 3 ;;' 'true ;;'
 brk "install-time refusal ignored (installed anyway)" "caught by the server dry-run" '    3) img_refuse "$h $verb $rel" "$out"; return 3 ;;' '    3) img_refuse "$h $verb $rel" "$out" ;;'
@@ -524,6 +529,6 @@ brk "preload: not loaded into the normal clusters" "[preload] FRESH" $'    delet
 brk "preload: not loaded into the node-group cluster" "[preload] FRESH" $'  preload_into "$C" "$N"\n  # cgroup v1 host' '  # cgroup v1 host'
 brk "preload: no case when the cluster is missing" "cluster not created" $'    for c in $CHARTS; do skip "$C" "install $c" "no cluster"; done\n    [ "$PRELOAD" = 1 ] && skip "$C" "$P_LOAD" "no cluster"' $'    for c in $CHARTS; do skip "$C" "install $c" "no cluster"; done'
 brk "preload: any value accepted" "FRESH_PRELOAD_IMAGES=yes" '0|1) ;; *) PRE+="  - FRESH_PRELOAD_IMAGES' '*) ;; 0|1) PRE+="  - FRESH_PRELOAD_IMAGES'
-echo
+echo; parts_line
 echo "Fresh-install breaks: $CAUGHT caught, $MISSED missed, $((CAUGHT + MISSED)) total"
 [ "$MISSED" = 0 ] || { printf '  missed: %s\n' "${MISSED_LIST[@]}"; exit 1; }

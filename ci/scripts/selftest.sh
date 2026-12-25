@@ -26,6 +26,10 @@
 # "<file>: ran completely"). The Slack message is made from summary.txt by selftest-message.sh (the job calls it).
 # Last line: "SELFTEST: GREEN – …" or "SELFTEST: RED – …".
 #
+# Long files run in PARTS at the same time (SPLIT, "<file>:<parts>"; lib/parts.sh), each part with the file's time limit.
+# Afterwards the parts are joined to ONE log and ONE row per file. Fail closed: a part without result, a file that ignores
+# PART, or parts that do not add up to every test of the file = RED.
+#
 # Shellcheck row (H1 gate): when SHELLCHECK_RC is set, the job has run shellcheck (SHELLCHECK_IMAGE, -S warning -f gcc)
 # on the scripts listed in SHELLCHECK_FILES (default $RESULTS_DIR/shellcheck/files.txt), output in SHELLCHECK_OUT
 # (default $RESULTS_DIR/shellcheck/out.txt). selftest.sh adds one row "shellcheck", in every tier and with ONLY too.
@@ -36,7 +40,7 @@
 #
 # Env: JOBS (1-8, default 3) · ONLY (part of a file name: run only matching files, any tier) · BASE_REF (git ref of
 # the last tested commit, quick tier) · TEST_TIMEOUT (s, default 1800) · BREAKS_TIMEOUT (s, default 5400) ·
-# SLOW (default "fresh-install cluster-scenarios pr-checks cluster-features upgrade-matrix") · SELFTEST_DIR (default ci/scripts/tests) ·
+# SPLIT (see above; empty = no parts) · SLOW (default "fresh-install cluster-scenarios pr-checks cluster-features upgrade-matrix") · SELFTEST_DIR (default ci/scripts/tests) ·
 # RESULTS_DIR (default ci-results) · TOOL_IMAGE (only for the repro lines).
 # Run from the repo root. Needs bash, git, tar, setsid (all in the CI tool image).
 # =============================================================================
@@ -48,6 +52,7 @@ RD=${RESULTS_DIR:-ci-results}
 OUT=$RD/selftest
 JOBS=${JOBS:-3}
 SLOW=${SLOW:-fresh-install cluster-scenarios pr-checks cluster-features upgrade-matrix}
+SPLIT=${SPLIT-pr-checks_test:4 fresh-install_breaks:6 cluster-scenarios_breaks:4 pr-watch_breaks:3}
 TEST_TIMEOUT=${TEST_TIMEOUT:-1800}
 BREAKS_TIMEOUT=${BREAKS_TIMEOUT:-5400}
 IMAGE=${TOOL_IMAGE:-bparekhuptycs/kspm:helm-ci-tools-1.1}
@@ -121,27 +126,33 @@ plan() {
 
 # ------------------------------------------------------------------ run one file
 now_ms() { local t=${EPOCHREALTIME//[.,]/}; echo $((t / 1000)); }   # not $SECONDS: whole seconds could stop a file up to 1 s early
-# one <file>: runs it on its own copy of the repo; writes $OUT/<file>.log, .rc, .secs, .timeout (when killed)
+# parts_of <file>: in how many parts it runs (1 = whole)
+parts_of() { local e; for e in $SPLIT; do [ "${e%:*}.sh" != "$1" ] || { echo "${e##*:}"; return; }; done; echo 1; }
+
+# one <file> <part> <parts>: runs it on its own copy of the repo; writes $OUT/<file>.log, .rc, .secs, .timeout (when killed);
+# a part writes $OUT/<file>.part<part>.log, … (joined by join_parts)
 one() {
-  local f=$1 to=$TEST_TIMEOUT w pid start rc
+  local f=$1 part=$2 parts=$3 to=$TEST_TIMEOUT w pid start rc id=$1
+  local -a penv=(-u PART -u PARTS)
+  [ "$parts" = 1 ] || { id="$f.part$part"; penv=("PART=$part" "PARTS=$parts"); }
   [[ "$f" == *_breaks.sh ]] && to=$BREAKS_TIMEOUT
-  w=$(mktemp -d) || { echo 2 > "$OUT/$f.rc"; echo "could not make a temp folder" > "$OUT/$f.log"; return; }
+  w=$(mktemp -d) || { echo 2 > "$OUT/$id.rc"; echo "could not make a temp folder" > "$OUT/$id.log"; return; }
   # .cache IS copied: the kubeconform schema cache (else every schema check downloads every schema again, 1-2 min each)
-  if ! tar -C "$REPO" --exclude=./ci-results -cf - . 2>"$OUT/$f.log" | tar -C "$w" -xf - 2>>"$OUT/$f.log"; then
-    echo 2 > "$OUT/$f.rc"; echo "could not copy the repo for $f" >> "$OUT/$f.log"; rm -rf "$w"; return
+  if ! tar -C "$REPO" --exclude=./ci-results -cf - . 2>"$OUT/$id.log" | tar -C "$w" -xf - 2>>"$OUT/$id.log"; then
+    echo 2 > "$OUT/$id.rc"; echo "could not copy the repo for $id" >> "$OUT/$id.log"; rm -rf "$w"; return
   fi
   start=$(date +%s)
   # selftest's OWN settings are not passed on: the scripts under test read RESULTS_DIR / ONLY / JOBS / BASE_REF too
   # (SHELLCHECK_* only belong to the shellcheck row)
   # (RESULTS_DIR=/x for selftest made ~70 tests look in /x instead of ci-results and fail, 2026-12-21)
-  ( cd "$w" && exec env -u RESULTS_DIR -u ONLY -u JOBS -u BASE_REF -u SHELLCHECK_RC -u SHELLCHECK_OUT -u SHELLCHECK_FILES -u SHELLCHECK_IMAGE setsid bash "$DIR/$f" ) > "$OUT/$f.log" 2>&1 &
+  ( cd "$w" && exec env -u RESULTS_DIR -u ONLY -u JOBS -u BASE_REF -u SHELLCHECK_RC -u SHELLCHECK_OUT -u SHELLCHECK_FILES -u SHELLCHECK_IMAGE "${penv[@]}" setsid bash "$DIR/$f" ) > "$OUT/$id.log" 2>&1 &
   pid=$!
   # the watchdog sleeps 1 s at a time, never the whole time limit: a long sleep could outlive it (killed at the wrong
   # moment) and keep our output open, so whoever reads it waited up to TEST_TIMEOUT for nothing (night run 2026-12-25)
   ( t0=$(now_ms); k=0
     while kill -0 "$pid" 2>/dev/null; do
       if [ $(( $(now_ms) - t0 )) -ge $((to * 1000)) ]; then
-        [ "$k" != 0 ] || { : > "$OUT/$f.timeout"; kill -TERM -- "-$pid" 2>/dev/null; }
+        [ "$k" != 0 ] || { : > "$OUT/$id.timeout"; kill -TERM -- "-$pid" 2>/dev/null; }
         k=$((k + 1)); [ "$k" -le 10 ] || { kill -KILL -- "-$pid" 2>/dev/null; break; }   # ~10 s to stop by itself
       fi
       sleep 1
@@ -150,8 +161,40 @@ one() {
   wait "$pid"; rc=$?
   kill "$dog" 2>/dev/null; wait "$dog" 2>/dev/null
   kill -KILL -- "-$pid" 2>/dev/null   # nothing it started may outlive it
-  echo "$rc" > "$OUT/$f.rc"; echo $(( $(date +%s) - start )) > "$OUT/$f.secs"
+  echo "$rc" > "$OUT/$id.rc"; echo $(( $(date +%s) - start )) > "$OUT/$id.secs"
   rm -rf "$w"
+}
+
+# join_parts <file> <parts>: one log / rc / secs (longest part) / timeout for the file; $OUT/<file>.parts = why the parts
+# cannot be trusted (empty = every test of the file ran exactly once)
+join_parts() {
+  local f=$1 n=$2 p i log line s good bad all="" sum=0 g=0 b=0 rc=0 secs=0 x why="" pos=passed neg=failed
+  [[ "$f" != *_breaks.sh ]] || { pos=caught; neg=missed; }
+  : > "$OUT/$f.log"
+  for ((p = 0; p < n; p++)); do
+    i="$OUT/$f.part$p"; log="$i.log"
+    echo "== part $((p + 1)) of $n (PARTS=$n PART=$p)" >> "$OUT/$f.log"
+    grep -vE "^[A-Z][^:]*: [0-9]+ $pos, [0-9]+ $neg, [0-9]+ total$" "$log" >> "$OUT/$f.log" 2>/dev/null
+    [ ! -e "$i.timeout" ] || : > "$OUT/$f.timeout"
+    x=$(cat "$i.secs" 2>/dev/null || echo 0); [ "$x" -le "$secs" ] || secs=$x
+    x=$(cat "$i.rc" 2>/dev/null || echo 2); [ "$rc" != 0 ] || rc=$x
+    s=$(grep -E ": [0-9]+ $pos, [0-9]+ $neg" "$log" 2>/dev/null | tail -1)
+    line=$(grep -E "^PART $p/$n: [0-9]+ of [0-9]+$" "$log" 2>/dev/null | tail -1)
+    if [ -z "$s" ]; then why=${why:-"no summary line in part $((p + 1)) of $n – it crashed or stopped early (exit $x)"}
+    elif [ -z "$line" ]; then why=${why:-"part $((p + 1)) of $n does not say which tests it ran (lib/parts.sh not used?)"}
+    else
+      good=$(sed -E "s/.*: ([0-9]+) $pos, .*/\\1/" <<<"$s"); bad=$(sed -E "s/.* $pos, ([0-9]+) $neg.*/\\1/" <<<"$s")
+      g=$((g + good)); b=$((b + bad))
+      line=${line#*: }; sum=$((sum + ${line% of *})); all=${all:-${line#* of }}
+      [ "$((good + bad))" = "${line% of *}" ] || why=${why:-"part $((p + 1)) of $n ran ${line% of *} but reports $((good + bad)) results"}
+      [ "$all" = "${line#* of }" ] || why=${why:-"the parts do not agree how many tests the file has ($all, ${line#* of })"}
+    fi
+    rm -f "$i".{log,rc,secs,timeout}
+  done
+  [ -n "$why" ] || [ "$sum" = "$all" ] || why="the $n parts ran $sum of $all"
+  printf '%s' "$why" > "$OUT/$f.parts"
+  echo "$f, $n parts together: $g $pos, $b $neg, $((g + b)) total" >> "$OUT/$f.log"
+  echo "$rc" > "$OUT/$f.rc"; echo "$secs" > "$OUT/$f.secs"
 }
 
 # ------------------------------------------------------------------ verdict of one file
@@ -164,6 +207,7 @@ judge() {
   V=RED; N=0; WHY=""
   if [ -e "$OUT/$f.timeout" ]; then
     [[ "$f" == *_breaks.sh ]] && WHY="TIMEOUT after ${BREAKS_TIMEOUT}s (killed)" || WHY="TIMEOUT after ${TEST_TIMEOUT}s (killed)"; return; fi
+  if [ -s "$OUT/$f.parts" ]; then WHY=$(cat "$OUT/$f.parts"); return; fi
   s=$(grep -E ": [0-9]+ $pos, [0-9]+ $neg" "$log" 2>/dev/null | tail -1)
   if [ -z "$s" ]; then WHY="no summary line ('N $pos, M $neg') – it crashed or stopped early (exit $rc)"; return; fi
   N=$(grep -oE "[0-9]+ $pos" <<<"$s" | head -1 | grep -oE '^[0-9]+')
@@ -240,25 +284,30 @@ write_junit() {
 
 # ------------------------------------------------------------------ run a tier
 run() {
-  local tier=$1 f red=() total=0 nfiles=0 secs
+  local tier=$1 f red=() total=0 nfiles=0 secs n p
   [[ "$JOBS" =~ ^[1-8]$ ]] || die "JOBS must be 1-8, got '$JOBS'"
   [[ "$TEST_TIMEOUT" =~ ^[1-9][0-9]*$ ]] && [[ "$BREAKS_TIMEOUT" =~ ^[1-9][0-9]*$ ]] || die "TEST_TIMEOUT / BREAKS_TIMEOUT must be whole seconds"
+  local e; for e in $SPLIT; do [[ "$e" =~ ^[A-Za-z0-9_-]+_(test|breaks):[2-9]$ ]] || die "SPLIT: '$e' is not <name>_test:<2-9> or <name>_breaks:<2-9>"; done
   command -v setsid >/dev/null || die "setsid not found (run in the CI tool image)"
   rm -rf "$OUT"; mkdir -p "$OUT" || die "cannot write $OUT"
   echo "== self-tests, tier $tier${ONLY:+ (ONLY=$ONLY)}, $JOBS at a time"
   plan "$tier" | tee "$OUT/plan.txt"
   plan "$tier" > /dev/null   # FILES / PLAN_RED in this shell (tee ran plan in a subshell)
   for f in "${FILES[@]}"; do
-    while [ "$(jobs -rp | wc -l)" -ge "$JOBS" ]; do wait -n; done
-    echo "[$(date +%H:%M:%S)] start $f"
-    one "$f" &
+    n=$(parts_of "$f")
+    for ((p = 0; p < n; p++)); do
+      while [ "$(jobs -rp | wc -l)" -ge "$JOBS" ]; do wait -n; done
+      echo "[$(date +%H:%M:%S)] start $f$([ "$n" = 1 ] || echo " (part $((p + 1)) of $n)")"
+      one "$f" "$p" "$n" &
+    done
   done
   wait
+  for f in "${FILES[@]}"; do n=$(parts_of "$f"); [ "$n" = 1 ] || join_parts "$f" "$n"; done
   : > "$OUT/summary.txt"
   for f in "${PLAN_RED[@]}"; do red+=("$f (no ${f%_breaks.sh}_test.sh)"); echo "RED    $f   no ${f%_breaks.sh}_test.sh" >> "$OUT/summary.txt"; done
   for f in "${FILES[@]}"; do
     judge "$f"; secs=$(cat "$OUT/$f.secs" 2>/dev/null || echo "?"); nfiles=$((nfiles + 1)); total=$((total + N))
-    if [ "$V" = GREEN ]; then printf 'GREEN  %-40s %5s  %ss\n' "$f" "$N" "$secs" >> "$OUT/summary.txt"
+    if [ "$V" = GREEN ]; then n=$(parts_of "$f"); printf 'GREEN  %-40s %5s  %ss%s\n' "$f" "$N" "$secs" "$([ "$n" = 1 ] || echo " (longest of $n parts)")" >> "$OUT/summary.txt"
     else red+=("$f ($WHY)"); printf 'RED    %-40s %5s  %ss  %s\n         Repro: %s\n' "$f" "$N" "$secs" "$WHY" "$(repro "$f")" >> "$OUT/summary.txt"; fi
   done
   local scnote="" scrow=0

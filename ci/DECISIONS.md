@@ -1336,6 +1336,9 @@ Open: job not yet created in Jenkins; first full nightly run not yet seen.
   `ci/jenkins/regression.Jenkinsfile` (= the job's Script Path), `ci-results/regression/`, `refs/regression/`.
 - **Helm-selftest Slack (2026-12-24, user decision):** plain words for the group; every full run (a missing morning message =
   it did not run), a quick run only when its result changes, always when a run did not finish.
+- **Helm-selftest: long files in parts (2026-12-25):** the first night run was red because 4 files did not end within their
+  time limit. Not the limit was raised: the files run in parts at the same time (`lib/parts.sh`, `SPLIT`), and selftest.sh adds
+  the parts up – red when a test ran in no part. Pretend clusters that never get ready wait 2 s (`KIND_WAIT`, tests only).
 - **Night jobs in India time (2026-12-24):** Helm-regression ~02:00 IST (since 2026-12-25 ~00:00, see below), Helm-selftest full tier ~03:00 IST (TZ=Asia/Kolkata;
   before, the Jenkins server's clock decided). Both take up to ~4 h, so they end before Helm-PR-watch at 09:00 IST.
 - **Cluster tests every night (2026-12-25, user decision):** Helm-regression also runs fresh install, the customers' options and the

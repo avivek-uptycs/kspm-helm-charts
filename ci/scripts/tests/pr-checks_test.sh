@@ -18,6 +18,8 @@ set -uo pipefail
 REPO=$(pwd)
 [ -f "$REPO/ci/scripts/pr-checks.sh" ] || { echo "ERROR: run from the repo root" >&2; exit 2; }
 FILTER=${1:-}
+# shellcheck source=../lib/parts.sh
+. "$(dirname "$0")/../lib/parts.sh"   # PARTS=4 PART=0..3: run a part of this file
 PASS=0; FAILN=0; FAILED=()
 CHECK="ci/scripts/pr-checks.sh"
 G=(git -c safe.directory='*' -c user.name=ci -c user.email=ci@example.invalid)
@@ -52,6 +54,7 @@ replace_first()  { local n; n=$(grep -n -m1 -F -- "$2" "$1" | cut -d: -f1)
 t() {
   local name=$1 repro=$2 fn=$3
   [ -n "$FILTER" ] && [[ "$name" != *"$FILTER"* ]] && return
+  mine || return 0
   ERR=""; OUT=""; RC=""; ENVV=("${ENVV_DEFAULT[@]}")
   fresh_copy; "$fn"; cd "$REPO" || exit 1; rm -rf "$WORK"
   if [ -z "$ERR" ]; then
@@ -944,6 +947,6 @@ test_jenkinsfile_test_case_list() {
 t "[pr][jenkinsfile] test case list: after the report, before Slack, tool image, 5 min, 0 = links, else yellow; HTML archived" \
   "sed -n '/^def testCaseList()/,/^}/p' Jenkinsfile" test_jenkinsfile_test_case_list
 
-echo
+echo; parts_line
 echo "PR check tests: $PASS passed, $FAILN failed, $((PASS + FAILN)) total"
 if [ "$FAILN" -gt 0 ]; then printf '  failed: %s\n' "${FAILED[@]}"; exit 1; fi
