@@ -48,7 +48,9 @@ brk "runs in the real workspace (no copy)"   "[copy] each file"   '( cd "$w" && 
 brk "ci-results copied into the copy"        "is not copied"      'tar -C "$REPO" --exclude=./ci-results -cf' 'tar -C "$REPO" -cf'
 brk "schema cache not copied"                "schema cache"       'tar -C "$REPO" --exclude=./ci-results -cf' 'tar -C "$REPO" --exclude=./ci-results --exclude=./.cache -cf'
 brk "JOBS ignored (all at once)"             "[jobs]"             '-ge "$JOBS" ]; do wait -n; done' '-ge 99 ]; do wait -n; done'
-brk "timeout + cleanup kill only the file, not its children" "hangs" $'kill -TERM -- "-$pid" 2>/dev/null\n      sleep 10 & sp=$!; wait "$sp"; kill -KILL -- "-$pid" 2>/dev/null; fi ) &\n  local dog=$!\n  wait "$pid"; rc=$?\n  kill "$dog" 2>/dev/null; wait "$dog" 2>/dev/null\n  kill -KILL -- "-$pid" 2>/dev/null' $'kill -TERM "$pid" 2>/dev/null\n      sleep 10 & sp=$!; wait "$sp"; kill -KILL "$pid" 2>/dev/null; fi ) &\n  local dog=$!\n  wait "$pid"; rc=$?\n  kill "$dog" 2>/dev/null; wait "$dog" 2>/dev/null\n  true'
+brk "timeout + cleanup kill only the file, not its children" "hangs" $'kill -TERM -- "-$pid" 2>/dev/null; }\n        k=$((k + 1)); [ "$k" -le 10 ] || { kill -KILL -- "-$pid" 2>/dev/null; break; }   # ~10 s to stop by itself\n      fi\n      sleep 1\n    done ) &\n  local dog=$!\n  wait "$pid"; rc=$?\n  kill "$dog" 2>/dev/null; wait "$dog" 2>/dev/null\n  kill -KILL -- "-$pid" 2>/dev/null' $'kill -TERM "$pid" 2>/dev/null; }\n        k=$((k + 1)); [ "$k" -le 10 ] || { kill -KILL "$pid" 2>/dev/null; break; }\n      fi\n      sleep 1\n    done ) &\n  local dog=$!\n  wait "$pid"; rc=$?\n  kill "$dog" 2>/dev/null; wait "$dog" 2>/dev/null\n  true'
+brk "watchdog sleeps the whole limit again"  "watchdog never"     $'      sleep 1\n    done ) &' $'      sleep "$to"\n    done ) &'
+brk "file that ignores TERM never killed"    "stop signal"        '[ "$k" -le 10 ] || { kill -KILL -- "-$pid" 2>/dev/null; break; }' 'true'
 brk "leftover background process not killed" "background process" '  kill -KILL -- "-$pid" 2>/dev/null   # nothing it started may outlive it' ''
 brk "breaks files get the test timeout"      "BREAKS_TIMEOUT"     '  [[ "$f" == *_breaks.sh ]] && to=$BREAKS_TIMEOUT' ''
 brk "earlier results kept"                   "earlier"            'rm -rf "$OUT"; mkdir -p "$OUT"' 'mkdir -p "$OUT"'
@@ -104,6 +106,7 @@ jbrk() {  # jbrk <what> <exact old text> <new text>
   if [ $? = 0 ]; then echo "MISSED  job: $what   (tests '[jenkinsfile]' all passed)"; MISSED=$((MISSED + 1)); MISSED_LIST+=("job: $what")
   else echo "CAUGHT  job: $what   by: $(grep '^  - ' "$TMP/out" | head -1 | cut -c5-84)"; CAUGHT=$((CAUGHT + 1)); fi
 }
+jbrk "shellcheck image not downloaded first" "          sh(returnStatus: true, script: 'docker image inspect" "          // sh(returnStatus: true, script: 'docker image inspect"
 jbrk "shellcheck step removed"         "          int scRc = sh(returnStatus: true," "          int scRc = 0; sh(returnStatus: true,"
 jbrk "shellcheck with network"         " && docker run --rm --network=none -u" " && docker run --rm -u"
 jbrk "shellcheck mount writable"       "-v \"\$WORKSPACE\":/workspace:ro -w /workspace \"\$SHELLCHECK_IMAGE\"" "-v \"\$WORKSPACE\":/workspace -w /workspace \"\$SHELLCHECK_IMAGE\""

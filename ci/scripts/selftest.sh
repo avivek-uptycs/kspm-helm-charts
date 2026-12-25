@@ -120,6 +120,7 @@ plan() {
 }
 
 # ------------------------------------------------------------------ run one file
+now_ms() { local t=${EPOCHREALTIME//[.,]/}; echo $((t / 1000)); }   # not $SECONDS: whole seconds could stop a file up to 1 s early
 # one <file>: runs it on its own copy of the repo; writes $OUT/<file>.log, .rc, .secs, .timeout (when killed)
 one() {
   local f=$1 to=$TEST_TIMEOUT w pid start rc
@@ -135,11 +136,16 @@ one() {
   # (RESULTS_DIR=/x for selftest made ~70 tests look in /x instead of ci-results and fail, 2026-12-21)
   ( cd "$w" && exec env -u RESULTS_DIR -u ONLY -u JOBS -u BASE_REF -u SHELLCHECK_RC -u SHELLCHECK_OUT -u SHELLCHECK_FILES -u SHELLCHECK_IMAGE setsid bash "$DIR/$f" ) > "$OUT/$f.log" 2>&1 &
   pid=$!
-  ( trap 'kill "$sp" 2>/dev/null; exit 0' TERM
-    sleep "$to" & sp=$!; wait "$sp"
-    if kill -0 "$pid" 2>/dev/null; then
-      : > "$OUT/$f.timeout"; kill -TERM -- "-$pid" 2>/dev/null
-      sleep 10 & sp=$!; wait "$sp"; kill -KILL -- "-$pid" 2>/dev/null; fi ) &
+  # the watchdog sleeps 1 s at a time, never the whole time limit: a long sleep could outlive it (killed at the wrong
+  # moment) and keep our output open, so whoever reads it waited up to TEST_TIMEOUT for nothing (night run 2026-12-25)
+  ( t0=$(now_ms); k=0
+    while kill -0 "$pid" 2>/dev/null; do
+      if [ $(( $(now_ms) - t0 )) -ge $((to * 1000)) ]; then
+        [ "$k" != 0 ] || { : > "$OUT/$f.timeout"; kill -TERM -- "-$pid" 2>/dev/null; }
+        k=$((k + 1)); [ "$k" -le 10 ] || { kill -KILL -- "-$pid" 2>/dev/null; break; }   # ~10 s to stop by itself
+      fi
+      sleep 1
+    done ) &
   local dog=$!
   wait "$pid"; rc=$?
   kill "$dog" 2>/dev/null; wait "$dog" 2>/dev/null

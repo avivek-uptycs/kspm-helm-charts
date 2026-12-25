@@ -74,7 +74,7 @@ run() {
 }
 rc() { [ "$RC" = "$1" ] || fail_if "exit code must be $1 ($2), got $RC"; }
 result() { local r; r=$(cat "$R/report-result.txt" 2>/dev/null); [ "$r" = "$1" ] || fail_if "result must be '$1' ($2), got '$r'"
-  head -1 <<<"$REP" | grep -qF "RESULT: $1" || fail_if "first report line must say RESULT: $1"
+  grep -qF "RESULT: $1" <<<"$(head -1 <<<"$REP")" || fail_if "first report line must say RESULT: $1"
   [ "$(jq -r .result "$R/report.json" 2>/dev/null)" = "$1" ] || fail_if "report.json result must be $1"; }
 has() { grep -qF -- "$1" <<<"$REP" || fail_if "report must contain: $1 ($2)"; }
 hasnt() { ! grep -qF -- "$1" <<<"$REP" || fail_if "report must NOT contain: $1 ($2)"; }
@@ -462,7 +462,7 @@ s_long() { good_main; local c=(); for i in $(seq 1 10); do c+=("fail:$(printf 'x
 t "[slack][edge] ten very long failures -> five short lines, '+5 more in the build'" s_long
 s_amp() { good_main; local c=() a; a=$(printf '&amp;%.0s' $(seq 1 400)); for i in $(seq 1 10); do c+=("fail:$a $i:m"); done; stage unit FAILED "${c[@]}"; run
   local n; n=$(jq -r '.text | length' "$R/slack.json"); [ "$n" -le 2800 ] || fail_if "at most 2800 characters also when every character is escaped, got $n"
-  ! stext | sed 's/&amp;//g; s/&lt;//g; s/&gt;//g' | grep -q '&' || fail_if "an escaped character was cut in half"; shas "more in the build" "the cut must be said"; }
+  ! grep -q '&' <<<"$(stext | sed 's/&amp;//g; s/&lt;//g; s/&gt;//g')" || fail_if "an escaped character was cut in half"; shas "more in the build" "the cut must be said"; }
 t "[slack][edge] lines full of & (5x longer when escaped) -> still <= 2800 characters, no half '&amp;'" s_amp
 s_off() { good_pr; SN=false; run; noslack "SLACK_NOTIFY=false"; result PASS "result unchanged"; }
 t "[slack] SLACK_NOTIFY=false -> no message, same result" s_off

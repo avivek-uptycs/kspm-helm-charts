@@ -285,7 +285,7 @@ same_state()  { [ "$(cat "$STATEF")" = "$BEFORE" ] || fail_if "state changed aft
 # Situation: Jenkins gives the read token (GH_READ_TOKEN = credential helm-bot-github-token).
 # Expect:    curl gets it ONLY on stdin as 'header = "Authorization: Bearer …"' with --config -, never in its arguments.
 t_gh_token() { ghrun GH_READ_TOKEN=$TOK; want_rc 0; want_text "0 run(s) to start"
-  want_log "STDIN header = \"Authorization: Bearer $TOK\""; want_log "--config -"; ! grep '^ARGV' "$LOG" | grep -qF "$TOK" || fail_if "the token is in curl's arguments (visible in ps / logs)"; }
+  want_log "STDIN header = \"Authorization: Bearer $TOK\""; want_log "--config -"; ! grep -qF "$TOK" <<<"$(grep '^ARGV' "$LOG")" || fail_if "the token is in curl's arguments (visible in ps / logs)"; }
 t "[github] read token goes to curl on stdin only (never in its arguments); the list is read" "GH_READ_TOKEN=… CURL=<stand-in> plan" t_gh_token
 # Situation: no token (credential missing, or run by hand).  Expect: read without login, no --config, no stdin.
 t_gh_none() { ghrun; want_rc 0; want_text "0 run(s) to start"; want_no_log "--config"; want_no_log "STDIN"; }
@@ -627,8 +627,8 @@ test_ai_drafts_jenkinsfile() {
   grep -qF "parameters: [string(name: 'DRAFT_PR', value: n), string(name: 'DRAFT_SHA', value: sha)]" <<<"$code" || fail_if "DRAFT_PR / DRAFT_SHA must be passed"
   local b m; b=$(grep -n "build job: params.DRAFT_JOB" <<<"$code" | cut -d: -f1); m=$(grep -n 'sh "${run} mark ${n} ${sha}"' <<<"$code" | cut -d: -f1)
   [ -n "$b" ] && [ -n "$m" ] && [ "$m" -gt "$b" ] || fail_if "the draft commit must be marked AFTER its check was queued"
-  grep -A3 'build job: params.DRAFT_JOB' <<<"$code" | grep -qF 'catch (e)' && grep -A3 'catch (e)' <<<"$code" | grep -qF 'continue' || fail_if "a failed start must not be marked (catch -> unstable -> continue)"
-  grep -F 'if (params.DRY_RUN)' <<<"$code" | grep -qF 'continue }' || fail_if "DRY_RUN must start and mark nothing"
+  grep -qF 'catch (e)' <<<"$(grep -A3 'build job: params.DRAFT_JOB' <<<"$code")" && grep -qF 'continue' <<<"$(grep -A3 'catch (e)' <<<"$code")" || fail_if "a failed start must not be marked (catch -> unstable -> continue)"
+  grep -qF 'continue }' <<<"$(grep -F 'if (params.DRY_RUN)' <<<"$code")" || fail_if "DRY_RUN must start and mark nothing"
   grep -qF "unstable('AI drafts: the fork" <<<"$code"                       || fail_if "a failed listing must make the run UNSTABLE (never red: PR runs were started)"
 }
 t "[jenkinsfile] AI drafts: on by default, before 'AI queue', no credential, due -> validated DRAFT lines -> Helm-AI-draft-check queued before mark, DRY_RUN inert, failures UNSTABLE" \
@@ -664,7 +664,7 @@ test_ai_agent_jenkinsfile() {
   local d; d=$(grep -n "diff --quiet HEAD -- ci/scripts/ai-agent-fire.sh" <<<"$code" | cut -d: -f1)
   [ -n "$d" ] && [ -n "$w" ] && [ "$d" -lt "$w" ] || fail_if "ai-agent-fire.sh must be checked unchanged BEFORE the token is given out"
   local dr; dr=$(grep -n 'if (params.DRY_RUN) {' <<<"$code" | cut -d: -f1)
-  [ -n "$dr" ] && [ "$dr" -lt "$w" ] && grep -F 'if (params.DRY_RUN) {' <<<"$code" | grep -qF 'continue }' || fail_if "DRY_RUN must start nothing and use no credential"
+  [ -n "$dr" ] && [ "$dr" -lt "$w" ] && grep -qF 'continue }' <<<"$(grep -F 'if (params.DRY_RUN) {' <<<"$code")" || fail_if "DRY_RUN must start nothing and use no credential"
   grep -qF "unstable('AI agent: the Jenkins credential claude-ai-drafts-fire-token is missing" <<<"$code" || fail_if "missing credential = UNSTABLE with a plain reason"
   grep -qF 'unstable("AI agent: ${why} – tried again next run")' <<<"$code" || fail_if "a failed start = UNSTABLE with the script's reason"
   grep -qF "unstable('AI agent: the AI queue / draft branches could not be read" <<<"$code" || fail_if "unreadable queue = UNSTABLE"
@@ -696,7 +696,7 @@ test_memory_jenkinsfile() {
   local post; post=$(sed -n '/^  post {/,$p' "$J")
   grep -qF "if (env.WATCH_STATE_RESTORED == 'yes') {" <<<"$post" || fail_if "post must save only when 'Memory' worked (a stale workspace copy must not overwrite good memory)"
   grep -qF "src = sh(returnStatus: true, script: 'ci/scripts/watch-state.sh save \"\$WATCH_STATE_DIR\"')" <<<"$post" || fail_if "post must run watch-state.sh save (returnStatus: a failed save must not hide the run's result)"
-  sed -n '/if (src != 0) {/,/^          }/p' <<<"$post" | grep -qE "^            unstable\('Memory: could not be saved" \
+  grep -qE "^            unstable\('Memory: could not be saved" <<<"$(sed -n '/if (src != 0) {/,/^          }/p' <<<"$post")" \
     && grep -qF "', YELLOW: memory NOT saved outside the workspace (see the log)'" <<<"$post" || fail_if "a failed save (src != 0) = YELLOW (unstable, unconditionally) with a title note"
   local s h; s=$(grep -n "watch-state.sh save" <<<"$post" | head -1 | cut -d: -f1); h=$(grep -n "String head = r ==" <<<"$post" | cut -d: -f1)
   [ -n "$s" ] && [ -n "$h" ] && [ "$s" -lt "$h" ] || fail_if "the save must come before the title is written (its YELLOW must show in the title)"

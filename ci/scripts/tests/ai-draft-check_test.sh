@@ -407,7 +407,7 @@ gh_fork() { E+=(FORK_URL=https://github.com/o/r.git GIT_CONFIG_COUNT=1 "GIT_CONF
 LINK='review: https://github.com/o/r/compare/helm-automation...claude/ai-tests-pr-5'
 t_link() {
   draft 5; gh_fork; run check 5; want_rc 0; want_sum "^READY .*$LINK\$"
-  jq -r .text "$R/ci-results/ai-draft-check/slack.json" | grep -qF "$LINK" || ERR+="  - the review link is missing in Slack"$'\n'
+  grep -qF "$LINK" <<<"$(jq -r .text "$R/ci-results/ai-draft-check/slack.json")" || ERR+="  - the review link is missing in Slack"$'\n'
   E+=(VAL_RC=3); run check 5; want_sum "^GAPS .*$LINK\$"
   E=("${E[@]/VAL_RC=3/SPEC_RC=1}"); run check 5; want_sum "^BROKEN .*$LINK\$"
   E=("${E[@]/SPEC_RC=1/CB_RC=1}"); run check 5; want_sum "^CONFLICT .*$LINK\$"
@@ -464,15 +464,15 @@ t_jenkinsfile() {
   # step 5d (score + learn): only extra information – it may never change the colour, the approval or the test start
   local sc le; sc=$(grep -n "tool('ci/scripts/draft-learn.sh score')" "$J" | cut -d: -f1); le=$(grep -n "tool('ci/scripts/draft-learn.sh learn')" "$J" | cut -d: -f1)
   [ -n "$sc" ] && [ -n "$le" ] || fail_if "the job must run draft-learn.sh score and learn"
-  grep -F 'ci/scripts/draft-learn.sh score' "$J" | grep -qF 'returnStatus: true' || fail_if "a failed score must not turn the build red"
+  grep -qF 'returnStatus: true' <<<"$(grep -F 'ci/scripts/draft-learn.sh score' "$J")" || fail_if "a failed score must not turn the build red"
   [ "$sc" -gt "$(grep -n "currentBuild.description = (currentBuild.description ?: '').replace(' running', '') + ': '" "$J" | cut -d: -f1)" ] \
     && [ "$sc" -lt "$(grep -n "archiveArtifacts artifacts: 'ci-results/ai-draft-check/\*\*'" "$J" | cut -d: -f1)" ] || fail_if "score: after the title is made, before the results are kept"
   [ "$le" -gt "$(grep -n "stage('Approval')" "$J" | cut -d: -f1)" ] || fail_if "learn comes after the approval"
-  grep -A3 "stage('Learn')" "$J" | grep -qF "when { expression { env.DRAFT_WAIT != 'stop' } }" || fail_if "Learn: not in a run that stopped because another run has the draft"
-  awk '/^void learn\(\)/,/^}/' "$J" | grep -qF "catchError(buildResult: 'SUCCESS', stageResult: 'UNSTABLE'" || fail_if "a problem while learning must never change the build's colour"
-  awk '/^void learn\(\)/,/^}/' "$J" | grep -qF 'checkout(' || fail_if "Learn needs a fresh checkout (tests approved during the wait)"
-  awk '/^void learn\(\)/,/^}/' "$J" | grep -qF 'git clean -ffdxq -e .cache/' || fail_if "Learn: nothing left over from the check may count as approved; .cache is kept"
-  awk '/^void learn\(\)/,/^}/' "$J" | grep -qE 'unstable\(|currentBuild.result|error\(' && fail_if "Learn must not set a result"
+  grep -qF "when { expression { env.DRAFT_WAIT != 'stop' } }" <<<"$(grep -A3 "stage('Learn')" "$J")" || fail_if "Learn: not in a run that stopped because another run has the draft"
+  grep -qF "catchError(buildResult: 'SUCCESS', stageResult: 'UNSTABLE'" <<<"$(awk '/^void learn\(\)/,/^}/' "$J")" || fail_if "a problem while learning must never change the build's colour"
+  grep -qF 'checkout(' <<<"$(awk '/^void learn\(\)/,/^}/' "$J")" || fail_if "Learn needs a fresh checkout (tests approved during the wait)"
+  grep -qF 'git clean -ffdxq -e .cache/' <<<"$(awk '/^void learn\(\)/,/^}/' "$J")" || fail_if "Learn: nothing left over from the check may count as approved; .cache is kept"
+  grep -qE 'unstable\(|currentBuild.result|error\(' <<<"$(awk '/^void learn\(\)/,/^}/' "$J")" && fail_if "Learn must not set a result"
   grep -qF -- '-e LEARN_DIR=/state' "$J" || fail_if "scores must be kept in the shared memory folder, not in the workspace"
   grep -qE '(^|[^a-zA-Z])retry *\(' "$J" && fail_if "no retry"
 }

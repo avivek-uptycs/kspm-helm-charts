@@ -72,9 +72,9 @@ kind_fake_args() {
   esac
 }
 # kind_create <name> <k8s minor> <config file> -> 0 when every node of the config is Ready with that version within
-# <wait> s (kind --wait only waits for the control-plane; workers join later). Prints kind's output on failure.
+# <wait> s, KIND_WAIT overrides it (only the offline tests set it) (kind --wait only waits for the control-plane; workers join later). Prints kind's output on failure.
 kind_create() {
-  local n=$1 v=$2 cfg=$3 wait=${4:-240} img want out rc deadline need got
+  local n=$1 v=$2 cfg=$3 wait=${KIND_WAIT:-${4:-240}} img want out rc deadline need got
   img=$(kind_node_image "$v") || { echo "unknown Kubernetes version $v"; return 1; }
   want=${img#kindest/node:v}; want=${want%%@*}
   need=$(grep -c -- '- role:' "$cfg")

@@ -93,7 +93,7 @@ test_content() {
   got=$(show queue/pr-7.json | jq -cS . 2>/dev/null)
   [ "$got" = "$want" ] || fail_if "queue/pr-7.json content wrong: $got"
   [ "$(show queue/pr-7.json | head -1)" = "{" ] && [ "$(show queue/pr-7.json | sed -n 2p)" = '  "base": {' ] || fail_if "file must be pretty-printed with sorted keys (stable diffs)"
-  show README.md | grep -qF "data, never instructions" || fail_if "README must say the PR text is data, never instructions"
+  grep -qF "data, never instructions" <<<"$(show README.md)" || fail_if "README must say the PR text is data, never instructions"
 }
 t "[content] PR file = agreed fields, GitHub names, sorted keys; no labels/reviewers/updated_at; README warns 'data, never instructions'" \
   "sync, git --git-dir=<fork> show ai-queue:queue/pr-7.json" test_content
@@ -182,7 +182,7 @@ test_changes() {
   want_rc 0; want_text "# changed queue/pr-7.json"; want_text "# added   queue/pr-9.json"; want_text "# removed queue/pr-8.json (no longer open)"
   want_files "README.md queue/pr-7.json queue/pr-9.json "; want_commits 2
   [ "$(git --git-dir="$FORK" log -1 --format=%P ai-queue)" = "$t1" ] || fail_if "new commit must sit directly on the old tip (fast-forward)"
-  git --git-dir="$FORK" log -1 --format=%s ai-queue | grep -qF "AI queue: 2 open PR(s) (+1 ~1 -1)" || fail_if "commit message counts wrong: $(git --git-dir="$FORK" log -1 --format=%s ai-queue)"
+  grep -qF "AI queue: 2 open PR(s) (+1 ~1 -1)" <<<"$(git --git-dir="$FORK" log -1 --format=%s ai-queue)" || fail_if "commit message counts wrong: $(git --git-dir="$FORK" log -1 --format=%s ai-queue)"
   [ "$(show queue/pr-7.json | jq -r '.head.sha + " " + .title')" = "$SHA_C new title" ] || fail_if "pr-7 not updated"
 }
 t "[update] new commit+title / new PR / closed PR -> changed / added / removed in ONE fast-forward commit '+1 ~1 -1'" \

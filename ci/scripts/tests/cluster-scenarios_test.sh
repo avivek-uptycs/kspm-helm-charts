@@ -166,7 +166,7 @@ ERR=""; OUT=""; RC=""
 fail_if() { ERR+="  - $1"$'\n'; }
 run() {  # run <scenario files...>: the runner on $B $A with the fakes; OUT, RC
   OUT=$(cd "$T" && SCEN_ORIGIN=${ORIGIN:-upstream} RESULTS_DIR="$T/res" SCEN_WORK="$T/work" SCEN_POLL=1 SCEN_NS_WAIT=${NSW:-3} \
-        KIND="$T/kind" DOCKER="$T/docker" KIND_TOOL_RUNNER="$T/tool" KIND_POLL=0 RUN_ID=t SCEN_READ_SECS=2 \
+        KIND="$T/kind" DOCKER="$T/docker" KIND_TOOL_RUNNER="$T/tool" KIND_POLL=0 KIND_WAIT=2 RUN_ID=t SCEN_READ_SECS=2 \
         "$SCRIPT" "$B" "$A" "$@" 2>&1); RC=$?
 }
 rc() { [ "$RC" = "$1" ] || fail_if "exit code must be $1 ($2), got $RC"; }
@@ -213,7 +213,7 @@ t "[preflight] Docker not reachable -> exit 2, no cluster, JUnit failure" "$REPR
 p_kindcache() {  # KIND not given: the pinned binary from the cache (sha256 checked) must be found AND used
   mkdir -p "$T/kc"; cp "$T/kind" "$T/kc/kind-v0.27.0"
   OUT=$(cd "$T" && SCEN_ORIGIN=upstream RESULTS_DIR="$T/res" SCEN_WORK="$T/work" SCEN_POLL=1 SCEN_NS_WAIT=3 KIND_CACHE_DIR="$T/kc" \
-        KIND_SHA256=$(sha256sum "$T/kc/kind-v0.27.0" | cut -d' ' -f1) DOCKER="$T/docker" KIND_TOOL_RUNNER="$T/tool" KIND_POLL=0 RUN_ID=t \
+        KIND_SHA256=$(sha256sum "$T/kc/kind-v0.27.0" | cut -d' ' -f1) DOCKER="$T/docker" KIND_TOOL_RUNNER="$T/tool" KIND_POLL=0 KIND_WAIT=2 RUN_ID=t \
         env -u KIND "$SCRIPT" "$B" "$A" "$(scenario a "$SC_SSD")" 2>&1); RC=$?
   rc 0 "the cached kind is used for create and delete"; hasnt "unbound variable" "KIND must reach the runner"; ncalls "kind create" 1 "cluster made with it"; }
 t "[preflight] KIND not set: cached pinned kind (sha256 ok) found and used for create + delete" "$REPRO '[preflight]'" p_kindcache

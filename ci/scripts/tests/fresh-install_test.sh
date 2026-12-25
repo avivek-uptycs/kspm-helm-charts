@@ -48,7 +48,7 @@ want_text()    { grep -qF -- "$1" <<<"$OUT" || ERR+="  - output should contain: 
 want_call()    { grep -qF -- "$1" <<<"$(calls)" || ERR+="  - calls should include: '$1'"$'\n'; }
 want_no_call() { ! grep -qF -- "$1" <<<"$(calls)" || ERR+="  - calls must NOT include: '$1'"$'\n'; }
 # want_no_install <text>: no REAL helm install/upgrade contains it (C1b renders and dry-runs every case first – those don't count)
-want_no_install() { ! grep -E '^tool helm4? (install|upgrade) ' <<<"$(calls)" | grep -v -- '--dry-run=server' | grep -qF -- "$1" || ERR+="  - no real install/upgrade may include: '$1'"$'\n'; }
+want_no_install() { ! grep -qF -- "$1" <<<"$(grep -E '^tool helm4? (install|upgrade) ' <<<"$(calls)" | grep -v -- '--dry-run=server')" || ERR+="  - no real install/upgrade may include: '$1'"$'\n'; }
 want_case()    { local s; s=$(case_state "$1" "$2"); [ "$s" = "$3" ] || ERR+="  - JUnit case '$1 | $2': expected $3, got $s"$'\n'; }
 want_msg()     { grep -qF -- "$3" <<<"$(case_msg "$1" "$2")" || ERR+="  - JUnit case '$1 | $2' message should contain: $3"$'\n'; }
 want_counts()  {   # want_counts <tests> <failures> <skipped>
@@ -500,7 +500,7 @@ t "[edge] chart's own Gatekeeper CRD still there after the uninstall (a fix with
 test_p_skip_uninstall() {
   touch "$W/uninstall-fail"; FRESH_HELM=4 frun; want_rc 1
   for p in "$P1" "$P2" "$P3" "$P4" "$P5" "$P6"; do want_case $C4 "$p" skip; done
-  want_msg $C4 "$P1" "not installed and uninstalled cleanly"; grep -v '^tool helm template ' <<<"$(calls)" | grep -q "uptycsProtectDisabled=false" && fail_if "no Protect install (not even its dry-run) on an unclean cluster"
+  want_msg $C4 "$P1" "not installed and uninstalled cleanly"; grep -q "uptycsProtectDisabled=false" <<<"$(grep -v '^tool helm template ' <<<"$(calls)")" && fail_if "no Protect install (not even its dry-run) on an unclean cluster"
 }
 t "[protect] first uninstall failed -> every Protect check skipped (no Protect install on an unclean cluster)" "$R" test_p_skip_uninstall
 
@@ -769,7 +769,7 @@ test_ng_diag() {
   want_no_call "docker exec helm-e2-t1-130-ng-worker crictl"; want_no_call "docker exec helm-e2-t1-130-ng-control-plane crictl"
   grep -qF -- "-- node worker:" <<<"$(case_msg $CN "$G2")" && fail_if "settled node worker must not get a node section"
   grep -qF "/sbin/init" <<<"$(case_msg $CN "$G2")" && fail_if "the process list must show only osquery processes (and the header), not /sbin/init"
-  grep -c "^docker exec helm-e2-t1-130-ng-worker2 journalctl -u kubelet --no-pager -n 400$" <<<"$(calls)" | grep -qx 1 \
+  grep -qx 1 <<<"$(grep -c "^docker exec helm-e2-t1-130-ng-worker2 journalctl -u kubelet --no-pager -n 400$" <<<"$(calls)")" \
     || fail_if "the kubelet log of worker2 must be read exactly once"
   # being deleted but still ready (the #46 pod before it turned not ready): examined too
   new_world; echo "Running|2026-12-15T13:12:32Z|true" > "$W/ng-pod-state"; FRESH_HELM=4 frun; want_rc 1

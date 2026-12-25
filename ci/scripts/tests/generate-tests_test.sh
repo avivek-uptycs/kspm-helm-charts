@@ -156,7 +156,7 @@ test_bool_removes_doc() {
   local F=ci/generated/pr-71/k8sosquery_test.yaml
   want_rc 0
   want_file "$F" "secrets.createNginxSecret: false"
-  grep -A3 'containsDocument: {kind: Secret, apiVersion: v1, name: "nginx-secret", any: true}' "$F" | grep -q "not: true" \
+  grep -q "not: true" <<<"$(grep -A3 'containsDocument: {kind: Secret, apiVersion: v1, name: "nginx-secret", any: true}' "$F")" \
     || fail_if "set-test must say the nginx-secret Secret is NOT rendered (containsDocument ... not: true)"
 }
 t "[gen] true/false key that removes a resource (createNginxSecret) -> set: Secret absent, default: Secret present" \

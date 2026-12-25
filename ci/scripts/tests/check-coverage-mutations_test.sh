@@ -47,7 +47,7 @@ want_text()    { grep -qF -- "$1" <<<"$OUT" || ERR+="  - output should contain: 
 want_no_text() { ! grep -qF -- "$1" <<<"$OUT" || ERR+="  - output must NOT contain: $1"$'\n'; }
 want_line()    { grep -qE -- "$1" <<<"$OUT" || ERR+="  - output should have a line matching: $1"$'\n'; }
 want_no_line() { ! grep -qE -- "$1" <<<"$OUT" || ERR+="  - output must NOT have a line matching: $1"$'\n'; }
-want_after()   { grep -A3 -E -- "$1" <<<"$OUT" | tail -n +2 | grep -qF -- "$2" || ERR+="  - after the line matching $1 expected: $2"$'\n'; }
+want_after()   { grep -qF -- "$2" <<<"$(grep -A3 -E -- "$1" <<<"$OUT" | tail -n +2)" || ERR+="  - after the line matching $1 expected: $2"$'\n'; }
 fail_if()      { ERR+="  - $1"$'\n'; }
 exceptions()   { mkdir -p ci/coverage; printf '%s\n' "$1" > "$EXC"; }
 
@@ -419,7 +419,7 @@ test_exception_same_text_two_lines() {
   probe_chart
   sed -i 's/^a: A1$/a: A1\ntwin: T1/; s/^rare: R1$/rare: R1\ntwin: T1/' "$CH/templates/zz-probe.yaml"
   sed -i 's/^      - equal: {path: a, value: A1}$/      - equal: {path: a, value: A1}\n      - equal: {path: twin, value: T1}/' "$CH/tests/zz_probe_test.yaml"
-  grep -c '^twin: T1$' "$CH/templates/zz-probe.yaml" | grep -qx 2 || fail_if "probe setup: twin line not added twice"
+  grep -qx 2 <<<"$(grep -c '^twin: T1$' "$CH/templates/zz-probe.yaml")" || fail_if "probe setup: twin line not added twice"
   probe_snapshots
   exceptions "exceptions:
   - {measure: mutations, chart: k8sosquery, item: 'zz-probe.yaml: twin: T1 [value T1 -> T1-mut]', category: intent-question, reason: \"twin\"}"

@@ -34,7 +34,7 @@ pipeline {
 
   triggers {
     pollSCM('H/5 * * * *')   // every push to helm-automation (the fork cannot call this Jenkins)
-    // the nightly full tier, 03:00-03:59 IST, after Helm-regression (~02:00 IST)
+    // the nightly full tier, 03:00-03:59 IST, after Helm-regression
     cron('''TZ=Asia/Kolkata
 H 3 * * *''')
   }
@@ -78,6 +78,9 @@ H 3 * * *''')
             sh(returnStatus: true, script: 'docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -e "K8S_VERSIONS=1.29.0 1.30.0 1.33.0"' +
                ' -e RESULTS_DIR=/tmp/warm -v "$WORKSPACE":/workspace -w /workspace "$TOOL_IMAGE" ci/scripts/validate-schemas.sh > /dev/null 2>&1')
           }
+          // download the shellcheck image first: the text of a first download would land in out.txt, and any output with
+          // exit 0 is "not trusted" (build #1 was red for that). A failed download shows up in the check itself.
+          sh(returnStatus: true, script: 'docker image inspect "$SHELLCHECK_IMAGE" > /dev/null 2>&1 || docker pull -q "$SHELLCHECK_IMAGE"')
           // shellcheck gate (H1): list = every tracked ci/*.sh; output + exit code go to selftest.sh (the "shellcheck" row)
           int scRc = sh(returnStatus: true, script: 'mkdir -p ci-results/shellcheck && git ls-files "ci/*.sh" > ci-results/shellcheck/files.txt' +
                         ' && docker run --rm --network=none -u "$(id -u):$(id -g)" -v "$WORKSPACE":/workspace:ro -w /workspace "$SHELLCHECK_IMAGE"' +

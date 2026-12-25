@@ -260,7 +260,7 @@ t_new_feature() {
   want_cat 70 '.features[] | select(.id == "k8sosquery.node-selector") | .title' 'Feature "70": test'
   local before after; before=$(git -C "$WS" show HEAD:ci/features/catalog.yaml | yq '.not_features | length'); after=$(cat_get 70 '.not_features | length')
   [ "$before" = "$after" ] || fail_if "not_features must be unchanged"
-  git -C "$WS" show auto-tests/pr-70:ci/features/catalog.yaml | grep -B3 '^# PRs on main that do not change' | grep -q 'DRAFT by add-to-suite' \
+  grep -q 'DRAFT by add-to-suite' <<<"$(git -C "$WS" show auto-tests/pr-70:ci/features/catalog.yaml | grep -B3 '^# PRs on main that do not change')" \
     || fail_if "the draft feature must be inserted just before the not_features section"
 }
 t "new feature -> DRAFT catalog entry (title with quotes kept, values from the spec) before not_features, QA reason" \
@@ -519,7 +519,7 @@ t_pub_automerge() {
   grep -q "^POST https://api.example.invalid/repos/avivek-uptycs/kspm-helm-charts/pulls auth=yes" "$GHLOG" || fail_if "must open the PR with POST /pulls"
   [ "$(jq -r '.title + "|" + .head + "|" + .base' "$GHLOG.body")" = "Add PR #70 tests to the suite|auto-tests/pr-70|helm-automation" ] \
     || fail_if "PR title/head/base wrong: $(cat "$GHLOG.body")"
-  jq -r .body "$GHLOG.body" | grep -q "merge automatically" || fail_if "PR body must be report.md"
+  grep -q "merge automatically" <<<"$(jq -r .body "$GHLOG.body")" || fail_if "PR body must be report.md"
 }
 t "publish automerge -> branch pushed to the fork, PR opened (token in header), helm-automation fast-forwarded" "prepare/check/publish 70" t_pub_automerge
 

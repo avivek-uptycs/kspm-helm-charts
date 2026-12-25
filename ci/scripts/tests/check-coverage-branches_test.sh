@@ -49,7 +49,7 @@ want_line()    { grep -qE -- "$1" <<<"$OUT" || ERR+="  - output should have a li
 want_no_line() { ! grep -qE -- "$1" <<<"$OUT" || ERR+="  - output must NOT have a line matching: $1"$'\n'; }
 fail_if()      { ERR+="  - $1"$'\n'; }
 # want_after <line regex> <text>: <text> is in one of the 2 lines after the first line matching <line regex>
-want_after()   { grep -A2 -E -- "$1" <<<"$OUT" | tail -n +2 | grep -qF -- "$2" || ERR+="  - after the line matching $1 expected: $2"$'\n'; }
+want_after()   { grep -qF -- "$2" <<<"$(grep -A2 -E -- "$1" <<<"$OUT" | tail -n +2)" || ERR+="  - after the line matching $1 expected: $2"$'\n'; }
 valid_xml()    { yq -p xml --xml-strict-mode -o json '.' "$1" > /dev/null 2>&1 || fail_if "$1 is not valid XML (Jenkins would drop it)"; }
 exceptions()   { mkdir -p ci/coverage; printf '%s\n' "$1" > "$EXC"; }
 

@@ -236,6 +236,29 @@ t_timeout() {
 }
 t "[red] a file that hangs -> killed after TEST_TIMEOUT with everything it started, RED TIMEOUT; others still run" "$RP hangs" t_timeout
 
+# Situation (night run 2026-12-25): the watchdog slept the whole time limit; killed at the wrong moment its sleep stayed
+# and kept the output open -> the caller waited 30 min. Expect: no sleep as long as the limit ever exists.
+t_watchdog() {
+  suite a_test.sh "sleep 2; if pgrep -x -f 'sleep 47' >/dev/null; then echo 'FAIL  the watchdog sleeps the whole limit'; echo 'x tests: 0 passed, 1 failed, 1 total'; exit 1; fi; echo 'PASS  one'; echo 'x tests: 1 passed, 0 failed, 1 total'"
+  commit; E=(TEST_TIMEOUT=47); st run quick; want_rc 0; want_sum '^GREEN +a_test.sh'
+}
+t "[edge] watchdog never sleeps the whole time limit (a leftover sleep kept the output open for 30 min)" "$RP watchdog" t_watchdog
+
+t_stubborn() {
+  suite a_test.sh "trap '' TERM; echo 'PASS  started'; for i in \$(seq 1 40); do sleep 1; done; echo 'x tests: 1 passed, 0 failed, 1 total'"; commit
+  local s=$SECONDS; E=(TEST_TIMEOUT=2); st run quick; want_red a_test.sh "TIMEOUT after 2s"
+  [ $((SECONDS - s)) -lt 30 ] || fail_if "a file that ignores the stop signal must be killed ~10 s later (run took $((SECONDS - s))s)"
+}
+t "[red] a file that ignores the stop signal -> killed ~10 s later, RED TIMEOUT" "$RP 'stop signal'" t_stubborn
+
+# Situation: "cmd | grep -q" in a test file with pipefail: grep stops at the first match, cmd gets a broken pipe, and the
+# test fails by chance (18 of 6000). Expect: nobody writes it again; write  grep -q X <<<"$(cmd)".
+t_nopipe() {
+  local bad; bad=$(cd "$REPO" && grep -nE '(^|[^|])\| *grep -[a-zA-Z]*q' ci/scripts/tests/*_test.sh | grep -vE '^[^:]+:[0-9]+: *#|# .*\| *grep')
+  [ -z "$bad" ] || fail_if "a pipe into grep -q fails by chance under pipefail, use grep -q X <<<\"\$(cmd)\": $(cut -c1-150 <<<"$bad" | head -5)"
+}
+t "[static] no test file pipes into grep -q (random failures)" "$RP static" t_nopipe
+
 t_leftover() {
   suite a_test.sh "sleep 62 & echo 'PASS  one'; echo 'x tests: 1 passed, 0 failed, 1 total'"; commit; st run quick; want_rc 0
   sleep 1; ! pgrep -f 'sleep 62' >/dev/null || { fail_if "a background process the file left behind still runs (would eat the agent's CPU)"; pkill -f 'sleep 62'; }
@@ -385,6 +408,8 @@ t_jenkinsfile() {
   [ -n "$dig" ] && [ "$(grep -c . <<<"$dig")" = 1 ] || fail_if "shellcheck image must be koalaman/shellcheck:v0.10.0 pinned by ONE sha256 digest, found: '$dig'"
   grep -qF "SC_IMAGE=\${SHELLCHECK_IMAGE:-$dig}" "$REPO/ci/scripts/selftest.sh" || fail_if "the job's shellcheck digest must equal selftest.sh's default (repro lines)"
   grep -qF "SHELLCHECK_IMAGE = '$dig'" <<<"$main" || fail_if "SHELLCHECK_IMAGE must be set in environment {} (by name, not pasted)"
+  local pull; pull=$(grep -nF 'docker image inspect "$SHELLCHECK_IMAGE" > /dev/null 2>&1 || docker pull -q "$SHELLCHECK_IMAGE"' <<<"$main" | cut -d: -f1)
+  [ -n "$pull" ] && [ "$pull" -lt "$(grep -n 'int scRc' <<<"$main" | cut -d: -f1)" ] || fail_if "the shellcheck image must be downloaded before the check (download text in out.txt = false red)"
   local sc; sc=$(grep -A2 'int scRc = sh(returnStatus: true' <<<"$main" | tr -d '\n')
   [ -n "$sc" ] || fail_if "the shellcheck step must run (int scRc = sh(returnStatus: true …)) – its exit code is judged by selftest.sh"
   grep -qF 'git ls-files "ci/*.sh" > ci-results/shellcheck/files.txt' <<<"$sc" || fail_if "shellcheck must check every tracked ci/*.sh and write the list"

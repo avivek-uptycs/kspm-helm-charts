@@ -247,8 +247,8 @@ test_bad_id() {
   edit '(.features[] | select(.id == "kubequery.irsa") | .id) = "k8sosquery.irsa"'
   run_check
   want_rc 1; want_text "id must be <chart>.<lower-case-name>:"
-  grep -E '^FAIL  id must be' <<<"$OUT" | grep -qF "kubequery.RBAC" || fail_if "kubequery.RBAC not named"
-  grep -E '^FAIL  id must be' <<<"$OUT" | grep -qF "k8sosquery.irsa" || fail_if "k8sosquery.irsa not named"
+  grep -qF "kubequery.RBAC" <<<"$(grep -E '^FAIL  id must be' <<<"$OUT")" || fail_if "kubequery.RBAC not named"
+  grep -qF "k8sosquery.irsa" <<<"$(grep -E '^FAIL  id must be' <<<"$OUT")" || fail_if "k8sosquery.irsa not named"
 }
 t "[catalog] ids kubequery.RBAC and k8sosquery.irsa (wrong chart) -> FAIL naming both" \
   "set id: kubequery.RBAC" test_bad_id

@@ -766,8 +766,8 @@ test_jenkinsfile_upgrade() {
   grep -q 'check|agents|upgrade)' ci/scripts/cluster-run.sh || fail_if "cluster-run.sh does not know the step 'agents'"
   grep -qF "steps = 'check upgrade'" <<<"$cstage" || fail_if "with UPGRADE_TESTS the steps must be 'check upgrade' (check first)"
   # C1: the else branch is now "else if (originGate('upgrade'))" – upgrade only when nothing is red AND the gate allows it
-  awk 'index($0, "currentBuild.currentResult == '"'"'FAILURE'"'"'") {f=1} f && index($0, "} else if (originGate('"'"'upgrade'"'"')) {") {e=1}
-       e && index($0, "steps = '"'"'check upgrade'"'"'") {print "ok"; exit}' <<<"$cstage" | grep -q ok \
+  [ "$(awk 'index($0, "currentBuild.currentResult == '"'"'FAILURE'"'"'") {f=1} f && index($0, "} else if (originGate('"'"'upgrade'"'"')) {") {e=1}
+       e && index($0, "steps = '"'"'check upgrade'"'"'") {print "ok"; exit}' <<<"$cstage")" = ok ] \
     || fail_if "upgrade must be added only in the 'else if (originGate(upgrade))' branch of 'currentBuild.currentResult == FAILURE'"
   grep -qF "UPGRADE_TESTS: SKIPPED – an earlier stage is red" <<<"$cstage" || fail_if "the build must say why the upgrade was skipped"
   ! grep -qE "helm4? (upgrade|rollback)|kubectl " <<<"$cstage" || fail_if "no helm/kubectl in the Jenkinsfile – the scripts do it (tested, same on a laptop)"

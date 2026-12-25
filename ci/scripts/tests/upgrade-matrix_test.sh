@@ -353,7 +353,7 @@ s_red() {
 }
 t "[UM_SLACK] red run with UM_SLACK=1 -> slack.json says RED, names the failed checks, links the build" "$R UM_SLACK" s_red
 s_yellow() { touch "$STUB/install-fail-k8sosquery-1.5.0"; run UM_LINES=1 UM_SLACK=1; rc 3 "yellow"
-  jq -r .text "$T/res/slack.json" 2>/dev/null | grep -qF "YELLOW – 1 check(s) could not be run" || fail_if "Slack text must say YELLOW"; }
+  grep -qF "YELLOW – 1 check(s) could not be run" <<<"$(jq -r .text "$T/res/slack.json" 2>/dev/null)" || fail_if "Slack text must say YELLOW"; }
 t "[UM_SLACK] something could not be checked -> slack.json says YELLOW" "$R UM_SLACK" s_yellow
 s_green() { mkdir -p "$T/res"; echo '{"text":"old"}' > "$T/res/slack.json"; run UM_LINES=1 UM_SLACK=1; rc 0 "green"
   [ ! -f "$T/res/slack.json" ] || fail_if "green: no Slack message (and last night's must be gone)"; }

@@ -354,7 +354,7 @@ ghrun() { LOG="$TMPROOT/fc-$RANDOM.log"; : > "$LOG"
   OUT=$(cd "$WS" && env REPO_URL="file://$UP" REPO_SLUG=$SLUG CURL="$FAKECURL" FC_LOG="$LOG" "$@" "$SCRIPT" plan 2>&1); RC=$?; }
 t_gh_token() { ghrun GH_READ_TOKEN=github_pat_11XYZ_secret9; want_rc 0
   grep -qF 'STDIN header = "Authorization: Bearer github_pat_11XYZ_secret9"' "$LOG" || fail_if "the token must reach curl on stdin (--config -)"
-  ! grep '^ARGV' "$LOG" | grep -qF github_pat_11XYZ_secret9 || fail_if "the token is in curl's arguments"; }
+  ! grep -qF github_pat_11XYZ_secret9 <<<"$(grep '^ARGV' "$LOG")" || fail_if "the token is in curl's arguments"; }
 t "[github] read token goes to curl on stdin only; the closed-PR list is read" "GH_READ_TOKEN=… CURL=<stand-in> plan" t_gh_token
 t_gh_limit() { baseline; local before; before=$(cat "$STATEF"); ghrun FC_CODE=403 FC_REMAIN=0; want_rc 2
   want_text "could not list closed PRs from https://api.github.com/repos/uptycslabs/kspm-helm-charts/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=50 (nothing started, state unchanged): GitHub's hourly limit for requests without login (60 requests an hour per IP address) is used up"

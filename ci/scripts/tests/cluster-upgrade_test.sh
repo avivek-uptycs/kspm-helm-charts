@@ -436,7 +436,7 @@ before default/kubequery since= base= helm=3:deployed
 after-upgrade default/kubequery since=SET base=agents-kubequery-before.json helm=4:deployed
 after-rollback default/kubequery since=SET base=agents-kubequery-before.json helm=5:deployed"
   [ "$got" = "$want" ] || fail_if "agent calls (phase release since base helm-revision-then):"$'\n'"$(diff <(echo "$want") <(echo "$got") | sed 's/^/      /')"
-  alog | grep -q 'junit=junit-cluster-agents-kubequery-after-rollback.xml' || fail_if "each phase must write its own JUnit file junit-cluster-agents-<release>-<phase>.xml"
+  grep -q 'junit=junit-cluster-agents-kubequery-after-rollback.xml' <<<"$(alog)" || fail_if "each phase must write its own JUnit file junit-cluster-agents-<release>-<phase>.xml"
   for r in "$K" "$Q"; do for ph in before after-upgrade after-rollback; do ag_case "${r%:}" $ph pass; done; done
 }
 t "[agents] normal run -> per release: before (baseline rev), after-upgrade (upgraded rev, before rollback), after-rollback (rolled-back rev); window start + 'before' baseline passed on" \
@@ -461,7 +461,7 @@ t "[agents] agent check fails after the upgrade -> FAIL, rollback still runs, ba
 test_agents_fail_before() {
   on agents-k8sosquery-before.rc 1; up; want_rc 1
   ag_case default/k8sosquery before fail; want_call '^helm4 upgrade k8sosquery .*--wait'; want_call '^helm4 rollback k8sosquery 2 '
-  alog | grep -q '^after-upgrade default/k8sosquery since=[0-9T:-]*Z base=agents-k8sosquery-before.json' \
+  grep -q '^after-upgrade default/k8sosquery since=[0-9T:-]*Z base=agents-k8sosquery-before.json' <<<"$(alog)" \
     || fail_if "after-upgrade must get the 'before' results as baseline"
 }
 t "[agents] agent check fails before the upgrade -> reported red, upgrade still runs, 'before' is the baseline of the later checks" \
@@ -481,7 +481,7 @@ t "[agents] agent check cannot run (exit 2 / 3) -> FAIL 'nothing proven' (never 
 test_agents_upgrade_fails() {
   on fail-upgrade-k8sosquery 'Error: timed out'; up; want_rc 1
   ag_case default/k8sosquery after-upgrade skip; ag_case default/k8sosquery after-rollback pass
-  ! alog | grep -q '^after-upgrade default/k8sosquery' || fail_if "no after-upgrade agent check when the upgrade failed"
+  ! grep -q '^after-upgrade default/k8sosquery' <<<"$(alog)" || fail_if "no after-upgrade agent check when the upgrade failed"
 }
 t "[agents] helm upgrade fails -> after-upgrade agent check skipped, rollback, after-rollback checked" "-" test_agents_upgrade_fails
 
@@ -490,7 +490,7 @@ t "[agents] helm upgrade fails -> after-upgrade agent check skipped, rollback, a
 test_agents_not_back() {
   on fail-rollback-k8sosquery 'Error: x'; up; want_rc 4; ag_case default/k8sosquery after-rollback skip
   new_world; on rollback-unhealthy-k8sosquery; up; want_rc 4; ag_case default/k8sosquery after-rollback skip
-  ! alog | grep -q '^after-rollback' || fail_if "no after-rollback agent check when the release is not back"
+  ! grep -q '^after-rollback' <<<"$(alog)" || fail_if "no after-rollback agent check when the release is not back"
 }
 t "[agents] rollback fails / not back at baseline -> after-rollback agent check skipped, exit 4 unchanged" "-" test_agents_not_back
 

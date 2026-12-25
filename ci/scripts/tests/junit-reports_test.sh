@@ -329,7 +329,7 @@ test_jenkinsfile() {
   grep -q "catch (NoSuchMethodError e)" $J || fail_if "no fallback when the JUnit plugin is not installed"
   grep -q "ci-results/\*.xml" $J || fail_if "XML reports not archived"
   grep -q -- "-e K8S_VERSIONS -e CHART_BRANCH" $J || fail_if "CHART_BRANCH not passed to the checks (branch wording)"
-  sed -n '/always {/,/^    }/p' $J | grep -q "junit testResults" || fail_if "junit step not in post { always } (would be skipped on failure)"
+  grep -q "junit testResults" <<<"$(sed -n '/always {/,/^    }/p' $J)" || fail_if "junit step not in post { always } (would be skipped on failure)"
 }
 t "[junit][jenkinsfile] junit step in post always, no colour change, plugin-missing fallback, XML archived, CHART_BRANCH passed" \
   "grep -n 'junit\\|NoSuchMethodError\\|CHART_BRANCH' Jenkinsfile" test_jenkinsfile
