@@ -335,7 +335,8 @@ end_report() {
   local overall last text count=${#LINES_OUT[@]}
   case $WORST in
     4|3) overall="RED – at least one draft is wrong or could not be checked (next step on each line)" ;;
-    2)   overall="YELLOW – the drafts can be reviewed, but something is missing (next step on each line)" ;;
+    2)   overall="YELLOW – a PR conflicts with main, its developer must update it first (next step on each line)"
+         ! grep -q ' GAPS$' "$OUT/approval.txt" 2>/dev/null || overall="YELLOW – the drafts can be reviewed, but something is missing (next step on each line)" ;;
     *)   overall="GREEN – every checked draft is ready for QA review (or not needed)" ;;
   esac
   [ ! -f "$OUT/approval.txt" ] || [ "$(wc -l < "$OUT/approval.txt")" != "$count" ] || : > "$OUT/all-ask-approval"

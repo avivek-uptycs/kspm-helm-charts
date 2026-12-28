@@ -29,7 +29,7 @@ brk() {
   printf '%s\n' "${src/"$old"/"$new"}" > "$copy"; chmod +x "$copy"
   env "$var=$val" timeout 300 "$TESTS" "$filter" > "$TMP/out" 2>&1; rc=$?
   if ! grep -qE '^(PASS|FAIL)  ' "$TMP/out"; then miss "ERROR   no test gave a result for '$filter': $what" "$what (no test ran)"
-  elif grep -q "jq: error\|compile error" "$TMP/out"; then miss "ERROR   the break is no valid template: $what" "$what (template does not run)"
+  elif [ "$kind" = html ] && grep -q "jq: error\|compile error" "$TMP/out"; then miss "ERROR   the break is no valid template: $what" "$what (template does not run)"
   elif [ "$rc" = 0 ]; then miss "MISSED  $what   (tests '$filter' all passed)" "$what"
   else echo "CAUGHT  $what   by: $(grep '^FAIL' "$TMP/out" | head -2 | sed 's/^FAIL  //' | cut -c1-90 | paste -sd '|' -)"; CAUGHT=$((CAUGHT + 1)); fi
 }
@@ -78,11 +78,30 @@ brk html "reason used as markup" "[security]" '"Why: \($x.reason | h)"' '"Why: \
 brk html "PR title used as markup" "[security]" '"not written down" | ar | h)' '"not written down" | ar)'
 brk page "clock of the server instead of India" "[details] the time" 'TZ=IST-5:30' 'TZ=UTC'
 # ---- the script
-brk page "no link in Slack" "[slack]" 'if [ -n "$LINKS" ]' 'if false'
+brk page "message not replaced" "[slack] conflict" 'if [ -n "$TEXT" ]' 'if false'
+brk page "no link to the page in Slack" "[slack] links" 'TEXT+=$'"'"'\n'"'"'"<${BUILD_URL}artifact' ': "<${BUILD_URL}artifact'
+brk page "no link to the build in Slack" "[slack] links" 'TEXT+="<$BUILD_URL|' ': "<$BUILD_URL|'
+brk page "page missing: Slack silent" "[slack] a page that" 'TEXT+=":warning:' ': ":warning:'
+brk page "page missing: the line of another PR" "[slack] a page that" 'PR #$1 "' 'PR #$1"'
+brk page "page missing: line used as markup" "[slack] a page that" 's/</\&lt;/g; ' ''
+brk page "message invented" "[slack] the check wrote" ' && [ -f "$OUT/slack.json" ]' ''
+brk html "Slack: wrong colour" "[slack] conflict" 'review: ":large_yellow_circle:"' 'review: ":large_green_circle:"'
+brk html "Slack: approval announced for wrong tests" "[slack] wrong tests" 'if $v == "READY" or $v == "GAPS" then "Another' 'if $tried then "Another'
+brk html "Slack: approval announced though results do not fit" "[slack] results" 'if $v == "READY" or $v == "GAPS" then "Another' 'if $R.verdict == "READY" then "Another'
+brk html "Slack: 'nobody approves' missing" "[slack] conflict" 'else "Nobody has to approve anything now." end) ]' 'else empty end) ]'
+brk html "Slack: problems hidden" "[slack] many" 'if ($points | length) > 4' 'if false'
+brk html "Slack: what is missing not said" "[slack] not complete" '($points[:4][] | "• \(.)")' 'empty'
+brk html "Slack: next step missing" "[slack] conflict" '($todo | to_entries[] |' '($todo[:1] | to_entries[] |'
+brk html "Slack: text of others calls people" "[slack] text of" '| gsub("<"; "&lt;")' ''
+brk html "Slack: long reason not cut" "[slack] text of" 'if length > 300' 'if false'
+brk html "Slack: page markup" "[slack] conflict" ' | gsub("<[^>]*>"; "")' ''
+brk html "Slack: PR changed, not said" "[slack] the PR changed" '($fresh | not) then ":warning:' 'false then ":warning:'
+brk html "Slack: warning of the check lost" "[slack] any other" 'elif ($R.warn // "") != "" then ":warning:' 'elif false then ":warning:'
+brk html "Slack: failed cluster test praised" "[slack] cluster test failed" 'if $cl == "ok" then "Also' 'if $cl != "none" then "Also'
 brk page "style not beside the page" "[slack]" 'cp "$TMP/css" "$OUT/pr-$n/review.css" && ' ''
 brk page "old page stays" "[edge] one of two" 'else rm -f "$OUT/pr-$n/review.html" "$OUT/pr-$n/review.css"; echo' 'else echo'
-brk page "missing page not reported" "[edge] one of two" 'is not affected)" >&2; rc=1; fi' 'is not affected)" >&2; fi'
-brk page "link without a build" "[edge] without BUILD_URL" '[ -z "${BUILD_URL:-}" ] || LINKS' 'LINKS'
+brk page "missing page not reported" "[edge] one of two" 'is not affected)" >&2; rc=1' 'is not affected)" >&2'
+brk page "link without a build" "[edge] without BUILD_URL" '[ -z "${BUILD_URL:-}" ] || TEXT' 'TEXT'
 
 echo; parts_line
 echo "draft-page breaks: $CAUGHT caught, $MISSED missed, $((CAUGHT + MISSED)) total"

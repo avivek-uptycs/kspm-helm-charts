@@ -731,7 +731,8 @@ Create it once:
 | ERROR | RED | could not check (fetch, tool or network problem) – nothing proven | re-run with `DRAFT_PR=<N>`; the 18:00 check also retries |
 
 A `WARNING: PR #5 moved on since the draft …` on a line means the developer pushed after the draft was written: the
-draft may miss the newest change. Slack (credential `slack-integration-token`) gets the
+draft may miss the newest change. These lines are in the log and `summary.txt`; Slack says the same in the plain words of the page
+(result, what to do now, links to page and build). Slack (credential `slack-integration-token`) gets the
 result of every checked draft (READY / GAPS: as the approval message, 14a), never an empty run. Archived: `ci-results/ai-draft-check/` (`summary.txt`, per PR `guard.log`, `chart-branch.log`,
 `spec.log`, `validate.log`, `validate/`, `cases/`, `flaky/`; the scores: 14b).
 

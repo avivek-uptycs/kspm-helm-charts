@@ -137,6 +137,7 @@ cbrk "clusters without this run's name" "[cluster] good" 'RUN_ID=$ID-$n' 'RUN_ID
 cbrk "time limit 0 accepted" "time limit 0" '^[1-9][0-9]{0,4}$ ]] ||' '^[0-9]+$ ]] ||'
 
 brk "new draft: half of the way told"  "[plain]" 'for a new draft delete branch claude/ai-tests-pr-$2, then Helm-PR-watch with AGENT_REFIRE=$2' 'delete branch claude/ai-tests-pr-$2'
+brk "conflict called reviewable"  "[slack]" '! grep -q '"'"' GAPS$'"'"' "$OUT/approval.txt" 2>/dev/null ||' 'false ||'
 brk "AI's files not kept for the page"  "[page]" '    keep_file "$f" "$d/draft"
 ' ''
 # ---- the job (ci/jenkins/ai-draft-check.Jenkinsfile), checked by the static [jenkinsfile] test

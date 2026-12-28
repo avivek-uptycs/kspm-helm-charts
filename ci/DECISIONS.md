@@ -1491,4 +1491,7 @@ Open: job not yet created in Jenkins; first full nightly run not yet seen.
 - **Corrected advice:** messages and guide said "fix it on the draft branch". Tried on 2026-12-28: a second commit there = REJECTED. Tests
   are corrected locally, between the approval commands. "Delete the branch for a new draft" was incomplete too: the watcher
   remembers the PR, so Helm-PR-watch also needs `AGENT_REFIRE=<N>`.
-- **Not yet:** seen in the real Jenkins (comes with the next AI draft).
+- **Slack in the same words (2026-12-28):** the result message comes from the same template as the page, so the two cannot differ. If a
+  page cannot be made, Slack gets the line of the check instead.
+- **Proven in Jenkins:** page and link in build #18 (PR #63, conflict). Not yet: the link in the approval message (comes with the next AI
+  draft that can be approved).

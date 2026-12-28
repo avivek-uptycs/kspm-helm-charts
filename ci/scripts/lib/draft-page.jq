@@ -70,6 +70,18 @@ $rec[0] as $R | $spec[0] as $S | $ai[0] as $A | $val[0] as $V | $cases[0] as $C 
      elif $v == "REJECTED" then "<b>Nobody uses these tests.</b>", "<b>QA:</b> \($new)"
      elif $v == "SUPERSEDED" then "<b>Nothing to do.</b> The branch \($branch | code) can be deleted."
      else "<b>Nothing to do at first:</b> the check on weekdays around 18:00 (India time) tries again by itself.", "<b>If it fails again,</b> the owner of this automation looks at the build log. By hand: start Helm-AI-draft-check with <code>DRAFT_PR=\($n)</code>." end) ]) as $todo
+# ---- the same words for Slack ($want = "slack"): no markup of the page, text of others can neither link nor call people
+| def plain: gsub("(?<w>See|under) <a href=\"#[a-z]+\">(?<x>[^<]*)</a>"; "\(.w) tab \"\(.x)\" on the page") | gsub("</?code>"; "`") | gsub("<[^>]*>"; "")
+    | gsub("&lt;"; "<") | gsub("&gt;"; ">") | gsub("&#39;"; "'") | gsub("&quot;"; "\"") | gsub("&amp;"; "&") | gsub("\\s+"; " ");
+  def slack: plain | (if length > 300 then .[:300] + "…" else . end) | gsub("&"; "&amp;") | gsub("<"; "&lt;") | gsub(">"; "&gt;");
+  ([$why | split("</li>")[] | slack | select(test("[^ ]"))]) as $points
+| ([ "\({pass: ":large_green_circle:", review: ":large_yellow_circle:"}[$cls] // ":red_circle:") *PR #\($n): \($word[:1] | ascii_downcase)\($word[1:])*",
+      ($lead | sub(" Its tests are not shown here\\."; "") | slack), ($points[:4][] | "• \(.)"), (if ($points | length) > 4 then "• and \(($points | length) - 4) more, see the page" else empty end),
+      (if $cl == "ok" then "Also tried on a real, temporary cluster: it works there." else empty end),
+      (if $S != null and $head != "" and $now != "" and ($fresh | not) then ":warning: The PR changed after the AI wrote these tests. They may miss the newer change."
+       elif ($R.warn // "") != "" then ":warning: \($R.warn | h | slack)" else empty end),
+      (if ($todo | length) == 1 then "*What to do now:* \($todo[0] | slack)" else "*What to do now:*", ($todo | to_entries[] | "\(.key + 1). \(.value | slack)") end),
+      (if $v == "READY" or $v == "GAPS" then "Another message in this channel asks for the approval." elif $v == "BROKEN" or $v == "ODD" then empty else "Nobody has to approve anything now." end) ] | join("\n")) as $slack
 | def row($q; $a; $c; $t): "<tr><td><b>\($q)</b></td><td>\($a)</td><td>\(pill($c; $t))</td></tr>";
   def yes($ok; $no): if $ok then ["pass", "Yes"] else ["review", $no] end;
   def r2($q; $a; $x): row($q; $a; $x[0]; $x[1]);
@@ -118,7 +130,7 @@ $rec[0] as $R | $spec[0] as $S | $ai[0] as $A | $val[0] as $V | $cases[0] as $C 
 | ($tabs | map("body:has(#\(.[0]):target) nav a[href=\"#\(.[0])\"]") | join(",")) as $act
 | ($cmds | split("\ngit add ")) as $cc
 | ($build | capture("/(?<x>[0-9]+)/$").x // "") as $bn
-| "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>PR #\($n): \($word) – AI Test Review</title><link rel=\"stylesheet\" href=\"review.css\"><style>\($css)</style></head><body\(if $odd then " class=\"odd\"" else "" end)>",
+| if $want == "slack" then $slack else "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>PR #\($n): \($word) – AI Test Review</title><link rel=\"stylesheet\" href=\"review.css\"><style>\($css)</style></head><body\(if $odd then " class=\"odd\"" else "" end)>",
   "<header class=\"mast\"><div class=\"wrap\">\($logo)<b>AI Test Review</b><span class=\"bn\"><b class=\"num\"><a href=\"\($pr | h)\">PR #\($n)</a> · \(if $bn == "" then "Local run" else "<a href=\"\($build | h)\">Build #\($bn)</a>" end)</b>\($date | h)</span></div></header>",
   "<nav><div class=\"wrap\"><div class=\"row\">\($tabs | map("<a href=\"#\(.[0])\">\(.[1])\(if .[2] != "" then "<i class=\"\(.[2])\"></i>" else "" end)</a>") | join(""))</div></div></nav><main class=\"wrap\">",
   "<section class=\"panel\" id=\"overview\"><h1>New tests written by AI for PR #\($n)</h1><p class=\"q\">Can we trust these tests, and is anything missing?</p>",
@@ -145,4 +157,4 @@ $rec[0] as $R | $spec[0] as $S | $ai[0] as $A | $val[0] as $V | $cases[0] as $C 
      + "<div class=\"item\"><p class=\"n\">1. Read</p><p>Look at the new tests, the missing tests and the AI's notes.</p></div><div class=\"item\"><p class=\"n\">2. Get the tests</p><p>Put your name in the first line. Run this in a copy of our repository (\($fork | code)). Nothing is approved yet.</p><pre>\($cc[0] | h)</pre></div>"
      + "<div class=\"item\"><p class=\"n\">3. Add or correct tests\(if $v == "BROKEN" then "" else ", if needed" end)</p><p>Edit the files in \("ci/generated/pr-\($n)/" | code) on your computer. <b>Do not change the AI's branch on GitHub:</b> the check would then reject all of its tests.</p></div><div class=\"item\"><p class=\"n\">4. Approve</p><p>The last command approves the tests.</p><pre>\("git add " + $cc[1] | rtrimstr("\n") | h)</pre></div>"
    else "<div class=\"do \($cls)\"><p class=\"lead\"><b>\(if $v == "ODD" then "Do not approve now." else "Nothing to approve now." end)</b> \({CONFLICT: "The tests must first be tried, and that needs an updated PR.", REJECTED: "These tests may not be used.", SUPERSEDED: "QA already added tests for this PR.", ODD: "Somebody has to look at the results first."}[$v] // "The tests must first be checked.")</p></div>" end), "</section>",
-  "</main><footer class=\"wrap\">Made by Helm-AI-draft-check\(if ($R.sha // "") != "" then " · tests in commit \($R.sha[0:7] | h)" else "" end)\(if $now != "" then " · PR at commit \($now[0:7])" else "" end)\(if $v == "REJECTED" or $v == "SUPERSEDED" or $S == null then "" else " · <a href=\"\($fork | h)/compare/helm-automation...\($branch)\">see the files on GitHub</a>" end)</footer></body></html>"
+  "</main><footer class=\"wrap\">Made by Helm-AI-draft-check\(if ($R.sha // "") != "" then " · tests in commit \($R.sha[0:7] | h)" else "" end)\(if $now != "" then " · PR at commit \($now[0:7])" else "" end)\(if $v == "REJECTED" or $v == "SUPERSEDED" or $S == null then "" else " · <a href=\"\($fork | h)/compare/helm-automation...\($branch)\">see the files on GitHub</a>" end)</footer></body></html>" end

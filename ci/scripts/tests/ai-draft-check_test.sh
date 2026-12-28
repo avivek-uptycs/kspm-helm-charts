@@ -383,6 +383,7 @@ t_slack() {
   grep -qF "Helm-AI-draft-check: YELLOW – the drafts can be reviewed, but something is missing (next step on each line) – 1 draft(s): 1 GAPS" <<<"$s" || fail_if "Slack text must start with the result: $s"
   grep -qF "GAPS       PR #5" <<<"$s" || fail_if "Slack text must list the draft line"
   grep -qF "https://jenkins.example/job/x/7/" <<<"$s" || fail_if "Slack text must link the build"
+  E+=(CB_RC=1); run check 5; want_text "AI DRAFT CHECK: YELLOW – a PR conflicts with main, its developer must update it first"; ! grep -q "can be reviewed" <<<"$(tail -1 "$R/ci-results/ai-draft-check/summary.txt")" || fail_if "a conflict: nothing can be reviewed yet"
 }
 t "[slack] slack.json: result, one line per draft, build link" "$RP '[slack]'" t_slack
 
