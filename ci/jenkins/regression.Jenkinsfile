@@ -8,7 +8,8 @@
 // yet) · INCOMPLETE (culprit not found). See the header of ci/scripts/regression.sh.
 // Result: SUCCESS = GREEN · UNSTABLE = YELLOW (only FLAKY / BEHIND) · FAILURE = RED. Slack (bot
 // Jenkins-AI, credential slack-integration-token) after every run: one message in plain words
-// (ci/scripts/regression-message.sh), also when the run could not finish. Read-only: fetches main without credentials, pushes nothing.
+// (ci/scripts/regression-message.sh), also when the run could not finish, with a link to the page of every test case
+// (ci/scripts/regression-page.sh -> ci-results/regression/test-cases.html). Read-only: fetches main without credentials, pushes nothing.
 // H4 (UPGRADE_MATRIX, on): then tonight's main is the TARGET of ci/scripts/upgrade-matrix.sh – the newest release of
 // each of the 3 newest minor lines upgraded to it on throwaway kind clusters on this agent (never the QA cluster).
 // Red when an upgrade check fails, yellow when something could not be checked; no bisect (each run ~15-25 min).
@@ -159,22 +160,27 @@ H 0 * * *''') }
         if (env.UM_NOTE) { currentBuild.description = (currentBuild.description ?: '') + env.UM_NOTE }
         if (env.CL_NOTE) { currentBuild.description = (currentBuild.description ?: '') + env.CL_NOTE }
         // one message for the whole run, from the recorded results. If it cannot be made, say that – never stay silent
-        if (params.SLACK_NOTIFY != false) {
-          String msg = 'ci-results/regression/slack.json'
-          try {
-            withEnv(["JOB_RESULT=${currentBuild.currentResult}", "UM_STATE=${params.UPGRADE_MATRIX == false ? 'off' : (env.UM_STATE ?: 'none')}",
-                     "FRESH_STATE=${params.FRESH_INSTALL == false ? 'off' : (env.CL_FRESH ?: 'none')}",
-                     "FEATURES_STATE=${params.CLUSTER_FEATURES == false ? 'off' : (env.CL_FEATURES ?: 'none')}",
-                     "CASES_STATE=${params.PR_CASES == false ? 'off' : (env.CL_CASES ?: 'none')}",
-                     "MAIN_REPO=${params.MAIN_REPO ?: 'https://github.com/uptycslabs/kspm-helm-charts.git'}", "MSG_IMAGE=${params.TOOL_IMAGE ?: 'bparekhuptycs/kspm:helm-ci-tools-1.1'}"]) {
-              sh 'docker run --rm --network=none -u "$(id -u):$(id -g)" -e BUILD_URL -e JOB_RESULT -e UM_STATE -e FRESH_STATE -e FEATURES_STATE -e CASES_STATE -e MAIN_REPO -v "$WORKSPACE":/workspace -w /workspace "$MSG_IMAGE" ci/scripts/regression-message.sh'
-            }
-          } catch (e) {
-            echo "Slack: the message could not be made (${e})"
-            writeFile file: msg, text: "{\"text\": \":red_circle: *Helm-regression: the result message could not be made*\\nThe build ended ${currentBuild.currentResult}. Please open it: ${env.BUILD_URL}\"}"
+        // also with SLACK_NOTIFY off: the page takes its verdict from the message; sendSlack then sends nothing
+        String msg = 'ci-results/regression/slack.json'
+        try {
+          withEnv(["JOB_RESULT=${currentBuild.currentResult}", "UM_STATE=${params.UPGRADE_MATRIX == false ? 'off' : (env.UM_STATE ?: 'none')}",
+                   "FRESH_STATE=${params.FRESH_INSTALL == false ? 'off' : (env.CL_FRESH ?: 'none')}",
+                   "FEATURES_STATE=${params.CLUSTER_FEATURES == false ? 'off' : (env.CL_FEATURES ?: 'none')}",
+                   "CASES_STATE=${params.PR_CASES == false ? 'off' : (env.CL_CASES ?: 'none')}",
+                   "MAIN_REPO=${params.MAIN_REPO ?: 'https://github.com/uptycslabs/kspm-helm-charts.git'}", "MSG_IMAGE=${params.TOOL_IMAGE ?: 'bparekhuptycs/kspm:helm-ci-tools-1.1'}"]) {
+            sh 'docker run --rm --network=none -u "$(id -u):$(id -g)" -e BUILD_URL -e JOB_RESULT -e UM_STATE -e FRESH_STATE -e FEATURES_STATE -e CASES_STATE -e MAIN_REPO -v "$WORKSPACE":/workspace -w /workspace "$MSG_IMAGE" ci/scripts/regression-message.sh'
+            // the page with every test case + its link in the message; a problem with the page never changes the result
+            try {
+              timeout(time: 5, unit: 'MINUTES') {
+                sh 'docker run --rm --network=none -u "$(id -u):$(id -g)" -e HOME=/tmp -e BUILD_URL -e UM_STATE -e FRESH_STATE -e FEATURES_STATE -e CASES_STATE -e MAIN_REPO -e TOOL_IMAGE="$MSG_IMAGE" -v "$WORKSPACE":/workspace -w /workspace "$MSG_IMAGE" ci/scripts/regression-page.sh'
+              }
+            } catch (e) { echo "Report page: not made (${e}) – the result and the Slack message are not changed" }
           }
-          sendSlack(msg)
+        } catch (e) {
+          echo "Slack: the message could not be made (${e})"
+          writeFile file: msg, text: "{\"text\": \":red_circle: *Helm-regression: the result message could not be made*\\nThe build ended ${currentBuild.currentResult}. Please open it: ${env.BUILD_URL}\"}"
         }
+        sendSlack(msg)
       }
       archiveArtifacts artifacts: 'ci-results/regression/**', allowEmptyArchive: true
     }

@@ -18,6 +18,12 @@
 # Also reads the unit test files (charts/<chart>/tests/*_test.yaml, ci/generated/pr-<N>/<chart>_test.yaml) to name the
 # file each unit test is in – helm-unittest can only run a whole file, so that is the finest repro there is.
 #
+# REPORT_KIND=regression (job Helm-regression, started by regression-page.sh, RESULTS_DIR=ci-results/regression): the results are
+#   in runs/<main>-<check>-<n>/ (only the FIRST run of each check on tonight's main: later ones repeat it or search the PR),
+#   upgrade-matrix/ and clusters/<step>/; result.json = which PR broke a check; slack.json (regression-message.sh) = the verdict,
+#   so page and Slack always agree. Env UM_STATE, FRESH_STATE, FEATURES_STATE, CASES_STATE, MAIN_REPO as for the message.
+#   "could not be tested", FLAKY and BEHIND = need a look, never failed; a part that did not finish has its own row.
+#
 # Writes ($RESULTS_DIR):
 #   test-cases.txt    plain text: header, FAILED / NEED A LOOK / SKIPPED first, then every group (coverage as a summary)
 #   test-cases.html   "Helm Automation Test Report": the same as a web page with tabs (lib/test-report-html.jq). No
@@ -52,7 +58,15 @@ RC=0
 # One row per test case: {file, class, name, status PASS|FAIL|SKIP, why, detail}
 : > "$TMP/raw.jsonl"
 FOUND=0
-for f in "$RD"/junit-*.xml; do
+REG=""; [ "${REPORT_KIND:-}" != regression ] || REG=1
+XMLS=("$RD"/junit-*.xml)
+if [ -n "$REG" ]; then   # Helm-regression keeps its results per step; of repeated check runs only the FIRST one on tonight's main counts
+  XMLS=("$RD"/upgrade-matrix/junit-*.xml "$RD"/clusters/*/junit-*.xml)
+  while IFS=$'\t' read -r c m; do
+    d=$(ls -d "$RD/runs/$m-$c-"*/ 2>/dev/null | sort -V | head -1); [ -z "$d" ] || XMLS+=("$d"junit-*.xml)
+  done < <(jq -r '.main[0:7] as $m | .checks[] | [.check, $m] | @tsv' "$RD/result.json" 2>/dev/null)
+fi
+for f in "${XMLS[@]}"; do
   [ -f "$f" ] || continue
   FOUND=$((FOUND + 1)); b=$(basename "$f")
   if ! yq -p xml -o json '.' "$f" > "$TMP/x.json" 2>"$TMP/x.err" || ! jq -e 'type == "object"' "$TMP/x.json" >/dev/null 2>&1; then
@@ -144,7 +158,21 @@ elif [ -s "$TMP/by.jsonl" ]; then
 fi
 
 # ---------------------------------------------------------------- rows -> groups in plain words
-TITLE=$(head -1 "$RD/report.txt" 2>/dev/null | sed 's/[[:space:]]\{2,\}/  /')
+if [ -n "$REG" ]; then
+  # the same words as the Slack message (made just before this page from the same files), so both always agree
+  case "$(jq -r '.text | split("\n")[0]' "$RD/slack.json" 2>/dev/null)" in *"all good"*) V=PASS ;; *"needs a look"*) V="NEEDS A LOOK" ;; *"problem found"*) V=FAIL ;; *"did not finish"*) V=INCOMPLETE ;; *) V="NO RESULT" ;; esac
+  mkdir -p "$TMP/rep"; echo "Company main, nightly regression  RESULT: $V" > "$TMP/rep/report.txt"
+  jq -c --slurpfile res <(cat "$RD/result.json" 2>/dev/null || echo '{}') '
+    ($res[0].checks // [] | map({key: .check, value: .status}) | from_entries) as $st | .class as $cl | ($cl | split(".")[0]) as $p
+    | (if $p == "unit" or $p == "lint" or $p == "schemas" or $p == "coverage" or $p == "snapshots" or $p == "catalog" then $st[$p] else null end) as $s
+    | if .status == "FAIL" and $s == "FLAKY" then .status = "REVIEW" | .why = "failed once, passed when repeated on the same code. First message: \(.why)"
+      elif .status == "FAIL" and $s == "BEHIND" then .status = "REVIEW" | .why = "different from what our test suite expects: the suite does not have this change yet"
+      elif .status == "FAIL" and (($p == "fresh" and (.name == "cluster created" or (.name | startswith("cluster health")))) or ($p == "scenarios" and (.why | test("^INVALID|image could not be downloaded")))) then .status = "REVIEW" | .why = "not tested (not a chart problem): \(.why)"
+      elif .status == "SKIP" and ($p | IN("fresh", "scenarios", "features", "upgrade")) and (.why | test("^(INCOMPLETE|SKIPPED|REFUSED)")) then .status = "REVIEW" | .why = "not tested: \(.why | sub("^[A-Z]+:? *"; ""))" else . end' "$TMP/raw.jsonl" > "$TMP/raw2.jsonl" && mv "$TMP/raw2.jsonl" "$TMP/raw.jsonl"
+fi
+if [ -n "$REG" ] && [ "$V" = PASS ] && jq -s -e 'any(.[]; .status == "FAIL" or .status == "REVIEW")' "$TMP/raw.jsonl" > /dev/null; then
+  RC=3; echo "Company main, nightly regression  RESULT: INCOMPLETE" > "$TMP/rep/report.txt"; echo "WARNING: Slack says all good, but a result file has a failed test"; fi
+TITLE=$(head -1 "$([ -n "$REG" ] && echo "$TMP/rep" || echo "$RD")/report.txt" 2>/dev/null | sed 's/[[:space:]]\{2,\}/  /')
 [ -n "$TITLE" ] || TITLE="(report.txt missing – the build has no verdict)"
 ENVB=""; [ -z "${CHART_BRANCH:-}" ] || ENVB="CHART_BRANCH=$CHART_BRANCH "; [ -z "${SPEC_FILE:-}" ] || ENVB+="SPEC_FILE=$SPEC_FILE "
 jq -s -c --slurpfile u "$TMP/units.json" --arg cb "${CHART_BRANCH:-}" --arg envb "$ENVB" '
@@ -235,6 +263,34 @@ jq -s -c --slurpfile u "$TMP/units.json" --arg cb "${CHART_BRANCH:-}" --arg envb
        more: (($r.detail | split("\n") | length) > $max), source: $r.file, k8s: ($r.k8s // "")} ]
   | sort_by(.gi)' "$TMP/raw.jsonl" > "$TMP/rows.json" || { echo "ERROR: could not build the test list" >&2; exit 2; }
 
+echo null > "$TMP/reg.json"
+if [ -n "$REG" ]; then
+  WEB=""; [[ "${MAIN_REPO:-https://github.com/uptycslabs/kspm-helm-charts.git}" =~ ^(https://github\.com/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+)$ ]] && WEB=${BASH_REMATCH[1]%.git}
+  jq -n --arg web "$WEB" --arg subj "$(sed -nE '2s/^main [0-9a-f]+ \((.*)\) · helm-automation .*$/\1/p' "$RD/summary.txt" 2>/dev/null)" --slurpfile res <(cat "$RD/result.json" 2>/dev/null || echo '{}') \
+    --arg um "${UM_STATE:-none}" --arg fr "${FRESH_STATE:-none}" --arg fe "${FEATURES_STATE:-none}" --arg pc "${CASES_STATE:-none}" '
+    $res[0] as $r | ($subj | (capture("^Merge pull request #(?<n>[0-9]+)") // capture("\\(#(?<n>[0-9]+)\\)$") // {n: ""}).n) as $last
+    | {main: ($r.main // ""), main_url: (if $web == "" or ($r.main // "") == "" then "" else "\($web)/commit/\($r.main)" end), subject: $subj, last_pr: $last, web: $web, suite: ($r.suite // "")[0:7], base: ($r.base // "")[0:7],
+       steps: {"12": $um, "11": $fr, "13": $fe, "10": $pc},
+       causes: [($r.checks // [])[] | select(.status != "PASS") | ((.who // "") | capture("^PR #(?<n>[0-9]+)$") // {n: ""}).n as $n
+         | {check: .check, status: .status, pr: $n, who: (.who // ""), look: (.status | IN("BEHIND", "FLAKY")),
+            say: ({BROKEN: (if ((.detail // "") | contains("cannot run at all")) then "cannot run since" else "fails since" end), BEHIND: "is different since", FLAKY: "failed once, passed when repeated on the same code", SUITE: "fails because of our own test suite, not because of a new PR",
+                   INFRA: "could not be completed (tool or setup problem), so its result is unknown", INCOMPLETE: "fails, but the PR that caused it was not found"}[.status]),
+            next: ({BROKEN: "the developer of \(if $n != "" then "PR #\($n)" else "that change" end) and QA: is it a bug in the PR, or does our test need an update?", BEHIND: (if $n != "" then "QA: check the change, then run Helm-add-to-suite for PR #\($n)" else "QA: check the change, then update our suite" end)}[.status] // "Helm-automation team: see the build log")}]}' > "$TMP/reg.json" || exit 2
+  # a step that should have run but left no results is a red row, never a gap nobody sees
+  jq --arg repo "${MAIN_REPO:-https://github.com/uptycslabs/kspm-helm-charts.git}" --slurpfile g "$TMP/reg.json" --slurpfile res <(cat "$RD/result.json" 2>/dev/null || echo '{}') '
+    . as $rows | def add($gi; $name; $q; $why): if any($rows[]; .gi == $gi and (.status == "FAIL" or .status == "REVIEW")) then empty
+      else {gi: $gi, group: $name, question: $q, sub: "whole step", norun: true, name: "\($name): \(if any($rows[]; .gi == $gi) then "not finished, results may be only a part" else "no result" end)", status: "REVIEW", why: $why, repro: "", detail: "", more: false, source: "", k8s: ""} end;
+    [.[], ({"10": "Merged PR Tests", "11": "Install Tests", "12": "Upgrade Tests", "13": "Feature Tests"} | to_entries[] | . as $e | $g[0].steps[$e.key] | select(. != "off" and (. != "passed" or (any($rows[]; .gi == ($e.key | tonumber)) | not)))
+       | add($e.key | tonumber; $e.value; ""; if . == "none" then "this test did not start" else "this test did not run to its end" end)),
+     (([$res[0].checks[]? | . as $k | select(.status != "PASS" or (any($rows[]; .gi == ({lint: 2, unit: 3, snapshots: 4, schemas: 5, catalog: 6, coverage: 7}[$k.check])) | not)) | .check] | if ($res[0].checks // []) == [] then ["lint", "unit", "snapshots", "schemas", "catalog", "coverage"] else . end)[] | . as $c
+       | {lint: [2, "Lint"], unit: [3, "Unit Tests"], snapshots: [4, "Snapshots"], schemas: [5, "Schemas"], catalog: [6, "Feature Catalog"], coverage: [7, "Coverage"]}[$c] as $x | add($x[0]; $x[1]; ""; "this check did not start, or could not run to its end"))]
+    | map(if .gi == 10 then .group = "Merged PR Tests" | .question = "Does main still do what each merged PR promised?"
+            | (.name | capture("^pr(?<n>[0-9]+)-[^ ]* (?<t>.*)$") // null) as $m | if $m then .sub = "PR #\($m.n)" | .name = "PR #\($m.n): \($m.t | sub(" *\\[spec [^\\]]*\\]"; "") | gsub(" -> "; " → "))" else . end
+            | .repro = "git fetch \($repo) +refs/heads/main:refs/regression/main && ci/scripts/regression-clusters.sh pr-cases   (machine with Docker; it reads company main itself)"
+          elif .gi == 4 and .status == "REVIEW" and (.norun | not) then .reg = true | .why = "the chart output is not the same as the last reviewed one"
+          elif .gi == 12 then .sub |= sub("→ this build"; "→ latest main") | .name |= sub("this build"; "latest main") else . end) | sort_by(.gi)' "$TMP/rows.json" > "$TMP/rows2.json" && mv "$TMP/rows2.json" "$TMP/rows.json" || exit 2
+fi
+
 RJ=$TMP/report.json; jq -e 'select(type == "object")' "$RD/report.json" > "$RJ" 2>/dev/null || echo '{}' > "$RJ"
 COMMIT=$(jq -r '.commit // ""' "$RJ"); [ -n "$COMMIT" ] || COMMIT=${GIT_COMMIT:-$(git -c safe.directory='*' rev-parse HEAD 2>/dev/null)}
 # What we tested (top of the page): the PR with its GitHub link, and what its spec says. Never guessed: no spec = say so.
@@ -255,12 +311,12 @@ jq -n --arg n "$PRN" --arg slug "$SLUG" --arg name "$PRNAME" --arg st "$SPECST" 
     commit: $sha[0:7], commit_url: (if $slug == "" or ($sha | test("^[0-9a-f]{7,40}$") | not) then "" else "https://github.com/\($slug)/commit/\($sha)" end),
     spec: $st, promise: ($s.promise // ""), charts: ($s.charts // []), jira: ($s.jira // ""),
     jira_url: (if ($s.jira // "") | test("^[A-Z][A-Z0-9]*-[1-9][0-9]*$") then "https://uptycsjira.atlassian.net/browse/\($s.jira)" else "" end)} end' > "$TMP/pr.json" || echo null > "$TMP/pr.json"
-jq -n --slurpfile pr "$TMP/pr.json" --slurpfile r "$TMP/rows.json" --slurpfile rep "$RJ" --slurpfile ai "$TMP/ai.json" --arg commit "${COMMIT:0:7}" --arg title "$TITLE" --arg url "${BUILD_URL:-}" --arg img "$IMG" --arg cb "${CHART_BRANCH:-}" \
+jq -n --slurpfile reg "$TMP/reg.json" --slurpfile pr "$TMP/pr.json" --slurpfile r "$TMP/rows.json" --slurpfile rep "$RJ" --slurpfile ai "$TMP/ai.json" --arg commit "${COMMIT:0:7}" --arg title "$TITLE" --arg url "${BUILD_URL:-}" --arg img "$IMG" --arg cb "${CHART_BRANCH:-}" \
   --arg repo "${CHART_REPO:-https://github.com/uptycslabs/kspm-helm-charts.git}" '
   $r[0] as $rows
-  | {title: $title, build_url: $url, chart_branch: $cb, pr: $pr[0], commit: $commit, finished: (now + 19800 | strftime("%d %b %Y, %H:%M IST")), ai: $ai[0],
+  | {title: $title, build_url: $url, chart_branch: $cb, pr: $pr[0], regression: $reg[0], commit: $commit, finished: (now + 19800 | strftime("%d %b %Y, %H:%M IST")), ai: $ai[0],
      report: ($rep[0] | {failures: (.failures // []), incomplete: (.incomplete // []), limitations: (.limitations // []), stages: (.stages // [])}),
-     first_step: (if $cb == "" then "" else "$T ci/scripts/use-chart-branch.sh \($repo) \($cb)   (puts this branch'"'"'s charts in place, with our tests; afterwards: git checkout -- charts)" end),
+     first_step: (if $reg[0] then "$T ci/scripts/use-chart-branch.sh \($repo) main   (puts the charts of company main in place, with our tests; afterwards: git checkout -- charts)" elif $cb == "" then "" else "$T ci/scripts/use-chart-branch.sh \($repo) \($cb)   (puts this branch'"'"'s charts in place, with our tests; afterwards: git checkout -- charts)" end),
      repro_prefix: "docker run --rm --network=host -u $(id -u):$(id -g) -e HOME=/tmp -v $PWD:/workspace -w /workspace \($img)",
      totals: {all: ($rows | length), pass: ([$rows[] | select(.status == "PASS")] | length), fail: ([$rows[] | select(.status == "FAIL")] | length),
               review: ([$rows[] | select(.status == "REVIEW")] | length), skip: ([$rows[] | select(.status == "SKIP")] | length)},

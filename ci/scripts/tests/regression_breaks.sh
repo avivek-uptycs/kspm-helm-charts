@@ -56,9 +56,9 @@ jbrk "upgrade test not reached = passed" "(env.UM_STATE ?: 'none')" "(env.UM_STA
 jbrk "upgrade crash told as passed" "rc == 3 ? 'yellow' : 'error'" "rc == 3 ? 'yellow' : 'passed'"
 jbrk "cut-off upgrade test not known" "env.UM_STATE = 'started'" ""
 jbrk "Jenkins' result not given to the message" "-e JOB_RESULT -e UM_STATE" "-e UM_STATE"
-jbrk "cluster state not given to the message" "-e FEATURES_STATE -e" "-e"
-jbrk "message never sent" "          sendSlack(msg)" ""
-jbrk "silent when the message cannot be made" "            writeFile file: msg" "            echo"
+jbrk "cluster state not given to the message" "-e FEATURES_STATE -e CASES_STATE -e MAIN_REPO -v" "-e CASES_STATE -e MAIN_REPO -v"
+jbrk "message never sent" "        sendSlack(msg)" ""
+jbrk "silent when the message cannot be made" "          writeFile file: msg" "          echo"
 jbrk "another credential" "tokenCredentialId: 'slack-integration-token'" "tokenCredentialId: 'qa-cluster-kubeconfig'"
 jbrk "H4: matrix note lost from the build title" "if (env.UM_NOTE) { currentBuild.description = (currentBuild.description ?: '') + env.UM_NOTE }" ""
 jbrk "H4: left-over clusters removed without their volumes" '                    docker rm -f -v $left' '                    docker rm -f $left'

@@ -1464,4 +1464,18 @@ Open: job not yet created in Jenkins; first full nightly run not yet seen.
 - **What we tested:** the top bar shows the PR number on every tab, linked to GitHub ("helm-automation branch (no PR)" without
   one); the Overview has a box with PR, Jira, promise and charts (from `ci/specs/pr-<N>.yaml`) and the commit. No spec or an
   unreadable one = the box says so. The text after "PR #66" in the heading is the last commit's message, not the PR's name.
-- **Left for later:** time per step and comparison with the last build (not saved today); the same page for Helm-regression.
+- **Left for later:** time per step and comparison with the last build (not saved today).
+
+## Helm Regression Test Report (2026-12-28)
+- **What:** the same page for Helm-regression (`ci-results/regression/test-cases.html`, link in its Slack message). Same script
+  and template (`test-report.sh`, `REPORT_KIND=regression`), started by `regression-page.sh`. Sample pages reviewed by QA first.
+- **Page and Slack always agree:** the verdict is read from the Slack message made just before. "All good" with a failed test in
+  a result file = INCOMPLETE on the page and a note in Slack.
+- **Not tested is not failed:** no cluster, no image, a broken case file, a step that did not start or stopped halfway = "needs
+  a look" with the reason; a part that did not finish has its own row, so its passed tests cannot look like a full pass.
+- **Only tonight's first run** of each check is listed; repeats and the older commits of the PR search are not. The PR they
+  found is on the Overview and on Needs attention, with who acts next.
+- **Left out:** AI test cases, PR spec, Test Quality and QA cluster (they belong to one PR's build). Merged PR Tests says that
+  only PRs with a saved cluster test (`ci/cluster-cases/`) are repeated on a cluster.
+- **A problem with the page never changes the result:** the message is sent with a note instead of the link.
+- **Not yet:** seen in the real Jenkins. A second Kubernetes version for the cluster tests is a separate step.

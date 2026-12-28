@@ -294,7 +294,8 @@ merged by the bot; PR #2 `[needs QA]` left open).
 4. BROKEN/BEHIND → first-parent binary search B..T, at most `MAX_PROBES` (10) runs; the culprit must be seen red and
    its parent green; PR number from the merge subject.
 5. Output `ci-results/regression/{summary.txt,result.txt,result.json,slack.json}`; exit 0 GREEN (SUCCESS), 3 YELLOW
-   (UNSTABLE), 1 RED (FAILURE). Slack: one plain message after every run (`regression-message.sh`), also when it could not finish.
+   (UNSTABLE), 1 RED (FAILURE). Slack: one plain message after every run (`regression-message.sh`), also when it could not finish,
+   with a link to the page of every test case (`regression-page.sh` -> `test-report.sh`, `REPORT_KIND=regression`).
 6. After the checks: upgrade matrix, then fresh install, customer options and the cluster cases of merged PRs, all on tonight's
    main on temporary kind clusters (`regression-clusters.sh`, `ci-results/regression/clusters/*.txt`).
 

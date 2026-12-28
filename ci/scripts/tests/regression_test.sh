@@ -432,7 +432,7 @@ t_jenkinsfile() {
   grep -qF "\"UM_STATE=\${params.UPGRADE_MATRIX == false ? 'off' : (env.UM_STATE ?: 'none')}\"" "$J" || fail_if "stage not reached = none, never passed"
   grep -qF '"JOB_RESULT=${currentBuild.currentResult}"' "$J" || fail_if "the message must know Jenkins' own result"
   grep -qF -- '-e BUILD_URL -e JOB_RESULT -e UM_STATE -e FRESH_STATE -e FEATURES_STATE -e CASES_STATE -e MAIN_REPO ' "$J" || fail_if "the values must reach regression-message.sh"
-  [ "$(grep -oE "rm -rf ci-results/regression'|fetch --quiet --no-tags|ci/scripts/regression-message.sh'|writeFile file: msg|^          sendSlack\(msg\)" "$J" | sed 's/^ *//' | paste -sd'|')" = "rm -rf ci-results/regression'|fetch --quiet --no-tags|ci/scripts/regression-message.sh'|writeFile file: msg|sendSlack(msg)" ] \
+  [ "$(grep -oE "rm -rf ci-results/regression'|fetch --quiet --no-tags|ci/scripts/regression-message.sh'|writeFile file: msg|^        sendSlack\(msg\)" "$J" | sed 's/^ *//' | paste -sd'|')" = "rm -rf ci-results/regression'|fetch --quiet --no-tags|ci/scripts/regression-message.sh'|writeFile file: msg|sendSlack(msg)" ] \
     || fail_if "order: old results removed, main fetched, message made (or the fallback text), message sent once"
   grep -qF "if (env.UM_NOTE) { currentBuild.description = (currentBuild.description ?: '') + env.UM_NOTE }" "$J" || fail_if "post must keep the upgrade matrix note in the build title"
   grep -q withCredentials <<<"$um" && fail_if "no credential in the Upgrade matrix stage"

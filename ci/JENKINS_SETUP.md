@@ -595,6 +595,12 @@ who does what next (`ci/scripts/regression-message.sh`, only from the recorded r
 job did not run, or Slack was not reachable** (look at the build list). Archived: `ci-results/regression/`
 (`summary.txt`, `result.json`, one log per check run under `runs/`).
 
+**Every test case of the night, by name:** `ci-results/regression/test-cases.html`, the **Helm Regression Test Report** (link
+"See all test cases" in the Slack message; also `.txt` / `.json`). Same look as the page of Helm-automation: which commit of
+company main was tested, which PR broke a check and who acts next, every test per check, cluster test and Kubernetes version.
+Its result words are PASS / NEEDS A LOOK / FAIL / INCOMPLETE = "all good" / "something needs a look" / "problem found" / "did not
+finish" in Slack. No link but a note in the message = the page could not be made; the result itself is not affected.
+
 Create it once:
 1. In the folder that holds Helm-automation: **New Item** -> name `Helm-regression` -> **Pipeline** -> OK (no "Copy from").
 2. Pipeline -> Definition **Pipeline script from SCM** -> **SCM: Git**, repo
