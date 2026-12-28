@@ -530,6 +530,7 @@ that file. PR builds: first step `use-chart-branch.sh` named in the header. It o
 (also written beside the page as `test-cases.css`, because Jenkins blocks styles inside it), logo `lib/test-report-logo.svg`.
 Tabs are plain links (CSS `:target`). From `report.json`: why it is not a full pass, unfinished stages, the PR commit.
 Kubernetes version of a cluster test = the JUnit property `kubernetes` its script writes (`junit_prop`), never a guess.
+PR link: `CHART_BRANCH=pr/<N>` + `CHART_REPO` (only github.com); promise, Jira, charts: `ci/specs/pr-<N>.yaml`.
 AI tab: header `– AI draft` = AI wrote the file, `# added by: <name>` above a test = that person (ci/generated/README.md).
 
 Slack: PR/branch builds always; helm-automation builds only on FAIL; Helm-regression after every run.

@@ -69,6 +69,7 @@ dl{display:grid;grid-template-columns:8em minmax(0,1fr);gap:7px 14px;margin:0;fo
 ol.steps{list-style:none;margin:0;padding:0;counter-reset:s;max-width:900px}ol.steps li{counter-increment:s;display:grid;grid-template-columns:34px minmax(0,1fr) auto;gap:14px;align-items:center;padding:12px 0;border-bottom:1px solid var(--line)}
 ol.steps li::before{content:counter(s);display:grid;place-items:center;width:32px;height:32px;border-radius:50%;background:var(--purple);color:#fff;font-weight:600}ol.steps h3{margin:0;font-size:16px}ol.steps p{margin:2px 0 0;color:var(--ink2)}
 .mast .bn{text-align:right;line-height:1.35}.mast b.num{display:block;border:0;padding:0;font-size:16px;color:var(--ink)}.note{color:var(--ink2);font-size:13px;margin:0 0 6px}
+.mast .num a{color:var(--purple)}.what{margin-top:18px}.what small{color:var(--ink2);font-size:13px}.what dl{grid-template-columns:10em minmax(0,1fr)}
 .yes{color:var(--good);font-weight:600}.noo{color:var(--bad);font-weight:600}
 .unfin{background:#e0a443;color:#0b0b0b;padding:10px 0}.whybox{border:1px solid var(--warn);border-left-width:4px;border-radius:6px;padding:10px 14px;margin:12px 0}.whybox ul{margin:4px 0 0}
 .pill.ai{background:var(--purple);color:light-dark(#fff,#0b0b0b)}pre.diff{max-height:420px;overflow:auto}.add{color:var(--good)}.del{color:var(--bad)}

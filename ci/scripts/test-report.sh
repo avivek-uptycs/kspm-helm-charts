@@ -237,10 +237,28 @@ jq -s -c --slurpfile u "$TMP/units.json" --arg cb "${CHART_BRANCH:-}" --arg envb
 
 RJ=$TMP/report.json; jq -e 'select(type == "object")' "$RD/report.json" > "$RJ" 2>/dev/null || echo '{}' > "$RJ"
 COMMIT=$(jq -r '.commit // ""' "$RJ"); [ -n "$COMMIT" ] || COMMIT=${GIT_COMMIT:-$(git -c safe.directory='*' rev-parse HEAD 2>/dev/null)}
-jq -n --slurpfile r "$TMP/rows.json" --slurpfile rep "$RJ" --slurpfile ai "$TMP/ai.json" --arg commit "${COMMIT:0:7}" --arg title "$TITLE" --arg url "${BUILD_URL:-}" --arg img "$IMG" --arg cb "${CHART_BRANCH:-}" \
+# What we tested (top of the page): the PR with its GitHub link, and what its spec says. Never guessed: no spec = say so.
+PRN=""; [[ "${CHART_BRANCH:-}" =~ ^pr/([0-9]+)$ ]] && PRN=${BASH_REMATCH[1]}
+SLUG=""; [[ "${CHART_REPO:-https://github.com/uptycslabs/kspm-helm-charts.git}" =~ github\.com[:/]([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/?$ ]] && SLUG=${BASH_REMATCH[1]%.git}
+SPEC=""; SPECST=none; PRNAME=""; echo '{}' > "$TMP/spec.json"
+if [ -n "$PRN" ]; then
+  for f in "${SPEC_FILE:-}" "ci/specs/pr-$PRN.yaml"; do [ -n "$f" ] && [ -f "$f" ] && { SPEC=$f; break; }; done
+fi
+if [ -n "$SPEC" ]; then
+  if yq -o=json '.' "$SPEC" 2>/dev/null | jq -e --arg n "$PRN" 'select(type == "object" and (.pr | tostring) == $n)
+       | {jira: (.jira // "" | tostring), promise: (.title // "" | tostring), charts: ([.charts // [] | if type == "array" then .[] else . end | tostring])}' > "$TMP/spec.json" 2>/dev/null; then
+    SPECST=ok; PRNAME=$(sed -nE "s/^#.*PR #$PRN \"(.*)\".*/\1/p" "$SPEC" | head -1)
+  else SPECST=unreadable; echo '{}' > "$TMP/spec.json"; fi
+fi
+jq -n --arg n "$PRN" --arg slug "$SLUG" --arg name "$PRNAME" --arg st "$SPECST" --arg sha "$(jq -r '.commit // ""' "$RJ")" --slurpfile s "$TMP/spec.json" '
+  if $n == "" then null else ($s[0] // {}) as $s | {number: ($n | tonumber), name: $name, url: (if $slug == "" then "" else "https://github.com/\($slug)/pull/\($n)" end),
+    commit: $sha[0:7], commit_url: (if $slug == "" or ($sha | test("^[0-9a-f]{7,40}$") | not) then "" else "https://github.com/\($slug)/commit/\($sha)" end),
+    spec: $st, promise: ($s.promise // ""), charts: ($s.charts // []), jira: ($s.jira // ""),
+    jira_url: (if ($s.jira // "") | test("^[A-Z][A-Z0-9]*-[1-9][0-9]*$") then "https://uptycsjira.atlassian.net/browse/\($s.jira)" else "" end)} end' > "$TMP/pr.json" || echo null > "$TMP/pr.json"
+jq -n --slurpfile pr "$TMP/pr.json" --slurpfile r "$TMP/rows.json" --slurpfile rep "$RJ" --slurpfile ai "$TMP/ai.json" --arg commit "${COMMIT:0:7}" --arg title "$TITLE" --arg url "${BUILD_URL:-}" --arg img "$IMG" --arg cb "${CHART_BRANCH:-}" \
   --arg repo "${CHART_REPO:-https://github.com/uptycslabs/kspm-helm-charts.git}" '
   $r[0] as $rows
-  | {title: $title, build_url: $url, chart_branch: $cb, commit: $commit, finished: (now + 19800 | strftime("%d %b %Y, %H:%M IST")), ai: $ai[0],
+  | {title: $title, build_url: $url, chart_branch: $cb, pr: $pr[0], commit: $commit, finished: (now + 19800 | strftime("%d %b %Y, %H:%M IST")), ai: $ai[0],
      report: ($rep[0] | {failures: (.failures // []), incomplete: (.incomplete // []), limitations: (.limitations // []), stages: (.stages // [])}),
      first_step: (if $cb == "" then "" else "$T ci/scripts/use-chart-branch.sh \($repo) \($cb)   (puts this branch'"'"'s charts in place, with our tests; afterwards: git checkout -- charts)" end),
      repro_prefix: "docker run --rm --network=host -u $(id -u):$(id -g) -e HOME=/tmp -v $PWD:/workspace -w /workspace \($img)",

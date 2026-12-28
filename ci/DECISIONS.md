@@ -1461,4 +1461,7 @@ Open: job not yet created in Jenkins; first full nightly run not yet seen.
   mark shows "not recorded" as author, an INCOMPLETE build says whether it stopped or could not prove something.
 - **PR #66** (reviewed before this mark existed): its tests show "AI, file changed in review", because its header only says
   "+ edge 3 and 4". The approved file is left as it is.
+- **What we tested:** the top bar shows the PR number on every tab, linked to GitHub ("helm-automation branch (no PR)" without
+  one); the Overview has a box with PR, Jira, promise and charts (from `ci/specs/pr-<N>.yaml`) and the commit. No spec or an
+  unreadable one = the box says so. The text after "PR #66" in the heading is the last commit's message, not the PR's name.
 - **Left for later:** time per step and comparison with the last build (not saved today); the same page for Helm-regression.

@@ -57,6 +57,15 @@ def kver: if .gi==5 or .gi==11 then ((.sub|capture("Kubernetes (?<v>[0-9]+\\.[0-
 def reason_plain: split(" | Repro")[0] | if test("^stage [a-z]+: did not finish") then (capture("^stage (?<s>[a-z]+)").s|"The step \"\(.)\" did not finish, so its results are missing or incomplete.") elif test("^snapshots: chart output changed in [0-9]+ profile") then (sub("^.*review the diff: ";"")|split(", ")|group_by(split("/")[0])|map("\(length) \(.[0]|split("/")[0]) setup\(if length==1 then "" else "s" end)")|join(" and "))|"The chart output changed in \(.). A person must confirm it is intended." else . end;
 def bad($d; $gi): ({"2":"lint","3":"unit","4":"snapshots","5":"schemas","6":"catalog","7":"coverage","8":"mutation","1":"spec"}[$gi|tostring]) as $s | $s != null and any($d.report.stages[]?; startswith($s+": did not finish"));
 # what each tab is about: [what it checks, how, why it matters]
+def ext($u; $t): if $u=="" then ($t|h) else "<a href=\"\($u|h)\" target=\"_blank\" rel=\"noopener\">\($t|h)</a>" end;
+# what was tested: shown in the top bar of every tab, and as a box on the Overview
+def tested: if .pr then ext(.pr.url; "PR #\(.pr.number)") elif .chart_branch!="" then "Branch \(.chart_branch|h) (no PR)" else "helm-automation branch (no PR)" end;
+def testedbox: if .pr then .pr as $p | "<div class=\"card what\"><h2>What we tested</h2><div><dl><dt>Pull request</dt><dd><b>\(ext($p.url; "#\($p.number)\(if $p.name!="" then " \($p.name)" else "" end)"))</b>\(if $p.url!="" then " <small>opens GitHub</small>" else "" end)</dd>"
+  + (if $p.jira!="" then "<dt>Jira</dt><dd>\(if $p.jira_url!="" then ext($p.jira_url; $p.jira) else "no ticket" end)</dd>" else "" end)
+  + (if $p.spec=="ok" then "<dt>What it should do</dt><dd>\($p.promise|h)</dd><dt>Charts changed</dt><dd>\($p.charts|join(", ")|h)</dd>"
+     elif $p.spec=="unreadable" then "<dt>What it should do</dt><dd>The spec file of this PR could not be read.</dd>"
+     else "<dt>What it should do</dt><dd>Not written down yet: this PR has no spec file (ci/specs/pr-\($p.number).yaml).</dd>" end)
+  + (if $p.commit!="" then "<dt>Commit tested</dt><dd>\(ext($p.commit_url; $p.commit))</dd>" else "" end) + "</dl></div></div>" else "" end;
 def about: {"1":["What the pull request promises to do.","QA writes the promises down, and we check that they fit the charts.","Without them we cannot know what to test."],
  "2":["Each chart is written correctly.","Helm reads the chart with its values files and reports mistakes.","A mistake here can stop the chart from installing."],
  "3":["Each setting creates the right Kubernetes objects.","We set values, let Helm create the YAML, and compare it with what we expect. No cluster is needed.","It finds a wrong setting early, before a cluster is used."],
@@ -88,7 +97,7 @@ def bld: (.build_url|capture("/job/(?<j>[^/]+)/(?<n>[0-9]+)/?$") // {j:"",n:""})
 | if $part=="css" then
   ([(["overview","look","skipped","ai","how","versions"]+[$G[]|"g\(.[0].gi)"]+[$KV[]|"k\(sub("\\.";"-"))"])[]|"body:has(#\(.):target) nav a[href=\"#\(.)\"]"]|join(","))+"{border-color:var(--lime);background:rgba(255,255,255,.1)}"
 else "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>\(if $B.n=="" then "" else "#\($B.n) " end)\($v.v|h) – Helm Automation Test Report</title><link rel=\"stylesheet\" href=\"https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&amp;display=swap\"><link rel=\"stylesheet\" href=\"test-cases.css\">\n<style>\($css)</style></head><body>",
-  "<header class=\"mast\"><div class=\"wrap\">\($logo)<b>Helm Automation Test Report</b><span class=\"bn\"><b class=\"num\">\($bn|h)</b>\($d.finished // ""|h)</span></div></header>",
+  "<header class=\"mast\"><div class=\"wrap\">\($logo)<b>Helm Automation Test Report</b><span class=\"bn\"><b class=\"num\">\($d|tested) · \($bn|h)</b>\($d.finished // ""|h)</span></div></header>",
   "<nav><div class=\"wrap\"><div class=\"row\"><em>Summary</em><a href=\"#overview\">Overview</a>",
   (if ($F+$R|length)>0 then "<a href=\"#look\">Needs attention<i class=\"\(if ($F|length)>0 then "fail" else "review" end)\"></i></a>" else "" end),
   (if ($S|length)>0 then "<a href=\"#skipped\">Known bugs and skipped</a>" else "" end), "<a href=\"#ai\">AI test cases\(if any($d.ai.tests[]?; .status=="FAIL") then "<i class=\"fail\"></i>" else "" end)</a><a href=\"#how\">How this run works</a></div>",
@@ -98,7 +107,7 @@ else "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=
   "<section class=\"panel\" id=\"overview\"><h1>\($v.w|h)</h1>", (if $d.build_url!="" then "<p class=\"q\"><a href=\"\($d.build_url|h)\">Open \($bn|h) in Jenkins →</a></p>" else "" end),
   (if $incomplete then "<p class=\"warnbox\">Some results could not be read: this list is INCOMPLETE.</p>" else "" end),
   ([$d.rows[]|select(isk)]|length) as $kb | [$G[]|select(worst(.)=="PASS" and (bad($d; .[0].gi)|not))|.[0].group|short] as $ok |
-  "<div class=\"grid\"><div class=\"card\"><h2>Summary</h2><div><p class=\"vd \($vc)\">\($v.v|h)</p>",
+  ($d|testedbox), "<div class=\"grid\"><div class=\"card\"><h2>Summary</h2><div><p class=\"vd \($vc)\">\($v.v|h)</p>",
   "<p class=\"lead\">\(if ($F|length)>0 then "\([$F[]|.name]|unique|length|if .==1 then "1 problem" else "\(.) problems" end) found in \([$F[]|.group|short]|unique|join(", ")). Everything else that ran passed\(if ($R|length)>0 then " or needs a look" else "" end)." elif $v.v=="INCOMPLETE" then (if $UNF then "No test failed so far, but the build stopped before everything was checked." else "No test failed, but something could not be checked or proven." end) elif ($R|length)>0 then "No test failed. A person must look at \($R|length) result\(if ($R|length)==1 then "" else "s" end) before this can go ahead." elif $v.v=="PASS" then "Every test that ran passed." else "No test failed, but the build result is \($v.v)." end|h)</p>",
   ([$F+[$R[]|select(.gi!=4)]|group_by(.gi,.name)[]|. as $x|"<li><a href=\"#look\"><b>\($x[0].name|h)</b></a><ul><li>\($x[0].why|h)</li><li>\($x[0].group|short|h): \([$x[]|ver|(.col // .sub)]|uniqo|join(" and ")|h)</li></ul></li>"]|if length>0 then "<ul class=\"finds\">\(.[0:5]|join(""))</ul>\(if length>5 then "<p><a href=\"#look\">All \(length) problems →</a></p>" else "" end)" else "" end),
   ([$d.report.failures[]?|select(($F|length)==0 or test("^(chart branch|stage |snapshots: chart output)"))]|if length>0 then "<div class=\"whybox\"><b>Why it failed</b><ul>\([.[:10][]|"<li>\(reason_plain|h)</li>"]|join(""))\(if length>10 then "<li>and \(length-10) more: see report.txt</li>" else "" end)</ul></div>" else "" end),

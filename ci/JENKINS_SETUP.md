@@ -64,7 +64,7 @@ list) – the build's RESULT is not changed by the list otherwise.
 
 `test-cases.html` is the **Helm Automation Test Report**: tabs for the overview, what needs attention, known bugs, AI
 test cases, each Kubernetes version, each chart check and each kind of cluster test; every test tab opens with a short
-summary (what it checks, how, why it matters, tested on, result). View it in Jenkins, or download it: one file is enough.
+summary (what it checks, how, why it matters, tested on, result). The PR number at the top opens the PR in GitHub. View it in Jenkins, or download it: one file is enough.
 - **Page without colours and tabs in Jenkins?** Jenkins blocks styles inside archived pages. The style is therefore also in
   `ci-results/test-cases.css`, which Jenkins' default rule allows. If it is still plain, the Jenkins admin sets
   *Manage Jenkins -> System -> Resource Root URL* (Jenkins' own recommendation); a downloaded page always looks right.

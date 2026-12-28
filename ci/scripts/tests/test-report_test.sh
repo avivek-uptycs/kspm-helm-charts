@@ -247,6 +247,41 @@ n_page() {
   ! grep -qE ' style="' <<<"$HTML" || fail_if "no style=\"\" attribute (Jenkins blocks it)"
 }
 t "[normal] page: heading, build number, commit, date; every tab leads somewhere; style in test-cases.css and in the page" n_page
+# What we tested: PR number + GitHub link in the top bar (it stays on every tab), box on the Overview.
+bar() { sed -n '/<header/,/<\/header>/p' <<<"$HTML"; }
+PRSPEC='# PR #66 "CON-7: isolate <pods>"
+pr: 66
+jira: CON-7  # key
+title: "Protect on -> pods can be isolated"
+charts: [kubequery]'
+prbuild() { junit junit-lint.xml "$(tc lint.kubequery values.yaml)"; put ci-results/report.json '{"commit":"9249e0c1111111111111111111111111111111aa","failures":[],"incomplete":[],"limitations":[],"stages":[]}'; }
+n_pr() {
+  prbuild; put ci/specs/pr-66.yaml "$PRSPEC"; run CHART_BRANCH=pr/66 GIT_COMMIT=0123456789abcdef; rc 0 "ok"
+  has "$(bar)" 'href="https://github.com/uptycslabs/kspm-helm-charts/pull/66" target="_blank" rel="noopener">PR #66</a>' "top bar"
+  html "What we tested" "box"; html "#66 CON-7: isolate &lt;pods&gt;</a>" "PR name, escaped"; html 'href="https://uptycsjira.atlassian.net/browse/CON-7"' "Jira link"
+  html "Protect on -&gt; pods can be isolated" "promise"; html "<dt>Charts changed</dt><dd>kubequery</dd>" "charts"
+  html 'kspm-helm-charts/commit/9249e0c1111111111111111111111111111111aa"' "commit link"
+}
+n_nopr() {
+  junit junit-lint.xml "$(tc lint.kubequery values.yaml)"; run A=b; rc 0 "ok"
+  has "$(bar)" "helm-automation branch (no PR)" "top bar"; hasnt "$HTML" "What we tested" "page without a PR"; hasnt "$HTML" "/pull/" "page without a PR"; jsn .pr null "no PR"
+  run CHART_BRANCH=feature/x; has "$(bar)" "Branch feature/x (no PR)" "top bar, other branch"; hasnt "$HTML" "/pull/" "other branch"
+}
+e_nospec() {
+  prbuild; run CHART_BRANCH=pr/66; rc 0 "ok"; html "this PR has no spec file (ci/specs/pr-66.yaml)" "no spec"; html "/pull/66" "link stays"; hasnt "$HTML" "<dt>Jira</dt>" "no spec"
+  put ci/specs/pr-66.yaml "${PRSPEC/pr: 66/pr: 65}"; run CHART_BRANCH=pr/66; html "spec file of this PR could not be read" "spec of another PR"; hasnt "$HTML" "pods can be isolated" "spec of another PR"
+  put ci/specs/pr-66.yaml "a: [broken"; run CHART_BRANCH=pr/66; rc 0 "ok"; html "spec file of this PR could not be read" "broken spec"; html "/pull/66" "link stays, broken spec"
+}
+e_links() {
+  prbuild; put ci/specs/pr-66.yaml "${PRSPEC/CON-7  # key/none}"
+  run CHART_BRANCH=pr/66 CHART_REPO=https://github.com/me/my.charts; html "<dt>Jira</dt><dd>no ticket</dd>" "jira: none"; hasnt "$HTML" "/browse/" "jira: none"; html 'https://github.com/me/my.charts/pull/66"' "PR in a fork"
+  run CHART_BRANCH=pr/66 CHART_REPO=https://user:SECRET@github.com/me/c.git; html 'https://github.com/me/c/pull/66"' "repo with a login"; hasnt "$(bar)" "SECRET" "top bar"
+  run CHART_BRANCH=pr/66 CHART_REPO=/tmp/local.git; has "$(bar)" "PR #66" "top bar, not GitHub"; hasnt "$HTML" "/pull/66" "not GitHub"
+}
+t "[normal] page: PR number links to GitHub on every tab; box with PR, Jira, promise, charts, commit" n_pr
+t "[normal] page: build without a PR says so, no PR link" n_nopr
+t "[edge] page: PR without a spec, with a broken one, or another PR's -> says so, link stays" e_nospec
+t "[edge] page: PR links – no Jira ticket, fork, repo with a login, not GitHub" e_links
 # Seen in Jenkins #78: the Generate step was listed under "Other results". It belongs to the PR spec.
 n_generate() {
   junit junit-spec.xml "$(tc spec.pr-66 'spec is complete')"; junit junit-generate.xml "$(tc generate.pr-66 'reviewed tests committed in ci/generated/pr-66/')"
