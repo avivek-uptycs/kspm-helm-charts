@@ -228,6 +228,14 @@ test_static_no_leak() {
 }
 t "[static] script has no 'set -x', never echoes \$TOKEN, never uses --token on a command line" "grep -n 'set -x\\|TOKEN' ci/cluster/make-kubeconfig.sh" test_static_no_leak
 
+# Situation: the Secret holds something else than a certificate. Expect: exit 3 naming ca.crt, no file.
+test_ca_garbage() { export FK_CA="not a certificate"; run; want_rc 3; want_text "ca.crt in Secret helm-automation-token is not a certificate"; want_no_file; }
+t "[fail] ca.crt in the Secret is not a certificate -> exit 3 naming it, no file" "corrupt Secret (ca.crt)" test_ca_garbage
+
+# Situation: someone pipes into 'grep -q' again. Expect: none (with pipefail a good answer is now and then read as an error).
+test_static_no_pipe() { ! grep -vE '^[[:space:]]*#' "$SCRIPT" | grep -E '\|[[:space:]]*grep -[a-zA-Z]*q' > "$W/pipes" || fail_if "pipes into grep -q: $(cat "$W/pipes")"; }
+t "[static] script never pipes into grep -q (random failures)" "grep -n '| *grep -q' ci/cluster/make-kubeconfig.sh" test_static_no_pipe
+
 echo
 echo "make-kubeconfig tests: $PASS passed, $FAILN failed, $((PASS + FAILN)) total"
 if [ "$FAILN" -gt 0 ]; then printf '  failed: %s\n' "${FAILED[@]}"; exit 1; fi

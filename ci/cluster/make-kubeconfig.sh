@@ -68,7 +68,8 @@ while :; do
 done
 TOKEN=$(printf '%s' "$TOKEN_B64" | base64 -d 2>/dev/null) && [ -n "$TOKEN" ] || fail "token in Secret $SECRET is not valid base64"
 [[ "$TOKEN" != *[[:space:]\"\\]* ]] || fail "token contains unexpected characters – not writing it"
-printf '%s' "$CA_B64" | base64 -d 2>/dev/null | grep -q 'BEGIN CERTIFICATE' || fail "ca.crt in Secret $SECRET is not a certificate"
+# decode first, then search: "base64 -d | grep -q" now and then ends in a broken pipe = a good certificate refused
+grep -q 'BEGIN CERTIFICATE' <<<"$(printf '%s' "$CA_B64" | base64 -d 2>/dev/null)" || fail "ca.crt in Secret $SECRET is not a certificate"
 echo "    token ready (not shown)"
 
 step "4/6 write the kubeconfig (mode 600)"

@@ -46,6 +46,10 @@ brk "wrong identity accepted" script "logs in as someone else" \
     's/^\[ "$r" = "$WANT_USER" \] || fail/true || fail/'
 brk "missing full rights accepted" script "no full rights" \
     's/^\[ "$r" = yes \] || fail "$WANT_USER is not cluster admin/true || fail "$WANT_USER is not cluster admin/'
+brk "anything accepted as the cluster's certificate" script "ca.crt in the Secret" \
+    "s/^grep -q 'BEGIN CERTIFICATE' <<</true <<</"
+brk "certificate check pipes into grep -q again (random failures)" script "[static] script never pipes" \
+    "s/^grep -q 'BEGIN CERTIFICATE' <<<.* || fail/printf '%s' \"\$CA_B64\" | base64 -d | grep -q 'BEGIN CERTIFICATE' || fail/"
 brk "token printed in the output" script "[happy] admin runs it" \
     's/^echo "    token ready (not shown)"$/echo "    token ready: $TOKEN"/'
 brk "plain http accepted as SERVER_URL" script "[usage]" \

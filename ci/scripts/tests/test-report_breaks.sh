@@ -18,8 +18,8 @@ LIB=$PWD/ci/scripts/lib; PAGE=$LIB/test-report-html.jq   # the page template: pb
 # brk <what it breaks, in words> <tests to run (name part)> <exact old text> <new text>
 # The old text must occur exactly once in the script (plain text, no regex).
 brk() {
-  # shellcheck disable=SC2155  # basename cannot fail
   mine || return 0
+  # shellcheck disable=SC2155  # basename cannot fail
   local what=$1 filter=$2 copy="$TMP/$(basename "$SCRIPT")"
   local src old=$3 new=$4 rest n=0; src=$(<"$SCRIPT"); rest=$src
   while [[ "$rest" == *"$old"* ]]; do n=$((n + 1)); rest=${rest#*"$old"}; done
@@ -41,7 +41,7 @@ brk() {
 # pbrk <what> <tests> <exact old text> <new text>: the same for the page template (the real script + a broken lib copy)
 pbrk() {
   local real=$SCRIPT keep=$LIB
-  rm -rf "$TMP/lib"; cp -r "$keep" "$TMP/lib"; SCRIPT=$PAGE; LIB=$TMP/lib; VAR=NOT_USED
+  rm -rf "${TMP:?}/lib"; cp -r "$keep" "$TMP/lib"; SCRIPT=$PAGE; LIB=$TMP/lib; VAR=NOT_USED
   # brk writes the broken text to $TMP/<name of $SCRIPT>; the link puts it into the lib copy
   rm -f "$TMP/lib/test-report-html.jq"; ln -s ../test-report-html.jq "$TMP/lib/test-report-html.jq"
   brk "$@"; SCRIPT=$real; LIB=$keep; VAR=RUN_SCRIPT

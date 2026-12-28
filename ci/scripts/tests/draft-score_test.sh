@@ -95,10 +95,20 @@ test_twice() {
 t "[add] same draft checked again -> replaced; new draft / other PR -> new line" "$R, twice" test_twice
 
 # Situation: 12 runs save a score at the same time (Jenkins runs share the file). Expect: 12 lines, all readable.
+# The overlap is forced, not left to luck: the first run stops just before it saves (a stand-in for mv) until another run
+# has saved, at most 3 s. With the lock no other run can save meanwhile; without it the first run's line is always lost.
 test_parallel() {
-  local i; for i in $(seq 1 12); do mkdir -p "$T/p$i"; cp -R "$T/r/." "$T/p$i/"; jq --argjson i "$i" '.pr = $i' "$T/r/validate/report.json" > "$T/p$i/validate/report.json"
-    "$SCRIPT" add "$i" $S1 READY "$T/p$i" > /dev/null 2>&1 & done; wait
+  local i; mkdir "$T/bin"
+  cat > "$T/bin/mv" <<EOF
+#!/usr/bin/env bash
+if mkdir "$T/first" 2>/dev/null; then for _ in \$(seq 30); do [ ! -e "$T/saved" ] || break; sleep 0.1; done; fi
+"$(command -v mv)" "\$@" && : > "$T/saved"
+EOF
+  chmod +x "$T/bin/mv"
+  for i in $(seq 1 12); do mkdir -p "$T/p$i"; cp -R "$T/r/." "$T/p$i/"; jq --argjson i "$i" '.pr = $i' "$T/r/validate/report.json" > "$T/p$i/validate/report.json"
+    PATH="$T/bin:$PATH" "$SCRIPT" add "$i" $S1 READY "$T/p$i" > /dev/null 2>&1 & done; wait
   want '[.[].pr] | sort | length' '12' "no line lost"
+  [ -d "$T/first" ] || fail_if "the stand-in for mv was not used: the overlap was not forced"
 }
 t "[add] 12 at the same time -> no line lost" "12 x add in the background" test_parallel
 
