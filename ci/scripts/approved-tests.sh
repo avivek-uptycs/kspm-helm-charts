@@ -26,11 +26,13 @@
 #                                auto = started by another job: exit 3 when ANOTHER build already ran them.
 #   message ask <N> <draft sha> <round> <rounds> <minutes> <READY|GAPS> <out.json>   the Slack text asking for approval;
 #                                exit 4 = the PR is closed, nobody is asked
+#   commands <N> [cluster]       the commands that approve a draft, as in the message (cluster = it has cluster tests)
 #   message late <N> <sha> <who> <out.json>     the Slack text "approved tests found, Helm-automation started"
 # Exit codes: 0 ok · 1 / 3 / 4 as above · 2 could not read something / usage – never "approved".
 # Env: FORK_URL · FORK_BRANCH (helm-automation) · REPO_SLUG (uptycslabs/kspm-helm-charts) · GITHUB_API ·
 #      RUNS (.cache/approved/runs.txt) · PULLS (.cache/pr-watch/pulls.json) · PR_STATE
-#      (.cache/pr-watch/state) · STARTED_NOW · QUEUED_MAX (43200) · NOW_EPOCH (tests) · BUILD_URL · CURL (tests)
+#      (.cache/pr-watch/state) · STARTED_NOW · QUEUED_MAX (43200) · NOW_EPOCH (tests) · BUILD_URL · CURL (tests) ·
+#      PAGE_URL (message ask: the page "AI Test Review" of this draft)
 # =============================================================================
 set -uo pipefail
 g() { git -c safe.directory='*' "$@"; }
@@ -194,7 +196,7 @@ message_ask() {
   t="*PR #$n: new tests need approval (message $round of $rounds)*
 *PR:* <https://github.com/$REPO_SLUG/pull/$n|$(esc "$PR_TITLE")>
 *Check:* $check$pushed
-*Review:* $web/compare/$FORK_BRANCH...claude/ai-tests-pr-$n
+*Review:* ${PAGE_URL:+<$PAGE_URL|the tests, what is missing and what to do (one page)> · files: }$web/compare/$FORK_BRANCH...claude/ai-tests-pr-$n
 *To approve:* put your name in line 1 and run this in a clone of our fork (write access needed, no pull request):
 \`\`\`
 $(approve_commands "$n" "${ncl#0}")
@@ -212,6 +214,7 @@ https://github.com/$REPO_SLUG/pull/$1"
   write_json "$t" "$4"
 }
 
+if [ "${1:-}" = commands ]; then { [ $# = 2 ] || [ $# = 3 ]; } && is_n "$2" || usage; approve_commands "$2" "${3:-}"; exit 0; fi   # needs no git
 g rev-parse --git-dir > /dev/null 2>&1 || die "run from the repo root of a git checkout"
 [[ "$QUEUED_MAX" =~ ^[1-9][0-9]*$ ]] || die "QUEUED_MAX must be seconds, got '$QUEUED_MAX'"
 cmd=${1:-}; [ $# = 0 ] || shift

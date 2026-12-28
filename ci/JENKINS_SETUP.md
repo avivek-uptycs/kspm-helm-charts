@@ -726,14 +726,20 @@ Create it once:
 | (nothing to check) | GREEN | no new AI drafts | nobody |
 | GAPS | YELLOW | the draft works but something has no test: a spec line, a changed part of the chart or a case (named on the line), or the cases could not be checked | **QA** adds the missing tests while reviewing |
 | CONFLICT | YELLOW | the PR conflicts with main | the **developer** updates the PR; then `DRAFT_PR=<N>` again |
-| BROKEN | RED | the draft's spec or a test is wrong (spec rejected / validator rejects a test / a test is flaky or always red / a question case left out / an unknown case ID) | **QA** fixes it on the draft branch, or deletes the branch to get a new draft |
-| REJECTED | RED | the draft broke the safety rules (changed other files, marked itself reviewed, not built on helm-automation) | **do not use it**; delete branch `claude/ai-tests-pr-<N>` (a new draft is made) |
+| BROKEN | RED | the draft's spec or a test is wrong (spec rejected / validator rejects a test / a test is flaky or always red / a question case left out / an unknown case ID) | **QA** corrects it on their own computer while approving (14a), or gets a new draft: delete the branch, then Helm-PR-watch with `AGENT_REFIRE=<N>` (deleting alone is not enough). Never add a commit to the draft branch: the check then rejects the whole draft |
+| REJECTED | RED | the draft broke the safety rules (changed other files, marked itself reviewed, not built on helm-automation) | **do not use it**; for a new draft delete branch `claude/ai-tests-pr-<N>`, then Helm-PR-watch with `AGENT_REFIRE=<N>` |
 | ERROR | RED | could not check (fetch, tool or network problem) – nothing proven | re-run with `DRAFT_PR=<N>`; the 18:00 check also retries |
 
 A `WARNING: PR #5 moved on since the draft …` on a line means the developer pushed after the draft was written: the
 draft may miss the newest change. Slack (credential `slack-integration-token`) gets the
 result of every checked draft (READY / GAPS: as the approval message, 14a), never an empty run. Archived: `ci-results/ai-draft-check/` (`summary.txt`, per PR `guard.log`, `chart-branch.log`,
 `spec.log`, `validate.log`, `validate/`, `cases/`, `flaky/`; the scores: 14b).
+
+**Page "AI Test Review"** (`ci/scripts/draft-page.sh`): one page per draft, `ci-results/ai-draft-check/pr-<N>/review.html`, linked in
+the result message and in every approval message. For everyone, also without knowing the pipeline: can we trust these tests, what is
+missing, who does what now; tabs Overview, New tests, Missing tests, AI's notes, Approval. It only shows what the check recorded. When
+the verdict READY and the results do not fit together, the page says so instead of "ready" (log: `ended with 3`). A problem with the
+page never changes the colour, the messages or the approval.
 
 ### 14a. Approval of the AI tests (no pull request in our fork)
 ```
@@ -743,7 +749,9 @@ draft READY / GAPS ─► Slack 1 ─ 30 min ─► Slack 2 ─ 30 min ─► Sl
 **Approve = push the reviewed files to `helm-automation` of our fork** (`avivek-uptycs/kspm-helm-charts`): the spec and
 every test file, each test with `# REVIEWED <date> <who>`, no `REVIEW BEFORE COMMITTING` left. The Slack message holds
 the commands (put your name in line 1; write access to the fork needed). Slack cannot answer Jenkins: a reply or an
-emoji approves nothing. Pushed but not marked: the next reminder says what is missing. BROKEN / REJECTED / CONFLICT
+emoji approves nothing. To add or correct tests: edit the files
+between the commands, before `git add` (the page shows the 4 steps). One approval per PR, by anyone with write access; later changes of the
+PR or of the approved tests run again without a new approval. Pushed but not marked: the next reminder says what is missing. BROKEN / REJECTED / CONFLICT
 drafts never ask for approval. Nobody approving is not a fault: a READY draft's build stays green.
 
 | Situation | What happens |

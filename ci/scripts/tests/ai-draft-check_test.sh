@@ -393,7 +393,7 @@ t_meanings() {
   E=("${E[@]/CB_RC=1/SPEC_RC=1}"); run check 5; want_sum "^BROKEN .* => RED – the draft's spec or tests are wrong"; want_text "AI DRAFT CHECK: RED – at least one draft is wrong or could not be checked"
   E=("${E[@]/SPEC_RC=1/CB_RC=2}"); run check 5; want_sum "^ERROR .* => RED – could not check \(tool or network problem\), nothing proven: run again with DRAFT_PR=5"
   run check 9; want_sum "^ERROR +PR #9 .* => RED – could not check"
-  draft 6 "" 'printf "x\n" > ci/scripts/evil.sh'; E=("${E[@]/CB_RC=2/X=1}"); run check 6; want_sum "^REJECTED .* => RED – the draft broke the safety rules: do not use it; delete branch claude/ai-tests-pr-6"
+  draft 6 "" 'printf "x\n" > ci/scripts/evil.sh'; E=("${E[@]/CB_RC=2/X=1}"); run check 6; want_sum "^REJECTED .* => RED – the draft broke the safety rules: do not use it; for a new draft delete branch claude/ai-tests-pr-6, then Helm-PR-watch with AGENT_REFIRE=6"
   suite_commit ci/specs/pr-5.yaml 'pr: 5'; run check 5; want_sum "^SUPERSEDED .* => GREEN – QA already committed files for this PR"
 }
 t "[plain] every verdict line ends with its colour + next step in plain words; the summary starts with the overall colour + meaning" "$RP '[plain]'" t_meanings
@@ -497,6 +497,12 @@ t "[cluster] no cluster test -> the agent's reason is shown, as plain text (no S
 t_cl_total() { good_case; E+=(CLUSTER_TOTAL=0); run check 5; cluster_run; [ "$CRC" = 2 ] || fail_if "CLUSTER_TOTAL=0 must be refused"; run finish x; want_rc 2; rm -rf "$R/ci-results"; run finish; want_rc 2; want_text "nothing to finish"; }
 t "[cluster][usage] time limit 0, finish with an argument / before a check -> exit 2" "finish x" t_cl_total
 
+# Situation: the page "AI Test Review" shows the AI's spec, notes and tests. Expect: kept for a draft our guard allowed, never for a rejected one.
+t_keep() { local d=$R/ci-results/ai-draft-check/pr-5/draft; draft 5; run check 5
+  cmp -s "$d/spec.yaml" "$W/ci/specs/pr-5.yaml" && cmp -s "$d/ai-draft.yaml" "$W/ci/generated/pr-5/ai-draft.yaml" && cmp -s "$d/tests/k8sosquery_test.yaml" "$W/ci/generated/pr-5/k8sosquery_test.yaml" || fail_if "spec, notes and tests must be kept unchanged in pr-5/draft/"
+  draft 5 "" "echo x > ci/scripts/evil.sh"; run check 5; want_rc 1; [ ! -e "$d" ] || fail_if "files of a rejected draft must not be kept"; }
+t "[page] the AI's files are kept for the review page, but never those of a rejected draft" "$RP '[page]'" t_keep
+
 # ================================================================ the job (static)
 # Situation: someone edits ci/jenkins/ai-draft-check.Jenkinsfile.
 t_jenkinsfile() {
@@ -527,6 +533,12 @@ t_jenkinsfile() {
   grep -qE "sendSlack|slackSend" <<<"$main" && fail_if "Slack only in post / Approval, never while checking"
   grep -qF "if (params.SLACK_NOTIFY != false && fileExists('ci-results/ai-draft-check/slack.json') && !fileExists('ci-results/ai-draft-check/all-ask-approval'))" "$J" || fail_if "Slack only when a draft was checked (slack.json exists)"
   grep -qF "archiveArtifacts artifacts: 'ci-results/ai-draft-check/**'" "$J" || fail_if "results must be archived"
+  # the page: after the check, before Slack, own try, its exit code never sets a colour; the approval message links it only when it exists
+  local pg; pg=$(sed -n "/fileExists('ci-results\/ai-draft-check\/drafts.txt')/,/env.PAGES = pages/p" "$J")
+  grep -qF "int prc = sh(returnStatus: true, script: tool('ci/scripts/draft-page.sh'))" <<<"$pg" && grep -qF "} catch (e) { echo" <<<"$pg" && ! grep -qE "unstable\(|error\(|currentBuild.result" <<<"$pg" || fail_if "page: own try, never changes the result"
+  [ "$(grep -n "ci/scripts/draft-page.sh" "$J" | cut -d: -f1)" -lt "$(grep -n "sendSlack('ci-results/ai-draft-check/slack.json')" "$J" | cut -d: -f1)" ] 2>/dev/null || fail_if "page: before the Slack message (it adds the link)"
+  grep -qF 'if (n && fileExists("ci-results/ai-draft-check/pr-${n}/review.html")) { pages += " ${n} " }' <<<"$pg" || fail_if "approval message: a link only when the page exists"
+  grep -qF "env.BUILD_URL + 'artifact/ci-results/ai-draft-check/pr-' + n + '/review.html' : ''}\"]) {" "$J" && grep -qF -- "-e PAGE_URL" <<<"$tool" || fail_if "approval message: gets the page's link"
   grep -qiE 'git push|--force' "$J" && fail_if "the check job never pushes"
   [ "$(grep -c 'build job' "$J")" = 1 ] && sed -n "/f\[0\] == 'START'/,/RAN/p" "$J" | grep -F "build job: (params.TARGET_JOB ?: 'Helm-automation'), wait: false," > /dev/null || fail_if "exactly one job is started: Helm-automation, only on START (approved)"
   sed -n "/build job/,/still.add/p" "$J" | grep -F 'approved-tests.sh release ${n} ${f[2]} queued' > /dev/null || fail_if "a failed start must be given back (tried again)"

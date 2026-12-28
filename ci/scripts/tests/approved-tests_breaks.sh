@@ -54,6 +54,8 @@ brk "commands keep the draft note"      "commands in"    'git rm -qf ci/generate
 brk "commands do not mark REVIEWED"     "commands in"    '|# REVIEWED \$(date' '|# SEEN \$(date'
 brk "unreviewed cluster test approved"  "cluster test still" ' || $2 ~ /^ci\/cluster-cases\//' ''
 brk "commands leave the cluster test out" "with a cluster test" 'approve_commands "$n" "${ncl#0}"' 'approve_commands "$n"'
+brk "review page not linked"            "with a review page" '${PAGE_URL:+<' '${NO_PAGE:+<'
+brk "cluster tests left out of 'commands'" "with a review page" 'approve_commands "$2" "${3:-}"' 'approve_commands "$2"'
 jbrk "run not recorded"                 '          approvedRunRecord()
 ' ''
 jbrk "stopped build counts as done"     '    aborted { script { approvedRunForget() } }' '    aborted { script { echo "x" } }'

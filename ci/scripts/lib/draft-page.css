@@ -1,0 +1,6 @@
+/* Only for the page "AI Test Review" (ci/scripts/draft-page.sh); added after test-report.css. */
+html{scroll-padding-top:200px}
+.do{border:1px solid var(--line);border-left:6px solid var(--warn);border-radius:6px;background:var(--panel);padding:16px 20px;margin:14px 0 18px}.do.pass{border-left-color:var(--good)}.do.fail{border-left-color:var(--bad)}
+.flow{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin:8px 0 18px}.flow div{border:1px solid var(--line);border-radius:6px;padding:10px 13px;background:var(--panel);font-size:14px}.flow b{display:block}.flow .here{border:2px solid var(--purple)}.flow small{color:var(--ink2)}
+.chk td:first-child{width:44%}.chk td:last-child,td.r{width:130px;text-align:right}.words dt{font-weight:600;color:var(--ink)}.words dl{grid-template-columns:12em minmax(0,1fr)}.ask td:first-child{width:36%}
+.item.pass{border-left-color:var(--good)}.gap{margin-top:16px}

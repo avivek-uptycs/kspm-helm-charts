@@ -171,6 +171,11 @@ m_cluster() {  # the draft also has a cluster test: the same commands must take 
 t "[slack] draft with a cluster test -> counted; the commands approve it too" "with a cluster test" m_cluster
 a_cluster() { approve 70; mkdir -p "$W/ci/cluster-cases/pr-70"; echo '# AI DRAFT – REVIEW BEFORE COMMITTING' > "$W/ci/cluster-cases/pr-70/a.yaml"; push c; run look 70; no "APPROVED 70"; has "a.yaml is pushed but still marked"; }
 t "[look] cluster test still marked as a draft -> WAITING, said so" "cluster test still" a_cluster
+m_page() { draft 70; api 70 open $S1; run message ask 70 "$DSHA" 1 3 30 READY "$T/e/m.json"; text; no "one page"; has "*Review:* "
+  E+=(PAGE_URL=https://j/1/review.html); run message ask 70 "$DSHA" 1 3 30 READY "$T/e/m.json"; text; has "*Review:* <https://j/1/review.html|the tests, what is missing and what to do (one page)> · files: "; has "/compare/helm-automation...claude/ai-tests-pr-70"
+  local msg=$OUT; run commands 70; rc 0; has "git push"; [[ "$msg" == *"$OUT"* ]] || ERR+="  - 'commands' must print exactly the message's commands"$'\n'
+  run commands 70 cluster; has "ci/cluster-cases/pr-70"; run commands x; rc 2; }
+t "[slack] with a review page -> the message links it; 'commands' = the message's commands" "PAGE_URL" m_page
 m_late() { run message late 70 $S1 "Ravi K" "$T/e/m.json"; rc 0; text; has "*PR #70: approved tests found* (approved by Ravi K). Helm-automation has started for commit 1111111"; }
 t "[slack] late approval found by the watcher" "found by" m_late
 u_bad() { local a; for a in "" "look" "look x" "look 070" "claim 70 abc $S1" "record 70 $S1 12" "release 70 $S1 me" "message ask 70 $S1 1 3 30 BROKEN f" "nope"; do run $a; rc 2; done; }

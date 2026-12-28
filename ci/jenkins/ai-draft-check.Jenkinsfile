@@ -127,6 +127,23 @@ H 18 * * 1-5''')
                 addNote('ci-results/draft-learn/score-note.txt', src)
               }
             }
+            // the page "AI Test Review" per draft + its link; a problem with it never changes the colour, the message or the approval
+            if (fileExists('ci-results/ai-draft-check/drafts.txt')) {
+              try {
+                timeout(time: 5, unit: 'MINUTES') {
+                  withEnv(["TOOL_IMAGE=${toolImage()}"]) {
+                    int prc = sh(returnStatus: true, script: tool('ci/scripts/draft-page.sh'))
+                    if (prc != 0) { echo "Page AI Test Review: draft-page.sh ended with ${prc}, see above – the result of the check is not changed" }
+                  }
+                }
+              } catch (e) { echo "Page AI Test Review: not made (${e}) – the result of the check is not changed" }
+            }
+            String pages = ''
+            for (String line in (env.ASK ?: '').split(';')) {
+              String n = line.split(' ')[0]
+              if (n && fileExists("ci-results/ai-draft-check/pr-${n}/review.html")) { pages += " ${n} " }
+            }
+            env.PAGES = pages
             // slack.json exists only when at least one draft was checked; when all of them ask for approval, that message says it all
             if (params.SLACK_NOTIFY != false && fileExists('ci-results/ai-draft-check/slack.json') && !fileExists('ci-results/ai-draft-check/all-ask-approval')) {
               sendSlack('ci-results/ai-draft-check/slack.json')
@@ -152,7 +169,7 @@ H 18 * * 1-5''')
 // tool(script line): one of our scripts in the tool image. No kubeconfig, no credentials; mounted are only the workspace
 // and the shared memory folder. DRAFT_PR / DRAFT_SHA go in by NAME.
 String tool(String line) {
-  return 'docker run --rm --init -u "$(id -u):$(id -g)" -e HOME=/tmp -e KUBECONFIG=/nonexistent -e DRAFT_PR -e DRAFT_SHA -e BUILD_URL' +
+  return 'docker run --rm --init -u "$(id -u):$(id -g)" -e HOME=/tmp -e KUBECONFIG=/nonexistent -e DRAFT_PR -e DRAFT_SHA -e BUILD_URL -e PAGE_URL' +
          ' -e STATE=/state/ai-drafts-checked.txt -e RUNS=/state/approved-runs.txt -e LEARN_DIR=/state' +
          ' -v "$WORKSPACE":/workspace -v "$JENKINS_HOME/helm-watch-state":/state -w /workspace "$TOOL_IMAGE" ' + line
 }
@@ -285,7 +302,10 @@ List sendRequests(List waiting, int round, int rounds, int minutes, List notes) 
         String[] f = w.split(' ')
         String n = f[0]
         sh 'rm -f ci-results/approval-slack.json'
-        int rc = sh(returnStatus: true, script: tool("ci/scripts/approved-tests.sh message ask ${n} ${f[1]} ${round} ${rounds} ${minutes} ${f[2]} ci-results/approval-slack.json"))
+        int rc = 0
+        withEnv(["PAGE_URL=${(env.PAGES ?: '').contains(" ${n} ") ? env.BUILD_URL + 'artifact/ci-results/ai-draft-check/pr-' + n + '/review.html' : ''}"]) {
+          rc = sh(returnStatus: true, script: tool("ci/scripts/approved-tests.sh message ask ${n} ${f[1]} ${round} ${rounds} ${minutes} ${f[2]} ci-results/approval-slack.json"))
+        }
         if (rc == 4) { notes.add("PR #${n}: closed – no approval needed"); continue }
         still.add(w)
         if (rc != 0) { notes.add("PR #${n}: message ${round} NOT sent (could not be written, see the log)"); continue }

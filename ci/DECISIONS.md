@@ -1479,3 +1479,16 @@ Open: job not yet created in Jenkins; first full nightly run not yet seen.
   only PRs with a saved cluster test (`ci/cluster-cases/`) are repeated on a cluster.
 - **A problem with the page never changes the result:** the message is sent with a note instead of the link.
 - **Not yet:** seen in the real Jenkins. A second Kubernetes version for the cluster tests is a separate step.
+
+## AI Test Review page (2026-12-28)
+- **What:** a page per AI draft for the person who approves (`draft-page.sh`, `lib/draft-page.jq`, `lib/draft-page.css`). Samples of
+  PR #66 (first draft) and PR #63 (conflict) were reviewed by QA first.
+- **One approval per PR stays, by anyone in QA who can push:** the AI writes both the promises and the tests, so a misunderstanding is in
+  both, and no automatic check would notice it.
+- **The page never decides:** the verdict comes from `record.json`. READY with a wrong test, a missing situation or no result behind it =
+  "The results do not fit together", no approval commands.
+- **Rejected drafts:** their files are not kept and not shown, only the reason.
+- **Corrected advice:** messages and guide said "fix it on the draft branch". Tried on 2026-12-28: a second commit there = REJECTED. Tests
+  are corrected locally, between the approval commands. "Delete the branch for a new draft" was incomplete too: the watcher
+  remembers the PR, so Helm-PR-watch also needs `AGENT_REFIRE=<N>`.
+- **Not yet:** seen in the real Jenkins (comes with the next AI draft).

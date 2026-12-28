@@ -46,7 +46,7 @@
 # due / mark: 0 ok · 2 the fork cannot be listed / bad arguments.
 #
 # Output in $RESULTS_DIR/ai-draft-check/ (default ci-results): pr-<N>/ (guard.log, chart-branch.log, spec.log,
-# validate.log, chart-under-test.txt, validate/, cases/ (cases.json, cases-report.*), flaky/), summary.txt (one line per draft; last line "AI DRAFT CHECK: …"),
+# validate.log, chart-under-test.txt, draft/ (the AI's files, for draft-page.sh), validate/, cases/ (cases.json, cases-report.*), flaky/), summary.txt (one line per draft; last line "AI DRAFT CHECK: …"),
 # slack.json (only when at least one draft was checked – the job sends it), approval.txt ("<N> <draft commit> <verdict>"
 # for each READY / GAPS draft: the job asks for approval), all-ask-approval (exists when every checked draft is in
 # approval.txt: the approval message says it all, slack.json is not needed), verdicts.txt ("<N> <draft commit> <verdict>"
@@ -198,6 +198,12 @@ with_cluster() {
   case $BASE_V:$CL_ST in READY:broken|GAPS:broken) VERDICT=BROKEN ;; READY:todo|READY:gaps) VERDICT=GAPS ;; esac
 }
 
+# keep_file <path in the draft> <folder>: the AI's files for the page "AI Test Review" (draft-page.sh); only after our guard allowed them
+keep_file() {
+  local to; case $1 in ci/specs/*) to=$2/spec.yaml ;; */ai-draft.yaml) to=$2/ai-draft.yaml ;; ci/generated/*) to=$2/tests/${1##*/} ;; ci/cluster-cases/*) to=$2/cluster/${1##*/} ;; *) return ;; esac
+  mkdir -p "$(dirname "$to")" && cp "$WT/$1" "$to"
+}
+
 # check_one <N> [<expected draft commit>]: sets VERDICT, WHY, WARN, DSHA; writes $OUT/pr-<N>/
 check_one() {
   local n=$1 want=${2:-} d ref parent files f rc_cb rc_spec rc_val pr_head checked
@@ -234,6 +240,7 @@ check_one() {
     [ -n "$f" ] || continue
     mkdir -p "$WT/$(dirname "$f")"
     g show "$DSHA:$f" > "$WT/$f" || { WHY="could not copy $f from the draft"; return; }
+    keep_file "$f" "$d/draft"
   done <<<"$files"
   # 6. the PR's charts (+ latest main) in the work copy
   ( cd "$WT" && RESULTS_DIR=ci-results "$USE_BRANCH" "$CHART_REPO" "pr/$n" ) > "$d/chart-branch.log" 2>&1; rc_cb=$?
@@ -286,8 +293,8 @@ meaning() {
     SUPERSEDED) echo "GREEN – QA already committed files for this PR: the draft is not needed (its branch can be deleted)" ;;
     GAPS)       echo "YELLOW – the draft works but leaves spec lines or cases untested (or not checked): QA adds the missing tests while reviewing" ;;
     CONFLICT)   echo "YELLOW – the PR conflicts with main: the developer updates the PR, then check again (DRAFT_PR=$2)" ;;
-    BROKEN)     echo "RED – the draft's spec or tests are wrong: QA fixes them on the draft branch, or deletes the branch for a new draft" ;;
-    REJECTED)   echo "RED – the draft broke the safety rules: do not use it; delete branch claude/ai-tests-pr-$2 (a new draft is then made)" ;;
+    BROKEN)     echo "RED – the draft's spec or tests are wrong: QA corrects them on their own computer while approving (steps: page AI Test Review, tab Approval), or gets a new draft: delete the branch, then Helm-PR-watch with AGENT_REFIRE=$2" ;;
+    REJECTED)   echo "RED – the draft broke the safety rules: do not use it; for a new draft delete branch claude/ai-tests-pr-$2, then Helm-PR-watch with AGENT_REFIRE=$2" ;;
     *)          echo "RED – could not check (tool or network problem), nothing proven: run again with DRAFT_PR=$2 (the 18:00 check also retries)" ;;
   esac
 }

@@ -136,6 +136,9 @@ cbrk "no time limit" "[cluster][neg]" 'timeout -k 120 "$left" ' ''
 cbrk "clusters without this run's name" "[cluster] good" 'RUN_ID=$ID-$n' 'RUN_ID=x'
 cbrk "time limit 0 accepted" "time limit 0" '^[1-9][0-9]{0,4}$ ]] ||' '^[0-9]+$ ]] ||'
 
+brk "new draft: half of the way told"  "[plain]" 'for a new draft delete branch claude/ai-tests-pr-$2, then Helm-PR-watch with AGENT_REFIRE=$2' 'delete branch claude/ai-tests-pr-$2'
+brk "AI's files not kept for the page"  "[page]" '    keep_file "$f" "$d/draft"
+' ''
 # ---- the job (ci/jenkins/ai-draft-check.Jenkinsfile), checked by the static [jenkinsfile] test
 JF=ci/jenkins/ai-draft-check.Jenkinsfile
 jbrk() {  # jbrk <what> <exact old text> <new text>
@@ -187,6 +190,10 @@ jbrk "Learn looks at the old checkout" "      checkout(changelog: false, poll: f
       sh 'git clean -ffdxq -e .cache/ &&" "      sh 'git clean -ffdxq -e .cache/ &&"
 jbrk "Learn also in a run that stopped" "    stage('Learn') {
       when { expression { env.DRAFT_WAIT != 'stop' } }" "    stage('Learn') {"
+jbrk "review page sets the colour"     "if (prc != 0) { echo" "if (prc != 0) { unstable('x'); echo"
+jbrk "link to a page that is not there" 'if (n && fileExists("ci-results/ai-draft-check/pr-${n}/review.html"))' 'if (n)'
+jbrk "review page never made"          "tool('ci/scripts/draft-page.sh')" "tool('true')"
+jbrk "approval message without the page" " -e PAGE_URL" ""
 jbrk "cluster tests never run"         "if (fileExists('.cache/ai-draft-check/cluster/todo')) { rc = clusterTests(image) }" ""
 jbrk "cluster result not added"        "return sh(returnStatus: true, script: tool('ci/scripts/ai-draft-check.sh finish'))" "return 0"
 jbrk "clusters stay after an abort"    'name=^helm-sc-${RUN_ID}-' 'name=^x-${RUN_ID}-'
