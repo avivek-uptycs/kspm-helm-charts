@@ -1507,3 +1507,11 @@ Open: job not yet created in Jenkins; first full nightly run not yet seen.
   install test uses its own `FRESH_PRELOAD_IMAGES=1`). Everywhere else it is off, so Helm-automation and Helm-AI-draft-check work as before.
 - **An image that cannot be had:** two tries, then "could not be tested" (yellow) with the reason, and no cluster is made. Never "failed".
 - **Not covered:** an image that is not one of the charts' fixed test images is still downloaded by the node.
+
+## Test result files Jenkins can always read (2026-12-29)
+
+- **Why:** Helm-selftest #19 passed all 98 files, but Jenkins ended it yellow with an empty Test Result page ("failed-to-read").
+  The breaks files shorten test names with `cut -c1-90`; busybox `cut` counts bytes and cut a "…" in half. One such byte and
+  a strict XML reader refuses the whole file. Only the night run prints that name, so the runs after a push were green.
+- **Now:** `junit_close` (`lib/junit.sh`) repairs such characters for every report, with `jq` in the tool image and `iconv` on the agent.
+- **And if a file is still not readable:** `selftest.sh` checks its own `junit.xml` and is RED with the reason, in the summary and in Slack.

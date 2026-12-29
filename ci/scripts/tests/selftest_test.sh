@@ -282,6 +282,11 @@ t_xml() {
   ! grep -q 'name="a <b>' <<<"$(JU)" || fail_if "junit.xml has unescaped < in a name"
 }
 t "[edge] test names and reasons with < > & \" are escaped in junit.xml" "$RP escaped" t_xml
+t_half() { suite a_test.sh "printf 'PASS  a …) x\\nPASS  cut here \\342\\200\\nFake tests: 2 passed, 0 failed, 2 total\\n'"; commit; st run quick; want_rc 0; want_text "SELFTEST: GREEN – 1 file(s), 2 tests"
+  yq -p xml --xml-strict-mode -o json '.' "$R/ci-results/selftest/junit.xml" > /dev/null 2>&1 || fail_if "junit.xml must stay readable for Jenkins"; want_ju 'name="a …) x"'; }
+t "[edge] a name cut in the middle of a character -> junit.xml still readable, GREEN" "$RP 'middle of a character'" t_half
+t_unreadable() { good b_test.sh; suite a_test.sh "printf 'PASS  a \\357\\277\\276 b\\nFake tests: 1 passed, 0 failed, 1 total\\n'"; commit; st run quick; want_red junit.xml "Jenkins cannot read the result file"; want_text "RED – 1 of 3 file(s)"; want_sum "^GREEN +a_test.sh"; }
+t "[red] junit.xml that Jenkins could not read -> RED naming it, never a silent yellow" "$RP 'could not read'" t_unreadable
 
 # ================================================================ long files in parts (SPLIT, lib/parts.sh)
 # psuite <file> <n> [<extra line in t()>]: a fake file with n tests that supports PART; breaks files say CAUGHT

@@ -43,6 +43,11 @@ brk "quick tests start before slow ones"     "[order]"            'FILES=("${slo
 brk "selftest settings leak into the files" "[env]"              'exec env -u RESULTS_DIR -u ONLY -u JOBS -u BASE_REF -u' 'exec env -u'
 brk "breaks file without tests accepted"     "without its test"   'if [[ "$f" == *_breaks.sh ]] && [ ! -e "$DIR/${n}_test.sh" ]; then' 'if false; then'
 brk "nothing to run = GREEN"                 "[usage] bad tier"   '[ "${#FILES[@]}" -gt 0 ] || [ "${#PLAN_RED[@]}" -gt 0 ] || die' 'true || die'
+brk "unreadable junit.xml not noticed"       "could not read"     "if ! yq -p xml --xml-strict-mode -o json '.' \"\$OUT/junit.xml\"" 'if false && ! yq -p xml "$OUT/junit.xml"'
+brk "unreadable junit.xml not counted"       "could not read"     '+ scrow + jrow))' '+ scrow))'
+sed -i 's/^  _junit_utf8 "$_JUNIT_FILE"$/  :/' "$TMP/lib/junit.sh"; ! cmp -s ci/scripts/lib/junit.sh "$TMP/lib/junit.sh" || { echo "ERROR   break text not found: half a character"; MISSED=$((MISSED + 1)); MISSED_LIST+=("half a character (text)"); }
+brk "half a character kept in junit.xml"     "middle of a character" 'local jrow=0 ' 'local jrow=0  '
+cp ci/scripts/lib/junit.sh "$TMP/lib/"
 # ---- running
 brk "runs in the real workspace (no copy)"   "[copy] each file"   '( cd "$w" && exec env' '( cd "$REPO" && exec env'
 brk "ci-results copied into the copy"        "is not copied"      'tar -C "$REPO" --exclude=./ci-results -cf' 'tar -C "$REPO" -cf'

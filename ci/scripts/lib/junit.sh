@@ -11,7 +11,8 @@
 #   junit_group <file> <group> [<strip>]  # rewrite every classname of an existing report to <group>.<name>
 #
 # Jenkins (JUnit plugin) shows one row per test case with its history. All text is XML-escaped,
-# so test names and diffs may contain < > & " ' safely. Does nothing when <file> is empty.
+# so test names and diffs may contain < > & " ' safely. Half a character (a text cut by bytes: busybox "cut -c1-90" inside a "…")
+# is repaired in junit_close: one such byte and Jenkins refuses the whole file (Helm-selftest #19). Does nothing when <file> is empty.
 # =============================================================================
 
 _JUNIT_FILE=""; _JUNIT_SUITE=""; _JUNIT_PROPS=""; _JUNIT_BODY=""; _JUNIT_TESTS=0; _JUNIT_FAILS=0; _JUNIT_SKIPS=0
@@ -20,6 +21,12 @@ junit_escape() {   # escape XML special characters and drop control characters X
   # sed, not ${s//&/...}: bash 5.2 treats "&" in a replacement as "the matched text" (patsub_replacement)
   printf '%s' "$1" | tr -d '\000-\010\013\014\016-\037' \
     | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' -e 's/"/\&quot;/g' -e "s/'/\&apos;/g"
+}
+_junit_utf8() {   # _junit_utf8 <file>: only whole UTF-8 characters stay (jq in the tool image, iconv on the agent); a problem = file unchanged
+  if command -v jq >/dev/null 2>&1; then jq -Rr . "$1" > "$1.utf8" 2>/dev/null
+  else iconv -c -f UTF-8 -t UTF-8 "$1" > "$1.utf8" 2>/dev/null; fi
+  if [ "$(tail -n 1 "$1.utf8" 2>/dev/null)" = "</testsuites>" ]; then cat "$1.utf8" > "$1"; fi
+  rm -f "$1.utf8"
 }
 junit_open()  { _JUNIT_FILE=$1; _JUNIT_SUITE=$2; _JUNIT_PROPS=""; _JUNIT_BODY=""; _JUNIT_TESTS=0; _JUNIT_FAILS=0; _JUNIT_SKIPS=0; }
 _junit_case() {   # _junit_case <classname> <name> <inner xml>
@@ -51,6 +58,7 @@ junit_close() {
     echo "  </testsuite>"
     echo "</testsuites>"
   } > "$_JUNIT_FILE"
+  _junit_utf8 "$_JUNIT_FILE"
 }
 
 # junit_group <file> <group> [<strip>] – put every test case of an existing report (e.g. from helm-unittest)

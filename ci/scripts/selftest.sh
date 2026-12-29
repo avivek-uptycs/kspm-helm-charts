@@ -317,10 +317,14 @@ run() {
     else red+=("shellcheck ($SC_WHY)"); printf 'RED    %-40s %5s  %s\n         Repro: %s\n' shellcheck "$SC_N" "$SC_WHY" "$(sc_repro)" >> "$OUT/summary.txt"; fi
   fi
   write_junit
+  local jrow=0   # a file Jenkins cannot read = an empty Test Result page and a yellow build nobody understands (#19)
+  if ! yq -p xml --xml-strict-mode -o json '.' "$OUT/junit.xml" > /dev/null 2>&1; then
+    jrow=1; WHY="Jenkins cannot read the result file (junit.xml is not valid XML)"
+    red+=("junit.xml ($WHY)"); printf 'RED    %-40s %5s  %ss  %s\n         Repro: %s\n' junit.xml 0 0 "$WHY" "yq -p xml --xml-strict-mode '.' $OUT/junit.xml" >> "$OUT/summary.txt"; fi
   echo; cat "$OUT/summary.txt"; echo
   local last
   if [ "${#red[@]}" = 0 ]; then last="SELFTEST: GREEN – $nfiles file(s), $total tests/breaks$scnote, tier $tier"
-  else last="SELFTEST: RED – ${#red[@]} of $((nfiles + ${#PLAN_RED[@]} + scrow)) file(s): $(printf '%s; ' "${red[@]}" | sed 's/; $//')"; fi
+  else last="SELFTEST: RED – ${#red[@]} of $((nfiles + ${#PLAN_RED[@]} + scrow + jrow)) file(s): $(printf '%s; ' "${red[@]}" | sed 's/; $//')"; fi
   echo "$last" | tee -a "$OUT/summary.txt"
   [ "${#red[@]}" = 0 ]
 }

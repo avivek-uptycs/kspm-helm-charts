@@ -290,6 +290,23 @@ test_escape() {
 t "[junit][lib] names/messages with < > & \" ' and control chars -> valid XML, text preserved, counts 3/1/1" \
   "source ci/scripts/lib/junit.sh and write such a test case" test_escape
 
+# Situation: a name was shortened by bytes, in the middle of a "…" (busybox cut in the *_breaks.sh files; Helm-selftest #19: Jenkins
+# refused the whole file). Expect: valid XML, whole special characters stay – with jq (tool image) and with iconv (the agent has no jq).
+test_half_char() {
+  # shellcheck source=../lib/junit.sh
+  . ci/scripts/lib/junit.sh
+  local tool half; half=$(printf 'whole … é 🟢 – half \342\200')
+  for tool in jq iconv; do
+    ( [ $tool = jq ] || command() { return 1; }
+      junit_open "$R/junit-$tool.xml" "lib"; junit_pass "c1" "$half"; junit_fail "c2" "x" "$half" "$half"$'\nnext line'; junit_close )
+    valid_xml "$R/junit-$tool.xml"; want_in "$R/junit-$tool.xml" 'name="whole … é 🟢 – half '; want_in "$R/junit-$tool.xml" 'next line</failure>'
+    iconv -f UTF-8 -t UTF-8 "$R/junit-$tool.xml" > /dev/null 2>&1 || fail_if "$tool: broken character still in the file"
+    [ ! -e "$R/junit-$tool.xml.utf8" ] || fail_if "$tool: work file left behind"
+  done
+}
+t "[junit][lib] half a special character (text cut by bytes) -> repaired, valid XML, whole characters stay" \
+  "source ci/scripts/lib/junit.sh, junit_pass c \"\$(printf 'a \\342\\200')\"" test_half_char
+
 # Situation: junit_group edge cases – escaped text, two cases on one line, no prefix to strip,
 #            empty classname, dots in test NAMES (must stay), missing file.
 test_group_edges() {
