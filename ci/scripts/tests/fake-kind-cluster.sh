@@ -9,6 +9,7 @@
 # The kubeconfig that "kind create" writes holds "cluster: <name>"; the tool stand-in reads it to find the cluster.
 #
 # Behaviour switches (files in $STUB, absent = normal):
+#   pull-limit           docker pull of the image named in it: 429 (Docker Hub limit)   pull-once  fails the first time only
 #   pull-fail            docker pull of the image named in it fails  save-fail  docker save fails
 #   load-fail            ctr import fails on the node named in it    load-partial  the import ends with 0 but the image
 #                        named in it is not on the node             no-nodes      kind get nodes lists nothing
@@ -286,6 +287,8 @@ docker)
     info) exit "$(cat "$D/docker-info-rc" 2>/dev/null || echo 0)" ;;
     image) grep -qxF -- "$3" "$D/have-image" 2>/dev/null ;;   # image inspect: already on this machine?
     pull) [ "${2:-}" = -q ] || { echo "fake docker pull: expected -q" >&2; exit 9; }
+          if [ -f "$D/pull-limit" ] && [ "$3" = "$(cat "$D/pull-limit")" ]; then echo "error from registry: 429 Too Many Requests" >&2; exit 1; fi
+          if [ -f "$D/pull-once" ] && [ "$3" = "$(cat "$D/pull-once")" ]; then rm "$D/pull-once"; echo "timeout" >&2; exit 1; fi
           if [ -f "$D/pull-fail" ] && [ "$3" = "$(cat "$D/pull-fail")" ]; then
             echo "Error response from daemon: Get \"https://registry-1.docker.io/v2/\": dial tcp: lookup registry-1.docker.io: i/o timeout" >&2; exit 1; fi
           echo "docker.io/$3" ;;

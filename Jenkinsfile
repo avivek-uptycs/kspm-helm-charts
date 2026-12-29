@@ -205,7 +205,7 @@ pipeline {
     stage('PR Tests') {
       when { expression { return (env.CHART_BRANCH ?: '') != '' && params.CLUSTER_SCENARIOS != false } }
       steps {
-        withEnv(["RUN_ID=b${env.BUILD_NUMBER}"]) {
+        withEnv(["RUN_ID=b${env.BUILD_NUMBER}", "KIND_PRELOAD=1"]) {   // images: copied from this machine (Docker Hub limit)
           script {
             try {
               prove('scenarios', 60)
@@ -544,15 +544,23 @@ void imageRefused(String step) {
   currentBuild.description = (currentBuild.description ?: '') + " – ${step} REFUSED (image not allowed)"
 }
 
+// an image could not be downloaded or copied: nothing is known about the chart. Yellow, never red (pr-report.sh: INCOMPLETE).
+void installNotTested() {
+  unstable("Install Tests: ${readFile('ci-results/fresh-install-not-tested.txt').trim().replaceAll('\\s+', ' ')}")
+  currentBuild.description = (currentBuild.description ?: '') + ' – fresh-install could not be tested (images)'
+}
+
 def freshInstall() {
   catchError(buildResult: 'FAILURE', stageResult: 'FAILURE') {
-    withEnv(["RUN_ID=b${env.BUILD_NUMBER}", "FRESH_K8S=${params.FRESH_K8S ?: '1.30'}", "FRESH_PREFIX=helm-e2-b${env.BUILD_NUMBER}-"]) {
+    withEnv(["RUN_ID=b${env.BUILD_NUMBER}", "FRESH_K8S=${params.FRESH_K8S ?: '1.30'}", "FRESH_PREFIX=helm-e2-b${env.BUILD_NUMBER}-", "KIND_PRELOAD=1"]) {
       try {
         // ~18 min per Kubernetes version (3 clusters: Helm 4, Helm 3, node groups); 90 min leaves room for the 3-version check
         int rc = 0
         timeout(time: 90, unit: 'MINUTES') { rc = sh(returnStatus: true, script: 'ci/scripts/fresh-install.sh') }
         // C1b: 3 = REFUSED by the image check (an image not in ci/cluster/image-allowlist.yaml) – yellow, no verdict
-        if (rc == 3) { imageRefused('fresh-install') } else if (rc != 0) { error("ci/scripts/fresh-install.sh exited ${rc}") }
+        // … or an image could not be downloaded / copied (Docker Hub's limit): yellow too, with its own reason
+        if (rc == 3 && fileExists('ci-results/fresh-install-not-tested.txt')) { installNotTested() }
+        else if (rc == 3) { imageRefused('fresh-install') } else if (rc != 0) { error("ci/scripts/fresh-install.sh exited ${rc}") }
       } finally {
         timeout(time: 5, unit: 'MINUTES') {
           sh '''
@@ -574,7 +582,7 @@ def freshInstall() {
 // build's clusters (WITH their /var volumes, E5) if the build was aborted before the script deleted them.
 def upgradeMatrix() {
   catchError(buildResult: 'FAILURE', stageResult: 'FAILURE') {
-    withEnv(["RUN_ID=b${env.BUILD_NUMBER}", "UM_PREFIX=helm-um-b${env.BUILD_NUMBER}-"]) {
+    withEnv(["RUN_ID=b${env.BUILD_NUMBER}", "UM_PREFIX=helm-um-b${env.BUILD_NUMBER}-", "KIND_PRELOAD=1"]) {
       try {
         // ~5-8 min per cluster (3 clusters, one at a time); downloads + helm --wait 5 min each leave room
         int rc = 0
@@ -601,7 +609,7 @@ def upgradeMatrix() {
 // with helm-cf-b<build>-: the finally block removes exactly this build's clusters WITH their volumes after an abort.
 def clusterFeatures() {
   catchError(buildResult: 'FAILURE', stageResult: 'FAILURE') {
-    withEnv(["RUN_ID=b${env.BUILD_NUMBER}", "CF_LEFT=helm-cf-b${env.BUILD_NUMBER}-"]) {
+    withEnv(["RUN_ID=b${env.BUILD_NUMBER}", "CF_LEFT=helm-cf-b${env.BUILD_NUMBER}-", "KIND_PRELOAD=1"]) {
       try {
         int rc = 0
         timeout(time: 90, unit: 'MINUTES') { rc = sh(returnStatus: true, script: 'ci/scripts/cluster-features.sh') }

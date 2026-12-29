@@ -618,6 +618,7 @@ and the Slack message of the run lists what failed. No bisect for it (~15–25 m
 `ci-results/regression/upgrade-matrix/` (`upgrade-matrix.txt`, `junit-upgrade-matrix.xml`).
 
 Images for this test and the cluster tests below: the agent downloads each one once and copies it into every cluster (`KIND_PRELOAD=1`).
+The same is on in Helm-automation (PR / Install / Upgrade / Feature Tests) and Helm-AI-draft-check.
 "could not be downloaded … 429 Too Many Requests" = Docker Hub's download limit, not a chart problem: the test is yellow ("could not be
 tested"). Run the job again later, or once on the agent: `docker pull <image named in the message>`.
 

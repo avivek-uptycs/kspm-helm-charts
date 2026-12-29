@@ -352,6 +352,12 @@ c1b_fresh() { good_main; FI=true; printf '%s\n' "$IMGREF" > "$R/fresh-install-re
   has "fresh install: REFUSED (image not allowed, C1b)" "stage line names the image check"; hasnt "not proven uptycslabs code" "not the origin wording"
   [ "$(jq '.failures | length' "$R/report.json")" = 0 ] || fail_if "the refused install's red JUnit case must not turn it into FAIL"; }
 t "[C1b] fresh install refused by the image check -> INCOMPLETE naming the image, stage line 'image not allowed', not FAIL" c1b_fresh
+nt_fresh() { good_main; FI=true; echo "fresh install could not be tested (not the chart): image uptycs/x:1 could not be downloaded: Docker Hub's download limit is reached (429 Too Many Requests)" > "$R/fresh-install-not-tested.txt"
+  jx "$R/junit-fresh-install.xml" fresh "skip:images pulled"; run; rc 3 INCOMPLETE; result INCOMPLETE "no image = no verdict"
+  in_sec incomplete "Docker Hub's download limit is reached"; has "fresh install: could not be tested (images)" "stage line"; hasnt "REFUSED" "nothing was refused"; hasnt "fresh install: passed" "never passed"
+  jx "$R/junit-fresh-install.xml" fresh "fail:fresh.install:pod not ready"; run; result FAIL "a real failure before it still counts"; has "pod not ready" "named"
+  FI=false; run; result PASS "file of a test nobody asked for"; }
+t "[images] fresh install without images -> INCOMPLETE with the reason, not 'refused', not passed; a real failure stays FAIL" nt_fresh
 c1b_upgrade() { good_main; UT=true; jx "$R/junit-cluster-check.xml" check "pass:api"
   jx "$R/junit-cluster-upgrade.xml" upgrade "pass:default/kubequery: upgrade" "skip:default/k8sosquery: images allowed"
   printf 'image check REFUSED the QA upgrade of default/k8sosquery (not upgraded): nginx (not in ci/cluster/image-allowlist.yaml)\n' > "$R/upgrade-refused.txt"; run
@@ -443,7 +449,8 @@ s_feat() { good_pr; CFE=true; cftxt "1 passed, 0 failed, 0 open question(s), 0 s
 t "[slack][features] customer options ran -> named; refused -> not named" s_feat
 s_nocluster() { good_pr; rm "$R/cluster-scenarios.txt"; ai '.rows |= .[:1]'; jx "$R/junit-fresh-install.xml" fresh "pass:a"; jx "$R/junit-cluster-check.xml" cluster "pass:a"; echo x > "$R/upgrade-matrix.txt"; run
   shas "Not tested on a cluster" "files of tests nobody asked for do not count"
-  FI=true; UM=true; echo "refused: fork" > "$R/fresh-install-refused.txt"; echo "refused: fork" > "$R/upgrade-matrix-refused.txt"; run; shas "Not tested on a cluster" "refused tests did not run"; }
+  FI=true; UM=true; echo "refused: fork" > "$R/fresh-install-refused.txt"; echo "refused: fork" > "$R/upgrade-matrix-refused.txt"; run; shas "Not tested on a cluster" "refused tests did not run"
+  rm "$R/fresh-install-refused.txt"; echo "no image" > "$R/fresh-install-not-tested.txt"; run; shas "Not tested on a cluster" "no image = did not run"; }
 t "[slack][neg] cluster tests not asked for or refused (left-over files there) -> 'Not tested on a cluster'" s_nocluster
 s_two() { good_pr; jx "$R/junit-snapshots-a.xml" snapshots.kubequery "fail:default:d"; jx "$R/junit-snapshots-b.xml" snapshots.k8sosquery "fail:gke:d" "fail:default:d"
   rm "$R/junit-snapshots.xml"; printf "STAGE snapshots: OUTPUT CHANGED\n" > "$R/snapshots.log"; run; shas "Chart output changed in 2 k8sosquery setups and 1 kubequery setup. " "both charts, right plural"; }

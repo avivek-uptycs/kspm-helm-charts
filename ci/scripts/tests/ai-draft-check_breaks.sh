@@ -196,6 +196,7 @@ jbrk "link to a page that is not there" 'if (n && fileExists("ci-results/ai-draf
 jbrk "review page never made"          "tool('ci/scripts/draft-page.sh')" "tool('true')"
 jbrk "approval message without the page" " -e PAGE_URL" ""
 jbrk "cluster tests never run"         "if (fileExists('.cache/ai-draft-check/cluster/todo')) { rc = clusterTests(image) }" ""
+jbrk "every cluster downloads the images" ', "KIND_PRELOAD=1"' ""
 jbrk "cluster result not added"        "return sh(returnStatus: true, script: tool('ci/scripts/ai-draft-check.sh finish'))" "return 0"
 jbrk "clusters stay after an abort"    'name=^helm-sc-${RUN_ID}-' 'name=^x-${RUN_ID}-'
 jbrk "job pushes"                       "          int rc" "          sh 'git push origin HEAD'

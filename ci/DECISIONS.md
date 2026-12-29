@@ -1504,7 +1504,11 @@ Open: job not yet created in Jenkins; first full nightly run not yet seen.
 - **Now (`KIND_PRELOAD=1`, `lib/kind.sh`):** the agent downloads an image only when it does not have it yet (the tags are fixed), and
   `kind_create` copies it into every node. The charts use `pullPolicy: IfNotPresent`, so the node downloads nothing.
 - **Where:** Helm-regression, all four cluster tests: the Upgrade matrix stage sets it, `regression-clusters.sh` has it on by default (the
-  install test uses its own `FRESH_PRELOAD_IMAGES=1`). Everywhere else it is off, so Helm-automation and Helm-AI-draft-check work as before.
+  install test uses its own `FRESH_PRELOAD_IMAGES=1`). Since the same evening also Helm-automation (PR Tests, Install Tests, Upgrade Tests,
+  Feature Tests) and the cluster tests of Helm-AI-draft-check. Started by hand it stays off.
+- **Install Tests:** `fresh-install.sh` makes its clusters itself, so with `KIND_PRELOAD=1` it also looks for the kind node image, and ends
+  with exit 3 and `fresh-install-not-tested.txt` when an image cannot be had or copied. Jenkins is yellow and the report says
+  INCOMPLETE with the reason; it is not called "image not allowed". A chart failure found before that stays red.
 - **An image that cannot be had:** two tries, then "could not be tested" (yellow) with the reason, and no cluster is made. Never "failed".
 - **Not covered:** an image that is not one of the charts' fixed test images is still downloaded by the node.
 

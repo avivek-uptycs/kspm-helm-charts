@@ -567,6 +567,7 @@ t_jenkinsfile() {
   local cl; cl=$(sed -n '/^int clusterTests(/,/^}/p' "$J")
   [ "$(grep -n "fileExists('.cache/ai-draft-check/cluster/todo')) { rc = clusterTests(image) }" "$J" | cut -d: -f1)" -lt "$(grep -n "if (rc == 0) { currentBuild.result = 'SUCCESS' }" "$J" | cut -d: -f1)" ] 2>/dev/null || fail_if "the cluster tests' result must count for the colour"
   grep -qF "script: 'ci/scripts/ai-draft-cluster.sh'" <<<"$cl" && grep -qF "return sh(returnStatus: true, script: tool('ci/scripts/ai-draft-check.sh finish'))" <<<"$cl" || fail_if "clusterTests: run on the agent, then finish in the tool image"
+  grep -qE '^ *withEnv\(\["RUN_ID=.*"KIND_PRELOAD=1"\]\)' <<<"$cl" || fail_if "clusterTests: images must be copied from the agent (Docker Hub limit)"
   grep -qF 'withEnv(["RUN_ID=d${env.BUILD_NUMBER}"' <<<"$cl" && sed -n '/finally/,$p' <<<"$cl" | grep -F 'name=^helm-sc-${RUN_ID}-' > /dev/null || fail_if "this run's clusters (own name, d<build>) must be removed after an abort"
 }
 t "[jenkinsfile] Helm-AI-draft-check: 18:00 IST safety net only, validated DRAFT_PR/DRAFT_SHA by name, no kubeconfig/extra mounts, 0/3/1/other -> green/yellow/red/red, 2 h draft wait without executor, 3 x 30 min approval, Helm-automation only on START" \

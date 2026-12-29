@@ -804,10 +804,19 @@ test_jenkinsfile_fresh() {
   grep -qF 'docker ps -aq --filter "name=^${FRESH_PREFIX}"' <<<"$(sed -n '/} finally {/,$p' <<<"$fn")" || fail_if "finally block must find this build's kind containers by name prefix"
   grep -qF 'docker rm -f -v $left' <<<"$(sed -n '/} finally {/,$p' <<<"$fn")" || fail_if "finally block must remove the left-over kind containers WITH their volumes (docker rm -f -v)"
   ! grep -nE 'docker rm( -f)? \$' Jenkinsfile ci/JENKINS_SETUP.md || fail_if "a 'docker rm' of kind containers without -v leaves each node's /var volume (~1 GB) behind (E5)"
+  grep -qF "if (rc == 3 && fileExists('ci-results/fresh-install-not-tested.txt')) { installNotTested() }" <<<"$fn" || fail_if "exit 3 because of images must not be called 'image not allowed'"
+  local nt; nt=$(sed -n '/^void installNotTested/,/^}/p' Jenkinsfile)
+  grep -qF "unstable(" <<<"$nt" && grep -qF "readFile('ci-results/fresh-install-not-tested.txt')" <<<"$nt" && ! grep -qE "error\(|FAILURE" <<<"$nt" || fail_if "installNotTested: yellow with the reason, never red"
   ! grep -qE "credentialsId|KUBECONFIG|docker run" <<<"$fn" || fail_if "freshInstall must not use the QA credential, a kubeconfig or docker run"
   local order; order=$(grep -oE "stage\('(Install Tests|Cluster)'\)" Jenkinsfile | paste -sd' ')
   [ "$order" = "stage('Install Tests') stage('Cluster')" ] || fail_if "Install Tests must come right before Cluster, got: $order"
 }
+test_jenkinsfile_images() {
+  local s; for s in "$(sed -n "/stage('PR Tests') {/,/^    }/p" Jenkinsfile)" "$(sed -n '/^def freshInstall/,/^}/p' Jenkinsfile)" "$(sed -n '/^def upgradeMatrix/,/^}/p' Jenkinsfile)" "$(sed -n '/^def clusterFeatures/,/^}/p' Jenkinsfile)"; do
+    grep -qE '^ *withEnv\(\["RUN_ID=.*"KIND_PRELOAD=1"\]\) \{' <<<"$s" || fail_if "images must be downloaded once by the agent, not by every cluster: $(head -1 <<<"$s")"; done
+  [ "$(grep -c '"KIND_PRELOAD=1"' Jenkinsfile)" = 4 ] || fail_if "KIND_PRELOAD=1 in exactly the 4 stages with temporary clusters"
+}
+t "[pr][jenkinsfile] all 4 stages with temporary clusters copy the images from the agent (Docker Hub limit)" "grep -n KIND_PRELOAD Jenkinsfile" test_jenkinsfile_images
 t "[pr][jenkinsfile] Install Tests stage (E2): off by default, FRESH_K8S choice 1.30 first, script on the agent, 60 min, red, finally removes only this build's clusters" \
   "grep -n 'FRESH\\|freshInstall' Jenkinsfile" test_jenkinsfile_fresh
 

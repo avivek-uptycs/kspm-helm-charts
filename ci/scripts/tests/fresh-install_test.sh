@@ -30,7 +30,7 @@ new_world() {
   export STUB=$W KIND="$W/bin/kind" DOCKER="$W/bin/docker" FRESH_TOOL_RUNNER="$W/bin/tool"
   export RESULTS_DIR="$W/res" FRESH_WORK="$W/work" KIND_CACHE_DIR="$W/cache" RUN_ID=t1
   export FRESH_WAIT_SECONDS=3 FRESH_SETTLE_SECONDS=0 FRESH_NS_WAIT_SECONDS=2 FRESH_POLL_SECONDS=0.1 FRESH_NG_WAIT_SECONDS=1 FRESH_NG_HOLD_SECONDS=0 FRESH_NG_CTL_AGE_SECONDS=0 FRESH_NG_CTL_WAIT_SECONDS=1 FRESH_TAGS_WAIT_SECONDS=1
-  unset FRESH_K8S FRESH_HELM FRESH_KEEP FRESH_NODEGROUPS FRESH_PRELOAD_IMAGES BUILD_NUMBER KIND_URL KIND_SHA256 FRESH_OSQUERY_IMAGE FRESH_KUBEQUERY_IMAGE
+  unset FRESH_K8S FRESH_HELM FRESH_KEEP FRESH_NODEGROUPS FRESH_PRELOAD_IMAGES KIND_PRELOAD BUILD_NUMBER KIND_URL KIND_SHA256 FRESH_OSQUERY_IMAGE FRESH_KUBEQUERY_IMAGE
 }
 frun()  { (cd "${RUN_DIR:-$REPO}" && "$RUN" "$@") > "$W/out" 2>&1; RC=$?; OUT=$(cat "$W/out"); }
 calls() { cat "$W/calls.log" 2>/dev/null; }
@@ -1406,6 +1406,40 @@ test_preload_bad() {
   FRESH_PRELOAD_IMAGES=yes frun; want_rc 2; want_text "FRESH_PRELOAD_IMAGES must be 0 or 1 (got 'yes')"; want_no_call "kind create"
 }
 t "[preload][neg] FRESH_PRELOAD_IMAGES=yes -> preflight fails, exit 2, no cluster" "-" test_preload_bad
+
+# ---- KIND_PRELOAD=1 (Jenkins): an image that cannot be had = "could not be tested" (exit 3), never a failed chart
+NT() { cat "$W/res/fresh-install-not-tested.txt" 2>/dev/null; }
+NODE130=kindest/node:v1.30.10@sha256:4de75d0e82481ea846c0ed1de86328d821c1e6a6a91ac37bf804e5313670e507
+export KIND_PULL_WAIT=0
+test_np_ok() {
+  KIND_PRELOAD=1 frun; want_rc 0; want_case $S "$PP" pass; local C; for C in $C4 $C3 $CN; do want_case "$C" "$PL" pass; done
+  want_call "docker pull -q $NODE130"; want_call "docker save $OSQ $KQI $PAUSE"; [ -z "$(NT)" ] || fail_if "no reason file in a good run"
+}
+t "[not-tested] KIND_PRELOAD=1, images can be had -> copied into every cluster, all checks run, exit 0" "KIND_PRELOAD=1 ci/scripts/fresh-install.sh" test_np_ok
+test_np_limit() {
+  local i; for i in "$OSQ" "$KQI" "$NODE130"; do
+    new_world; echo "$i" > "$W/pull-limit"; KIND_PRELOAD=1 frun; want_rc 3; want_no_call "kind create"; want_no_clusters
+    [ "$(calls | grep -cxF "docker pull -q $i")" = 2 ] || fail_if "$i: exactly two tries"
+    [ "$(NT)" = "fresh install could not be tested (not the chart): image $i could not be downloaded: Docker Hub's download limit is reached (429 Too Many Requests)" ] || fail_if "reason file: $(NT)"
+    want_case $S "$PP" skip; want_msg $S "$PP" "INCOMPLETE: image $i"; want_text "FRESH INSTALL: NOT TESTED"; ! grep -qF "FRESH INSTALL: PASSED" <<<"$OUT" || fail_if "never PASSED"; done
+}
+t "[not-tested][neg] Docker Hub's limit (chart image or node image) -> two tries, no cluster, exit 3, reason file in plain words" "docker pull $OSQ" test_np_limit
+test_np_other() { echo "$OSQ" > "$W/pull-fail"; KIND_PRELOAD=1 frun; want_rc 3; grep -qF "lookup registry-1.docker.io" <<<"$(NT)" || fail_if "the real error must be named: $(NT)"
+  grep -qF "limit" <<<"$(NT)" && fail_if "not a limit"; }
+t "[not-tested][neg] another download error -> exit 3 naming the real error, not the limit" "docker pull $OSQ" test_np_other
+test_np_once() { echo "$KQI" > "$W/pull-once"; KIND_PRELOAD=1 FRESH_HELM=4 FRESH_NODEGROUPS=0 frun; want_rc 0; want_case $S "$PP" pass; want_case $C4 "$PL" pass; }
+t "[not-tested][edge] the first try fails, the second works -> tested as usual" "-" test_np_once
+test_np_copy() { echo helm-e2-t1-130-h4-control-plane > "$W/load-fail"; KIND_PRELOAD=1 FRESH_HELM="4 3" frun; want_rc 3
+  grep -qF "the images could not be copied into the cluster: helm-e2-t1-130-h4-control-plane: import failed" <<<"$(NT)" || fail_if "reason: $(NT)"
+  want_case $C4 "$PL" skip; want_case $C4 "install k8sosquery" skip; want_no_call "kind create cluster --name helm-e2-t1-130-h3"; want_no_call "kind create cluster --name helm-e2-t1-130-ng"; want_no_clusters
+  new_world; echo helm-e2-t1-130-ng-worker > "$W/load-fail"; KIND_PRELOAD=1 FRESH_HELM=4 frun; want_rc 3; want_case $C4 "install k8sosquery" pass; want_case $CN "$PL" skip; want_no_clusters; }
+t "[not-tested][neg] the images cannot be copied into a cluster (normal, node groups) -> the run stops, exit 3, clusters deleted" "-" test_np_copy
+test_np_realfail() { echo helm-e2-t1-130-ng-worker > "$W/load-fail"; touch "$W/install-fail-k8sosquery"; KIND_PRELOAD=1 FRESH_HELM=4 frun; want_rc 1; want_text "FRESH INSTALL: FAILED"
+  [ -n "$(NT)" ] || fail_if "the missing part must be named too"; }
+t "[not-tested][neg] a chart failure before it -> still red, exit 1" "-" test_np_realfail
+test_np_stale() { mkdir -p "$W/res"; echo old > "$W/res/fresh-install-not-tested.txt"; FRESH_HELM=4 FRESH_NODEGROUPS=0 frun; want_rc 0; [ -z "$(NT)" ] || fail_if "an old reason file must be removed"
+  echo evil.io/x/miner:1 > "$W/render-image-k8sosquery"; KIND_PRELOAD=1 frun; want_rc 3; want_no_call "docker pull"; [ -z "$(NT)" ] || fail_if "a refused image is not a download problem"; }
+t "[not-tested][edge] an old reason file is removed; a refused image stays 'refused' and nothing is downloaded" "-" test_np_stale
 
 # ================================================================= SUMMARY ===
 echo

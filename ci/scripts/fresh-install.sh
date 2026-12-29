@@ -98,6 +98,9 @@
 #                   cannot look up names (e.g. a laptop with Cloudflare WARP: the node's DNS lookup of registry-1.docker.io
 #                   times out). Only after the image check (C1b) allowed the chart's images; adds the cases
 #                   "images pulled on this machine" (fresh.setup) and "images pre-loaded" (each cluster). Off: no change.
+#   KIND_PRELOAD=1  (Jenkins) the same, and an image that cannot be had is "could not be tested", not a failure: two tries (KIND_PULL_WAIT,
+#                   20 s between), also for the kind node image; then no cluster is made, or the run stops, exit 3 and the reason in
+#                   $RESULTS_DIR/fresh-install-not-tested.txt (Docker Hub's download limit is not the chart's fault)
 #   FRESH_KEEP=1    keep the clusters for debugging (delete later: kind delete clusters --all … see the log)
 #   RESULTS_DIR     ci-results – report: $RESULTS_DIR/junit-fresh-install.xml
 #   kind: pinned v0.27.0, downloaded once to .cache/kind/ (KIND_CACHE_DIR) and checked by sha256 every run
@@ -108,7 +111,7 @@
 #   Refused = the run stops, nothing more is installed, $RESULTS_DIR/fresh-install-refused.txt names the image(s),
 #   exit 3 (report: INCOMPLETE, Jenkins yellow). IMAGE_GATE: another image-gate.sh (tests).
 # Exit codes: 0 all good (known bugs are skipped tests) · 1 a check failed · 2 usage, or preflight failed ·
-#             3 REFUSED by the image check (C1b) – no verdict
+#             3 REFUSED by the image check (C1b), or an image could not be had (KIND_PRELOAD=1) – no verdict
 # =============================================================================
 set -uo pipefail
 
@@ -141,7 +144,7 @@ UNVERSIONED=helm-e2-unversioned               # tag without a version for the sa
 WAIT=${FRESH_WAIT_SECONDS:-240}; SETTLE=${FRESH_SETTLE_SECONDS:-60}; NS_WAIT=${FRESH_NS_WAIT_SECONDS:-120}
 TAGS_WAIT=${FRESH_TAGS_WAIT_SECONDS:-90}   # how long the node may take to follow a tags change (restart + start script)
 POLL=${FRESH_POLL_SECONDS:-10}
-PRELOAD=${FRESH_PRELOAD_IMAGES:-0}
+PRELOAD=${FRESH_PRELOAD_IMAGES:-0}; STRICT=${KIND_PRELOAD:-0}; [ "$STRICT" != 1 ] || PRELOAD=1
 PRELOAD_IMAGES="$OSQ_IMAGE $KQ_IMAGE registry.k8s.io/pause:3.10"   # the charts' 2 images + the probe/control pods' image
 PRELOAD_PULLED=""                                                  # 1 once every image is on this machine
 P_PULL="images pulled on this machine (FRESH_PRELOAD_IMAGES=1)"
@@ -156,6 +159,7 @@ CHARTS="k8sosquery kubequery"
 REPRO="FRESH_K8S=<version> FRESH_HELM=<4|3> FRESH_KEEP=1 ci/scripts/fresh-install.sh   (on a machine with Docker; FRESH_KEEP=1 keeps the cluster to look at)"
 
 mkdir -p "$RESULTS_DIR"
+NT_FILE=$RESULTS_DIR/fresh-install-not-tested.txt; rm -f "$NT_FILE"
 REFUSED_FILE=$RESULTS_DIR/fresh-install-refused.txt; rm -f "$REFUSED_FILE"   # this run's own verdict only
 GATE=${IMAGE_GATE:-$DIR/image-gate.sh}                                       # runs in the tool image (yq, jq)
 IMG_CASE="images allowed (ci/cluster/image-allowlist.yaml)"
@@ -611,12 +615,22 @@ bug15_check() {   # B6, after k8sosquery was uninstalled and its namespace is go
 }
 
 # FRESH_PRELOAD_IMAGES=1: the images come from this machine, not from the kind node's own download
+not_tested() {     # not_tested <case class> <case> <reason>: KIND_PRELOAD=1 – no verdict, the run stops (exit 3)
+  printf 'fresh install could not be tested (not the chart): %s\n' "$3" > "$NT_FILE"; skip "$1" "$2" "INCOMPLETE: $3"
+}
 preload_pull() {   # once, after the image check allowed the chart's images
-  local i out bad=""
+  local i v out bad="" more=""
   if [ -z "${IMG_CHECKED:-}" ]; then   # nothing reaches this machine unless the image check saw it first
     skip $S "$P_PULL" "the images were not checked before the clusters (a chart did not render) – not pulled"; return; fi
-  for i in $PRELOAD_IMAGES; do
+  if [ "$STRICT" = 1 ]; then for v in $FRESH_K8S; do more+=" $(node_image "$v")"; done; fi   # kind downloads its node image from there too
+  for i in $PRELOAD_IMAGES $more; do
     "$DOCKER" image inspect "$i" >/dev/null 2>&1 && continue   # already here: fixed tags, no new download (Docker Hub limit)
+    if [ "$STRICT" = 1 ]; then
+      "$DOCKER" pull -q "$i" >/dev/null 2>&1 && continue
+      sleep "${KIND_PULL_WAIT:-20}"; out=$("$DOCKER" pull -q "$i" 2>&1) && continue
+      ! grep -qiE 'toomanyrequests|too many requests|rate limit' <<<"$out" || out="Docker Hub's download limit is reached (429 Too Many Requests)"
+      not_tested $S "$P_PULL" "image $i could not be downloaded: $(tail -1 <<<"$out")"; return
+    fi
     out=$("$DOCKER" pull -q "$i" 2>&1) || bad+="  - $i: $(tail -2 <<<"$out")"$'\n'
   done
   if [ -z "$bad" ]; then PRELOAD_PULLED=1; pass $S "$P_PULL"
@@ -625,7 +639,7 @@ Repro: docker pull <image>   (this machine's network / registry login, not the c
 }
 preload_into() {   # preload_into <case class> <cluster>: right after the cluster is Ready, before anything is installed
   [ "$PRELOAD" = 1 ] || return 0
-  [ -n "$PRELOAD_PULLED" ] || { skip "$1" "$P_LOAD" "the images were not pulled on this machine (see '$P_PULL')"; return; }
+  [ -n "$PRELOAD_PULLED" ] || { skip "$1" "$P_LOAD" "the images were not pulled on this machine (see '$P_PULL')"; return 0; }
   # not "kind load docker-image": it imports with --all-platforms, but Docker's containerd image store keeps only this
   # machine's platform of a multi-platform image -> "content digest ... not found" (seen on a laptop, 2026-12-23)
   local n i nodes out bad=""
@@ -640,6 +654,7 @@ preload_into() {   # preload_into <case class> <cluster>: right after the cluste
     done
   done
   if [ -z "$bad" ]; then pass "$1" "$P_LOAD"
+  elif [ "$STRICT" = 1 ]; then not_tested "$1" "$P_LOAD" "the images could not be copied into the cluster: $(head -1 <<<"$bad" | sed 's/^ *- //')"; return 1
   else fail "$1" "$P_LOAD" "could not copy the images into every node – the cluster downloads them itself (may fail the same way)" "$bad
 Repro: docker save $PRELOAD_IMAGES | docker exec -i <node> ctr --namespace=k8s.io images import --digests --snapshotter=overlayfs -"; fi
 }
@@ -667,7 +682,7 @@ run_combo() {   # run_combo <k8s minor> <helm major>
     [ "$PRELOAD" = 1 ] && skip "$C" "$P_LOAD" "no cluster"
     delete_cluster "$N"; CLUSTERS=(); return
   fi
-  preload_into "$C" "$N"
+  preload_into "$C" "$N" || { for c in $CHARTS; do skip "$C" "install $c" "no images"; done; delete_cluster "$N"; CLUSTERS=(); return; }
 
   # install
   local -A INSTALLED=() RUNOK=()
@@ -1098,7 +1113,7 @@ ng_run() {      # ng_run <k8s minor>
     [ "$PRELOAD" = 1 ] && skip "$C" "$P_LOAD" "no cluster"
     delete_cluster "$N"; CLUSTERS=(); return
   fi
-  preload_into "$C" "$N"
+  preload_into "$C" "$N" || { for i in "${NG_CASES[@]:1}"; do skip "$C" "$i" "no images"; done; delete_cluster "$N"; CLUSTERS=(); return; }
   # cgroup v1 host (kind node /sys/fs/cgroup is tmpfs): kind cannot remove a pod osquery ran in (see the header).
   # Anything else (cgroup2fs, no answer) = the full check: a doubt never hides a failure.
   local cgv1="" cgfs; cgfs=$(timeout "$NG_DIAG" "$DOCKER" exec "$N-control-plane" stat -fc %T /sys/fs/cgroup 2>/dev/null | tail -1)
@@ -1247,9 +1262,10 @@ img_preflight
 [ "$PRELOAD" = 1 ] && preload_pull
 
 say "fresh install: Kubernetes $FRESH_K8S x Helm $FRESH_HELM, clusters $PREFIX-*, kind $KIND_VERSION, tool image $TOOL_IMAGE"
-for v in $FRESH_K8S; do for h in $FRESH_HELM; do [ -s "$REFUSED_FILE" ] || run_combo "$v" "$h"; done; done
+for v in $FRESH_K8S; do for h in $FRESH_HELM; do [ -s "$REFUSED_FILE" ] || [ -s "$NT_FILE" ] || run_combo "$v" "$h"; done; done
 for v in $FRESH_K8S; do
   [ ! -s "$REFUSED_FILE" ] || break
+  [ ! -s "$NT_FILE" ] || break
   if [ "${FRESH_NODEGROUPS:-1}" = 0 ]; then for c in "${NG_CASES[@]}"; do skip "fresh.k8s${v/./-}-nodegroups" "$c" "turned off (FRESH_NODEGROUPS=0)"; done
   else ng_run "$v"; fi
 done
@@ -1259,6 +1275,9 @@ if [ -s "$REFUSED_FILE" ]; then
   junit_close
   say "FRESH INSTALL: REFUSED – $(paste -sd';' "$REFUSED_FILE") – the run stopped, no verdict (adding an image is a reviewed change of ci/cluster/image-allowlist.yaml)"
   exit 3
+fi
+if [ -s "$NT_FILE" ] && [ "$FAILS" = 0 ]; then   # a real failure before it stays a failure
+  junit_close; say "FRESH INSTALL: NOT TESTED – $(cat "$NT_FILE")"; exit 3
 fi
 pass $S "images allowed at every install (server dry-run)"
 junit_close

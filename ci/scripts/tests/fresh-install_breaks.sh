@@ -485,14 +485,14 @@ brk "failed dry-run -> installed unchecked" "server dry-run fails" $'"${verb%e}e
   fi' $'"${verb%e}ed"; tool "$h" "$verb" "$rel" "$ch" "$@"; return $?
   fi'
 brk "image check error at install -> installed anyway" "cannot read the dry-run" '"$rc" "${verb%e}ed" "$(tail -3 <<<"$out")"; return 2 ;;' '"$rc" "${verb%e}ed" "$(tail -3 <<<"$out")" ;;'
-brk "run does not stop after a refusal" "caught by the server dry-run" '[ -s "$REFUSED_FILE" ] || run_combo "$v" "$h"' 'run_combo "$v" "$h"'
+brk "run does not stop after a refusal" "caught by the server dry-run" '[ -s "$REFUSED_FILE" ] || [ -s "$NT_FILE" ] || run_combo' '[ -s "$NT_FILE" ] || run_combo'
 brk "refused combo waits for pods" "caught by the server dry-run" $'  if [ -s "$REFUSED_FILE" ]; then say "REFUSED by the image check – this cluster\'s checks stop"; delete_cluster "$N"; CLUSTERS=(); return; fi
 ' ''
 brk "refused run exits 0" "caught by the server dry-run" $'  exit 3
 fi
-pass $S "images allowed at every install' $'  exit 0
+if [ -s "$NT_FILE" ]' $'  exit 0
 fi
-pass $S "images allowed at every install'
+if [ -s "$NT_FILE" ]'
 brk "old refusal file kept" "left from before" 'rm -f "$REFUSED_FILE"   # this run' ':   # this run'
 brk "broken allow-list treated as allowed" "broken allow-list" 'out=$(tool "$GATE" check "$m" 2>&1); rc=$?' 'out=$(tool "$GATE" check "$m" 2>&1); rc=$?; [ "$rc" = 2 ] && rc=0'
 # ---- B7/B8: tags changed with helm upgrade (all descriptions start "tags upgrade:" – run them alone with that)
@@ -511,8 +511,24 @@ brk "tags upgrade: skipped on every host (unknown cgroup = skip)" "cgroup v1 hos
 brk "tags upgrade: run although the install's tags never reached the node" "first behaviour check fails" \
     '  elif [ -n "${RUNOK[k8sosquery]:-}" ] && [ -n "$OSQ_DIR" ] && [ "$(node_tags)" = ' '  elif [ -n "${RUNOK[k8sosquery]:-}" ] && [ -n "$OSQ_DIR" ] || [ "$(node_tags)" = '
 brk "tags upgrade: failed helm upgrade ignored" "helm upgrade fails" '    fail "$C" "$name" "$H upgrade with tags '"'"'${new:-none}'"'"' failed" "$(printf '"'"'%s'"'"' "$out" | tail -8)"; return 1; fi' '    :; fi'
+# ---- KIND_PRELOAD=1 (all descriptions start "not-tested:")
+NTF='[not-tested]'
+brk "not-tested: a missing image is a failure again" "${NTF}" 'STRICT=${KIND_PRELOAD:-0}' 'STRICT=0'
+brk "not-tested: KIND_PRELOAD does not copy" "${NTF}" '|| PRELOAD=1' '|| true'
+brk "not-tested: node image not looked at" "${NTF}[neg] Docker" 'more+=" $(node_image "$v")"' 'more+=""'
+brk "not-tested: only one try" "${NTF}[edge] the first" 'out=$("$DOCKER" pull -q "$i" 2>&1) && continue
+      !' 'out="x"
+      !'
+brk "not-tested: limit not in plain words" "${NTF}[neg] Docker" "! grep -qiE 'toomanyrequests" "true || grep -qiE 'toomanyrequests"
+brk "not-tested: every error called the limit" "${NTF}[neg] another" "! grep -qiE 'toomanyrequests|too many requests|rate limit' <<<\"\$out\" ||" 'false ||'
+brk "not-tested: clusters made without images" "${NTF}[neg] Docker" '|| [ -s "$NT_FILE" ] || run_combo' '|| run_combo'
+brk "not-tested: node-group cluster made without images" "${NTF}[neg]" '  [ ! -s "$NT_FILE" ] || break' '  true'
+brk "not-tested: green without a test" "${NTF}[neg] Docker" 'if [ -s "$NT_FILE" ] && [ "$FAILS" = 0 ]; then' 'if false; then'
+brk "not-tested: hides a chart failure" "${NTF}[neg] a chart" 'if [ -s "$NT_FILE" ] && [ "$FAILS" = 0 ]; then' 'if [ -s "$NT_FILE" ]; then'
+brk "not-tested: old reason file kept" "${NTF}[edge] an old" 'rm -f "$NT_FILE"' 'true'
+brk "not-tested: a failed copy is a failure" "${NTF}[neg] the images" 'elif [ "$STRICT" = 1 ]; then not_tested' 'elif false; then not_tested'
 # ---- FRESH_PRELOAD_IMAGES (all descriptions start "preload:")
-brk "preload: on by default" "[preload] off" 'PRELOAD=${FRESH_PRELOAD_IMAGES:-0}' 'PRELOAD=${FRESH_PRELOAD_IMAGES:-1}'
+brk "preload: on by default" "[preload] off" 'PRELOAD=${FRESH_PRELOAD_IMAGES:-0};' 'PRELOAD=${FRESH_PRELOAD_IMAGES:-1};'
 brk "preload: never pulled" "[preload] FRESH" '[ "$PRELOAD" = 1 ] && preload_pull' ':'
 brk "preload: downloaded again every run" "[preload] an image" '"$DOCKER" image inspect "$i" >/dev/null 2>&1 && continue' ':'
 brk "preload: pulled before the image check" "[preload]" $'img_preflight\n[ "$PRELOAD" = 1 ] && preload_pull' $'[ "$PRELOAD" = 1 ] && IMG_CHECKED=1 preload_pull\nimg_preflight'
@@ -526,8 +542,8 @@ brk "preload: images on the node not checked" "import says OK" '"$DOCKER" exec "
 brk "preload: no nodes = green" "kind lists no nodes" '[ -n "$nodes" ] || bad=' 'true || bad='
 brk "preload: only the first node loaded" "[preload] FRESH" $'  for n in $nodes; do\n    # shellcheck' $'  for n in ${nodes%%[[:space:]]*}; do\n    # shellcheck'
 brk "preload: loaded into the wrong cluster" "[preload] FRESH" 'get nodes --name "$2"' 'get nodes --name "$PREFIX"'
-brk "preload: not loaded into the normal clusters" "[preload] FRESH" $'    delete_cluster "$N"; CLUSTERS=(); return\n  fi\n  preload_into "$C" "$N"\n\n  # install' $'    delete_cluster "$N"; CLUSTERS=(); return\n  fi\n\n  # install'
-brk "preload: not loaded into the node-group cluster" "[preload] FRESH" $'  preload_into "$C" "$N"\n  # cgroup v1 host' '  # cgroup v1 host'
+brk "preload: not loaded into the normal clusters" "[preload] FRESH" 'preload_into "$C" "$N" || { for c in $CHARTS' 'true || { for c in $CHARTS'
+brk "preload: not loaded into the node-group cluster" "[preload] FRESH" 'preload_into "$C" "$N" || { for i in' 'true || { for i in'
 brk "preload: no case when the cluster is missing" "cluster not created" $'    for c in $CHARTS; do skip "$C" "install $c" "no cluster"; done\n    [ "$PRELOAD" = 1 ] && skip "$C" "$P_LOAD" "no cluster"' $'    for c in $CHARTS; do skip "$C" "install $c" "no cluster"; done'
 brk "preload: any value accepted" "FRESH_PRELOAD_IMAGES=yes" '0|1) ;; *) PRE+="  - FRESH_PRELOAD_IMAGES' '*) ;; 0|1) PRE+="  - FRESH_PRELOAD_IMAGES'
 echo; parts_line

@@ -174,7 +174,17 @@ refused() {  # refused <step> <label> – true when the step was refused (report
   inc "$why – the asked-for test did not run"
   case $why in "image check REFUSED"*) STAGE_LINES+=("$2: REFUSED (image not allowed, C1b)") ;; *) STAGE_LINES+=("$2: REFUSED (not proven uptycslabs code)") ;; esac
 }
-if yes_ "${FRESH_INSTALL_TESTS:-}"; then refused fresh-install "fresh install" || opt_junit "fresh install" "$RD/junit-fresh-install.xml"; fi
+# an image could not be downloaded or copied (fresh-install.sh, KIND_PRELOAD=1): not the chart – INCOMPLETE with that reason;
+# a check that failed before it still counts.
+no_images() {
+  local f="$RD/fresh-install-not-tested.txt" j
+  [ -f "$f" ] || return 1
+  inc "$(head -c 400 "$f" | clean)"; STAGE_LINES+=("fresh install: could not be tested (images)")
+  if [ -e "$RD/junit-fresh-install.xml" ] && j=$(junit "$RD/junit-fresh-install.xml") && [ "$(count "$j" fail)" -gt 0 ]; then
+    while IFS= read -r l; do fail "$l"; done < <(list_fails "$j" "fresh install"); fi
+  return 0
+}
+if yes_ "${FRESH_INSTALL_TESTS:-}"; then refused fresh-install "fresh install" || no_images || opt_junit "fresh install" "$RD/junit-fresh-install.xml"; fi
 { yes_ "${CLUSTER_TESTS:-}" || yes_ "${UPGRADE_TESTS:-}"; } && opt_junit "QA cluster" "$RD"/junit-cluster-[!s]*.xml
 if yes_ "${UPGRADE_TESTS:-}"; then refused upgrade "QA cluster upgrade" || true; fi
 # H4: ci/scripts/upgrade-matrix.sh writes upgrade-matrix.txt – one line per check "  <STATUS> upgrade.<chart>-<from> |
@@ -369,7 +379,7 @@ if yes_ "${SLACK_NOTIFY:-true}" && { [ -n "$CB" ] || [ "$R" = FAIL ]; }; then
   # which cluster tests really wrote a result in this build
   ran=()
   [ -f "$CS" ] && ran+=("PR scenarios")
-  yes_ "${FRESH_INSTALL_TESTS:-}" && [ ! -f "$RD/fresh-install-refused.txt" ] && [ -f "$RD/junit-fresh-install.xml" ] && ran+=("fresh install")
+  yes_ "${FRESH_INSTALL_TESTS:-}" && [ ! -f "$RD/fresh-install-refused.txt" ] && [ ! -f "$RD/fresh-install-not-tested.txt" ] && [ -f "$RD/junit-fresh-install.xml" ] && ran+=("fresh install")
   { yes_ "${CLUSTER_TESTS:-}" || yes_ "${UPGRADE_TESTS:-}"; } && compgen -G "$RD/junit-cluster-[!s]*.xml" >/dev/null && ran+=("QA cluster")
   yes_ "${UPGRADE_MATRIX:-}" && [ ! -f "$RD/upgrade-matrix-refused.txt" ] && [ -f "$RD/upgrade-matrix.txt" ] && ran+=("upgrade from older versions")
   yes_ "${CLUSTER_FEATURES:-}" && [ ! -f "$RD/cluster-features-refused.txt" ] && grep -qs '^-- ' "$RD/cluster-features.txt" && ran+=("customer options")

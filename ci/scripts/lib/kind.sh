@@ -5,7 +5,7 @@
 #
 # Needs from the caller: say (log line), WORK (work folder under $PWD – Docker on the host must see the same path),
 #   KC (the current cluster's kubeconfig, for tool), DOCKER (docker), TOOL_IMAGE.
-# KIND_PRELOAD=1 (default 0; Helm-regression sets it): the nodes never download the charts' images. This machine downloads each
+# KIND_PRELOAD=1 (default 0; the Jenkins jobs set it): the nodes never download the charts' images. This machine downloads each
 #   image once, only when it does not have it yet, and kind_create copies them into every node. Why: Docker Hub limits
 #   downloads ("429 Too Many Requests", Helm-regression #15); every new cluster used to download everything again.
 #   An image that cannot be had = kind_create fails with the reason, so the callers report "could not be tested".

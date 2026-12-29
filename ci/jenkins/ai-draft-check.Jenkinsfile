@@ -176,7 +176,7 @@ String tool(String line) {
 // the drafts' cluster tests on temporary clusters, on the agent itself (kind needs Docker; a container with the Docker
 // socket would be root on the agent). Then the check's results are written again, with theirs: returns that exit code.
 int clusterTests(String image) {
-  withEnv(["RUN_ID=d${env.BUILD_NUMBER}", "TOOL_IMAGE=${image}"]) {
+  withEnv(["RUN_ID=d${env.BUILD_NUMBER}", "TOOL_IMAGE=${image}", "KIND_PRELOAD=1"]) {   // images: copied from this machine (Docker Hub limit)
     try {
       timeout(time: 110, unit: 'MINUTES') { sh(returnStatus: true, script: 'ci/scripts/ai-draft-cluster.sh') }
     } finally {

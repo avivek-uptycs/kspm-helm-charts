@@ -113,6 +113,11 @@ brk "Slack: untested behaviour not said" "validator did not run" $R 'elif $chang
 brk "Slack: rejected / gaps with a check mark" "'New tests'" $R '"FAIL": ":x:"}[$v.r] // ":warning:")' '"FAIL": ":white_check_mark:"}[$v.r] // ":white_check_mark:")'
 brk "Slack: fresh install counted though not asked" "not asked for or refused" $R 'yes_ "${FRESH_INSTALL_TESTS:-}" && [ ! -f' '[ ! -f'
 brk "Slack: refused fresh install counted as run" "not asked for or refused" $R '[ ! -f "$RD/fresh-install-refused.txt" ] && ' ''
+brk "Slack: fresh install without images counted as run" "not asked for or refused" $R '[ ! -f "$RD/fresh-install-not-tested.txt" ] && ' ''
+brk "images: missing images not reported" "[images]" $R '|| no_images || opt_junit' '|| opt_junit'
+brk "images: a real failure hidden" "[images]" $R '&& [ "$(count "$j" fail)" -gt 0 ]; then
+    while' '&& false; then
+    while'
 brk "Slack: refused upgrade matrix counted as run" "not asked for or refused" $R '[ ! -f "$RD/upgrade-matrix-refused.txt" ] && ' ''
 brk "Slack: QA cluster run not named" "each one named" $R '&& ran+=("QA cluster")' '&& :'
 brk "Slack: changed setups not counted per chart" "both charts" $R 'group_by(split("/")[0])' '[.]'
@@ -121,8 +126,8 @@ brk "helm-automation PASS sent to Slack" "every stage passed" $R '{ [ -n "$CB" ]
 brk "helm-automation FAIL not sent" "helm-automation FAIL is sent" $R '{ [ -n "$CB" ] || [ "$R" = FAIL ]; }' '[ -n "$CB" ]'
 brk "SLACK_NOTIFY ignored" "SLACK_NOTIFY" $R 'if yes_ "${SLACK_NOTIFY:-true}" && {' 'if {'
 # C1 (origin-gate.sh refusals)
-brk "C1: refused fresh install ignored (generic 'no result' instead of the reason)" "[C1] fresh install" $R '  [ -f "$f" ] || return 1' '  return 1'
-brk "C1: refused fresh install + stray junit = PASS" "[C1] fresh install" $R 'refused fresh-install "fresh install" || opt_junit' 'refused fresh-install "fresh install"; opt_junit'
+brk "C1: refused fresh install ignored (generic 'no result' instead of the reason)" "[C1] fresh install" $R $'  local f="$RD/$1-refused.txt"\n  [ -f "$f" ] || return 1' '  return 1'
+brk "C1: refused fresh install + stray junit = PASS" "[C1] fresh install" $R 'refused fresh-install "fresh install" || no_images' 'refused fresh-install "fresh install"; no_images'
 brk "C1: refused upgrade ignored (check passed -> PASS)" "[C1] UPGRADE_TESTS" $R 'if yes_ "${UPGRADE_TESTS:-}"; then refused upgrade' 'if false; then refused upgrade'
 brk "C1: refusal is only a limitation (PWL), not INCOMPLETE" "[C1] fresh install" $R '  inc "$why – the asked-for test did not run"' '  lim "$why – the asked-for test did not run"'
 brk "C1: refusal files read even when not asked" "not asked" $R 'if yes_ "${FRESH_INSTALL_TESTS:-}"; then refused fresh-install' 'refused fresh-install "x" || true; if yes_ "${FRESH_INSTALL_TESTS:-}"; then refused fresh-install'
