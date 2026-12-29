@@ -421,6 +421,7 @@ t_jenkinsfile() {
   grep -qF "archive refs/regression/main charts | tar -x -C .regression-um" <<<"$um" || fail_if "tonight's main charts must be unpacked into .regression-um (workspace charts untouched)"
   grep -qF '"UM_CHARTS_DIR=.regression-um/charts"' <<<"$um" || fail_if "the matrix must upgrade TO tonight's main (UM_CHARTS_DIR=.regression-um/charts)"
   grep -qF '"RESULTS_DIR=ci-results/regression/upgrade-matrix"' <<<"$um" || fail_if "results under ci-results/regression/upgrade-matrix (archived)"
+  grep -qF '"KIND_PRELOAD=1"' <<<"$um" || fail_if "images must be downloaded once, not by every cluster (Docker Hub limit, build #15)"
   grep -qF "rc = sh(returnStatus: true, script: 'ci/scripts/upgrade-matrix.sh')" <<<"$um" || fail_if "upgrade-matrix.sh must run on the agent itself (Docker for kind), not in docker run"
   grep -qF "else if (rc == 3) { unstable(" <<<"$um" || fail_if "exit 3 -> UNSTABLE"
   grep -qF "else if (rc == 1) { currentBuild.result = 'FAILURE'" <<<"$um" || fail_if "exit 1 -> FAILURE"

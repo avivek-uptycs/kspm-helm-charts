@@ -617,6 +617,10 @@ released version breaks, yellow = something could not be checked; the build titl
 and the Slack message of the run lists what failed. No bisect for it (~15–25 min per run). Archived:
 `ci-results/regression/upgrade-matrix/` (`upgrade-matrix.txt`, `junit-upgrade-matrix.xml`).
 
+Images for this test and the cluster tests below: the agent downloads each one once and copies it into every cluster (`KIND_PRELOAD=1`).
+"could not be downloaded … 429 Too Many Requests" = Docker Hub's download limit, not a chart problem: the test is yellow ("could not be
+tested"). Run the job again later, or once on the agent: `docker pull <image named in the message>`.
+
 **Tests on real temporary clusters** – then three more stages install **tonight's main** for real
 (`ci/scripts/regression-clusters.sh`; kind clusters on this agent, deleted at the end, never the QA cluster):
 

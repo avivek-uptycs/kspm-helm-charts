@@ -514,6 +514,7 @@ brk "tags upgrade: failed helm upgrade ignored" "helm upgrade fails" '    fail "
 # ---- FRESH_PRELOAD_IMAGES (all descriptions start "preload:")
 brk "preload: on by default" "[preload] off" 'PRELOAD=${FRESH_PRELOAD_IMAGES:-0}' 'PRELOAD=${FRESH_PRELOAD_IMAGES:-1}'
 brk "preload: never pulled" "[preload] FRESH" '[ "$PRELOAD" = 1 ] && preload_pull' ':'
+brk "preload: downloaded again every run" "[preload] an image" '"$DOCKER" image inspect "$i" >/dev/null 2>&1 && continue' ':'
 brk "preload: pulled before the image check" "[preload]" $'img_preflight\n[ "$PRELOAD" = 1 ] && preload_pull' $'[ "$PRELOAD" = 1 ] && IMG_CHECKED=1 preload_pull\nimg_preflight'
 brk "preload: unchecked images pulled" "nothing pulled" '  if [ -z "${IMG_CHECKED:-}" ]; then   # nothing' '  if false; then   # nothing'
 brk "preload: pause image left out" "[preload] FRESH" 'PRELOAD_IMAGES="$OSQ_IMAGE $KQ_IMAGE registry.k8s.io/pause:3.10"' 'PRELOAD_IMAGES="$OSQ_IMAGE $KQ_IMAGE"'

@@ -44,7 +44,7 @@ brk "a PR only mentioned counts as merged" "[cases] only" '"^Merge pull request 
 brk "[baseline-same] left in" "[cases] only" 'sed -i' 'true'
 brk "[baseline-same] taken out of the real file" "[cases] only" '"$f"; files+=' '"$f" "ci/cluster-cases/pr-$n/c.yaml"; files+='
 brk "main compared with itself" "[cases] only" 'cluster-scenarios.sh empty .' 'cluster-scenarios.sh . .'
-brk "no case found is green" "[cases] no case" 'tee "$REPORT"; exit 3' 'tee "$REPORT"; exit 0'
+brk "no case found is green" "[cases] no case" 'not_tested "cases found" "no cluster case of a merged PR in ci/cluster-cases"' 'exit 0'
 brk "left-out cases not told" "[cases]" "printf '%s' \"\$LEFT\"; cat" "cat"
 brk "class shown as the name" "[report] every" 'index(s, " " key "=\"")' 'index(s, key "=\"")'
 brk "escaped text not readable" "[report] every" 'gsub(/&lt;/, "<", s);' ''
@@ -61,6 +61,14 @@ brk "red without a failure" "[never] exit" '1) [ "$f" -gt 0 ] && exit 1;' '1) ex
 brk "yellow without a gap" "[never] exit" '3) [ "$f" = 0 ] && [ "$i" -gt 0 ] && exit 3' '3) exit 3'
 brk "old report kept" "[never] no report" 'rm -rf "$RAW" "$REPORT" "$W"' 'rm -rf "$W"'
 brk "stopped run taken as a failure" "[never] no report" "grep -q 'name=\"run finished\"><failure' \"\$RAW/\$XML\" && die" "false && die"
+brk "every cluster downloads again" "[images] downloaded" 'KIND_PRELOAD=${KIND_PRELOAD:-1}' 'KIND_PRELOAD=${KIND_PRELOAD:-0}'
+brk "KIND_PRELOAD=0 ignored" "[images] downloaded" '"$STEP:$KIND_PRELOAD" = fresh-install:1' '"$STEP" = fresh-install'
+brk "install test downloads itself" "[images] downloaded" 'export FRESH_PRELOAD_IMAGES=1;' ''
+brk "install test started without its images" "[images] Docker" 'not_tested "images downloaded" "$why"; }' '}'
+brk "download limit not on the report page" "[images] Docker" 'junit_skip fresh.setup "images downloaded" "INCOMPLETE: $why";' ''
+brk "pause image forgotten" "[images]" ' registry.k8s.io/pause:3.10)' ')'
+brk "not tested is green" "[images] Docker" '| tee "$REPORT"; exit 3; }' '| tee "$REPORT"; exit 0; }'
+brk "images not copied blamed on the chart" "[images] images" ' || name ~ /^images (pulled|pre-loaded)/' ''
 brk "main not fetched not noticed" "[never] wrong" '|| die "$REF not found (main was not fetched)"' '|| SHA=HEAD'
 
 echo

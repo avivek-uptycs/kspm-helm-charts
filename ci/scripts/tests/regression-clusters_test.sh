@@ -7,7 +7,7 @@
 #   ci/scripts/tests/regression-clusters_test.sh [part of a test name]
 # =============================================================================
 set -uo pipefail
-SCRIPT=$(realpath "${RUN_SCRIPT:-ci/scripts/regression-clusters.sh}"); LIB=$(realpath ci/scripts/lib/junit.sh); FILTER=${1:-}
+SCRIPT=$(realpath "${RUN_SCRIPT:-ci/scripts/regression-clusters.sh}"); LIB=$(realpath ci/scripts/lib/junit.sh); KINDLIB=$(realpath ci/scripts/lib/kind.sh); FILTER=${1:-}
 TMPROOT=$(mktemp -d /tmp/rcl.XXXXXX) && [ -d "$TMPROOT" ] || { echo "ERROR: no temp folder" >&2; exit 2; }
 trap 'rm -rf "$TMPROOT"' EXIT
 PASS=0; FAILN=0; FAILED=()
@@ -19,7 +19,9 @@ G() { git -C "$D" -c user.name=t -c user.email=t@t -c commit.gpgsign=false "$@" 
 commit() { G add -A; G commit --allow-empty -m "$1"; }
 # setup: a small repo. main = PRs 61 (merge commit) and 60 (squash); our branch has other charts, PR 66 is not merged
 setup() {
-  mkdir -p "$D/ci/scripts/lib" "$D/ci/cluster-cases" "$D/charts/a"; cp "$SCRIPT" "$D/ci/scripts/regression-clusters.sh"; cp "$LIB" "$D/ci/scripts/lib/"
+  mkdir -p "$D/ci/scripts/lib" "$D/ci/cluster-cases" "$D/charts/a"; cp "$SCRIPT" "$D/ci/scripts/regression-clusters.sh"; cp "$LIB" "$KINDLIB" "$D/ci/scripts/lib/"
+  # docker: has every image, except the ones in no-image; those cannot be downloaded either
+  printf '%s\n' '#!/usr/bin/env bash' 'echo "$*" >> "$DLOG"' 'grep -qxF -- "${@: -1}" "$DNO" 2>/dev/null || exit 0' '[ "$1" = pull ] && echo "toomanyrequests: You have reached your pull rate limit" >&2' 'exit 1' > "$D/docker"; chmod +x "$D/docker"
   git init -q "$D" || { fail_if "test setup: git init"; return 1; }
   echo main > "$D/charts/a/v"; commit "Merge pull request #61 from x/y"; commit "fix: z (#60)"; commit "mentions #66 and (#66) only"; G update-ref refs/regression/main HEAD
   echo ours > "$D/charts/a/v"
@@ -27,7 +29,7 @@ setup() {
   cat > "$D/stub" <<'E'
 #!/usr/bin/env bash
 . "$(dirname "$0")/lib/junit.sh"
-{ echo "script=$(basename "$0") args=$* charts=$(cat charts/a/v) run_id=${RUN_ID:-} origin=${SCEN_ORIGIN:-} pwd=$PWD kind=$KIND_CACHE_DIR work=${CF_WORK:-}"; for f in "$@"; do [ ! -f "$f" ] || cat "$f"; done; [ ! -d empty ] || ls empty; } > "$SEEN"
+{ echo "script=$(basename "$0") args=$* charts=$(cat charts/a/v) run_id=${RUN_ID:-} origin=${SCEN_ORIGIN:-} preload=${KIND_PRELOAD:-}/${FRESH_PRELOAD_IMAGES:-} pwd=$PWD kind=$KIND_CACHE_DIR work=${CF_WORK:-}"; for f in "$@"; do [ ! -f "$f" ] || cat "$f"; done; [ ! -d empty ] || ls empty; } > "$SEEN"
 case $(basename "$0") in fresh*) x=fresh-install ;; *features*) x=cluster-features ;; *) x=cluster-scenarios ;; esac
 if [ -f "$CALLS" ]; then junit_open "$RESULTS_DIR/junit-$x.xml" "$x"; . "$CALLS"; junit_close; fi
 exit "$STUB_RC"
@@ -36,8 +38,8 @@ E
 }
 case_() { mkdir -p "$D/ci/cluster-cases/pr-$1"; printf 'id: pr%s-x\nit: "does x [spec positive 1]%s"\n' "$1" "${2:-}" > "$D/ci/cluster-cases/pr-$1/c.yaml"; }
 run() {   # run <step> <exit code of the stand-in> [its junit calls]
-  rm -f "$D.calls" "$D.seen"; [ $# -lt 3 ] || printf '%s\n' "$3" > "$D.calls"
-  OUT=$(cd "$D" && env -u OUT -u MAIN_REF RUN_ID=t9 CF_WORK=/elsewhere CALLS="$D.calls" SEEN="$D.seen" STUB_RC="$2" timeout 60 ci/scripts/regression-clusters.sh $1 2>&1); RC=$?
+  rm -f "$D.calls" "$D.seen" "$D.docker"; [ $# -lt 3 ] || printf '%s\n' "$3" > "$D.calls"
+  OUT=$(cd "$D" && env -u OUT -u MAIN_REF -u FRESH_PRELOAD_IMAGES KIND_PRELOAD="${KP-1}" DOCKER="$D/docker" DLOG="$D.docker" DNO="$D/no-image" KIND_PULL_WAIT=0 RUN_ID=t9 CF_WORK=/elsewhere CALLS="$D.calls" SEEN="$D.seen" STUB_RC="$2" timeout 60 ci/scripts/regression-clusters.sh $1 2>&1); RC=$?
   REP=$(cat "$D/ci-results/regression/clusters/$1.txt" 2>/dev/null); SEEN=$(cat "$D.seen" 2>/dev/null)
 }
 t() {
@@ -72,6 +74,18 @@ a_agent() { run fresh-install 1 'junit_pass a x; junit_fail a "cluster created" 
 t "[report] machine, network or our own case file: not tested (yellow), not blamed on the chart" a_agent
 a_yellow() { run fresh-install 3 'junit_skip a "images allowed" "REFUSED – no cluster made"'; rc 3; case_ 61; run pr-cases 3 'junit_skip s "pr61-x a" "SKIPPED: image not in the list"'; rc 3; has "INCOMPLETE  s | pr61-x a"; }
 t "[report] refused image: yellow" a_yellow
+
+a_images() { run fresh-install 0 'junit_pass a b'; rc 0; seen "preload=1/1"; [ "$(grep -c '^image inspect ' "$D.docker")" = 3 ] || fail_if "the 3 images must be looked up on this machine before the test"
+  run features 0 'junit_pass a b'; seen "preload=1/ "; case_ 61; run pr-cases 0 'junit_pass a b'; seen "preload=1/ "
+  KP="" run features 0 'junit_pass a b'; seen "preload=1/ "; KP=0 run fresh-install 0 'junit_pass a b'; rc 0; seen "preload=0/ "; [ ! -e "$D.docker" ] || fail_if "KIND_PRELOAD=0: docker must not be asked"; }
+t "[images] downloaded once by this machine for every step (on by default), KIND_PRELOAD=0 turns it off" a_images
+a_limit() { local i; for i in uptycs/uptycs-kubequery:5.2.6 registry.k8s.io/pause:3.10; do echo "$i" > "$D/no-image"; run fresh-install 0 'junit_pass a b'; rc 3; [ -z "$SEEN" ] || fail_if "the install test must not start without its images"
+    has "INCOMPLETE  fresh-install | images downloaded  >>  ERROR: image $i could not be downloaded (not the chart)"; has "429 Too Many Requests"; has "-- 0 passed, 0 failed, 1 could not be checked, 0 noted, 0 skipped"
+    grep -q 'classname="fresh.setup" name="images downloaded"><skipped message="INCOMPLETE: ERROR: image' "$D/ci-results/regression/clusters/fresh-install/junit-fresh-install.xml" || fail_if "the report page needs the reason too"; done; }
+t "[images] Docker Hub's download limit: install test not started, yellow with the reason, never red" a_limit
+a_copy() { run fresh-install 1 'junit_pass a x; junit_fail a "images pre-loaded into the cluster (FRESH_PRELOAD_IMAGES=1)" "disk"; junit_fail a "images pulled on this machine (FRESH_PRELOAD_IMAGES=1)" "x"'; rc 3; has "0 failed, 2 could"
+  run features 1 'junit_fail a "images pre-loaded x" "y"'; rc 1; }
+t "[images] images not copied into the cluster: not blamed on the chart" a_copy
 
 a_never() { run features 0 'junit_pass a a; junit_fail a b c'; rc 2; run features 0 'junit_pass a a; junit_skip a b "INCOMPLETE: x"'; rc 2; run features 0 'junit_skip a b "SKIP: x"'; rc 2; run features 0 ':'; rc 2
   run features 1 'junit_pass a b'; rc 2; run features 3 'junit_pass a b'; rc 2; run features 3 'junit_fail a b c'; rc 2; run features 2 'junit_pass a b'; rc 2; run features 137 'junit_pass a b'; rc 2; }

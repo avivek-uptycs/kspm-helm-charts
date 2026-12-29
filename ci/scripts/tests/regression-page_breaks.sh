@@ -51,6 +51,7 @@ brk report "failed test behind 'all good' shown as PASS" "[never]" '[ "$V" = PAS
 # ---- failed / needs a look / passed
 brk report "flaky test called failed" "[flaky]" 'and $s == "FLAKY" then' 'and $s == "NONE" then'
 brk report "changed output called failed" "[behind]" 'and $s == "BEHIND" then' 'and $s == "NONE" then'
+brk report "images not copied called failed" "[yellow]" '|images (pulled|pre-loaded)' ''
 brk report "no cluster called failed" "[yellow]" '.name == "cluster created" or' 'false or'
 brk report "broken case file called failed" "[yellow]" 'test("^INVALID|image could' 'test("^NONE|image could'
 brk report "image not downloaded called failed" "[yellow]" '|image could not be downloaded")))' '")))'

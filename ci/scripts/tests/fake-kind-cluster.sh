@@ -284,6 +284,7 @@ docker)
   fi
   case $1 in
     info) exit "$(cat "$D/docker-info-rc" 2>/dev/null || echo 0)" ;;
+    image) grep -qxF -- "$3" "$D/have-image" 2>/dev/null ;;   # image inspect: already on this machine?
     pull) [ "${2:-}" = -q ] || { echo "fake docker pull: expected -q" >&2; exit 9; }
           if [ -f "$D/pull-fail" ] && [ "$3" = "$(cat "$D/pull-fail")" ]; then
             echo "Error response from daemon: Get \"https://registry-1.docker.io/v2/\": dial tcp: lookup registry-1.docker.io: i/o timeout" >&2; exit 1; fi

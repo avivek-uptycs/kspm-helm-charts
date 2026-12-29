@@ -155,6 +155,9 @@ v_pre() { sw docker-down; run; rc 2 "preflight"; grep -q "Docker is not reachabl
 t "[machine] Docker down -> exit 2, no cluster" "$R '[machine]'" v_pre
 v_load() { sw no-image-on-node; run CF_PRELOAD=1 CF_GROUPS=options; rc 3 "images missing"; line INCOMPLETE options "cluster created" "images not copied"; [ "$(calls 'helm4 install')" = 0 ] || fail_if "nothing may be installed"; }
 t "[machine] CF_PRELOAD=1, image not on the node -> INCOMPLETE, nothing installed" "$R '[machine]'" v_load
+v_kpre() { sw no-image; run KIND_PRELOAD=1 KIND_PULL_WAIT=0; rc 3 "not downloaded"; none FAIL; none PASS; line INCOMPLETE options "cluster created" "could not be downloaded (not the chart)"; ! grep -q "inotify" <<<"$REP" || fail_if "must not point at the inotify limit"; [ "$(calls 'kind create')" = 0 ] || fail_if "no cluster may be made"
+  rm "$STUB/no-image"; : > "$STUB/calls.log"; run KIND_PRELOAD=1 CF_GROUPS="options failures"; none FAIL; [ "$(calls 'docker save .*Protect')" = 2 ] || fail_if "the Protect image: only for the 2 nodes of group failures, got $(calls 'docker save .*Protect')"; [ "$(calls 'docker save')" = 4 ] || fail_if "images into all 4 nodes, got $(calls 'docker save')"; }
+t "[machine] KIND_PRELOAD=1: image not downloadable -> INCOMPLETE, no cluster; else copied into every node, Protect only where needed" "$R '[machine]'" v_kpre
 v_jobs() { run CF_JOBS=3; rc 0 "same result in parallel"; none FAIL; none INCOMPLETE; [ "$(grep -c '^  PASS ' <<<"$REP")" -ge 35 ] || fail_if "all groups must be in the report"; [ "$(grep -n '| cluster created' <<<"$REP" | sed 's/.* \([a-z]*\) |.*/\1/' | paste -sd' ' -)" = "namespace options failures" ] || fail_if "report order must stay namespace, options, failures"; }
 t "[machine] CF_JOBS=3 -> same checks, report in the same order" "$R '[machine]'" v_jobs
 v_abort() { sw kind-hangs

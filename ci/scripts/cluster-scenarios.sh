@@ -22,7 +22,7 @@
 #   main-dir / pr-dir: the code before the PR and the PR's code, each with charts/<chart>/ (no charts/<chart> = the
 #   chart does not exist there). SCEN_ORIGIN is required: where the PR's branch lives (fork = nothing is run).
 # Environment: SCEN_K8S (1.30) Kubernetes minor · SCEN_NS_WAIT (120) s for a namespace to go · SCEN_POLL (10) s ·
-#   KIND_KEEP=1 keep clusters · TOOL_IMAGE (helm-ci-tools-1.1) · RUN_ID · RESULTS_DIR (ci-results):
+#   KIND_KEEP=1 keep clusters · KIND_PRELOAD=1 (lib/kind.sh: images copied from this machine) · TOOL_IMAGE (helm-ci-tools-1.1) · RUN_ID · RESULTS_DIR (ci-results):
 #   junit-cluster-scenarios.xml + cluster-scenarios.txt · SCEN_WORK (.cluster-scenarios, deleted at the end)
 # Exit codes: 0 every scenario PROVED · 1 a scenario failed, passes on main, differs, or is invalid ·
 #             2 usage, or preflight failed (no cluster made) · 3 only SKIPPED / INCOMPLETE besides PROVED

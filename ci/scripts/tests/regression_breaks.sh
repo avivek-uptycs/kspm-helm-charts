@@ -49,6 +49,7 @@ jbrk "timer: a second one" "H 0 * * *''') }" "H 0 * * *''')
 # ---- H4: the Upgrade matrix stage in ci/jenkins/regression.Jenkinsfile
 jbrk "H4: matrix off by default" "booleanParam(name: 'UPGRADE_MATRIX', defaultValue: true," "booleanParam(name: 'UPGRADE_MATRIX', defaultValue: false,"
 jbrk "H4: upgrades to the workspace charts, not tonight's main" '"UM_CHARTS_DIR=.regression-um/charts"' '"UM_CHARTS_DIR=charts"'
+jbrk "every upgrade cluster downloads the images again" '"KIND_PRELOAD=1", ' ''
 jbrk "H4: exit 3 not yellow" "else if (rc == 3) { unstable('Upgrade matrix" "else if (rc == 99) { unstable('Upgrade matrix"
 jbrk "H4: exit 1 not red" "else if (rc == 1) { currentBuild.result = 'FAILURE'; echo 'Upgrade matrix" "else if (rc == 99) { currentBuild.result = 'FAILURE'; echo 'Upgrade matrix"
 jbrk "last night's results kept" "sh 'rm -rf ci-results/regression'" "echo 'x'"

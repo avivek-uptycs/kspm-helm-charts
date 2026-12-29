@@ -5,6 +5,11 @@
 #
 # Needs from the caller: say (log line), WORK (work folder under $PWD – Docker on the host must see the same path),
 #   KC (the current cluster's kubeconfig, for tool), DOCKER (docker), TOOL_IMAGE.
+# KIND_PRELOAD=1 (default 0; Helm-regression sets it): the nodes never download the charts' images. This machine downloads each
+#   image once, only when it does not have it yet, and kind_create copies them into every node. Why: Docker Hub limits
+#   downloads ("429 Too Many Requests", Helm-regression #15); every new cluster used to download everything again.
+#   An image that cannot be had = kind_create fails with the reason, so the callers report "could not be tested".
+#   KIND_EXTRA_IMAGES: more images than the charts' two · KIND_PULL_WAIT (20 s) before the second and last try.
 # Test stand-ins: KIND_TOOL_RUNNER (instead of docker run <tool image>), KIND=<binary> (instead of the download).
 # =============================================================================
 KIND_VERSION=v0.27.0
@@ -71,19 +76,52 @@ kind_fake_args() {
                   --set-file "secrets.nginx_secret=$WORK/fake-ca.pem" ;;
   esac
 }
+# kind_images_get <image...>: every image on this machine; prints the first one that cannot be had, with the reason; 1 then
+kind_images_get() {
+  local i err
+  for i in "$@"; do
+    "$DOCKER" image inspect "$i" >/dev/null 2>&1 && continue
+    err=$("$DOCKER" pull -q "$i" 2>&1) && continue
+    sleep "${KIND_PULL_WAIT:-20}"
+    err=$("$DOCKER" pull -q "$i" 2>&1) && continue
+    if grep -qiE 'toomanyrequests|too many requests|rate limit' <<<"$err"; then err="Docker Hub's download limit is reached (429 Too Many Requests)"; fi
+    echo "ERROR: image $i could not be downloaded (not the chart): $(tail -1 <<<"$err")"; return 1
+  done
+}
+# kind_images_load <cluster> <image...>: copy them from this machine into every node, then ask each node; 1 + reason
+# (not "kind load docker-image": see preload_into in fresh-install.sh)
+kind_images_load() {
+  local c=$1 n i nodes out; shift
+  nodes=$("$KIND" get nodes --name "$c" 2>/dev/null)
+  [ -n "$nodes" ] || { echo "ERROR: images not copied: kind lists no nodes for cluster $c"; return 1; }
+  for n in $nodes; do
+    out=$(set -o pipefail; { "$DOCKER" save "$@" | "$DOCKER" exec -i "$n" ctr --namespace=k8s.io images import --digests --snapshotter=overlayfs -; } 2>&1) \
+      || { echo "ERROR: images not copied into node $n: $(tail -2 <<<"$out" | tr '\n' ' ')"; return 1; }
+    for i in "$@"; do   # the import can end with 0 and still lack an image
+      "$DOCKER" exec "$n" crictl inspecti -q "$i" >/dev/null 2>&1 || { echo "ERROR: image $i is not on node $n after the copy"; return 1; }
+    done
+  done
+}
 # kind_create <name> <k8s minor> <config file> -> 0 when every node of the config is Ready with that version within
 # <wait> s, KIND_WAIT overrides it (only the offline tests set it) (kind --wait only waits for the control-plane; workers join later). Prints kind's output on failure.
 kind_create() {
-  local n=$1 v=$2 cfg=$3 wait=${KIND_WAIT:-${4:-240}} img want out rc deadline need got
+  local n=$1 v=$2 cfg=$3 wait=${KIND_WAIT:-${4:-240}} img want out rc deadline need got imgs=()
   img=$(kind_node_image "$v") || { echo "unknown Kubernetes version $v"; return 1; }
   want=${img#kindest/node:v}; want=${want%%@*}
   need=$(grep -c -- '- role:' "$cfg")
+  if [ "${KIND_PRELOAD:-0}" = 1 ]; then
+    read -ra imgs <<<"$KIND_OSQ_IMAGE $KIND_KQ_IMAGE ${KIND_EXTRA_IMAGES:-}"
+    kind_images_get "${imgs[@]}" || return 1   # first: no cluster for nothing
+  fi
   out=$("$KIND" create cluster --name "$n" --image "$img" --config "$cfg" --kubeconfig "$KC" --wait 300s 2>&1); rc=$?
   [ "$rc" = 0 ] || { printf 'kind create cluster failed (exit %s):\n%s\n' "$rc" "$(printf '%s' "$out" | tail -15)"; return 1; }
   deadline=$((SECONDS + wait))
   while :; do
     got=$(tool kubectl get nodes --no-headers 2>/dev/null | awk -v v="v$want" '$2 == "Ready" && $5 == v' | wc -l)
-    [ "$got" -ge "$need" ] && return 0
+    if [ "$got" -ge "$need" ]; then
+      [ "${#imgs[@]}" = 0 ] || kind_images_load "$n" "${imgs[@]}" || return 1
+      return 0
+    fi
     [ "$SECONDS" -ge "$deadline" ] && { printf 'want %s Ready nodes with Kubernetes v%s within %s s, got %s:\n%s\n' "$need" "$want" "$wait" "$got" "$(tool kubectl get nodes 2>&1 | tail -5)"; return 1; }
     sleep "${KIND_POLL:-5}"
   done

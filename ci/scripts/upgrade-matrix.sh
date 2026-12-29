@@ -41,6 +41,7 @@
 #   main) · UM_REPO_URL (https://uptycslabs.github.io/kspm-helm-charts) · UM_LINES (3, 1-5) · UM_CHARTS
 #   ("k8sosquery kubequery") · UM_CUSTOMER (1) · UM_K8S (1.30) · UM_WAIT (300 s for --wait and for health) · UM_SETTLE (20 s) ·
 #   UM_POLL (10 s) · UM_CACHE (.cache/upgrade-matrix) · UM_WORK (.upgrade-matrix, deleted at the end) · KIND_KEEP=1 ·
+#   KIND_PRELOAD=1 (lib/kind.sh: images downloaded once by this machine, copied into every cluster) ·
 #   TOOL_IMAGE (helm-ci-tools-1.1) · DOCKER_RUN_ARGS · RUN_ID · RESULTS_DIR (ci-results): junit-upgrade-matrix.xml +
 #   upgrade-matrix.txt · UM_SLACK=1: also slack.json ({text}) when not green (Helm-regression sends it) · BUILD_URL
 # Exit codes: 0 every check passed (warnings / known bugs shown, not counted) · 1 a check failed ·

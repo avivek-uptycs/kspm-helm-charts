@@ -39,6 +39,7 @@
 #   higher inotify limit (fs.inotify.max_user_instances 128 is enough for about 3 kind nodes) ·
 #   CF_K8S (1.30) · CF_WAIT (180 s) for pods · CF_FOLLOW (120 s) for a changed secret to arrive · CF_POLL (4 s) ·
 #   CF_PRELOAD=1 copy the images from this machine into the nodes (a laptop whose containers have no DNS) ·
+#   KIND_PRELOAD=1 the same through lib/kind.sh, a download problem is then INCOMPLETE (Helm-regression) ·
 #   CF_PROTECT_IMAGE · KIND_KEEP=1 keep the clusters · TOOL_IMAGE · DOCKER_RUN_ARGS · RUN_ID ·
 #   CF_WORK (.cluster-features, deleted at the end) · RESULTS_DIR (ci-results): junit-cluster-features.xml +
 #   cluster-features.txt
@@ -194,9 +195,12 @@ make_cluster() {
   # shellcheck disable=SC2086
   { printf 'kind: Cluster\napiVersion: kind.x-k8s.io/v1alpha4\nnodes:\n'; printf -- '- role: %s\n' $nodes; } > "$WORK/layout-$G.yaml"
   : > "$WORK/made-$G"
+  local KIND_EXTRA_IMAGES=""
+  # shellcheck disable=SC2034  # read by kind_create in lib/kind.sh
+  [ "$G" != failures ] || KIND_EXTRA_IMAGES=$PROTECT_IMAGE
   if ! err=$(kind_create "$CL" "$K8S" "$WORK/layout-$G.yaml" 240); then 
     incomplete "cluster created" "the kind cluster could not be made (a problem of this machine, not the chart): $(grep -iE -m2 '^ERROR|^error|not Ready|want [0-9]+ Ready' <<<"$err" | tr '\n' ' ')
-Often the inotify limit: $(cat /proc/sys/fs/inotify/max_user_instances 2>/dev/null || echo '?') instances here, about 3 kind nodes fit into 128 – use CF_JOBS=1
+$(grep -q '^ERROR: image' <<<"$err" || echo "Often the inotify limit: $(cat /proc/sys/fs/inotify/max_user_instances 2>/dev/null || echo '?') instances here, about 3 kind nodes fit into 128 – use CF_JOBS=1")
 $(head -20 <<<"$err")"; return 1; fi
   if [ "$PRELOAD" = 1 ]; then
     [ "$G" != failures ] || imgs+=" $PROTECT_IMAGE"

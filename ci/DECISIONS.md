@@ -1495,3 +1495,15 @@ Open: job not yet created in Jenkins; first full nightly run not yet seen.
   page cannot be made, Slack gets the line of the check instead.
 - **Proven in Jenkins:** page and link in build #18 (PR #63, conflict). Not yet: the link in the approval message (comes with the next AI
   draft that can be approved).
+
+## Images for temporary clusters: downloaded once (2026-12-29)
+
+- **Why:** Helm-regression #15 was red with the same company main that passed three nights before. The build log shows "429 Too Many
+  Requests" from Docker Hub: every new cluster downloaded both agent images again, until the download limit was reached. Slack
+  said "problem found", as if the charts were broken.
+- **Now (`KIND_PRELOAD=1`, `lib/kind.sh`):** the agent downloads an image only when it does not have it yet (the tags are fixed), and
+  `kind_create` copies it into every node. The charts use `pullPolicy: IfNotPresent`, so the node downloads nothing.
+- **Where:** Helm-regression, all four cluster tests: the Upgrade matrix stage sets it, `regression-clusters.sh` has it on by default (the
+  install test uses its own `FRESH_PRELOAD_IMAGES=1`). Everywhere else it is off, so Helm-automation and Helm-AI-draft-check work as before.
+- **An image that cannot be had:** two tries, then "could not be tested" (yellow) with the reason, and no cluster is made. Never "failed".
+- **Not covered:** an image that is not one of the charts' fixed test images is still downloaded by the node.

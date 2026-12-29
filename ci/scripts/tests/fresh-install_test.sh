@@ -1323,6 +1323,15 @@ test_preload_ok() {
 t "[preload] FRESH_PRELOAD_IMAGES=1 -> 3 images pulled once after the image check, loaded into every cluster before any install, PASS" \
   "FRESH_PRELOAD_IMAGES=1 ci/scripts/fresh-install.sh" test_preload_ok
 
+# Situation: osquery's and the pause image are already on this machine. Expect: only the missing one is pulled (Docker Hub limits
+# downloads, also for an image that did not change), all three are copied, PASS.
+test_preload_have() {
+  printf '%s\n' "$OSQ" "$PAUSE" > "$W/have-image"; FRESH_PRELOAD_IMAGES=1 FRESH_HELM=4 FRESH_NODEGROUPS=0 frun; want_rc 0
+  want_no_call "docker pull -q $OSQ"; want_no_call "docker pull -q $PAUSE"; want_call "docker pull -q $KQI"; want_call "docker save $OSQ $KQI $PAUSE"
+  want_case $S "$PP" pass; want_case $C4 "$PL" pass
+}
+t "[preload] an image that is already on this machine is not downloaded again" "docker image inspect $OSQ" test_preload_have
+
 # Situation: this machine cannot pull the osquery image. Expect: the pull case FAILS naming the image and the error,
 # no cluster gets a load (each says why), the run goes on (the clusters may still download it), exit 1.
 test_preload_pull_fail() {

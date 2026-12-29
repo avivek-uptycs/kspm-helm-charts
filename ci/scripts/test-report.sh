@@ -167,7 +167,7 @@ if [ -n "$REG" ]; then
     | (if $p == "unit" or $p == "lint" or $p == "schemas" or $p == "coverage" or $p == "snapshots" or $p == "catalog" then $st[$p] else null end) as $s
     | if .status == "FAIL" and $s == "FLAKY" then .status = "REVIEW" | .why = "failed once, passed when repeated on the same code. First message: \(.why)"
       elif .status == "FAIL" and $s == "BEHIND" then .status = "REVIEW" | .why = "different from what our test suite expects: the suite does not have this change yet"
-      elif .status == "FAIL" and (($p == "fresh" and (.name == "cluster created" or (.name | startswith("cluster health")))) or ($p == "scenarios" and (.why | test("^INVALID|image could not be downloaded")))) then .status = "REVIEW" | .why = "not tested (not a chart problem): \(.why)"
+      elif .status == "FAIL" and (($p == "fresh" and (.name == "cluster created" or (.name | test("^(cluster health|images (pulled|pre-loaded))")))) or ($p == "scenarios" and (.why | test("^INVALID|image could not be downloaded")))) then .status = "REVIEW" | .why = "not tested (not a chart problem): \(.why)"
       elif .status == "SKIP" and ($p | IN("fresh", "scenarios", "features", "upgrade")) and (.why | test("^(INCOMPLETE|SKIPPED|REFUSED)")) then .status = "REVIEW" | .why = "not tested: \(.why | sub("^[A-Z]+:? *"; ""))" else . end' "$TMP/raw.jsonl" > "$TMP/raw2.jsonl" && mv "$TMP/raw2.jsonl" "$TMP/raw.jsonl"
 fi
 if [ -n "$REG" ] && [ "$V" = PASS ] && jq -s -e 'any(.[]; .status == "FAIL" or .status == "REVIEW")' "$TMP/raw.jsonl" > /dev/null; then

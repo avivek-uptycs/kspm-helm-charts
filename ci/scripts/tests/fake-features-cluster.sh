@@ -51,6 +51,7 @@ kind)
       mkdir -p "$STUB/c/$name"; echo "$name-control-plane" > "$STUB/c/$name/nodes"; ! grep -q 'role: worker' "$cfg" || echo "$name-worker" >> "$STUB/c/$name/nodes"
       n=$(ls "$STUB/c" | wc -l); echo "clusters at once: $n" >> "$STUB/calls.log"
       printf 'cluster: %s\n' "$name" > "$kc" ;;
+    get) cat "$STUB/c/$4/nodes" 2>/dev/null ;;   # get nodes --name <cluster>
     delete) name=""; while [ $# -gt 0 ]; do case $1 in --name) name=$2; shift ;; esac; shift; done
       [ -n "$name" ] || { echo "DANGER empty-name-delete" >> "$STUB/calls.log"; exit 1; }
       rm -rf "${STUB:?}/c/$name" ;;

@@ -616,6 +616,7 @@ preload_pull() {   # once, after the image check allowed the chart's images
   if [ -z "${IMG_CHECKED:-}" ]; then   # nothing reaches this machine unless the image check saw it first
     skip $S "$P_PULL" "the images were not checked before the clusters (a chart did not render) – not pulled"; return; fi
   for i in $PRELOAD_IMAGES; do
+    "$DOCKER" image inspect "$i" >/dev/null 2>&1 && continue   # already here: fixed tags, no new download (Docker Hub limit)
     out=$("$DOCKER" pull -q "$i" 2>&1) || bad+="  - $i: $(tail -2 <<<"$out")"$'\n'
   done
   if [ -z "$bad" ]; then PRELOAD_PULLED=1; pass $S "$P_PULL"

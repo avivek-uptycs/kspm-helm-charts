@@ -101,7 +101,7 @@ H 0 * * *''') }
           int rc = 2
           env.UM_STATE = 'started'
           withEnv(["RUN_ID=n${env.BUILD_NUMBER}", "UM_PREFIX=helm-um-n${env.BUILD_NUMBER}-", "UM_CHARTS_DIR=.regression-um/charts",
-                   "RESULTS_DIR=ci-results/regression/upgrade-matrix", "TOOL_IMAGE=${image}", "DOCKER_RUN_ARGS=${params.DOCKER_RUN_ARGS ?: ''}"]) {
+                   "RESULTS_DIR=ci-results/regression/upgrade-matrix", "KIND_PRELOAD=1", "TOOL_IMAGE=${image}", "DOCKER_RUN_ARGS=${params.DOCKER_RUN_ARGS ?: ''}"]) {
             try {
               sh 'rm -rf .regression-um && mkdir -p .regression-um && git -c safe.directory=\'*\' archive refs/regression/main charts | tar -x -C .regression-um'
               timeout(time: 120, unit: 'MINUTES') { rc = sh(returnStatus: true, script: 'ci/scripts/upgrade-matrix.sh') }

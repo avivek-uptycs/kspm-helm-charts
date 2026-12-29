@@ -138,10 +138,10 @@ c_stopped() { rm -r "$D/clusters/features"* "$D/clusters/pr-cases"* "$D/clusters
   js .title "Company main, nightly regression  RESULT: INCOMPLETE" "verdict"; js .totals.fail 0 "nothing failed"; html "This build is incomplete." "banner"
   html "3 parts have no complete result: Merged PR Tests, Install Tests, Feature Tests." "which"; js '[.rows[] | select(.norun) | .why] | unique | join(" / ")' "this test did not run to its end / this test did not start" "why"; }
 # fresh-install writes "no cluster" as a failure; a broken case file or image too. regression-clusters.sh calls that "not tested".
-c_machine() { xml clusters/fresh-install/junit-fresh-install.xml "$(tcf fresh.k8s1-30-helm4 "cluster created" "docker down")" "$(tcf fresh.k8s1-30-helm4 "cluster health" "no answer")"
+c_machine() { xml clusters/fresh-install/junit-fresh-install.xml "$(tcf fresh.k8s1-30-helm4 "cluster created" "docker down")" "$(tcf fresh.k8s1-30-helm4 "cluster health" "no answer")" "$(tcf fresh.k8s1-30-helm4 "images pre-loaded into the cluster (FRESH_PRELOAD_IMAGES=1)" "disk full")"
   xml clusters/pr-cases/junit-cluster-scenarios.xml "$(tcf scenarios "pr61-a x" "INVALID case file")" "$(tcf scenarios "pr62-b y" "image could not be downloaded: z")"
   echo "-- 0 passed, 0 failed, 2 could not be checked, 0 noted, 0 skipped" | tee "$D/clusters/pr-cases.txt" > "$D/clusters/fresh-install.txt"; upgrade yellow; UM=yellow; FR=yellow; CA=yellow; JOB=UNSTABLE; make_page
-  js .totals.fail 0 "not the chart's fault"; js .totals.skip 0 "not tested is never only skipped"; js .totals.review 5 "to look at"; html "not tested: example reason" "said"; html "not tested (not a chart problem): docker down" "said"; }
+  js .totals.fail 0 "not the chart's fault"; js .totals.skip 0 "not tested is never only skipped"; js .totals.review 6 "to look at"; html "not tested: example reason" "said"; html "not tested (not a chart problem): docker down" "said"; }
 c_known() { xml clusters/fresh-install/junit-fresh-install.xml "$(tc fresh.k8s1-30-helm4 "install kubequery")" "$(tcs fresh.k8s1-30-helm4 proxy "KNOWN BUG #16: x")"; xml runs/bb0a745-unit-1/junit-unit.xml "$(tcs unit.kubequery.KNOWN "[BUG] a" "SKIPPED '[BUG] a'")"
   make_page; js .totals.review 0 "known bugs and skipped unit tests need no look"; js .totals.skip 2 "skipped"; }
 t "[off] a switched off test is visible, and no problem" c_off
