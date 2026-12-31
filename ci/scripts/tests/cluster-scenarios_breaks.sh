@@ -125,7 +125,7 @@ brk "empty cluster name deleted (both guards removed: list keeps '' + no check a
     '  [ -z "$CL" ] || { kind_delete "$CL"; CLUSTERS=("${CLUSTERS[@]/$CL}"); }' \
     '[ -n "$c" ] && kind_delete "$c"; done   # never an empty name' 'kind_delete "$c"; done   # never an empty name'
 brk "nodes not waited for (NotReady used)" "nodes never Ready" $K \
-    '    [ "$got" -ge "$need" ] && return 0' '    return 0'
+    '    if [ "$got" -ge "$need" ]; then' '    if true; then'
 brk "kind create failure ignored" "kind cannot make" $K \
     '[ "$rc" = 0 ] || { printf '"'"'kind create cluster failed' 'true || { printf '"'"'kind create cluster failed'
 brk "node labels not put in the kind config" "nodeSelector scenario" $L \

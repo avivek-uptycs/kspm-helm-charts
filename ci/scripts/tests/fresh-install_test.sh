@@ -704,7 +704,8 @@ test_ng_workers_never() {
 t "[nodegroups] workers never turn Ready -> 'cluster created' FAILS after FRESH_NG_WAIT_SECONDS with the node list, the other 8 skipped, nothing installed" "$NGR" test_ng_workers_never
 
 test_ng_nodes_ready_at_once() {
-  FRESH_HELM=4 frun; want_rc 0; want_case $CN "$G0" pass
+  # 3 s, not 1 s: on a busy machine a 1 s limit can end before a second check, and needless waiting stays unnoticed
+  FRESH_NG_WAIT_SECONDS=3 FRESH_HELM=4 frun; want_rc 0; want_case $CN "$G0" pass
   [ "$(ng_node_checks)" = 1 ] || fail_if "nodes Ready at the first check -> exactly 1 check, no waiting, got $(ng_node_checks)"
 }
 t "[nodegroups] all 3 nodes Ready at the first check -> one node check, no extra wait" "$NGR" test_ng_nodes_ready_at_once
